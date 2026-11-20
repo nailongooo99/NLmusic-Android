@@ -1,0 +1,33 @@
+package com.apple.android.music
+
+/** Real JVM test of the source-independent retry state machine. */
+fun main() {
+    val session = PlaybackRecoverySession("tx:hello")
+    check(session.qualities("FLAC") == listOf("flac", "320k", "128k"))
+    check(!session.shouldRefreshIndex(false))
+    check(session.rejectFailedStream("https://example.org/old.mp3", 52_300))
+    check(!session.rejectFailedStream("https://example.org/old.mp3", 99_999))
+    check(session.failures == 1)
+    check(session.resumePositionMs == 52_300)
+    check(session.rejectedUrls == setOf("https://example.org/old.mp3"))
+    check(session.qualities("FLAC") == listOf("128k", "320k", "flac"))
+    check(session.shouldRefreshIndex(false))
+    check(!session.shouldRefreshIndex(true))
+    check(session.rejectFailedStream("https://example.org/2.mp3", 50_000))
+    check(session.resumePositionMs == 52_300)
+    check(session.rejectFailedStream("https://example.org/3.mp3", 60_000))
+    check(session.resumePositionMs == 60_000)
+    check(session.rejectFailedStream("https://example.org/4.mp3", -1))
+    check(session.rejectFailedStream("https://example.org/5.mp3", 0))
+    check(!session.rejectFailedStream("https://example.org/6.mp3", 0))
+    check(session.failures == 6)
+    check(session.qualities("unrecognized") == listOf("128k", "320k"))
+    check(session.beginCrossPlatformFallback())
+    check(!session.beginCrossPlatformFallback())
+    session.adoptAlternative(MusicTrack("new-track", StubPlatform.NETEASE))
+    check(session.trackKey == "wy:new-track" && session.rejectedUrls.isEmpty())
+    val offline = PlaybackRecoverySession("local:001")
+    check(offline.shouldRefreshIndex(true))
+    check(!offline.shouldRefreshIndex(true))
+    println("PASS 21 JVM retry state machine cases (dedup, finite retries, quality, position, index)")
+}

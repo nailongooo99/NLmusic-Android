@@ -1,0 +1,641 @@
+package com.apple.android.music
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.security.SecureRandom
+
+/**
+ * Metadata adapters transcribed from the five musicSdk providers in the supplied LX Mobile ZIP.
+ * Endpoints are third-party/private and MUST be checked on a real network before release.
+ * URLs here are for metadata; a play URL must come from an enabled LX UserApi music source.
+ */
+internal object MusicCatalogAdapters {
+    private const val MAX_RESPONSE = 3 * 1024 * 1024
+    private const val DETAIL_PAGE_SIZE = 100
+    private val rng = SecureRandom()
+    private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
+    private fun JSONObject.obj(k: String): JSONObject = optJSONObject(k) ?: JSONObject()
+    private fun JSONObject.arr(k: String): JSONArray = optJSONArray(k) ?: JSONArray()
+    private fun JSONArray.objects(): List<JSONObject> = (0 until length()).mapNotNull { optJSONObject(it) }
+    private fun JSONObject.text(vararg keys: String): String {
+        for (key in keys) {
+            val v = optString(key, "").trim()
+            if (v.isNotBlank() && v != "null") return v
+        }
+        return ""
+    }
+    private fun JSONObject.displayField(vararg keys: String): String {
+        keys.forEach { key ->
+            val raw = opt(key) ?: return@forEach
+            val value = when (raw) {
+                is JSONObject -> raw.text("nickname", "nickName", "nick", "userName", "name", "title")
+                is JSONArray -> raw.objects().firstOrNull()?.text("nickname", "nickName", "nick", "userName", "name").orEmpty()
+                else -> raw.toString().trim()
+            }
+            if (value.isBlank() || value == "null") return@forEach
+            val nested = Regex("""["](?:nickname|nickName|nick|userName|name)["]\s*:\s*["]([^"]+)["]""")
+                .find(value)?.groupValues?.getOrNull(1)
+            return nested ?: value.takeUnless { it.startsWith("{") || it.startsWith("[") }.orEmpty()
+        }
+        return ""
+    }
+    private fun JSONArray.flattenObjects(): List<JSONObject> = buildList {
+        for (i in 0 until length()) {
+            when (val value = opt(i)) {
+                is JSONObject -> {
+                    add(value)
+                    value.keys().forEach { key -> (value.opt(key) as? JSONArray)?.let { addAll(it.flattenObjects()) } }
+                }
+                is JSONArray -> addAll(value.flattenObjects())
+            }
+        }
+    }
+    private fun JSONObject.artists(arrayName: String, key: String = "name"): String =
+        arr(arrayName).objects().map { it.text(key) }.filter(String::isNotBlank).joinToString("、")
+
+    /** A hard response cap, HTTPS redirect validation, no media playback from metadata domains. */
+    internal fun requestBytes(url: String, method: String = "GET", body: String? = null,
+                              headers: Map<String, String> = emptyMap()): ByteArray {
+        var target = url
+        repeat(5) { attempt ->
+            if (!SafeNet.validHttps(target)) throw IOException("元数据接口必须为公网 HTTPS")
+            val c = (URL(target).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8000
+                readTimeout = 12000
+                requestMethod = method
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Android; NailongMusic/1.0)")
+                setRequestProperty("Accept", "application/json,text/plain,*/*")
+                headers.forEach { (k, v) -> setRequestProperty(k, v) }
+                if (body != null) {
+                    doOutput = true
+                    if (!headers.keys.any { it.equals("content-type", true) })
+                        setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                }
+            }
+            try {
+                if (c.responseCode in setOf(301, 302, 303, 307, 308)) {
+                    if (attempt == 4) throw IOException("重定向次数过多")
+                    target = URL(URL(target), c.getHeaderField("Location") ?: throw IOException("跳转失败")).toString()
+                    return@repeat
+                }
+                if (c.responseCode !in 200..299) throw IOException("HTTP ${c.responseCode}")
+                val bytes = c.inputStream.use { it.readNBytes(MAX_RESPONSE + 1) }
+                if (bytes.size > MAX_RESPONSE) throw IOException("响应体超过大小限制")
+                return bytes
+            } finally { c.disconnect() }
+        }
+        throw IOException("接口重定向失败")
+    }
+    private fun request(url: String, method: String = "GET", body: String? = null,
+                        headers: Map<String, String> = emptyMap()): String =
+        requestBytes(url, method, body, headers).toString(Charsets.UTF_8)
+    private fun json(url: String, headers: Map<String, String> = emptyMap()): JSONObject = JSONObject(request(url, headers = headers))
+    private fun postJson(url: String, data: JSONObject, headers: Map<String, String> = emptyMap()): JSONObject =
+        JSONObject(request(url, "POST", data.toString(), headers))
+    private fun postForm(url: String, form: String): JSONObject = JSONObject(request(url, "POST", form,
+        mapOf("Content-Type" to "application/x-www-form-urlencoded; charset=utf-8")))
+
+    private fun track(id: String, title: String, artist: String, platform: Platform,
+                      image: String, extra: JSONObject = JSONObject(), seconds: Long = 0L): MusicTrack? {
+        if (id.isBlank() || title.isBlank()) return null
+        extra.put("songmid", extra.optString("songmid", id))
+        extra.put("songId", extra.optString("songId", id))
+        extra.put("name", title).put("singer", artist).put("source", platform.key).put("img", image)
+        if (!extra.has("types")) extra.put("types", JSONArray().put(JSONObject().put("type", "128k")))
+        if (!extra.has("_types")) extra.put("_types", JSONObject().put("128k", JSONObject()))
+        extra.put("typeUrl", JSONObject())
+        return MusicTrack(id, title, artist, platform, MusicApi.artworkUrl(image), duration = seconds * 1000,
+            extra = extra.toString())
+    }
+
+    private fun quality(extra: JSONObject, quality: String, size: Long = 1L, hash: String = "") {
+        if (size <= 0) return
+        val list = extra.optJSONArray("types") ?: JSONArray().also { extra.put("types", it) }
+        val types = extra.optJSONObject("_types") ?: JSONObject().also { extra.put("_types", it) }
+        if (types.has(quality)) return
+        val value = JSONObject().put("size", size.toString())
+        if (hash.isNotBlank()) value.put("hash", hash)
+        list.put(JSONObject().put("type", quality).put("size", size.toString()).apply {
+            if (hash.isNotBlank()) put("hash", hash)
+        })
+        types.put(quality, value)
+    }
+
+    private fun qqTrack(item: JSONObject): MusicTrack? {
+        val file = item.obj("file")
+        val album = item.obj("album")
+        val mid = item.text("mid", "songmid")
+        val mediaMid = file.text("media_mid")
+        val albumMid = album.text("mid", "albummid")
+        val extra = JSONObject().put("songmid", mid).put("songId", item.text("id", "songid"))
+            .put("strMediaMid", mediaMid).put("albumMid", albumMid)
+            .put("albumId", albumMid).put("albumName", album.text("name", "title"))
+        quality(extra, "128k", file.optLong("size_128mp3"))
+        quality(extra, "320k", file.optLong("size_320mp3"))
+        quality(extra, "flac", file.optLong("size_flac"))
+        quality(extra, "flac24bit", file.optLong("size_hires"))
+        val cover = if (albumMid.isNotBlank() && albumMid != "空")
+            "https://y.gtimg.cn/music/photo_new/T002R300x300M000${albumMid}.jpg"
+        else item.arr("singer").optJSONObject(0)?.text("mid")?.takeIf(String::isNotBlank)
+            ?.let { "https://y.gtimg.cn/music/photo_new/T001R300x300M000${it}.jpg" }.orEmpty()
+        return track(mid.ifBlank { item.text("id", "songid") }, item.text("title", "name"),
+            item.artists("singer"), Platform.QQ, cover, extra, item.optLong("interval"))
+    }
+
+    private fun wyTrack(item: JSONObject): MusicTrack? {
+        val album = if (item.has("al")) item.obj("al") else item.obj("album")
+        val artists = if (item.has("ar")) item.artists("ar") else item.artists("artists")
+        val id = item.text("id")
+        val extra = JSONObject().put("songmid", id).put("albumId", album.text("id"))
+            .put("albumName", album.text("name"))
+        quality(extra, "128k", item.obj("l").optLong("size", 1L))
+        quality(extra, "320k", item.obj("h").optLong("size"))
+        quality(extra, "flac", item.obj("sq").optLong("size"))
+        quality(extra, "flac24bit", item.obj("hr").optLong("size"))
+        val duration = item.optLong("dt", item.optLong("duration"))
+        return track(id, item.text("name"), artists, Platform.NETEASE, album.text("picUrl"), extra,
+            if (duration > 100000) duration / 1000 else duration)
+    }
+
+    private fun kgTrack(item: JSONObject): MusicTrack? {
+        // LX getMusicInfos v3 returns nested audio_info + album_info, unlike
+        // flattened song_search_v2 and rank/song records. Never discard these.
+        val audio = item.obj("audio_info")
+        val album = item.obj("album_info")
+        val hash = item.text("hash", "FileHash").ifBlank { audio.text("hash") }
+        val id = item.text("audio_id", "Audioid", "audioid", "id")
+            .ifBlank { audio.text("audio_id") }.ifBlank { hash }
+        val filename = item.text("filename", "FileName")
+        val title = item.text("songname", "OriSongName", "SongName", "ori_audio_name")
+            .ifBlank { audio.text("name") }
+            .ifBlank { filename.substringAfter(" - ", filename) }
+        val author = item.artists("authors", "author_name").ifBlank {
+            item.text("SingerName", "singername", "author_name", "singer")
+                .ifBlank { filename.substringBefore(" - ").takeIf { it != filename }.orEmpty() }
+        }
+        val albumId = item.text("album_id").ifBlank { album.text("album_id") }
+        val extra = JSONObject().put("songmid", id).put("hash", hash)
+            .put("albumId", albumId).put("albumName", album.text("album_name"))
+        quality(extra, "128k", item.optLong("filesize", item.optLong("FileSize",
+            audio.optLong("filesize", 1L))), hash)
+        quality(extra, "320k", item.optLong("320filesize", item.optLong("HQFileSize",
+            audio.optLong("filesize_320"))), item.text("320hash", "HQFileHash")
+                .ifBlank { audio.text("hash_320") })
+        quality(extra, "flac", item.optLong("sqfilesize", item.optLong("SQFileSize",
+            audio.optLong("filesize_flac"))), item.text("sqhash", "SQFileHash")
+                .ifBlank { audio.text("hash_flac") })
+        quality(extra, "flac24bit", item.optLong("filesize_high", audio.optLong("filesize_high")),
+            item.text("hash_high").ifBlank { audio.text("hash_high") })
+        val duration = item.optLong("duration").takeIf { it > 0 }
+            ?: audio.optLong("timelength").let { if (it > 1000) it / 1000 else it }
+        return track(id, title, author, Platform.KUGOU,
+            item.text("imgurl", "Image", "image", "album_img", "cover")
+                .ifBlank { album.text("imgurl", "image", "album_pic", "album_img", "cover") },
+            extra, duration)
+    }
+
+    private fun kwTrack(item: JSONObject): MusicTrack? {
+        val rawId = item.text("MUSICRID", "musicrid", "id", "rid")
+        val id = rawId.removePrefix("MUSIC_")
+        val title = item.text("SONGNAME", "name", "songname")
+        val artist = item.text("ARTIST", "artist", "singer").replace("&", "、")
+        val extra = JSONObject().put("songmid", id).put("albumId", item.text("ALBUMID", "albumId"))
+            .put("albumName", item.text("ALBUM", "album"))
+        val infos = item.text("N_MINFO", "n_minfo")
+        val qualityInfo = Regex("bitrate:(\\d+),format:\\w+,size:([\\w.]+)")
+        qualityInfo.findAll(infos).forEach { m ->
+            val type = when (m.groupValues[1]) { "128" -> "128k"; "320" -> "320k";
+                "2000" -> "flac"; "4000" -> "flac24bit"; else -> "" }
+            if (type.isNotBlank()) quality(extra, type)
+        }
+        if (item.has("audios")) item.arr("audios").objects().forEach { a ->
+            when (a.text("bitrate")) {
+                "128" -> quality(extra, "128k")
+                "320" -> quality(extra, "320k")
+                "2000" -> quality(extra, "flac")
+                "4000" -> quality(extra, "flac24bit")
+            }
+        }
+        return track(id, title, artist, Platform.KUWO,
+            item.text("albumPic", "pic", "img", "albumpic", "web_albumpic_short"), extra, item.optLong("DURATION", item.optLong("duration")))
+    }
+
+    private fun mgTrack(item: JSONObject): MusicTrack? {
+        val id = item.text("songId", "id")
+        val extra = JSONObject().put("songmid", id).put("copyrightId", item.text("copyrightId"))
+            .put("albumName", item.text("album")).put("albumId", item.text("albumId"))
+            .put("lrcUrl", item.text("lrcUrl")).put("mrcUrl", item.text("mrcUrl")).put("trcUrl", item.text("trcUrl"))
+        val formats = if (item.has("audioFormats")) item.arr("audioFormats") else item.arr("newRateFormats")
+        formats.objects().forEach { f ->
+            val qualityName = when (f.text("formatType")) {
+                "PQ" -> "128k"; "HQ" -> "320k"; "SQ" -> "flac"; "ZQ", "ZQ24" -> "flac24bit"
+                else -> null
+            }
+            if (qualityName != null) quality(extra, qualityName,
+                f.optLong("asize", f.optLong("size", f.optLong("androidSize", 1L))))
+        }
+        val singers = when {
+            item.has("singerList") -> item.artists("singerList")
+            item.has("artists") -> item.artists("artists")
+            else -> item.text("singer")
+        }
+        val image = item.text("img3", "img2", "img1").let { v ->
+            if (v.startsWith("/")) "https://d.musicapp.migu.cn$v" else v
+        }.ifBlank { item.arr("albumImgs").optJSONObject(0)?.optString("img").orEmpty() }
+        return track(id, item.text("songName", "name"), singers, Platform.MIGU, image,
+            extra, item.optLong("duration"))
+    }
+
+    // LX kg/pic.js and kw/pic.js load artwork separately from song lists.
+    // Resolve only a visible row's missing art; cache both hits and failures for
+    // 15 minutes so a scrolling list does not trigger repeated network requests.
+    private val coverResults = linkedMapOf<String, Pair<Long, String>>()
+    fun resolveSongCover(song: MusicTrack): String {
+        if (song.cover.isNotBlank()) return song.cover
+        if (song.playableUri.startsWith("content://")) return ""
+        val key = "${song.platform.key}:${song.id}"
+        synchronized(coverResults) {
+            val existing = coverResults[key]
+            if (existing != null && System.currentTimeMillis() - existing.first < 15 * 60_000L)
+                return existing.second
+        }
+        val result = runCatching {
+            when (song.platform) {
+                Platform.QQ -> {
+                    val extra = runCatching { JSONObject(song.extra) }.getOrDefault(JSONObject())
+                    val albumMid = extra.optString("albumMid")
+                    if (albumMid.isNotBlank())
+                        "https://y.gtimg.cn/music/photo_new/T002R300x300M000${albumMid}.jpg"
+                    else ""
+                }
+                Platform.NETEASE -> {
+                    val extra = runCatching { JSONObject(song.extra) }.getOrDefault(JSONObject())
+                    val albumId = extra.optString("albumId")
+                    if (albumId.isBlank() || !albumId.all(Char::isDigit)) ""
+                    else {
+                        val album = json("https://music.163.com/api/album/${enc(albumId)}")
+                        MusicApi.artworkUrl(album.obj("album").text("picUrl", "blurPicUrl"))
+                    }
+                }
+                Platform.KUGOU -> {
+                    val extra = runCatching { JSONObject(song.extra) }.getOrDefault(JSONObject())
+                    val hash = extra.optString("hash").ifBlank { song.id.takeIf { it.length == 32 }.orEmpty() }
+                    if (hash.isBlank()) return@runCatching ""
+                    val resource = JSONObject()
+                        .put("album_audio_id", song.id.substringBefore('_'))
+                        .put("album_id", extra.optString("albumId"))
+                        .put("hash", hash).put("id", 0)
+                        .put("name", "${song.artist} - ${song.title}.mp3")
+                        .put("type", "audio")
+                    val body = JSONObject().put("appid", 1001).put("area_code", "1")
+                        .put("behavior", "play").put("clientver", "9020")
+                        .put("need_hash_offset", 1).put("relate", 1)
+                        .put("resource", JSONArray().put(resource))
+                        .put("token", "").put("userid", 2626431536L).put("vip", 1)
+                    val response = postJson("https://media.store.kugou.com/v1/get_res_privilege", body,
+                        mapOf("KG-RC" to "1", "KG-THash" to "expand_search_manager.cpp:852736169:451",
+                            "User-Agent" to "KuGou2012-9020-ExpandSearchManager"))
+                    val info = response.arr("data").optJSONObject(0)?.obj("info") ?: JSONObject()
+                    MusicApi.artworkUrl(info.text("image").replace("{size}", "240"))
+                }
+                Platform.KUWO -> {
+                    val id = song.id.removePrefix("MUSIC_")
+                    val url = "https://artistpicserver.kuwo.cn/pic.web?corp=kuwo&type=rid_pic&pictype=500&size=500&rid=${enc(id)}"
+                    MusicApi.artworkUrl(request(url).trim().trim('"'))
+                }
+                else -> ""
+            }
+        }.getOrDefault("")
+        synchronized(coverResults) {
+            if (coverResults.size > 600) coverResults.clear()
+            coverResults[key] = System.currentTimeMillis() to result
+        }
+        return result
+    }
+
+    private const val SEARCH_SIZE = 30
+
+    suspend fun search(platform: Platform, q: String, page: Int): ResultPage<MusicTrack> = withContext(Dispatchers.IO) {
+        try {
+            val songs = when (platform) {
+                Platform.QQ -> qqSearch(q, page)
+                Platform.NETEASE -> wySearch(q, page)
+                Platform.KUGOU -> kgSearch(q, page)
+                Platform.KUWO -> kwSearch(q, page)
+                Platform.MIGU -> mgSearch(q, page)
+            }.distinctBy { it.platform.key + ":" + it.id }
+            ResultPage(songs, if (songs.isEmpty() && page == 1)
+                "${platform.title} 没有返回可用歌曲；可能需要更新平台接口" else "",
+                songs.isNotEmpty(), page, songs.size >= SEARCH_SIZE)
+        } catch (e: Exception) {
+            ResultPage(emptyList(), "${platform.title} 搜索连接失败：${e.message?.take(100) ?: "网络错误"}", false, page)
+        }
+    }
+
+    private fun qqSearch(q: String, page: Int): List<MusicTrack> {
+        val guid = buildString { repeat(32) { append("0123456789ABCDEF"[rng.nextInt(16)]) } }
+        val searchId = guid + rng.nextInt(100_000).toString().padStart(5, '0')
+        val request = JSONObject()
+            .put("comm", JSONObject().put("_channelid", "0").put("ct", "19").put("cv", "2151")
+                .put("guid", "1F70E520B2EAA7D25E11760783C53CA9")
+                .put("tmeAppID", "qqmusic").put("uin", "0"))
+            .put("music.search.SearchCgiService", JSONObject()
+                .put("module", "music.search.SearchCgiService")
+                .put("method", "DoSearchForQQMusicDesktop")
+                .put("param", JSONObject().put("grp", 1).put("num_per_page", 30)
+                    .put("page_num", page).put("query", q).put("remoteplace", "txt.newclient.top")
+                    .put("search_type", 0).put("searchid", searchId)))
+        val root = postJson("https://u.y.qq.com/cgi-bin/musics.fcg?sign=${MusicSignatures.txSign(request.toString())}", request,
+            mapOf("User-Agent" to "QQMusic 14090508(android 12)"))
+        val data = root.obj("music.search.SearchCgiService").obj("data").obj("body")
+        return data.obj("song").arr("list").objects().mapNotNull(::qqTrack)
+    }
+
+    private fun wySearch(q: String, page: Int): List<MusicTrack> {
+        val params = JSONObject().put("keyword", q).put("needCorrect", "1").put("channel", "typing")
+            .put("offset", (page - 1) * SEARCH_SIZE).put("scene", "normal")
+            .put("total", page == 1).put("limit", SEARCH_SIZE)
+        val result = runCatching {
+            postForm("https://interface.music.163.com/eapi/batch",
+                MusicSignatures.neteaseEapi("/api/search/song/list/page", params))
+        }.getOrElse {
+            json("https://music.163.com/api/search/get?s=${enc(q)}&type=1&offset=${(page - 1) * SEARCH_SIZE}&limit=$SEARCH_SIZE")
+        }
+        val rows = result.obj("data").arr("resources").objects().map { row ->
+            row.obj("baseInfo").obj("simpleSongData")
+        }.filter { it.length() > 0 }
+        if (rows.isNotEmpty()) return rows.mapNotNull(::wyTrack)
+        return result.obj("result").arr("songs").objects().mapNotNull(::wyTrack)
+    }
+
+    private fun kgSearch(q: String, page: Int): List<MusicTrack> {
+        val root = json("https://songsearch.kugou.com/song_search_v2?keyword=${enc(q)}&page=$page&pagesize=$SEARCH_SIZE&userid=0&clientver=&platform=WebFilter&filter=2&iscorrection=1&privilege_filter=0&area_code=1")
+        return root.obj("data").arr("lists").objects().mapNotNull(::kgTrack)
+    }
+
+    private fun kwSearch(q: String, page: Int): List<MusicTrack> {
+        val root = runCatching {
+            json("https://search.kuwo.cn/r.s?client=kt&all=${enc(q)}&pn=${page - 1}&rn=$SEARCH_SIZE&uid=794762570&ver=kwplayer_ar_9.2.2.1&vipver=1&show_copyright_off=1&newver=1&ft=music&cluster=0&strategy=2012&encoding=utf8&rformat=json&vermerge=1&mobi=1&issubtitle=1")
+        }.getOrElse {
+            json("https://www.kuwo.cn/api/www/search/searchMusicBykeyWord?key=${enc(q)}&pn=$page&rn=$SEARCH_SIZE&httpsStatus=1")
+        }
+        val rows = root.arr("abslist").objects().ifEmpty { root.obj("data").arr("list").objects() }
+        return rows.mapNotNull(::kwTrack)
+    }
+
+    private fun mgSearch(q: String, page: Int): List<MusicTrack> {
+        val now = System.currentTimeMillis().toString()
+        val (deviceId, sign) = MusicSignatures.miguSignature(q, now)
+        val switches = "{\"song\":1,\"album\":0,\"singer\":0,\"tagSong\":1,\"mvSong\":0,\"bestShow\":1,\"songlist\":0,\"lyricSong\":0}"
+        val root = json("https://jadeite.migu.cn/music_search/v3/search/searchAll?isCorrect=0&isCopyright=1&searchSwitch=${enc(switches)}&pageSize=$SEARCH_SIZE&text=${enc(q)}&pageNo=$page&sort=0&sid=USS",
+            mapOf("uiVersion" to "A_music_3.6.1", "deviceId" to deviceId,
+                "timestamp" to now, "sign" to sign, "channel" to "0146921"))
+        val matrix = root.obj("songResultData").arr("resultList")
+        return (0 until matrix.length()).flatMap { i ->
+            matrix.optJSONArray(i)?.objects() ?: listOfNotNull(matrix.optJSONObject(i))
+        }.mapNotNull(::mgTrack)
+    }
+
+
+    /** LX songList.search mappings: type=1000 on WY, ft=playlist on KW.
+     * Dedicated playlist endpoints on TX/KG/MG. Fetch each page on demand.
+     */
+    suspend fun searchPlaylists(platform: Platform, q: String, page: Int): ResultPage<MusicCollection> =
+        withContext(Dispatchers.IO) {
+            val limit = 20
+            try {
+                val rows: List<JSONObject> = when (platform) {
+                    Platform.QQ -> json("https://c.y.qq.com/soso/fcgi-bin/client_music_search_songlist?page_no=${page - 1}&num_per_page=$limit&format=json&query=${enc(q)}&remoteplace=txt.yqq.playlist&inCharset=utf8&outCharset=utf-8")
+                        .obj("data").arr("list").objects()
+                    Platform.NETEASE -> {
+                        val params = JSONObject().put("s", q).put("type", 1000)
+                            .put("offset", (page - 1) * limit).put("limit", limit).put("total", page == 1)
+                        postForm("https://music.163.com/eapi/cloudsearch/pc",
+                            MusicSignatures.neteaseEapi("/api/cloudsearch/pc", params))
+                            .obj("result").arr("playlists").objects()
+                    }
+                    Platform.KUGOU -> json("https://msearchretry.kugou.com/api/v3/search/special?keyword=${enc(q)}&page=$page&pagesize=$limit&showtype=10&filter=0&version=7910&sver=2")
+                        .obj("data").arr("info").objects()
+                    Platform.KUWO -> json("https://search.kuwo.cn/r.s?all=${enc(q)}&pn=${page - 1}&rn=$limit&rformat=json&encoding=utf8&ver=mbox&vipver=MUSIC_8.7.7.0_BCS37&plat=pc&ft=playlist")
+                        .arr("abslist").objects()
+                    Platform.MIGU -> {
+                        val now = System.currentTimeMillis().toString()
+                        val (deviceId, sign) = MusicSignatures.miguSignature(q, now)
+                        val switches = """{"song":0,"album":0,"singer":0,"tagSong":0,"mvSong":0,"bestShow":0,"songlist":1,"lyricSong":0}"""
+                        json("https://jadeite.migu.cn/music_search/v3/search/searchAll?isCorrect=1&isCopyright=1&searchSwitch=${enc(switches)}&pageSize=$limit&text=${enc(q)}&pageNo=$page&sort=0&sid=USS",
+                            mapOf("uiVersion" to "A_music_3.6.1", "deviceId" to deviceId,
+                                "timestamp" to now, "sign" to sign, "channel" to "0146921"))
+                            .obj("songListResultData").arr("result").flattenObjects()
+                    }
+                }
+                val items = rows.mapNotNull { item ->
+                    val id = item.text("dissid", "id", "specialid", "playlistid", "resId", "playlistId")
+                        .ifBlank { item.obj("basic").text("tid", "dissid", "id", "specialid", "playlistid") }
+                    val title = item.text("dissname", "specialname", "title", "name", "txt", "playlistName")
+                        .ifBlank { item.obj("basic").text("title", "name") }
+                    if (id.isBlank() || title.isBlank()) null else MusicCollection(id, title,
+                        platform, CollectionKind.PLAYLIST,
+                        MusicApi.artworkUrl(item.text("imgurl", "coverImgUrl", "pic", "img", "cover", "img3")
+                            .ifBlank { item.obj("basic").obj("cover").text("medium_url", "default_url") }),
+                        item.displayField("nickname", "creator", "userName", "username", "nickName", "txt2")
+                            .ifBlank { item.obj("creator").displayField("nickname", "nickName", "name") })
+                }.distinctBy { it.id }
+                ResultPage(items, if (items.isEmpty() && page == 1) "未找到匹配的公开歌单，请尝试调整关键词" else "",
+                    items.isNotEmpty(), page, rows.size >= limit)
+            } catch (e: Exception) {
+                ResultPage(emptyList(), "${platform.title} 歌单搜索暂不可用：${e.message?.take(90)}", false, page)
+            }
+        }
+
+    /** Adapted from LX hotSearch.js per provider, including encrypted WY request. */
+    suspend fun hotWords(platform: Platform): ResultPage<String> = withContext(Dispatchers.IO) {
+        try {
+            val words = when (platform) {
+                Platform.QQ -> {
+                    val body = JSONObject().put("comm", JSONObject().put("ct", "19")
+                        .put("cv", "1803").put("tmeAppID", "qqmusic").put("uin", "0"))
+                        .put("hotkey", JSONObject().put("module", "tencent_musicsoso_hotkey.HotkeyService")
+                            .put("method", "GetHotkeyForQQMusicPC")
+                            .put("param", JSONObject().put("search_id", "").put("uin", 0)))
+                    postJson("https://u.y.qq.com/cgi-bin/musicu.fcg", body,
+                        mapOf("Referer" to "https://y.qq.com/portal/player.html"))
+                        .obj("hotkey").obj("data").arr("vec_hotkey").objects().map { it.text("query") }
+                }
+                Platform.NETEASE -> {
+                    val params = JSONObject().put("id", "HOT_SEARCH_SONG#@#")
+                    postForm("https://music.163.com/eapi/search/chart/detail",
+                        MusicSignatures.neteaseEapi("/api/search/chart/detail", params))
+                        .obj("data").arr("itemList").objects().map { it.text("searchWord") }
+                }
+                Platform.KUGOU -> json("https://gateway.kugou.com/api/v3/search/hot_tab?signature=ee44edb9d7155821412d220bcaf509dd&appid=1005&clientver=10026&plat=0")
+                    .obj("data").arr("list").objects().flatMap { it.arr("keywords").objects() }
+                    .map { it.text("keyword") }
+                Platform.KUWO -> json("https://hotword.kuwo.cn/hotword.s?prod=kwplayer_ar_9.3.0.1&corp=kuwo&newver=2&vipver=9.3.0.1&tabid=1&rformat=json&encoding=utf8")
+                    .arr("tagvalue").objects().map { it.text("key") }
+                Platform.MIGU -> json("https://jadeite.migu.cn/music_search/v3/search/hotword")
+                    .obj("data").arr("hotwords").optJSONObject(0)?.arr("hotwordList")?.objects().orEmpty()
+                    .filter { it.text("resourceType") == "song" }.map { it.text("word") }
+            }.filter(String::isNotBlank).distinct().take(20)
+            ResultPage(words, if (words.isEmpty()) "平台暂未返回热搜词" else "", words.isNotEmpty())
+        } catch (e: Exception) {
+            ResultPage(emptyList(), "${platform.title} 热搜词暂不可用：${e.message?.take(65) ?: "接口变化"}", false)
+        }
+    }
+
+    suspend fun tracks(collection: MusicCollection, page: Int = 1): ResultPage<MusicTrack> = withContext(Dispatchers.IO) {
+        val requestedPage = page.coerceIn(1, 100)
+        try {
+            val songs = when (collection.platform) {
+                Platform.QQ -> qqTracks(collection, requestedPage)
+                Platform.NETEASE -> wyTracks(collection, requestedPage)
+                Platform.KUGOU -> kgTracks(collection, requestedPage)
+                Platform.KUWO -> kwTracks(collection, requestedPage)
+                Platform.MIGU -> mgTracks(collection, requestedPage)
+            }.distinctBy { it.id }
+            ResultPage(songs, if (songs.isEmpty() && requestedPage == 1) "平台没有返回歌曲；请稍后重试或换一个歌单" else "",
+                songs.isNotEmpty(), requestedPage,
+                songs.size >= DETAIL_PAGE_SIZE && !(collection.platform == Platform.MIGU && collection.kind == CollectionKind.BOARD))
+        } catch (e: Exception) {
+            ResultPage(emptyList(), "${collection.platform.title} ${collection.name} 歌曲加载失败：${e.message?.take(100) ?: "接口错误"}", false, requestedPage)
+        }
+    }
+
+    private fun qqTracks(col: MusicCollection, page: Int): List<MusicTrack> {
+        val response = if (col.kind == CollectionKind.BOARD) {
+            // LX resolves period from the QQ charts landing HTML; fall back to a period-less request.
+            val period = runCatching {
+                val html = request("https://c.y.qq.com/node/pc/wk_v15/top.html")
+                val pattern = Regex("data-tid=\"[^\"]*/${Regex.escape(col.id)}\"\\s+data-date=\"([^\"]+)\"")
+                pattern.find(html)?.groupValues?.get(1)
+            }.getOrNull()
+            val param = JSONObject().put("topid", col.id.toIntOrNull() ?: 4)
+                .put("offset", (page - 1) * DETAIL_PAGE_SIZE).put("num", DETAIL_PAGE_SIZE)
+            if (!period.isNullOrBlank()) param.put("period", period)
+            val req = JSONObject().put("toplist", JSONObject().put("module", "musicToplist.ToplistInfoServer")
+                .put("method", "GetDetail").put("param", param))
+                .put("comm", JSONObject().put("uin", 0).put("format", "json").put("ct", 20).put("cv", 1859))
+            postJson("https://u.y.qq.com/cgi-bin/musicu.fcg", req)
+        } else {
+            val request = JSONObject()
+                .put("comm", JSONObject().put("cv", 4747474).put("ct", 24).put("format", "json")
+                    .put("platform", "yqq.json").put("uin", 0))
+                .put("req_1", JSONObject().put("module", "music.srfDissInfo.aiDissInfo")
+                    .put("method", "uniform_get_Dissinfo")
+                    .put("param", JSONObject().put("disstid", col.id.toLongOrNull() ?: 0L)
+                        .put("userinfo", 1).put("tag", 1).put("orderlist", 1)
+                        .put("song_begin", (page - 1) * DETAIL_PAGE_SIZE).put("song_num", DETAIL_PAGE_SIZE).put("onlysonglist", 0)
+                        .put("enc_host_uin", "")))
+            postJson("https://u.y.qq.com/cgi-bin/musicu.fcg", request,
+                mapOf("Origin" to "https://y.qq.com", "Referer" to "https://y.qq.com/"))
+        }
+        val list = if (col.kind == CollectionKind.BOARD)
+            response.obj("toplist").obj("data").arr("songInfoList")
+        else response.obj("req_1").obj("data").arr("songlist")
+        return list.objects().mapNotNull(::qqTrack)
+    }
+
+    private fun wyTracks(col: MusicCollection, page: Int): List<MusicTrack> {
+        val count = page * DETAIL_PAGE_SIZE
+        val linux = runCatching {
+            postForm("https://music.163.com/api/linux/forward", MusicSignatures.neteaseLinuxapi(col.id, count))
+        }.getOrElse { JSONObject() }
+        val root = if (linux.obj("playlist").length() > 0) linux else runCatching {
+            val params = JSONObject().put("id", col.id).put("n", count.coerceAtMost(1000)).put("s", 8)
+            postForm("https://music.163.com/weapi/v3/playlist/detail", MusicSignatures.neteaseWeapi(params))
+        }.getOrElse {
+            json("https://music.163.com/api/playlist/detail?id=${enc(col.id)}")
+        }
+        val data = root.obj("playlist").takeIf { it.length() > 0 } ?: root.obj("result")
+        return data.arr("tracks").objects().drop((page - 1) * DETAIL_PAGE_SIZE)
+            .take(DETAIL_PAGE_SIZE).mapNotNull(::wyTrack)
+    }
+
+    private fun kgTracks(col: MusicCollection, page: Int): List<MusicTrack> {
+        if (col.kind == CollectionKind.BOARD) {
+            // LX's old mobilecdnbj endpoint was HTTP-only in the bundled source.
+            // Requesting it via HTTPS causes an expected hostname/certificate mismatch;
+            // never disable hostname verification. Use Kugou's HTTPS mobile JSON endpoint.
+            val result = json("https://m.kugou.com/rank/info/?rankid=${enc(col.id)}&page=$page&json=true")
+            val records = result.obj("songs").arr("list").objects()
+                .ifEmpty { result.obj("data").arr("info").objects() }
+            if (records.isEmpty()) throw IOException("酷狗 HTTPS 榜单未返回歌曲，请稍后重试")
+            return records.mapNotNull(::kgTrack)
+        }
+        // LX Music kg/songList.js: read special HTML -> extract hashes -> query audio metadata.
+        val source = runCatching {
+            val html = request("https://www.kugou.com/yy/special/single/${enc(col.id)}.html")
+            val match = Regex("global\\.data\\s*=\\s*(\\[[^;]*]);", RegexOption.DOT_MATCHES_ALL).find(html)
+                ?: throw IOException("酷狗歌单没有提供歌曲哈希")
+            JSONArray(match.groupValues[1])
+        }.getOrNull()
+        val raw = source?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }.orEmpty()
+        if (raw.isNotEmpty()) {
+            val hashes = raw.drop((page - 1) * DETAIL_PAGE_SIZE).take(DETAIL_PAGE_SIZE)
+                .map { it.text("hash") }.filter(String::isNotBlank).distinct()
+            if (hashes.isNotEmpty()) {
+                val enriched = runCatching {
+                    val body = JSONObject().put("area_code", "1").put("show_privilege", 1)
+                        .put("show_album_info", "1").put("appid", 1005).put("clientver", 11451)
+                        .put("mid", "1").put("dfid", "-").put("clienttime", System.currentTimeMillis())
+                        .put("key", "OIlwieks28dk2k092lksi2UIkp")
+                        .put("fields", "album_info,author_name,audio_info,ori_audio_name,base,songname")
+                    val list = JSONArray()
+                    hashes.forEach { list.put(JSONObject().put("hash", it)) }
+                    body.put("data", list)
+                    postJson("https://gateway.kugou.com/v2/album_audio/audio", body,
+                        mapOf("KG-THash" to "13a3164", "KG-RC" to "1", "KG-Fake" to "0",
+                            "KG-RF" to "00869891", "x-router" to "kmr.service.kugou.com"))
+                }.getOrNull()
+                val data = enriched?.obj("data")?.arr("data") ?: enriched?.arr("data") ?: JSONArray()
+                val list = (0 until data.length()).mapNotNull { i ->
+                    val a = data.optJSONArray(i)
+                    if (a != null) a.optJSONObject(0) else data.optJSONObject(i)
+                }.mapNotNull(::kgTrack)
+                if (list.isNotEmpty()) return list
+            }
+            // HTML often provides song names and hashes without a second metadata call.
+            val subset = raw.drop((page - 1) * DETAIL_PAGE_SIZE).take(DETAIL_PAGE_SIZE).mapNotNull(::kgTrack)
+            if (subset.isNotEmpty()) return subset
+        }
+        // HTTPS fallback to Kugou's mobile special-song metadata endpoint.
+        val result = json("https://mobiles.kugou.com/api/v3/special/song?specialid=${enc(col.id)}&page=$page&pagesize=$DETAIL_PAGE_SIZE&version=9108")
+        return result.obj("data").arr("info").objects().ifEmpty { result.obj("data").arr("songs").objects() }
+            .mapNotNull(::kgTrack)
+    }
+
+    private fun kwTracks(col: MusicCollection, page: Int): List<MusicTrack> {
+        if (col.kind == CollectionKind.BOARD) {
+            val req = JSONObject().put("uid", "").put("devId", "").put("sFrom", "kuwo_sdk")
+                .put("user_type", "AP").put("carSource", "kwplayercar_ar_6.0.1.0_apk_keluze.apk")
+                .put("id", col.id).put("pn", page - 1).put("rn", DETAIL_PAGE_SIZE)
+            val raw = request("https://wbd.kuwo.cn/api/bd/bang/bang_info?${MusicSignatures.kuwoParam(req)}")
+            val decoded = MusicSignatures.kuwoDecode(raw.trim().removeSurrounding("\""))
+            return decoded.obj("data").arr("musiclist").objects().mapNotNull(::kwTrack)
+        }
+        val id = col.id.substringAfterLast("__")
+        val url = "https://nplserver.kuwo.cn/pl.svc?op=getlistinfo&pid=${enc(id)}&pn=${page - 1}&rn=$DETAIL_PAGE_SIZE&encode=utf8&keyset=pl2012&identity=kuwo&pcmp4=1&vipver=MUSIC_9.0.5.0_W1&newver=1"
+        val root = runCatching { json(url) }.getOrElse {
+            json("https://www.kuwo.cn/api/www/playlist/playListInfo?pid=${enc(id)}&pn=$page&rn=$DETAIL_PAGE_SIZE")
+        }
+        val rows = root.arr("musiclist").objects().ifEmpty { root.obj("data").arr("musicList").objects() }
+        return rows.mapNotNull(::kwTrack)
+    }
+
+    private fun mgTracks(col: MusicCollection, page: Int): List<MusicTrack> {
+        val url = if (col.kind == CollectionKind.BOARD)
+            "https://app.c.nf.migu.cn/MIGUM2.0/v1.0/content/querycontentbyId.do?columnId=${enc(col.id)}&needAll=0&pageNo=$page&pageSize=$DETAIL_PAGE_SIZE"
+        else "https://app.c.nf.migu.cn/MIGUM3.0/resource/playlist/song/v2.0?pageNo=$page&pageSize=$DETAIL_PAGE_SIZE&playlistId=${enc(col.id)}"
+        val root = json(url, mapOf("channel" to "0146921", "Referer" to "https://m.music.migu.cn/"))
+        val rows = if (col.kind == CollectionKind.BOARD) root.obj("columnInfo").arr("contents").objects().map { it.obj("objectInfo") }
+            else root.obj("data").arr("songList").objects()
+        return rows.mapNotNull(::mgTrack)
+    }
+}

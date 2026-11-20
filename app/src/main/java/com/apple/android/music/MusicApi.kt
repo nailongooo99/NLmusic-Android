@@ -1,0 +1,298 @@
+package com.apple.android.music
+
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+data class ResultPage<T>(
+    val items: List<T>, val note: String = "", val isLive: Boolean = true,
+    val page: Int = 1, val hasMore: Boolean = false, val total: Int = 0
+)
+
+/** Metadata requests follow LX source adapters. Unofficial upstream endpoints may change without notice. */
+object MusicApi {
+    private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
+    private val cachedLists = mutableMapOf<String, Pair<Long, ResultPage<MusicCollection>>>()
+    private const val CACHE_MS = 3 * 60 * 1000L
+
+
+    /** Maximum 2 MiB JSON, 8s connect / 10s read, HTTPS only. No permissive TLS or user tokens. */
+    internal fun get(url: String): JSONObject {
+        require(url.startsWith("https://")) { "Only HTTPS music metadata is allowed" }
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 8000
+            readTimeout = 10000
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; NailongMusic/1.0)")
+            setRequestProperty("Accept", "application/json")
+            instanceFollowRedirects = true
+        }
+        try {
+            if (conn.responseCode !in 200..299) throw IOException("HTTP ${conn.responseCode}")
+            val bytes = conn.inputStream.use { stream ->
+                val data = stream.readNBytes(2 * 1024 * 1024 + 1)
+                if (data.size > 2 * 1024 * 1024) throw IOException("Response too large")
+                data
+            }
+            return JSONObject(bytes.toString(Charsets.UTF_8))
+        } finally { conn.disconnect() }
+    }
+
+    private fun JSONObject.obj(k: String) = optJSONObject(k) ?: JSONObject()
+    private fun JSONObject.arr(k: String) = optJSONArray(k) ?: JSONArray()
+    private fun JSONArray.objects() = (0 until length()).mapNotNull(::optJSONObject)
+    private fun JSONObject.string(vararg keys: String): String {
+        keys.forEach { k ->
+            val value = optString(k, "").trim()
+            if (value.isNotEmpty() && value != "null") return value
+        }
+        return ""
+    }
+
+    /** Core lists copied as ID/name metadata from reference/lx-music-mobile/src/utils/musicSdk/(platform)/leaderboard.js. */
+    fun baselineCharts(p: Platform): List<MusicCollection> {
+        val data = when (p) {
+            Platform.QQ -> listOf("4" to "流行指数榜", "26" to "热歌榜", "27" to "新歌榜",
+                "62" to "飙升榜", "58" to "说唱榜", "5" to "内地榜")
+            Platform.NETEASE -> listOf("19723756" to "飙升榜", "3779629" to "新歌榜",
+                "2884035" to "原创榜", "3778678" to "热歌榜",
+                "991319590" to "说唱榜", "71384707" to "古典榜")
+            Platform.KUGOU -> listOf("8888" to "TOP500", "6666" to "飙升榜",
+                "59703" to "蜂鸟流行音乐榜", "52144" to "抖音热歌榜",
+                "23784" to "网络榜", "33164" to "纯音乐榜")
+            Platform.KUWO -> listOf("93" to "飙升榜", "17" to "新歌榜",
+                "16" to "热歌榜", "158" to "抖音热歌榜",
+                "145" to "会员榜", "26" to "怀旧榜")
+            Platform.MIGU -> listOf("27553319" to "新歌榜", "27186466" to "热歌榜",
+                "27553408" to "原创榜", "75959118" to "音乐风向榜",
+                "76557036" to "彩铃分贝榜", "76557745" to "会员臻爱榜")
+        }
+        return data.map { (id, name) -> MusicCollection(id, name, p, CollectionKind.BOARD) }
+    }
+
+    suspend fun charts(p: Platform): ResultPage<MusicCollection> = withContext(Dispatchers.IO) {
+        val key = "boards:${p.key}"
+        synchronized(cachedLists) { cachedLists[key] }
+            ?.takeIf { System.currentTimeMillis() - it.first < CACHE_MS }
+            ?.let { return@withContext it.second }
+        val baseline = baselineCharts(p)
+        try {
+            val (url, itemsPath) = when (p) {
+                Platform.QQ -> "https://c.y.qq.com/v8/fcg-bin/fcg_myqq_toplist.fcg?g_tk=1928093487&inCharset=utf-8&outCharset=utf-8&notice=0&format=json&uin=0&needNewCode=1&platform=h5" to "qq"
+                Platform.NETEASE -> "https://music.163.com/api/toplist/detail" to "wy"
+                Platform.KUGOU -> "https://m.kugou.com/rank/list?json=true" to "kg"
+                Platform.KUWO -> "https://qukudata.kuwo.cn/q.k?op=query&cont=tree&node=2&pn=0&rn=1000&fmt=json&level=2" to "kw"
+                Platform.MIGU -> "https://app.c.nf.migu.cn/pc/bmw/rank/rank-index/v1.0" to "mg"
+            }
+            val root = get(url)
+            val records: List<JSONObject> = when (itemsPath) {
+                "qq" -> root.obj("data").arr("topList").objects()
+                "wy" -> root.arr("list").objects()
+                "kg" -> root.obj("rank").arr("list").objects()
+                "kw" -> root.arr("child").objects().flatMap { parent -> parent.arr("child").objects() }
+                else -> root.obj("data").arr("contents").objects()
+            }
+            // LX providers do not all call the identifier `id` or the image `pic`.
+            val liveCharts = records.mapNotNull { entry ->
+                val id = entry.string("id", "rankid", "sourceid", "resId", "columnId", "topId")
+                val name = entry.string("title", "name", "rankname", "topTitle", "columnTitle", "title_h5")
+                if (id.isBlank() || name.isBlank()) return@mapNotNull null
+                val cover = entry.string("picUrl", "coverImgUrl", "imgurl", "imgUrl", "pic",
+                    "imageUrl", "img", "frontPicUrl", "cover", "cover_url")
+                MusicCollection(id, name, p, CollectionKind.BOARD, artworkUrl(cover))
+            }.distinctBy { it.id }
+            val known = liveCharts.mapTo(mutableSetOf()) { it.id }
+            val updated = (liveCharts + baseline.filterNot { it.id in known }).distinctBy { it.id }
+            val page = ResultPage(updated,
+                if (updated.any { it.cover.isNotBlank() }) "" else "榜单名称已加载，平台暂未提供有效封面",
+                updated.any { it.cover.isNotBlank() })
+            synchronized(cachedLists) { cachedLists[key] = System.currentTimeMillis() to page }
+            page
+        } catch (e: Exception) {
+            ResultPage(baseline, "在线榜单封面更新失败，已显示 LX 榜单名称（${e.message?.take(64) ?: "网络错误"}）", false)
+        }
+    }
+
+    /** It is preferable to show an honest unsupported-filter state than to relabel unrelated playlists. */
+    suspend fun playlists(p: Platform, sort: SortType, page: Int = 1): ResultPage<MusicCollection> = withContext(Dispatchers.IO) {
+        val requestedPage = page.coerceIn(1, 100)
+        if (sort !in p.availableSorts()) return@withContext unsupported(p, sort)
+        val key = "lists:${p.key}:${sort.name}:$requestedPage"
+        synchronized(cachedLists) { cachedLists[key] }
+            ?.takeIf { System.currentTimeMillis() - it.first < CACHE_MS }
+            ?.let { return@withContext it.second }
+        try {
+            val page = when (p) {
+                Platform.QQ -> qqPlaylists(sort, requestedPage)
+                Platform.NETEASE -> neteasePlaylists(sort, requestedPage)
+                Platform.KUGOU -> kugouPlaylists(sort, requestedPage)
+                Platform.KUWO -> kuwoPlaylists(sort, requestedPage)
+                Platform.MIGU -> miguPlaylists(sort, requestedPage)
+            }
+            if (page.items.isNotEmpty()) synchronized(cachedLists) { cachedLists[key] = System.currentTimeMillis() to page }
+            page
+        } catch (e: Exception) {
+            ResultPage(emptyList(), "${p.title} 歌单暂不可用：${e.message?.take(100) ?: "请求失败"}", false)
+        }
+    }
+
+    private fun qqPlaylists(sort: SortType, page: Int): ResultPage<MusicCollection> {
+        if (sort !in setOf(SortType.RECOMMEND, SortType.HOT, SortType.NEW))
+            return unsupported(Platform.QQ, sort)
+        val playlist = JSONObject().put("module", if (sort == SortType.RECOMMEND)
+            "music.playlist.PlaylistSquare" else "playlist.PlayListCategoryServer")
+            .put("method", if (sort == SortType.RECOMMEND) "GetRecommendWhole" else "get_category_content")
+            .put("param", if (sort == SortType.RECOMMEND)
+                JSONObject().put("IsReqFeed", true).put("FeedReq", JSONObject().put("From", (page - 1) * 36).put("Size", 36))
+                else JSONObject().put("titleid", if (sort == SortType.HOT) 3 else 2)
+                    .put("caller", "0").put("category_id", if (sort == SortType.HOT) 3 else 2)
+                    .put("size", 36).put("page", page - 1).put("use_page", 1))
+        val data = JSONObject().put("comm", JSONObject().put("cv", 1602).put("ct", 20))
+            .put("playlist", playlist)
+        val root = get("https://u.y.qq.com/cgi-bin/musicu.fcg?format=json&platform=wk_v15.json&data=${enc(data.toString())}")
+        val content = root.obj("playlist").obj("data")
+        val results = if (sort == SortType.RECOMMEND) {
+            content.obj("FeedRsp").arr("List").objects().mapNotNull { item ->
+                val basic = item.obj("Playlist").obj("basic")
+                collectionOf(basic.string("tid"), basic.string("title"),
+                    Platform.QQ, basic.obj("cover").string("medium_url", "default_url"),
+                    basic.obj("creator").string("nick"))
+            }
+        } else {
+            content.obj("content").arr("v_item").objects().mapNotNull { item ->
+                val basic = item.obj("basic")
+                collectionOf(basic.string("tid"), basic.string("title"),
+                    Platform.QQ, basic.obj("cover").string("medium_url", "default_url"),
+                    basic.obj("creator").string("nick"))
+            }
+        }
+        return fromCards(results, page, 36)
+    }
+
+    private fun neteasePlaylists(sort: SortType, page: Int): ResultPage<MusicCollection> {
+        if (sort !in setOf(SortType.HOT, SortType.NEW)) return unsupported(Platform.NETEASE, sort)
+        val order = if (sort == SortType.NEW) "new" else "hot"
+        // May stop working: upstream LX uses an authenticated encrypted weapi equivalent.
+        val params = JSONObject().put("cat", "全部").put("order", order).put("limit", 30)
+            .put("offset", (page - 1) * 30).put("total", true)
+        val root = JSONObject(MusicCatalogAdapters.requestBytes(
+            "https://music.163.com/weapi/playlist/list", "POST",
+            MusicSignatures.neteaseWeapi(params),
+            mapOf("Content-Type" to "application/x-www-form-urlencoded; charset=utf-8",
+                "Referer" to "https://music.163.com/")).toString(Charsets.UTF_8))
+        val results = root.arr("playlists").objects().mapNotNull { item ->
+            collectionOf(item.string("id"), item.string("name"), Platform.NETEASE,
+                item.string("coverImgUrl"), item.obj("creator").string("nickname"))
+        }
+        return fromCards(results, page, 30, root.optInt("total"))
+    }
+
+    private fun kugouPlaylists(sort: SortType, page: Int): ResultPage<MusicCollection> {
+        val sortId = when (sort) {
+            SortType.RECOMMEND -> "5"; SortType.HOT -> "6"; SortType.NEW -> "7"
+            SortType.COLLECT -> "3"; SortType.RISE -> "8"
+        }
+        // LX's old `www2.kugou.kugou.com` cannot pass hostname verification.
+        // Query known HTTPS Kugou mobile domains, never bypass TLS validation.
+        val endpoints = listOf(
+            "https://m.kugou.com/plist/index?json=true&page=$page&pagesize=30",
+            // The original LX HTTP mobilecdnbj host has a certificate/hostname mismatch
+            // on HTTPS. Use the alternate mobile host and its category/special contract,
+            // rather than bypassing TLS verification or retrying the broken hostname.
+            "https://mobiles.kugou.com/api/v3/category/special?withsong=1&sort=$sortId&plat=0&ugc=1&page=$page&categoryid=0&pagesize=30&version=9108",
+        )
+        var failure = "接口没有返回歌单"
+        for ((index, endpoint) in endpoints.withIndex()) {
+            if (index == 0 && sort != SortType.RECOMMEND) continue // do not relabel recommendations as hot/new
+            val loaded = runCatching { get(endpoint) }
+            if (loaded.isFailure) { failure = loaded.exceptionOrNull()?.message.orEmpty(); continue }
+            val root = loaded.getOrThrow()
+            val records = when {
+                root.obj("plist").obj("list").arr("info").length() > 0 ->
+                    root.obj("plist").obj("list").arr("info").objects()
+                root.obj("data").arr("info").length() > 0 -> root.obj("data").arr("info").objects()
+                else -> root.obj("data").arr("special").objects()
+            }
+            val items = records.mapNotNull { item ->
+                collectionOf(item.string("specialid", "global_specialid", "id"),
+                    item.string("specialname", "name"), Platform.KUGOU,
+                    item.string("imgurl", "img", "cover"), item.string("nickname", "username"))
+            }
+            if (items.isNotEmpty()) return fromCards(items, page, 30,
+                root.obj("data").optInt("total", root.obj("plist").obj("list").optInt("total")))
+        }
+        return ResultPage(emptyList(), "酷狗${sort.label}歌单暂不可用：$failure（已拒绝证书域名不匹配的旧接口）", false)
+    }
+
+    private fun kuwoPlaylists(sort: SortType, page: Int): ResultPage<MusicCollection> {
+        if (sort !in setOf(SortType.NEW, SortType.HOT)) return unsupported(Platform.KUWO, sort)
+        val order = if (sort == SortType.HOT) "hot" else "new"
+        val root = get("https://wapi.kuwo.cn/api/pc/classify/playlist/getRcmPlayList?loginUid=0&loginSid=0&appUid=76039576&pn=$page&rn=36&order=$order")
+        val result = root.obj("data").arr("data").objects().mapNotNull { item ->
+            collectionOf(item.string("id"), item.string("name"), Platform.KUWO,
+                item.string("img"), item.string("uname"))
+        }
+        return fromCards(result, page, 36, root.obj("data").optInt("total"))
+    }
+
+    private fun miguPlaylists(sort: SortType, page: Int): ResultPage<MusicCollection> {
+        if (sort != SortType.RECOMMEND) return unsupported(Platform.MIGU, sort)
+        val root = get("https://app.c.nf.migu.cn/pc/bmw/page-data/playlist-square-recommend/v1.0?templateVersion=2&pageNo=$page")
+        val collected = mutableListOf<MusicCollection>()
+        fun walk(arr: JSONArray) {
+            arr.objects().forEach { item ->
+                if (item.optString("resType") == "2021") {
+                    collectionOf(item.string("resId"), item.string("txt"), Platform.MIGU,
+                        item.string("img"), item.string("txt2"))?.let(collected::add)
+                }
+                item.optJSONArray("contents")?.let(::walk)
+            }
+        }
+        val data = root.obj("data")
+        walk(data.arr("contents"))
+        return fromCards(collected, page, 36, data.optInt("totalCount"))
+    }
+
+    private fun unsupported(p: Platform, s: SortType): ResultPage<MusicCollection> =
+        ResultPage(emptyList(), "${p.title} 当前接口未提供「${s.label}」独立筛选，未使用其他分类冒充", false)
+
+    private fun collectionOf(id: String, name: String, p: Platform, pic: String, subtitle: String): MusicCollection? =
+        if (id.isBlank() || name.isBlank()) null else
+            MusicCollection(id, name, p, CollectionKind.PLAYLIST, artworkUrl(pic), subtitle)
+    private fun fromCards(items: List<MusicCollection>, page: Int = 1, limit: Int = 36,
+                          total: Int = 0): ResultPage<MusicCollection> =
+        ResultPage(items.distinctBy { it.id },
+            if (items.isEmpty()) "接口返回空列表；可能需要登录或平台已升级 API" else "",
+            items.isNotEmpty(), page, items.size >= limit && (total <= 0 || page * limit < total), total)
+
+    /** Display results in app, paging with LX's per-provider page/offset conventions. */
+    suspend fun search(platform: Platform, keywords: String, page: Int = 1): ResultPage<MusicTrack> =
+        if (keywords.isBlank()) ResultPage(emptyList()) else
+            MusicCatalogAdapters.search(platform, keywords, page.coerceIn(1, 100))
+
+    suspend fun searchPlaylists(platform: Platform, keywords: String, page: Int = 1): ResultPage<MusicCollection> =
+        if (keywords.isBlank()) ResultPage(emptyList()) else
+            MusicCatalogAdapters.searchPlaylists(platform, keywords, page.coerceIn(1, 100))
+
+    suspend fun hotWords(platform: Platform): ResultPage<String> = MusicCatalogAdapters.hotWords(platform)
+
+    /** Canonicalize provider image placeholders without allowing insecure image downloads. */
+    internal fun artworkUrl(raw: String): String {
+        val value = raw.trim().replace("{size}", "240").replace("\\/", "/")
+        val url = when {
+            value.startsWith("//") -> "https:$value"
+            value.startsWith("http://") -> "https://" + value.removePrefix("http://")
+            else -> value
+        }
+        return if (url.startsWith("https://") && url.length <= 2048) url else ""
+    }
+
+    /** Playlist and chart detail from LX-compatible provider metadata adapters. */
+    suspend fun tracks(collection: MusicCollection, page: Int = 1): ResultPage<MusicTrack> =
+        MusicCatalogAdapters.tracks(collection, page.coerceIn(1, 100))
+}

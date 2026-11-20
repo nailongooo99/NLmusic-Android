@@ -1,0 +1,332 @@
+package com.apple.android.music
+
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.Settings
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONException
+import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+
+/** The update gate is strict on a *verified mismatch*, never on a temporary network failure. */
+sealed interface VersionGate {
+    data object Checking : VersionGate
+    data object Ready : VersionGate
+    data class Required(val version: String) : VersionGate
+}
+
+data class UpdateChannel(val name: String, val url: String)
+data class UpdateRelease(val message: String, val channels: List<UpdateChannel>, val sha256: String?)
+
+/** Only metadata read/download. Android's own package installer owns every install decision. */
+class UpdateManager(private val context: Context) {
+    companion object {
+        const val VERSION_URL = "https://www.nailong.link/nlmusic/banbenhao.md"
+        const val RELEASE_URL = "https://www.nailong.link/nlmusic/gengxindizhi.json"
+        val FOLDER = "${Environment.DIRECTORY_DOWNLOADS}/"
+        private const val MAX_APK_BYTES = 500L * 1024 * 1024
+    }
+
+    private val prefs = context.getSharedPreferences("nailong_update", Context.MODE_PRIVATE)
+    private val currentVersion: String = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0"
+
+    var gate by mutableStateOf<VersionGate>(VersionGate.Checking)
+        private set
+    var release by mutableStateOf<UpdateRelease?>(null)
+        private set
+    var status by mutableStateOf("")
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    var progress by mutableIntStateOf(-1)
+        private set
+    var downloaded by mutableStateOf<Uri?>(null)
+        private set
+
+    suspend fun check() {
+        gate = VersionGate.Checking
+        val outcome = withContext(Dispatchers.IO) {
+            try {
+                val remote = parseVersion(SafeNet.read(VERSION_URL, 8192).toString(Charsets.UTF_8))
+                prefs.edit().putString("last_verified_version", remote).apply()
+                remote
+            } catch (e: Exception) {
+                // Once a newer version is verified, offline reopening must not bypass the gate.
+                prefs.getString("last_verified_version", null)
+            }
+        }
+        gate = if (outcome != null && outcome != currentVersion) VersionGate.Required(outcome)
+            else VersionGate.Ready
+    }
+
+    suspend fun loadRelease() {
+        busy = true
+        status = "正在读取更新说明…"
+        try {
+            val text = withContext(Dispatchers.IO) {
+                SafeNet.read(RELEASE_URL, 256 * 1024).toString(Charsets.UTF_8)
+            }
+            release = parseRelease(text)
+            status = "请选择下载渠道"
+            val ver = (gate as? VersionGate.Required)?.version.orEmpty()
+            if (ver.isNotBlank()) downloaded = withContext(Dispatchers.IO) {
+                findExisting(ver, release?.sha256)
+            }
+        } catch (e: Exception) {
+            status = "读取更新配置失败：${e.message?.take(100)}。请检查服务器 JSON 格式。"
+        } finally { busy = false }
+    }
+
+    suspend fun download(channel: UpdateChannel) {
+        val version = (gate as? VersionGate.Required)?.version ?: return
+        if (busy) return
+        busy = true
+        progress = -1
+        status = "正在下载：${channel.name}"
+        try {
+            val uri = withContext(Dispatchers.IO) {
+                findExisting(version, release?.sha256) ?: downloadVerified(channel.url, version, release?.sha256) {
+                    progress = it
+                }
+            }
+            downloaded = uri
+            status = "安装包已保存至手机存储：${FOLDER}。如果安装界面未出现，可以点击下方按钮重新打开。"
+        } catch (e: Exception) {
+            status = "下载失败：${e.message?.take(130) ?: "网络或文件错误"}。可以选择其他渠道重试。"
+        } finally { busy = false; progress = -1 }
+    }
+
+    /** Requires an explicitly valid semantic-like version, never compares arbitrary HTML. */
+    internal fun parseVersion(text: String): String {
+        val line = text.removePrefix("\uFEFF").lineSequence()
+            .map { it.trim().removePrefix("#").trim() }
+            .firstOrNull { it.matches(Regex("(?:版本号[：:= ]*)?[0-9]+(?:\\.[0-9]+){1,3}")) }
+            ?: throw IOException("版本号文件没有有效的版本号")
+        return line.replace(Regex("^版本号[：:= ]*"), "")
+    }
+
+    internal fun parseRelease(text: String): UpdateRelease {
+        val array = try { JSONArray(text) } catch (e: JSONException) {
+            throw IOException("JSON 无效，更新内容的文字需要使用双引号", e)
+        }
+        val item = array.optJSONObject(0) ?: throw IOException("更新信息必须是非空 JSON 数组")
+        val message = item.optString("新版本更新内容", "").take(4000)
+        val list = item.optJSONArray("channels") ?: throw IOException("缺少 channels 列表")
+        val channels = (0 until list.length()).mapNotNull { i ->
+            val element = list.optJSONObject(i) ?: return@mapNotNull null
+            val name = element.optString("name", "").trim().take(80)
+            val url = element.optString("url", "").trim()
+            if (name.isNotBlank() && SafeNet.validHttps(url) && Uri.parse(url).path.orEmpty().endsWith(".apk", true))
+                UpdateChannel(name, url) else null
+        }.distinctBy { it.url }.take(24)
+        if (channels.isEmpty()) throw IOException("没有有效的 HTTPS APK 下载地址")
+        val checksum = item.optString("sha256", "").trim().lowercase()
+            .takeIf { it.matches(Regex("[a-f0-9]{64}")) }
+        if (item.optString("sha256").isNotBlank() && checksum == null &&
+            item.optString("sha256") != "可选") throw IOException("sha256 必须是 64 位十六进制字符串")
+        return UpdateRelease(message.ifBlank { "新版本已发布，请下载安装。" }, channels, checksum)
+    }
+
+    private fun filename(version: String): String =
+        "NailongMusic-v${version.replace(Regex("[^a-zA-Z0-9._-]"), "_")}.apk"
+
+    private fun findExisting(version: String, sha: String?): Uri? {
+        val resolver = context.contentResolver
+        val cols = arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME, MediaStore.Downloads.RELATIVE_PATH)
+        resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cols,
+            "${MediaStore.Downloads.DISPLAY_NAME}=? AND ${MediaStore.Downloads.RELATIVE_PATH}=?",
+            arrayOf(filename(version), FOLDER), null)?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val uri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cursor.getLong(0))
+                try {
+                    if (verifyExistingUri(uri, version, sha)) return uri
+                } catch (_: Exception) { /* invalid old download; ignore */ }
+            }
+        }
+        return null
+    }
+
+    /** Never offer a stale or renamed file as the expected release. Validate its whole APK. */
+    private fun verifyExistingUri(uri: Uri, version: String, sha: String?): Boolean {
+        val temp = File.createTempFile("nailong_verify_", ".apk", context.cacheDir)
+        try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            var bytes = 0L
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                temp.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        bytes += count
+                        if (bytes > MAX_APK_BYTES) return false
+                        digest.update(buffer, 0, count)
+                        output.write(buffer, 0, count)
+                    }
+                }
+            } ?: return false
+            if (bytes < 1024) return false
+            if (sha != null && digest.digest().joinToString("") { "%02x".format(it) } != sha) return false
+            return isValidReleaseApk(temp, version)
+        } finally { temp.delete() }
+    }
+
+    private fun isValidReleaseApk(apk: File, version: String): Boolean {
+        FileInputStream(apk).use { stream ->
+            val magic = ByteArray(4)
+            if (stream.read(magic) != 4 || !magic.contentEquals(byteArrayOf(0x50, 0x4b, 0x03, 0x04))) return false
+        }
+        val info = context.packageManager.getPackageArchiveInfo(apk.absolutePath, 0) ?: return false
+        val installed = context.packageManager.getPackageInfo(context.packageName, 0)
+        return info.packageName == context.packageName && info.versionName == version &&
+            info.longVersionCode > installed.longVersionCode
+    }
+
+    private fun downloadVerified(url: String, version: String, sha: String?, onProgress: (Int) -> Unit): Uri {
+        val staging = File.createTempFile("nailong_update_", ".apk", context.cacheDir)
+        var conn: HttpURLConnection? = null
+        try {
+            conn = SafeNet.connect(url)
+            if (conn.responseCode !in 200..299) throw IOException("HTTP ${conn.responseCode}")
+            val total = conn.contentLengthLong
+            if (total > MAX_APK_BYTES) throw IOException("安装包超过 500 MiB")
+            val digest = MessageDigest.getInstance("SHA-256")
+            var count = 0L
+            conn.inputStream.use { input ->
+                staging.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        count += n
+                        if (count > MAX_APK_BYTES) throw IOException("安装包超过 500 MiB")
+                        output.write(buffer, 0, n)
+                        digest.update(buffer, 0, n)
+                        if (total > 0) onProgress(((count * 100) / total).toInt().coerceIn(0, 100))
+                    }
+                }
+            }
+            if (count < 1024) throw IOException("下载内容不是有效 APK")
+            FileInputStream(staging).use { stream ->
+                val magic = ByteArray(4)
+                if (stream.read(magic) != 4 || !magic.contentEquals(byteArrayOf(0x50, 0x4b, 0x03, 0x04)))
+                    throw IOException("服务器返回的不是 APK 文件")
+            }
+            if (sha != null) {
+                val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                if (actual != sha) throw IOException("APK SHA-256 校验失败，已拒绝安装")
+            }
+            if (!isValidReleaseApk(staging, version))
+                throw IOException("安装包包名、版本号或版本代码错误；请确认新版 APK 的 versionCode 大于已安装版本")
+
+            // Android 13+ scoped storage: user-visible Downloads, no unsafe root/su attempts.
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, filename(version))
+                put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive")
+                put(MediaStore.Downloads.RELATIVE_PATH, FOLDER)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IOException("无法创建系统下载文件")
+            try {
+                resolver.openOutputStream(uri, "w")?.use { output -> staging.inputStream().use { it.copyTo(output) } }
+                    ?: throw IOException("无法写入系统下载目录")
+                val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                resolver.update(uri, done, null, null)
+            } catch (e: Exception) {
+                resolver.delete(uri, null, null)
+                throw e
+            }
+            return uri
+        } finally {
+            conn?.disconnect()
+            staging.delete()
+        }
+    }
+
+    /** Both actions use a content:// URI and grant read access; never file:// on Android 13+. */
+    fun openInstaller(otherApps: Boolean = false): Boolean {
+        val uri = downloaded ?: return false
+        return try {
+            if (!otherApps && !context.packageManager.canRequestPackageInstalls()) {
+                status = "请先在系统设置中允许奶龙音乐安装未知来源应用，返回后点击「立即打开安装包」。"
+                context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+                return false
+            }
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                clipData = android.content.ClipData.newUri(context.contentResolver, "奶龙音乐更新包", uri)
+            }
+            context.startActivity(if (otherApps) Intent.createChooser(intent, "选择打开安装包的应用").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } else intent)
+            true
+        } catch (e: Exception) {
+            status = "安装包位于 ${FOLDER}，无法自动打开：${e.message?.take(90)}；可尝试其他应用打开。"
+            false
+        }
+    }
+}
+
+/** Shared bounded HTTPS transport, with redirect validation and no private-network/cleartext access. */
+internal object SafeNet {
+    fun validHttps(value: String): Boolean = try {
+        val uri = Uri.parse(value)
+        uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null &&
+            uri.port in -1..65535 && value.length < 4096 &&
+            !uri.host.orEmpty().equals("localhost", true) &&
+            !uri.host.orEmpty().endsWith(".local", true) &&
+            !uri.host.orEmpty().matches(Regex("[0-9.]+")) &&
+            !uri.host.orEmpty().contains(":")
+    } catch (_: Exception) { false }
+
+    fun connect(url: String): HttpURLConnection {
+        if (!validHttps(url)) throw IOException("仅支持可信 HTTPS 公网地址")
+        var target = url
+        repeat(5) {
+            val conn = (URL(target).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 12000
+                readTimeout = 30000
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", "NailongMusic/1.0 (Android)")
+            }
+            val code = conn.responseCode
+            if (code !in 301..303 && code !in 307..308) return conn
+            val location = conn.getHeaderField("Location") ?: throw IOException("缺少跳转地址")
+            target = URL(URL(target), location).toString()
+            conn.disconnect()
+            if (!validHttps(target)) throw IOException("不允许非 HTTPS 重定向")
+        }
+        throw IOException("重定向次数过多")
+    }
+
+    fun read(url: String, limit: Int): ByteArray {
+        val conn = connect(url)
+        return try {
+            if (conn.responseCode !in 200..299) throw IOException("HTTP ${conn.responseCode}")
+            val bytes = conn.inputStream.use { it.readNBytes(limit + 1) }
+            if (bytes.size > limit) throw IOException("响应文件过大")
+            bytes
+        } finally { conn.disconnect() }
+    }
+}

@@ -1,0 +1,46 @@
+package com.apple.android.music
+
+import org.junit.Assert.*
+import org.junit.Test
+
+/** Pure catalog/settings invariants; no platform network dependency in these tests. */
+class MusicCatalogTest {
+    @Test fun platformCoverage() {
+        assertEquals(5, Platform.entries.size)
+        assertEquals("tx", Platform.QQ.key)
+        assertEquals(5, Platform.entries.map { it.key }.distinct().size)
+        Platform.entries.forEach {
+            assertTrue(it.logoUrl.startsWith("https://"))
+            assertTrue(it.homepage.startsWith("https://"))
+        }
+    }
+
+    @Test fun catalogHasUniqueBoardIdentifiers() {
+        Platform.entries.forEach { platform ->
+            val boards = MusicApi.baselineCharts(platform)
+            assertTrue("${platform.title} should include boards", boards.size >= 4)
+            assertEquals(boards.size, boards.map { it.id }.distinct().size)
+            assertTrue(boards.all { it.platform == platform && it.kind == CollectionKind.BOARD })
+        }
+    }
+
+    @Test fun defaultPreferencesMeetRequirements() {
+        val s = Preferences()
+        assertEquals("跟随系统", s.theme)
+        assertEquals(3, s.columns)
+        assertFalse("Experimental GPU refraction must be opt-in on first launch", s.liquidGlassEnabled)
+        assertTrue(s.rememberProgress)
+        assertTrue(s.simultaneousPlayback)
+        assertTrue(s.lyricTranslation)
+        assertEquals("FLAC", s.quality)
+        assertTrue(s.hotSearch)
+        assertTrue(s.searchHistory)
+    }
+
+    @Test fun filterIncludesRequestedOptions() {
+        assertEquals(
+            listOf("推荐", "最热", "最新", "热藏", "飙升"),
+            SortType.entries.map { it.label }
+        )
+    }
+}

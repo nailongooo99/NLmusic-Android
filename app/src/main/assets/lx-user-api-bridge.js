@@ -1,0 +1,115 @@
+/*
+ * LX Music Mobile UserApi v2 adapter for Android WebView.
+ * Protocol and event names are ported from the uploaded
+ * lx-music-mobile/android/app/src/main/assets/script/user-api-preload.js.
+ * Remote scripts execute only inside a non-navigating, network-blocked WebView.
+ * HTTP and cryptography go through bounded Android bridge methods.
+ */
+(() => {
+  'use strict';
+  const pending = new Map();
+  const events = { request: null };
+  const EVENT_NAMES = Object.freeze({ request: 'request', inited: 'inited', updateAlert: 'updateAlert' });
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const hexToBytes = value => new Uint8Array((value.match(/.{1,2}/g) || []).map(x => parseInt(x, 16)));
+  const b64ToBytes = value => Uint8Array.from(atob(value), c => c.charCodeAt(0));
+  const bytesToBase64 = array => {
+    let value = '';
+    const arr = Array.from(array);
+    for (let i = 0; i < arr.length; i += 4096) value += String.fromCharCode(...arr.slice(i, i + 4096));
+    return btoa(value);
+  };
+  const from = (input, encoding) => {
+    if (typeof input === 'string') {
+      if (encoding === 'base64') return b64ToBytes(input);
+      if (encoding === 'hex') return hexToBytes(input);
+      return encoder.encode(input);
+    }
+    return new Uint8Array(input);
+  };
+  const bufToString = (buf, format) => {
+    const bytes = new Uint8Array(buf);
+    if (format === 'hex') return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+    if (format === 'base64') return bytesToBase64(bytes);
+    if (format === 'binary') return bytes;
+    return decoder.decode(bytes);
+  };
+  const utils = Object.freeze({
+    buffer: Object.freeze({ from, bufToString }),
+    crypto: Object.freeze({
+      randomBytes(size) {
+        if (!Number.isInteger(size) || size < 0 || size > 65536) throw new Error('Invalid size');
+        const bytes = new Uint8Array(size); crypto.getRandomValues(bytes); return bytes;
+      },
+      md5(str) { return NailongJsBridge.md5(String(str)); },
+      aesEncrypt(buf, mode, key, iv) {
+        return b64ToBytes(NailongJsBridge.aesEncrypt(
+          bytesToBase64(from(buf)), String(mode), bytesToBase64(from(key)),
+          iv == null ? '' : bytesToBase64(from(iv))));
+      },
+      rsaEncrypt(buf, key) {
+        return b64ToBytes(NailongJsBridge.rsaEncrypt(bytesToBase64(from(buf)), String(key)));
+      },
+    }),
+  });
+  const send = (event, data) => {
+    if (event === EVENT_NAMES.inited) {
+      NailongJsBridge.post('inited', JSON.stringify(data || {}));
+      return Promise.resolve();
+    }
+    if (event === EVENT_NAMES.updateAlert) return Promise.resolve();
+    return Promise.reject(new Error('Unsupported event: ' + event));
+  };
+  const on = (event, handler) => {
+    if (event !== EVENT_NAMES.request || typeof handler !== 'function') return Promise.reject(new Error('Unsupported handler'));
+    events.request = handler; return Promise.resolve();
+  };
+  const request = (url, options, callback) => {
+    if (typeof options === 'function') { callback = options; options = {}; }
+    if (typeof callback !== 'function') throw new Error('HTTP request callback required');
+    const key = String(Math.random()) + String(Date.now());
+    pending.set(key, callback);
+    NailongJsBridge.post('http', JSON.stringify({ requestKey: key, url, options: options || {} }));
+    return () => { pending.delete(key); NailongJsBridge.post('cancel', key); };
+  };
+  Object.defineProperty(globalThis, 'lx', {
+    value: Object.freeze({
+      EVENT_NAMES, request, send, on, utils,
+      version: '2.0.0', env: 'mobile',
+      currentScriptInfo: Object.freeze({ name: '奶龙音乐自定义源', version: '1.0' }),
+    }),
+    configurable: false, writable: false,
+  });
+  globalThis.__nailongHttpResponse = (key, payload) => {
+    const cb = pending.get(key); if (!cb) return;
+    pending.delete(key);
+    if (payload.error) { cb(new Error(payload.error), null, null); return; }
+    const response = { statusCode: payload.statusCode, statusMessage: payload.statusMessage || '',
+      headers: payload.headers || {}, body: payload.body };
+    cb(null, response, response.body);
+  };
+  globalThis.__nailongMusicUrl = (key, source, info, quality) => {
+    if (!events.request) {
+      NailongJsBridge.post('error', JSON.stringify({ key, message: '源没有注册 request 处理器' }));
+      return;
+    }
+    Promise.resolve().then(() => events.request({
+      source, action: 'musicUrl', info: { musicInfo: info, type: quality },
+    })).then(url => {
+      // LX UserApi v2 returns a string. Some existing sources still emit http://
+      // even when their CDN supports HTTPS. Upgrade, never permit cleartext or
+      // disable certificate validation. Unsupported HTTPS servers still fail safely.
+      if (typeof url !== 'string') throw new Error('音源没有返回有效播放地址');
+      const mediaUrl = url.trim().replace(/^http:\/\//i, 'https://');
+      if (mediaUrl.length > 2048 || !mediaUrl.startsWith('https://'))
+        throw new Error('音源没有返回可播放的 HTTPS 地址');
+      NailongJsBridge.post('musicUrl', JSON.stringify({ key, url: mediaUrl }));
+    }).catch(error => {
+      NailongJsBridge.post('error', JSON.stringify({ key, message: String(error?.message || error).slice(0, 250) }));
+    });
+  };
+  globalThis.addEventListener('error', event => {
+    NailongJsBridge.post('scriptError', String(event.message || 'JavaScript error').slice(0, 250));
+  });
+})();

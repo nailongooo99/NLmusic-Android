@@ -1,0 +1,210 @@
+package com.apple.android.music
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import android.os.SystemClock
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
+/** One durable, device-local (day, hour, song) aggregate. No stream URL or user identifiers. */
+data class ListeningRecord(
+    val day: String, val hour: Int, val key: String, val title: String,
+    val artist: String, val platform: String, val millis: Long, val plays: Int,
+)
+data class ListeningDay(val day: String, val millis: Long, val songs: Int)
+data class ListeningRank(val label: String, val subtitle: String, val millis: Long, val plays: Int)
+data class ListeningSnapshot(
+    val today: Long = 0, val week: Long = 0, val month: Long = 0, val total: Long = 0,
+    val uniqueSongs: Int = 0, val plays: Int = 0,
+    val trend: List<ListeningDay> = emptyList(),
+    val calendar: List<ListeningDay> = emptyList(),
+    val songs: List<ListeningRank> = emptyList(),
+    val artists: List<ListeningRank> = emptyList(),
+    val dayparts: List<Pair<String, Long>> = emptyList(),
+    val streak: Int = 0,
+)
+
+/**
+ * Inspired by LX's history/backup data ownership: accumulate actual ExoPlayer listening time,
+ * not jumps in seek position, buffering, or displayed song duration. A play counts only after
+ * >=30s (or >=50% for tracks shorter than a minute, minimum 5s) of *heard* content.
+ */
+class ListeningStatistics(context: Context) : SQLiteOpenHelper(context.applicationContext, "nailong_listening.db", null, 1) {
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE listening(
+            day TEXT NOT NULL, hour INTEGER NOT NULL, track_key TEXT NOT NULL,
+            title TEXT NOT NULL, artist TEXT NOT NULL, platform TEXT NOT NULL,
+            millis INTEGER NOT NULL DEFAULT 0, plays INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(day, hour, track_key))""")
+        db.execSQL("CREATE INDEX idx_listening_song ON listening(track_key)")
+    }
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+
+    private var sessionKey = ""
+    private var sessionMillis = 0L
+    private var counted = false
+    private var lastClock = 0L
+    private var lastWasPlaying = false
+    private var pending = 0L
+    private var pendingPlay = 0
+    private var pendingSong: MusicTrack? = null
+    private var pendingDay = ""
+    private var pendingHour = -1
+    private val format = DateTimeFormatter.ISO_LOCAL_DATE
+
+    /** Called only from the player's main thread; flush intervals are bounded to avoid IO churn. */
+    @Synchronized fun observe(song: MusicTrack?, playing: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        val key = song?.let { "${it.platform.key}:${it.id}" }.orEmpty()
+        if (key != sessionKey) {
+            flushLocked()
+            sessionKey = key
+            sessionMillis = 0L
+            counted = false
+            lastWasPlaying = false
+            lastClock = 0L
+        }
+        val clockDate = LocalDate.now().format(format)
+        val hour = java.time.LocalTime.now().hour
+        if (pending > 0L && (pendingDay != clockDate || pendingHour != hour)) flushLocked()
+        // Never count time spent paused, waiting for an audio focus change, or buffering.
+        val delta = if (playing && lastWasPlaying) (now - lastClock).coerceIn(0L, 1_500L) else 0L
+        lastClock = now
+        lastWasPlaying = playing
+        if (song != null && delta > 0) {
+            pendingSong = song
+            pendingDay = clockDate
+            pendingHour = hour
+            pending += delta
+            sessionMillis += delta
+            val threshold = if (song.duration in 1..59_999)
+                (song.duration / 2).coerceAtLeast(5_000L) else 30_000L
+            if (!counted && sessionMillis >= threshold) {
+                counted = true
+                pendingPlay++
+            }
+            if (pending >= 5_000L || pendingPlay > 0) flushLocked()
+        }
+        if (!playing) flushLocked()
+    }
+
+    @Synchronized fun finish() {
+        flushLocked()
+        lastWasPlaying = false
+        lastClock = 0L
+    }
+
+    /** Replaying the same media item must count a new listen after its own threshold. */
+    @Synchronized fun restartSession() {
+        flushLocked()
+        sessionMillis = 0L
+        counted = false
+        lastWasPlaying = false
+        lastClock = 0L
+    }
+
+    private fun insert(db: SQLiteDatabase, row: ListeningRecord) {
+        db.execSQL("""INSERT INTO listening(day,hour,track_key,title,artist,platform,millis,plays)
+            VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(day,hour,track_key) DO UPDATE SET
+            millis=millis+excluded.millis, plays=plays+excluded.plays,
+            title=excluded.title, artist=excluded.artist, platform=excluded.platform""",
+            arrayOf<Any>(row.day, row.hour, row.key, row.title.take(200), row.artist.take(200),
+                row.platform, row.millis, row.plays))
+    }
+
+    private fun flushLocked() {
+        val song = pendingSong ?: return
+        if (pending <= 0L && pendingPlay == 0) return
+        val row = ListeningRecord(pendingDay, pendingHour, "${song.platform.key}:${song.id}",
+            song.title, song.artist, song.platform.key, pending, pendingPlay)
+        // Write synchronously in tiny transactions; on a full disk keep the pending increments
+        // so that the next observed tick can retry instead of silently claiming they were saved.
+        try {
+            insert(writableDatabase, row)
+            pending = 0L
+            pendingPlay = 0
+            pendingSong = null
+        } catch (error: Exception) {
+            android.util.Log.w("NailongStatistics", "Recording listening time failed", error)
+        }
+    }
+
+    @Synchronized fun records(): List<ListeningRecord> {
+        flushLocked()
+        val rows = ArrayList<ListeningRecord>()
+        readableDatabase.rawQuery("""SELECT day,hour,track_key,title,artist,platform,millis,plays
+            FROM listening ORDER BY day ASC, hour ASC LIMIT 120000""", null).use { c ->
+            while (c.moveToNext()) rows.add(ListeningRecord(c.getString(0), c.getInt(1),
+                c.getString(2), c.getString(3), c.getString(4), c.getString(5),
+                c.getLong(6), c.getInt(7)))
+        }
+        return rows
+    }
+
+    @Synchronized fun rowCount(): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM listening", null).use { c ->
+        if (c.moveToFirst()) c.getInt(0) else 0
+    }
+
+    /** SQLite commit is coupled to the caller's preference commit: rejection rolls back stats. */
+    @Synchronized fun restore(records: List<ListeningRecord>, commitOtherData: () -> Boolean) {
+        flushLocked()
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("listening", null, null)
+            records.forEach { insert(db, it) }
+            check(commitOtherData()) { "备份无法写入，原有数据未被修改" }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        sessionKey = ""; sessionMillis = 0L; counted = false
+        pending = 0L; pendingPlay = 0; pendingSong = null
+        lastWasPlaying = false
+    }
+
+    @Synchronized fun snapshot(): ListeningSnapshot {
+        val all = records()
+        val today = LocalDate.now()
+        val thisWeek = today.with(DayOfWeek.MONDAY)
+        val thisMonth = today.withDayOfMonth(1)
+        fun date(row: ListeningRecord) = runCatching { LocalDate.parse(row.day, format) }.getOrNull()
+        val valid = all.mapNotNull { row -> date(row)?.let { it to row } }
+        val groups = valid.groupBy { it.first }.mapValues { (_, entries) ->
+            ListeningDay(entries.first().first.toString(), entries.sumOf { it.second.millis },
+                entries.filter { it.second.plays > 0 }.map { it.second.key }.distinct().size)
+        }
+        fun days(start: Int) = (start downTo 0).map { offset ->
+            val date = today.minusDays(offset.toLong())
+            groups[date] ?: ListeningDay(date.toString(), 0, 0)
+        }
+        val songs = all.groupBy { it.key }.values.map { list ->
+            ListeningRank(list.last().title, list.last().artist, list.sumOf { it.millis }, list.sumOf { it.plays })
+        }.sortedWith(compareByDescending<ListeningRank> { it.plays }.thenByDescending { it.millis }).take(10)
+        val artists = all.groupBy { it.artist.ifBlank { "未知歌手" } }.map { (artist, list) ->
+            ListeningRank(artist, "累计听歌时长", list.sumOf { it.millis }, list.sumOf { it.plays })
+        }.sortedByDescending { it.millis }.take(10)
+        val parts = listOf("清晨 / 上午", "下午", "晚上", "深夜")
+        val partMs = LongArray(4)
+        all.forEach {
+            val part = when (it.hour) { in 5..11 -> 0; in 12..17 -> 1; in 18..23 -> 2; else -> 3 }
+            partMs[part] += it.millis
+        }
+        var streak = 0
+        var candidate = if ((groups[today]?.millis ?: 0L) > 0) today else today.minusDays(1)
+        while ((groups[candidate]?.millis ?: 0L) > 0 && streak < 30_000) {
+            streak++
+            candidate = candidate.minusDays(1)
+        }
+        return ListeningSnapshot(
+            today = valid.filter { it.first == today }.sumOf { it.second.millis },
+            week = valid.filter { !it.first.isBefore(thisWeek) }.sumOf { it.second.millis },
+            month = valid.filter { !it.first.isBefore(thisMonth) }.sumOf { it.second.millis },
+            total = all.sumOf { it.millis },
+            uniqueSongs = all.filter { it.plays > 0 }.map { it.key }.distinct().size,
+            plays = all.sumOf { it.plays }, trend = days(13), calendar = days(111),
+            songs = songs, artists = artists,
+            dayparts = parts.mapIndexed { i, name -> name to partMs[i] }, streak = streak,
+        )
+    }
+}
