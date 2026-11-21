@@ -6,6 +6,10 @@ import android.content.res.Configuration
 import android.os.Bundle
 import android.provider.OpenableColumns
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -56,6 +60,7 @@ import io.github.neoruaa.glasmio.scaffold.*
 import io.github.neoruaa.glasmio.ui.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 
 class MainActivity : ComponentActivity() {
     override fun onStart() {
@@ -260,6 +265,15 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
         enabled = !imeVisible)
     val searchTransition = rememberGlasmioSearchTransition(searchActive)
     val searchMorph = searchTransition.progressState.value.coerceIn(0f, 1f)
+    val searchGate = remember(searchActive) { PageLoadGate() }
+    LaunchedEffect(searchGate, searchActive) {
+        if (!searchActive) return@LaunchedEffect
+        // Respect Glasmio's search morph before exposing expensive search results.
+        snapshotFlow { searchTransition.progressState.value }.first { it >= .999f }
+        withFrameNanos { }
+        withFrameNanos { }
+        searchGate.ready = true
+    }
 
     var charts by remember { mutableStateOf(ResultPage(MusicApi.baselineCharts(Platform.NETEASE), "正在更新封面…", false)) }
     var playlists by remember { mutableStateOf(ResultPage<MusicCollection>(emptyList(), "正在加载…", false)) }
@@ -275,14 +289,46 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
     var chartBusy by remember { mutableStateOf(true) }
     var listsBusy by remember { mutableStateOf(true) }
     var searchBusy by remember { mutableStateOf(false) }
+    var detailBusy by remember { mutableStateOf(false) }
 
-    LaunchedEffect(platform, tab, collection, secondary, searchActive, MusicRuntime.isForeground) {
-        if (!MusicRuntime.isForeground || tab != "home" || collection != null || secondary != null || searchActive)
-            return@LaunchedEffect
-        charts = ResultPage(MusicApi.baselineCharts(platform), "正在更新榜单封面…", false)
+    val destination = musicDestination(tab, secondary, collection)
+    val pageTransition = updateTransition(targetState = destination, label = "ios-page-navigation")
+    val detailRequestKey = collection?.let {
+        "${it.platform.key}:${it.kind}:${it.id}:$collectionRefreshGeneration"
+    }.orEmpty()
+    val pageRequestKey = when {
+        collection != null -> "detail:$detailRequestKey"
+        secondary != null -> "secondary:$secondary"
+        tab == "home" -> "tab:home:${platform.key}"
+        tab == "playlists" -> "tab:playlists:${platform.key}:${sort.name}"
+        else -> "tab:$tab"
+    }
+    val pageGate = remember(pageRequestKey) { PageLoadGate() }
+    val searchRequestGate = remember(searchActive, searchQuery.text, searchKind, platform) {
+        PageLoadGate()
+    }
+    LaunchedEffect(pageGate, pageTransition.currentState, pageTransition.targetState,
+        pageTransition.isRunning) {
+        // One new page gets a real, rendered skeleton *throughout* the iOS slide.
+        // Data requests begin only once motion has finished and two UI frames passed.
+        if (pageTransition.isRunning || pageTransition.currentState.key != destination.key ||
+            pageTransition.targetState.key != destination.key) return@LaunchedEffect
+        withFrameNanos { }
+        withFrameNanos { }
+        if (!pageTransition.isRunning && pageTransition.currentState.key == destination.key &&
+            pageTransition.targetState.key == destination.key) pageGate.ready = true
+    }
+
+    LaunchedEffect(platform, tab, collection, secondary, searchActive,
+        MusicRuntime.isForeground, pageGate.ready) {
+        if (!pageGate.ready || !MusicRuntime.isForeground || tab != "home" ||
+            collection != null || secondary != null || searchActive) return@LaunchedEffect
         chartBusy = true
-        charts = MusicApi.charts(platform)
-        chartBusy = false
+        charts = ResultPage(MusicApi.baselineCharts(platform), "正在更新榜单封面…", false)
+        try {
+            charts = MusicApi.charts(platform)
+            pageGate.contentReady = true
+        } finally { chartBusy = false }
     }
     // The home page displays charts first; never fetch the offscreen featured section
     // until its LazyColumn header actually enters the viewport.
@@ -298,45 +344,56 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
         featuredLoadedKey = ""
     }
     LaunchedEffect(platform, tab, collection, secondary, searchActive, MusicRuntime.isForeground,
-        featuredVisible) {
-        if (!MusicRuntime.isForeground || tab != "home" || collection != null || secondary != null ||
-            searchActive || !featuredVisible || featuredLoadedKey == platform.key) return@LaunchedEffect
+        featuredVisible, pageGate.ready) {
+        if (!pageGate.ready || !MusicRuntime.isForeground || tab != "home" ||
+            collection != null || secondary != null || searchActive ||
+            !featuredVisible || featuredLoadedKey == platform.key) return@LaunchedEffect
         val featuredSort = if (SortType.RECOMMEND in platform.availableSorts()) SortType.RECOMMEND
             else SortType.HOT
         recentPlaylists = MusicApi.playlists(platform, featuredSort, 1)
         featuredLoadedKey = platform.key
     }
-    LaunchedEffect(platform, sort, tab, collection, secondary, searchActive, MusicRuntime.isForeground) {
-        if (!MusicRuntime.isForeground || tab != "playlists" || collection != null || secondary != null || searchActive)
-            return@LaunchedEffect
+    LaunchedEffect(platform, sort, tab, collection, secondary, searchActive,
+        MusicRuntime.isForeground, pageGate.ready) {
+        if (!pageGate.ready || !MusicRuntime.isForeground || tab != "playlists" ||
+            collection != null || secondary != null || searchActive) return@LaunchedEffect
         listsBusy = true
         playlists = ResultPage(emptyList(), "正在加载…", false)
-        playlists = MusicApi.playlists(platform, sort, 1)
-        listsBusy = false
+        try {
+            playlists = MusicApi.playlists(platform, sort, 1)
+            pageGate.contentReady = true
+        } finally { listsBusy = false }
     }
-    LaunchedEffect(collection, collectionRefreshGeneration, MusicRuntime.isForeground, searchActive) {
-        if (!MusicRuntime.isForeground || searchActive) return@LaunchedEffect
+    LaunchedEffect(collection, collectionRefreshGeneration, MusicRuntime.isForeground,
+        searchActive, pageGate.ready) {
+        val selected = collection ?: return@LaunchedEffect
+        if (!pageGate.ready || !MusicRuntime.isForeground || searchActive) return@LaunchedEffect
+        detailBusy = true
         detailTracks = ResultPage(emptyList(), "正在加载歌曲…", false)
-        val selected = collection
-        if (selected != null) detailTracks = MusicApi.tracks(selected)
+        try {
+            detailTracks = MusicApi.tracks(selected)
+            pageGate.contentReady = true
+        } finally { detailBusy = false }
     }
-    LaunchedEffect(searchActive, searchQuery.text, searchKind, platform, MusicRuntime.isForeground) {
+    LaunchedEffect(searchActive, searchQuery.text, searchKind, platform,
+        MusicRuntime.isForeground, searchGate.ready) {
         searchResults = ResultPage(emptyList())
         searchPlaylists = ResultPage(emptyList())
         loadingMore = false
         val term = searchQuery.text.trim()
-        searchBusy = false
-        if (!searchActive || !MusicRuntime.isForeground || term.isBlank()) return@LaunchedEffect
-        delay(480)
-        searchBusy = true
+        searchBusy = searchActive && searchGate.ready && MusicRuntime.isForeground && term.isNotBlank()
+        if (!searchBusy) return@LaunchedEffect
         try {
+            delay(480)
             if (searchKind == SearchKind.MUSIC) searchResults = MusicApi.search(platform, term)
             else searchPlaylists = MusicApi.searchPlaylists(platform, term)
+            searchRequestGate.contentReady = true
         } finally { searchBusy = false }
     }
-    LaunchedEffect(searchActive, platform, user.settings.hotSearch, MusicRuntime.isForeground) {
+    LaunchedEffect(searchActive, platform, user.settings.hotSearch,
+        MusicRuntime.isForeground, searchGate.ready) {
         hotWords = ResultPage(emptyList())
-        if (searchActive && MusicRuntime.isForeground && user.settings.hotSearch)
+        if (searchGate.ready && searchActive && MusicRuntime.isForeground && user.settings.hotSearch)
             hotWords = MusicApi.hotWords(platform)
     }
     val onSearchMore: () -> Unit = {
@@ -524,7 +581,11 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
                     Modifier.glassBackdropSource(searchBackdrop).trackBackdropPosition(searchBackdrop)
                     else Modifier)
                 .padding(end = if (landscape && showSearchNav) 86.dp else 0.dp)) {
-            SearchOverlay(
+            if (!searchGate.ready || (searchQuery.text.isNotBlank() &&
+                !searchRequestGate.contentReady)) {
+                PageSkeleton("搜索", cards = false, columns = user.settings.columns,
+                    padding = padding, collapse = 0f)
+            } else SearchOverlay(
                 state = searchState,
                 query = searchQuery.text,
                 platform = platform,
@@ -548,21 +609,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
         },
     ) {
         Box(Modifier.fillMaxSize().nestedScroll(navScroll.nestedScrollConnection)) {
-            val title = when {
-                collection != null -> collection?.name ?: "歌单"
-                secondary == "backup" -> "备份管理"
-                secondary == "storage" -> "存储空间管理"
-                secondary == "stats" -> "听歌统计"
-                secondary == "about" -> "关于软件"
-                secondary == "disclaimer" -> "免责声明"
-                secondary == "license" -> "开源协议"
-                tab == "home" -> "首页"
-                tab == "playlists" -> "歌单"
-                tab == "mine" -> "我的"
-                else -> "设置"
-            }
-            val collapse = rememberGlasmioHeaderCollapse(activeState)
-            val edge = rememberGlasmioHeaderScrollEdge(activeState)
+            // The backdrop source stays fixed: only Glasmio pages move inside it.
+            // The outgoing page remains composed until its push/pop has completed.
             Box(
                 Modifier.matchParentSize().then(
                     if (LocalGlassAppearance.current.usesBackdrop) {
@@ -576,78 +624,125 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
                     else bounds
                 },
             ) {
-                GlasmioPinnedPage(
-                    title = title,
-                    modifier = Modifier.padding(end = if (landscape) 86.dp else 0.dp),
-                    bottomPadding = if (landscape) {
-                        100.dp
-                    } else 172.dp,
-                    topBarBlurProgress = edge,
-                    collapseProgress = collapse,
-                    onNavigateBack = if (collection != null || secondary != null) backPage else null,
-                    actions = {
-                        if (collection == null && secondary == null && tab in setOf("home", "playlists")) {
-                            PlatformSelector(platform) {
-                                platform = it
-                            }
-                        } else if (collection == null && secondary == null && tab == "mine") {
-                            // GlasmioTopBar already owns the optical glass layer: an
-                            // additional sampled GlassSurface here can recurse on the
-                            // page backdrop and crash GPU drivers when entering 我的.
-                            Row(Modifier.padding(end = 4.dp)
-                                .clickable { secondary = "stats"; navScroll.expand() }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    SfIcon("chart.bar.xaxis", "听歌统计", size = 16.dp)
-                                    Spacer(Modifier.width(5.dp))
-                                    Text("听歌统计", style = IosTypography.subheadline)
-                            }
-                            GlasmioIconButton(onClick = {
-                                importPlatform = platform; importLink = ""; importError = ""; importDialog = true
-                            }) {
-                                SfIcon(SfSymbol.MusicNoteSquareStackFilled, "导入在线歌单")
-                            }
-                        }
+                pageTransition.AnimatedContent(
+                    modifier = Modifier.matchParentSize(),
+                    contentKey = { it.key },
+                    transitionSpec = {
+                        val forward = targetState.order >= initialState.order
+                        (slideInHorizontally(tween(370, easing = FastOutSlowInEasing)) {
+                            if (forward) it else -it
+                        } + fadeIn(tween(160))) togetherWith
+                            (slideOutHorizontally(tween(370, easing = FastOutSlowInEasing)) {
+                                if (forward) -it / 3 else it / 3
+                            } + fadeOut(tween(210)))
                     },
-                ) { padding ->
-                    when {
-                        collection != null -> CollectionScreen(title, detailTracks, detailState, padding, collapse,
-                            onSong = { song -> player.setQueue(detailTracks.items); onSong(song) }, user = user,
-                            saved = user.isCollectionSaved(collection!!), onSave = saveCollection, collection = collection!!,
-                            onLoadMore = onDetailMore, loadingMore = loadingMoreTracks)
-                        secondary == "backup" -> BackupScreen(user, backupState, padding, collapse)
-                        secondary == "storage" -> StorageManagerScreen(storageState, padding, collapse)
-                        secondary == "stats" -> ListeningStatisticsScreen(user, statsState, padding, collapse)
-                        secondary == "about" -> AboutScreen(aboutState, padding, collapse,
-                            onDisclaimer = { secondary = "disclaimer"; navScroll.expand() },
-                            onLicense = { secondary = "license"; navScroll.expand() })
-                        secondary == "disclaimer" -> DisclaimerScreen(disclaimerState, padding, collapse)
-                        secondary == "license" -> LicenseScreen(licenseState, padding, collapse)
-                        tab == "home" -> HomeScreen(charts, recentPlaylists, chartBusy, homeState,
-                            padding, collapse, user.settings.columns,
-                            chartPage = chartPage, onChartPage = { chartPage = it },
-                            featuredPage = featuredPage,
-                            onFeaturedPrev = { if (featuredPage > 1) featuredPage-- },
-                            onFeaturedNext = onFeaturedNext, isSaved = user::isCollectionSaved,
-                            onSave = saveCollection, onOpen = { collection = it },
-                            onLists = { tab = "playlists" }, loadingMoreFeatured = loadingMoreFeatured)
-                        tab == "playlists" -> PlaylistScreen(platform, playlists, listsBusy, sort, { sort = it },
-                            playlistState, padding, collapse, user.settings.columns,
-                            isSaved = user::isCollectionSaved, onSave = saveCollection,
-                            onOpen = { collection = it }, onLoadMore = onPlaylistMore,
-                            loadingMore = loadingMorePlaylists)
-                        tab == "mine" -> MineScreen(user, player, mineState, padding, collapse,
-                            onImport = { launcher.launch(arrayOf("audio/*")) },
-                            onSong = { song ->
-                                player.setQueue((user.recent + user.favorites)
-                                    .distinctBy { "${it.platform.key}:${it.id}" })
-                                onSong(song)
-                            }, onOpenPlaylist = { collection = it }, onRefreshPlaylist = refreshCollection)
-                        else -> SettingsScreen(user, settingsState, padding, collapse,
-                            onAnnouncement = onAnnouncement,
-                            onBackup = { secondary = "backup"; navScroll.expand() },
-                            onStorage = { secondary = "storage"; navScroll.expand() },
-                            onAbout = { secondary = "about"; navScroll.expand() })
+                ) { screen ->
+                    val screenState = when {
+                        screen.collection != null -> detailState
+                        screen.secondary == "backup" -> backupState
+                        screen.secondary == "storage" -> storageState
+                        screen.secondary == "stats" -> statsState
+                        screen.secondary == "about" -> aboutState
+                        screen.secondary == "disclaimer" -> disclaimerState
+                        screen.secondary == "license" -> licenseState
+                        screen.tab == "home" -> homeState
+                        screen.tab == "playlists" -> playlistState
+                        screen.tab == "mine" -> mineState
+                        else -> settingsState
+                    }
+                    val collapse = rememberGlasmioHeaderCollapse(screenState)
+                    val edge = rememberGlasmioHeaderScrollEdge(screenState)
+                    GlasmioPinnedPage(
+                        title = screen.title,
+                        modifier = Modifier.padding(end = if (landscape) 86.dp else 0.dp),
+                        bottomPadding = if (landscape) {
+                            100.dp
+                        } else 172.dp,
+                        topBarBlurProgress = edge,
+                        collapseProgress = collapse,
+                        onNavigateBack = if (screen.key == destination.key &&
+                            (screen.collection != null || screen.secondary != null)) backPage else null,
+                        actions = {
+                            if (screen.key == destination.key && screen.collection == null &&
+                                screen.secondary == null && screen.tab in setOf("home", "playlists")) {
+                                PlatformSelector(platform) {
+                                    platform = it
+                                }
+                            } else if (screen.key == destination.key && screen.collection == null &&
+                                screen.secondary == null && screen.tab == "mine") {
+                                // GlasmioTopBar already owns the optical glass layer: an
+                                // additional sampled GlassSurface here can recurse on the
+                                // page backdrop and crash GPU drivers when entering 我的.
+                                Row(Modifier.padding(end = 4.dp)
+                                    .clickable { secondary = "stats"; navScroll.expand() }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        SfIcon("chart.bar.xaxis", "听歌统计", size = 16.dp)
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("听歌统计", style = IosTypography.subheadline)
+                                }
+                                GlasmioIconButton(onClick = {
+                                    importPlatform = platform; importLink = ""; importError = ""; importDialog = true
+                                }) {
+                                    SfIcon(SfSymbol.MusicNoteSquareStackFilled, "导入在线歌单")
+                                }
+                            }
+                        },
+                    ) { padding ->
+                        val showSkeleton = screen.key == destination.key && (
+                            !pageGate.ready || when {
+                                screen.collection != null -> !pageGate.contentReady || detailBusy
+                                screen.secondary != null -> false
+                                screen.tab == "home" -> !pageGate.contentReady || chartBusy
+                                screen.tab == "playlists" -> !pageGate.contentReady || listsBusy
+                                else -> false
+                            }
+                        )
+                        if (showSkeleton) {
+                            PageSkeleton(screen.title,
+                                cards = screen.collection == null && screen.secondary == null &&
+                                    screen.tab in setOf("home", "playlists"),
+                                columns = user.settings.columns, padding = padding, collapse = collapse)
+                        } else when {
+                            screen.collection != null -> CollectionScreen(screen.title, detailTracks, detailState, padding, collapse,
+                                onSong = { song -> player.setQueue(detailTracks.items); onSong(song) }, user = user,
+                                saved = user.isCollectionSaved(screen.collection), onSave = saveCollection,
+                                collection = screen.collection,
+                                onLoadMore = onDetailMore, loadingMore = loadingMoreTracks)
+                            screen.secondary == "backup" -> BackupScreen(user, backupState, padding, collapse)
+                            screen.secondary == "storage" -> StorageManagerScreen(storageState, padding, collapse)
+                            screen.secondary == "stats" -> ListeningStatisticsScreen(user, statsState, padding, collapse)
+                            screen.secondary == "about" -> AboutScreen(aboutState, padding, collapse,
+                                onDisclaimer = { secondary = "disclaimer"; navScroll.expand() },
+                                onLicense = { secondary = "license"; navScroll.expand() })
+                            screen.secondary == "disclaimer" -> DisclaimerScreen(disclaimerState, padding, collapse)
+                            screen.secondary == "license" -> LicenseScreen(licenseState, padding, collapse)
+                            screen.tab == "home" -> HomeScreen(charts, recentPlaylists, chartBusy, homeState,
+                                padding, collapse, user.settings.columns,
+                                chartPage = chartPage, onChartPage = { chartPage = it },
+                                featuredPage = featuredPage,
+                                onFeaturedPrev = { if (featuredPage > 1) featuredPage-- },
+                                onFeaturedNext = onFeaturedNext, isSaved = user::isCollectionSaved,
+                                onSave = saveCollection, onOpen = { collection = it },
+                                onLists = { tab = "playlists" }, loadingMoreFeatured = loadingMoreFeatured)
+                            screen.tab == "playlists" -> PlaylistScreen(platform, playlists, listsBusy, sort, { sort = it },
+                                playlistState, padding, collapse, user.settings.columns,
+                                isSaved = user::isCollectionSaved, onSave = saveCollection,
+                                onOpen = { collection = it }, onLoadMore = onPlaylistMore,
+                                loadingMore = loadingMorePlaylists)
+                            screen.tab == "mine" -> MineScreen(user, player, mineState, padding, collapse,
+                                onImport = { launcher.launch(arrayOf("audio/*")) },
+                                onSong = { song ->
+                                    player.setQueue((user.recent + user.favorites)
+                                        .distinctBy { "${it.platform.key}:${it.id}" })
+                                    onSong(song)
+                                }, onOpenPlaylist = { collection = it }, onRefreshPlaylist = refreshCollection)
+                            else -> SettingsScreen(user, settingsState, padding, collapse,
+                                onAnnouncement = onAnnouncement,
+                                onBackup = { secondary = "backup"; navScroll.expand() },
+                                onStorage = { secondary = "storage"; navScroll.expand() },
+                                onAbout = { secondary = "about"; navScroll.expand() })
+                        }
                     }
                 }
             }
@@ -800,6 +895,12 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
             }
         }
     }
+}
+
+/** Observable gate: request work stays parked until the incoming Glasmio page is settled. */
+private class PageLoadGate {
+    var ready by mutableStateOf(false)
+    var contentReady by mutableStateOf(false)
 }
 
 private const val GLASS_RETRY_TIMEOUT_MS = 15_000L

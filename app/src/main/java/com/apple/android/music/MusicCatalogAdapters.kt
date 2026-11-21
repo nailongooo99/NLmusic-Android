@@ -132,9 +132,9 @@ internal object MusicCatalogAdapters {
     private fun qqTrack(item: JSONObject): MusicTrack? {
         val file = item.obj("file")
         val album = item.obj("album")
-        val mid = item.text("mid", "songmid")
+        val mid = item.text("mid", "songmid", "songMid")
         val mediaMid = file.text("media_mid")
-        val albumMid = album.text("mid", "albummid")
+        val albumMid = album.text("mid", "albummid").ifBlank { item.text("albummid") }
         val extra = JSONObject().put("songmid", mid).put("songId", item.text("id", "songid"))
             .put("strMediaMid", mediaMid).put("albumMid", albumMid)
             .put("albumId", albumMid).put("albumName", album.text("name", "title"))
@@ -146,7 +146,7 @@ internal object MusicCatalogAdapters {
             "https://y.gtimg.cn/music/photo_new/T002R300x300M000${albumMid}.jpg"
         else item.arr("singer").optJSONObject(0)?.text("mid")?.takeIf(String::isNotBlank)
             ?.let { "https://y.gtimg.cn/music/photo_new/T001R300x300M000${it}.jpg" }.orEmpty()
-        return track(mid.ifBlank { item.text("id", "songid") }, item.text("title", "name"),
+        return track(mid.ifBlank { item.text("id", "songid") }, item.text("title", "name", "songname"),
             item.artists("singer"), Platform.QQ, cover, extra, item.optLong("interval"))
     }
 
@@ -523,23 +523,91 @@ internal object MusicCatalogAdapters {
                 .put("method", "GetDetail").put("param", param))
                 .put("comm", JSONObject().put("uin", 0).put("format", "json").put("ct", 20).put("cv", 1859))
             postJson("https://u.y.qq.com/cgi-bin/musicu.fcg", req)
-        } else {
-            val request = JSONObject()
-                .put("comm", JSONObject().put("cv", 4747474).put("ct", 24).put("format", "json")
-                    .put("platform", "yqq.json").put("uin", 0))
-                .put("req_1", JSONObject().put("module", "music.srfDissInfo.aiDissInfo")
-                    .put("method", "uniform_get_Dissinfo")
-                    .put("param", JSONObject().put("disstid", col.id.toLongOrNull() ?: 0L)
-                        .put("userinfo", 1).put("tag", 1).put("orderlist", 1)
-                        .put("song_begin", (page - 1) * DETAIL_PAGE_SIZE).put("song_num", DETAIL_PAGE_SIZE).put("onlysonglist", 0)
-                        .put("enc_host_uin", "")))
-            postJson("https://u.y.qq.com/cgi-bin/musicu.fcg", request,
-                mapOf("Origin" to "https://y.qq.com", "Referer" to "https://y.qq.com/"))
+        } else return qqPlaylistTracks(col.id, page)
+        return response.obj("toplist").obj("data").arr("songInfoList")
+            .objects().mapNotNull(::qqTrack)
+    }
+
+    /**
+     * LX Mobile's TX songList.js uses uniform_get_Dissinfo and the legacy qzone endpoint.
+     * A newer CgiGetDiss envelope is attempted between them when QQ returns an error or
+     * changes the body shape. Never equate HTTP 200 with a successful playlist response.
+     */
+    private fun qqPlaylistTracks(playlistId: String, page: Int): List<MusicTrack> {
+        val id = playlistId.toLongOrNull()?.takeIf { it in 1L..9_007_199_254_740_991L }
+            ?: throw IOException("无效的 QQ 音乐歌单 ID")
+        val begin = (page - 1) * DETAIL_PAGE_SIZE
+        val headers = mapOf(
+            "Origin" to "https://y.qq.com",
+            "Referer" to "https://y.qq.com/n/yqq/playsquare/$id.html",
+        )
+        val comm = JSONObject().put("cv", 4747474).put("ct", 24).put("format", "json")
+            .put("inCharset", "utf-8").put("outCharset", "utf-8")
+            .put("platform", "yqq.json").put("needNewCode", 1).put("uin", 0)
+        val errors = mutableListOf<String>()
+        fun attempt(name: String, request: () -> List<MusicTrack>?): List<MusicTrack>? = try {
+            request().also { if (it == null) errors.add("$name 响应内容无效") }
+        } catch (e: Exception) {
+            errors.add("$name ${e.message.orEmpty().take(55)}")
+            null
         }
-        val list = if (col.kind == CollectionKind.BOARD)
-            response.obj("toplist").obj("data").arr("songInfoList")
-        else response.obj("req_1").obj("data").arr("songlist")
-        return list.objects().mapNotNull(::qqTrack)
+        // First use LX's music.srfDissInfo.aiDissInfo / uniform_get_Dissinfo.
+        val modern = attempt("QQ 歌单接口") {
+            val param = JSONObject().put("disstid", id).put("userinfo", 1)
+                .put("tag", 1).put("orderlist", 1).put("song_begin", begin)
+                .put("song_num", DETAIL_PAGE_SIZE).put("onlysonglist", 0)
+                .put("enc_host_uin", "")
+            val payload = JSONObject().put("comm", comm)
+                .put("req_1", JSONObject().put("module", "music.srfDissInfo.aiDissInfo")
+                    .put("method", "uniform_get_Dissinfo").put("param", param))
+            qqPlaylistSongs(postJson("https://u.y.qq.com/cgi-bin/musicu.fcg", payload, headers), "req_1", begin)
+        }
+        if (modern != null) return modern
+        // Compatible musicu request when the LX uniform method returns a business error.
+        val alternate = attempt("QQ 歌单兼容接口") {
+            val param = JSONObject().put("disstid", id).put("dirid", 0)
+                .put("tag", true).put("userinfo", true).put("orderlist", true)
+                .put("song_begin", begin).put("song_num", DETAIL_PAGE_SIZE)
+                .put("onlysonglist", false)
+            val payload = JSONObject().put("comm", comm)
+                .put("req_1", JSONObject().put("module", "music.srfDissInfo.DissInfo")
+                    .put("method", "CgiGetDiss").put("param", param))
+            qqPlaylistSongs(postJson("https://u.y.qq.com/cgi-bin/musicu.fcg", payload, headers), "req_1", begin)
+        }
+        if (alternate != null) return alternate
+        // Last resort: the exact older LX TX songList.js list-detail CGI (page 1 only).
+        if (page == 1) {
+            val legacy = attempt("QQ 旧版接口") {
+                val url = "https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg" +
+                    "?type=1&json=1&utf8=1&onlysong=0&new_format=1&disstid=$id" +
+                    "&loginUin=0&hostUin=0&format=json&inCharset=utf8&outCharset=utf-8" +
+                    "&notice=0&platform=yqq.json&needNewCode=0"
+                qqPlaylistSongs(json(url, headers), "cdlist")
+            }
+            if (legacy != null) return legacy
+        }
+        throw IOException("QQ 音乐未提供该公开歌单的有效数据；可能已设为私密或接口调整（${errors.take(2).joinToString("；")}）")
+    }
+
+    /** Return null for an invalid envelope, but an empty list for a genuinely empty playlist. */
+    internal fun qqPlaylistSongs(
+        response: JSONObject, envelope: String, offset: Int = 0,
+    ): List<MusicTrack>? {
+        if (response.has("code") && response.optInt("code", -1) != 0) return null
+        val data = if (envelope == "cdlist") {
+            if (response.optInt("subcode", -1) != 0) return null
+            response.optJSONArray("cdlist")?.optJSONObject(0)
+        } else {
+            val section = response.optJSONObject(envelope) ?: return null
+            if (section.optInt("code", -1) != 0) return null
+            section.optJSONObject("data")
+        } ?: return null
+        val songList = data.optJSONArray("songlist") ?: return null
+        // Some failed/private requests report a nonzero total but omit songs. In that
+        // case try LX's fallback instead of accepting a falsely empty playlist.
+        if (songList.length() == 0 && data.optInt("total_song_num", 0) > offset) return null
+        val songs = songList.objects().mapNotNull(::qqTrack)
+        return songs.takeIf { it.isNotEmpty() || songList.length() == 0 }
     }
 
     private fun wyTracks(col: MusicCollection, page: Int): List<MusicTrack> {

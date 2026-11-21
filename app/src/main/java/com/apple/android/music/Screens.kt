@@ -322,6 +322,63 @@ private fun InfoNote(message: String) {
     }
 }
 
+/**
+ * First-frame-only content shell. Its materials, corner radii and layout cells use the
+ * bundled Glasmio theme rather than an unrelated loading UI. Static placeholders avoid
+ * running shimmer or cover decodes while the page transition is settling.
+ */
+@Composable
+internal fun PageSkeleton(
+    title: String, cards: Boolean, columns: Int,
+    padding: PaddingValues, collapse: Float,
+) {
+    val colors = LocalGlassColors.current
+    val ink = colors.secondaryContent.copy(alpha = if (colors.isDark) 0.28f else 0.17f)
+    val shape = RoundedCornerShape(9.dp)
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
+        contentPadding = padding,
+        userScrollEnabled = false,
+        verticalArrangement = Arrangement.spacedBy(if (cards) 12.dp else 9.dp),
+    ) {
+        item(key = "skeleton-title") { LargeTitle(title, collapse) }
+        item(key = "skeleton-section") {
+            Box(Modifier.padding(top = 10.dp, bottom = 6.dp).width(116.dp).height(22.dp)
+                .clip(shape).background(ink))
+        }
+        if (cards) {
+            items(3, key = { "skeleton-cards-$it" }) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    repeat(columns.coerceIn(2, 4)) {
+                        GlasmioCard(Modifier.weight(1f)) {
+                            Column(Modifier.fillMaxWidth().padding(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape).background(ink))
+                                Box(Modifier.fillMaxWidth(.85f).height(12.dp).clip(shape).background(ink))
+                                Box(Modifier.fillMaxWidth(.55f).height(12.dp).clip(shape).background(ink))
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            items(6, key = { "skeleton-row-$it" }) {
+                GlasmioCard(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth().height(68.dp).padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(48.dp).clip(shape).background(ink))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Box(Modifier.fillMaxWidth(.72f).height(15.dp).clip(shape).background(ink))
+                            Box(Modifier.fillMaxWidth(.45f).height(11.dp).clip(shape).background(ink))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** The settings entry and search-page trash icon share one destructive confirmation. */
 @Composable
 private fun ConfirmClearSearchHistory(user: UserData, onDismiss: () -> Unit) {

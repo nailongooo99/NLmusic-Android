@@ -12,28 +12,32 @@ class Uri
 KOTLIN
 cat > "$TMP/org/json/JSONObject.kt" <<'KOTLIN'
 package org.json
+/** Minimal in-memory JSON model so the real QQ decoder can be tested offline. */
 class JSONObject() {
     constructor(json: String): this()
-    fun put(key: String, value: Any?): JSONObject = this
-    fun optJSONObject(key: String): JSONObject? = null
-    fun optJSONArray(key: String): JSONArray? = null
-    fun opt(key: String): Any? = null
-    fun keys(): MutableIterator<String> = mutableListOf<String>().iterator()
-    fun optString(key: String, fallback: String = ""): String = fallback
-    fun optLong(key: String, fallback: Long = 0L): Long = fallback
-    fun optInt(key: String, fallback: Int = 0): Int = fallback
-    fun has(key: String): Boolean = false
-    fun length(): Int = 0
+    private val values = mutableMapOf<String, Any?>()
+    fun put(key: String, value: Any?): JSONObject { values[key] = value; return this }
+    fun optJSONObject(key: String): JSONObject? = values[key] as? JSONObject
+    fun optJSONArray(key: String): JSONArray? = values[key] as? JSONArray
+    fun opt(key: String): Any? = values[key]
+    fun keys(): MutableIterator<String> = values.keys.iterator()
+    fun optString(key: String, fallback: String = ""): String = values[key]?.toString() ?: fallback
+    fun optLong(key: String, fallback: Long = 0L): Long = values[key]?.toString()?.toLongOrNull() ?: fallback
+    fun optInt(key: String, fallback: Int = 0): Int = values[key]?.toString()?.toIntOrNull() ?: fallback
+    fun has(key: String): Boolean = values.containsKey(key)
+    fun length(): Int = values.size
 }
 class JSONArray() {
     constructor(json: String): this()
-    fun put(value: Any?): JSONArray = this
-    fun length(): Int = 0
-    fun optJSONObject(index: Int): JSONObject? = null
-    fun optJSONArray(index: Int): JSONArray? = null
-    fun opt(index: Int): Any? = null
-    fun optString(index: Int): String = ""
+    private val values = mutableListOf<Any?>()
+    fun put(value: Any?): JSONArray { values.add(value); return this }
+    fun length(): Int = values.size
+    fun optJSONObject(index: Int): JSONObject? = values.getOrNull(index) as? JSONObject
+    fun optJSONArray(index: Int): JSONArray? = values.getOrNull(index) as? JSONArray
+    fun opt(index: Int): Any? = values.getOrNull(index)
+    fun optString(index: Int): String = values.getOrNull(index)?.toString() ?: ""
 }
+
 KOTLIN
 cat > "$TMP/com/apple/android/music/Smoke.kt" <<'KOTLIN'
 package com.apple.android.music
@@ -77,7 +81,41 @@ fun main() = runBlocking {
     check(MusicApi.playlists(Platform.NETEASE, SortType.RECOMMEND).items.isEmpty())
     check(MusicApi.search(Platform.QQ, "").items.isEmpty())
     check(MusicApi.searchPlaylists(Platform.QQ, "").items.isEmpty())
-    println("PASS Kotlin JVM compilation: MusicApi + MusicCatalogAdapters; offline URL and filter checks")
+    val song = JSONObject().put("mid", "003QQPlaylistMid").put("title", "QQ试听曲目")
+        .put("interval", 220).put("file", JSONObject().put("size_128mp3", 1000))
+        .put("album", JSONObject().put("mid", "000QQAlbum"))
+        .put("singer", org.json.JSONArray().put(JSONObject().put("name", "歌手")))
+    val payload = JSONObject().put("code", 0)
+        .put("req_1", JSONObject().put("code", 0)
+            .put("data", JSONObject().put("songlist", org.json.JSONArray().put(song))))
+    val tracks = MusicCatalogAdapters.qqPlaylistSongs(payload, "req_1")
+    check(tracks?.singleOrNull()?.id == "003QQPlaylistMid") { "QQ playlist did not decode" }
+    check(tracks?.singleOrNull()?.artist == "歌手") { "QQ singer was not mapped" }
+    val badCode = JSONObject().put("code", 0)
+        .put("req_1", JSONObject().put("code", 2000)
+            .put("data", JSONObject().put("songlist", org.json.JSONArray().put(song))))
+    check(MusicCatalogAdapters.qqPlaylistSongs(badCode, "req_1") == null)
+    check(MusicCatalogAdapters.qqPlaylistSongs(JSONObject().put("code", 0), "req_1") == null)
+    val empty = JSONObject().put("code", 0)
+        .put("req_1", JSONObject().put("code", 0)
+            .put("data", JSONObject().put("songlist", org.json.JSONArray())))
+    check(MusicCatalogAdapters.qqPlaylistSongs(empty, "req_1")?.isEmpty() == true)
+    val reportedButMissing = JSONObject().put("code", 0)
+        .put("req_1", JSONObject().put("code", 0)
+            .put("data", JSONObject().put("total_song_num", 16)
+                .put("songlist", org.json.JSONArray())))
+    check(MusicCatalogAdapters.qqPlaylistSongs(reportedButMissing, "req_1") == null)
+    check(MusicCatalogAdapters.qqPlaylistSongs(reportedButMissing, "req_1", 100)?.isEmpty() == true)
+    val legacy = JSONObject().put("code", 0).put("subcode", 0)
+        .put("cdlist", org.json.JSONArray().put(JSONObject()
+            .put("songlist", org.json.JSONArray().put(song))))
+    check(MusicCatalogAdapters.qqPlaylistSongs(legacy, "cdlist")?.singleOrNull()?.id == "003QQPlaylistMid")
+    check(MusicCatalogAdapters.qqPlaylistSongs(legacy.put("subcode", 10), "cdlist") == null)
+    val invalidTracks = JSONObject().put("code", 0)
+        .put("req_1", JSONObject().put("code", 0)
+            .put("data", JSONObject().put("songlist", org.json.JSONArray().put(JSONObject().put("title", "无效曲目")))))
+    check(MusicCatalogAdapters.qqPlaylistSongs(invalidTracks, "req_1") == null)
+    println("PASS Kotlin JVM compilation + QQ modern/legacy response decoding and failure guards")
 }
 KOTLIN
 KOTLIN_LIB=$(dirname "$(command -v kotlinc)")/../lib/kotlinx-coroutines-core-jvm.jar

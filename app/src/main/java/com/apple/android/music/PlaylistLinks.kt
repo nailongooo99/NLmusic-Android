@@ -8,8 +8,12 @@ import java.net.URI
  */
 object PlaylistLinks {
     fun parse(input: String, fallback: Platform): MusicCollection? {
-        val raw = input.trim()
-        if (raw.length !in 1..1200) return null
+        val pasted = input.trim()
+        if (pasted.length !in 1..1200) return null
+        // QQ/WeChat share messages may wrap the official HTTPS URL in a caption.
+        // Only the extracted URL is parsed; its hostname still has to be allowlisted.
+        val raw = Regex("""https://[^\s<>"“”]+""", RegexOption.IGNORE_CASE)
+            .find(pasted)?.value?.trimEnd('。', '，', '、', ')', '）', ']', '】') ?: pasted
         val id: String
         val platform: Platform
         if (raw.matches(Regex("[0-9]{1,20}"))) {
@@ -29,6 +33,8 @@ object PlaylistLinks {
             }
             val target = (link.rawPath.orEmpty() + "?" + link.rawQuery.orEmpty() + "#" + link.rawFragment.orEmpty())
             val patterns = when (platform) {
+                // Both /n/ryqq/ and /n/ryqq_v2/ share the same /playlist/<ID> form.
+                // LX's secondary rule also recognizes i.y.qq.com share ?id=<ID> links.
                 Platform.QQ -> listOf("/playlist/(\\d+)", "[?&]id=(\\d+)")
                 Platform.NETEASE -> listOf("[?&]id=(\\d+)", "/playlist/(\\d+)")
                 Platform.KUGOU -> listOf("/special/single/(\\d+)\\.html", "/plist/list/(\\d+)",
@@ -42,6 +48,10 @@ object PlaylistLinks {
         }
         // Keep links bounded and consistent with the persisted playlist ID schema.
         if (!id.matches(Regex("[0-9]{1,20}"))) return null
+        // QQ's JSON numeric disstid must fit JavaScript's exact integer range; never use 0.
+        if (platform == Platform.QQ && id.toLongOrNull()?.let {
+                it in 1L..9_007_199_254_740_991L
+            } != true) return null
         return MusicCollection(id, "已导入 · ${platform.title} $id", platform,
             CollectionKind.PLAYLIST, subtitle = "点击读取该歌单歌曲")
     }
