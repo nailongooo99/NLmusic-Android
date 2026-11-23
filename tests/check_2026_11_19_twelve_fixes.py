@@ -24,7 +24,7 @@ checks = {
         'fun completeWithBase(' in L and
         all(f'LyricFormat.{x}' in G for x in ['YRC','QRC','KRC','LRCX','MRC']) and
         G.count('LyricsParser.completeWithBase(') >= 4 and
-        'LyricText(line, position, i == active' in F and 'maxLines = Int.MAX_VALUE' in F and
+        'LyricText(line, if (i == active) position.value else 0, i == active' in F and 'maxLines = Int.MAX_VALUE' in F and
         'complete-v2:' in R,
     '04b Timing tags are not eaten by HTML decoder':
         'LyricsParser.parse(cleanLyricText(raw), format)' in G and

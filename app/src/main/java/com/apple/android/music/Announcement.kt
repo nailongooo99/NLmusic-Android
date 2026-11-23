@@ -71,7 +71,10 @@ internal class AnnouncementRepository(context: Context) {
             }
         } finally { loading = false }
         currentHash = if (content.isBlank()) "" else hash(content)
-        val unread = currentHash.isNotBlank() && store.getString("readHash", "") != currentHash
+        // A corrupted SharedPreferences value can be ClassCastException. A broken
+        // announcement receipt should be treated as unread, never as an app crash.
+        val readHash = runCatching { store.getString("readHash", "") }.getOrNull().orEmpty()
+        val unread = currentHash.isNotBlank() && readHash != currentHash
         visible = force || unread || (content.isBlank() && error.isNotBlank())
     }
 }

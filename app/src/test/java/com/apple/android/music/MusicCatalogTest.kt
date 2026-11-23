@@ -28,7 +28,7 @@ class MusicCatalogTest {
         val s = Preferences()
         assertEquals("跟随系统", s.theme)
         assertEquals(3, s.columns)
-        assertFalse("Experimental GPU refraction must be opt-in on first launch", s.liquidGlassEnabled)
+        assertTrue("The existing glass preference is retained; startup renders safely first", s.liquidGlassEnabled)
         assertTrue(s.rememberProgress)
         assertTrue(s.simultaneousPlayback)
         assertTrue(s.lyricTranslation)

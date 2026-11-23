@@ -2,6 +2,9 @@ package com.apple.android.music
 
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,8 +21,15 @@ data class ResultPage<T>(
 /** Metadata requests follow LX source adapters. Unofficial upstream endpoints may change without notice. */
 object MusicApi {
     private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
-    private val cachedLists = mutableMapOf<String, Pair<Long, ResultPage<MusicCollection>>>()
+    private val cachedLists = object : LinkedHashMap<String, Pair<Long, ResultPage<MusicCollection>>>(32, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, ResultPage<MusicCollection>>>?) =
+            size > 48
+    }
     private const val CACHE_MS = 3 * 60 * 1000L
+    private const val DAILY_CACHE_MS = 10 * 60 * 1000L
+    private val dailyMutex = Mutex()
+    @Volatile private var cachedDaily: Pair<Long, ResultPage<MusicTrack>>? = null
+    @Volatile private var dailyGeneration = 0L
 
 
     /** Maximum 2 MiB JSON, 8s connect / 10s read, HTTPS only. No permissive TLS or user tokens. */
@@ -41,6 +51,42 @@ object MusicApi {
             }
             return JSONObject(bytes.toString(Charsets.UTF_8))
         } finally { conn.disconnect() }
+    }
+
+    /**
+     * Load the NetEase new-song feed with one in-flight request and a bounded stale cache.
+     * The network adapter and JSON mapping run off the UI thread; a failed refresh can still
+     * render the most recently decoded songs instead of blanking the home section.
+     */
+    suspend fun dailyRecommendations(force: Boolean = false): ResultPage<MusicTrack> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val generationAtStart = dailyGeneration
+        cachedDaily?.takeIf { !force && now - it.first < DAILY_CACHE_MS }?.let { return@withContext it.second }
+        dailyMutex.withLock {
+            val refreshedAt = System.currentTimeMillis()
+            // A refresh that completed while this caller waited already satisfies it,
+            // including callers that independently requested a forced refresh.
+            if (dailyGeneration != generationAtStart) cachedDaily?.let { return@withLock it.second }
+            cachedDaily?.takeIf { !force && refreshedAt - it.first < DAILY_CACHE_MS }?.let { return@withLock it.second }
+            val stale = cachedDaily?.second
+            try {
+                // The capped metadata response is small; keep its blocking HTTPS read on
+                // IO and decode/map it away from Compose's main thread.
+                val tracks = withTimeout(15_000L) { MusicCatalogAdapters.neteaseDailyRecommendations() }
+                val result = ResultPage(tracks, isLive = true)
+                cachedDaily = System.currentTimeMillis() to result
+                dailyGeneration++
+                result
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                if (stale != null && stale.items.isNotEmpty()) {
+                    stale.copy(note = "网络更新失败，暂时显示上次加载的每日推荐")
+                } else {
+                    ResultPage(emptyList(), "每日推荐暂不可用：${error.message.orEmpty().take(90)}", false)
+                }
+            }
+        }
     }
 
     private fun JSONObject.obj(k: String) = optJSONObject(k) ?: JSONObject()

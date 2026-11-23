@@ -1,5 +1,6 @@
 package com.apple.android.music
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
@@ -7,9 +8,15 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
@@ -37,14 +44,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
@@ -54,15 +69,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.zIndex
 import io.github.neoruaa.glasmio.core.*
 import io.github.neoruaa.glasmio.icons.*
 import io.github.neoruaa.glasmio.preference.*
 import io.github.neoruaa.glasmio.scaffold.*
 import io.github.neoruaa.glasmio.ui.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.roundToInt
+import kotlin.math.tanh
 
 private fun platformAccent(p: Platform): Color = when (p) {
     Platform.QQ -> Color(0xFF4CBF9A)
@@ -284,16 +306,69 @@ fun PlatformSelector(selected: Platform, onSelect: (Platform) -> Unit) {
     }
 }
 
+@Composable
+private fun GlasmioCascadeChoiceRow(
+    title: String, value: String, choices: List<String>,
+    showTopSeparator: Boolean = true, onSelect: (String) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    var anchor by remember { mutableStateOf<Rect?>(null) }
+    GlasmioListRow(title, detail = value, showTopSeparator = showTopSeparator,
+        modifier = Modifier.onGloballyPositioned { anchor = it.boundsInWindow() },
+        onClick = { open = true },
+        trailing = { SfIcon("chevron.up.chevron.down", "展开选项", size = 15.dp,
+            tint = LocalGlassColors.current.secondaryContent) })
+    if (open) {
+        GlasmioCascadingMenu(
+            anchorBounds = anchor,
+            items = choices.map { choice -> GlasmioCascadingMenuItem(
+                title = choice,
+                icon = {
+                    if (choice == value) SfIcon("checkmark", "已选择", size = 17.dp)
+                    else Spacer(Modifier.size(17.dp))
+                },
+                onClick = { onSelect(choice); open = false },
+            ) },
+            title = title,
+            expandedDescription = "选择$title",
+            collapsedDescription = "收起${title}选项",
+            onDismiss = { open = false },
+        )
+    }
+}
+
 /** Literal implementation of the sample's threshold-driven large-title treatment. */
 @Composable
-internal fun LargeTitle(title: String, collapse: Float) {
+internal fun LargeTitle(title: String, collapse: Float, onBoundsChanged: ((Rect) -> Unit)? = null) {
+    // Blurring a scrolling title creates an off-screen GPU layer every frame.
+    // The original effect remains available when experimental glass is opted in.
+    val blurEffect = if (LocalGlassAppearance.current.usesRefraction) Modifier.blur(6.dp * collapse)
+        else Modifier
+    var textLayout by remember(title) { mutableStateOf<TextLayoutResult?>(null) }
     Text(title, style = IosTypography.largeTitle, fontWeight = FontWeight.Bold,
+        onTextLayout = { textLayout = it },
         modifier = Modifier.fillMaxWidth()
+            .onGloballyPositioned { coordinates ->
+                val layout = textLayout
+                if (onBoundsChanged != null && layout != null && title.isNotEmpty()) {
+                    var left = Float.POSITIVE_INFINITY
+                    var top = Float.POSITIVE_INFINITY
+                    var right = Float.NEGATIVE_INFINITY
+                    var bottom = Float.NEGATIVE_INFINITY
+                    for (index in title.indices) {
+                        val glyph = layout.getBoundingBox(index)
+                        left = minOf(left, glyph.left); top = minOf(top, glyph.top)
+                        right = maxOf(right, glyph.right); bottom = maxOf(bottom, glyph.bottom)
+                    }
+                    onBoundsChanged(Rect(coordinates.localToRoot(Offset(left, top)),
+                        coordinates.localToRoot(Offset(right, bottom))))
+                }
+            }
             .graphicsLayer {
                 alpha = 1f - collapse
                 scaleX = 1f - 0.04f * collapse
                 scaleY = scaleX
-            }.blur(6.dp * collapse)
+            }.then(blurEffect)
             .offset(y = (-10).dp)
             .padding(horizontal = 4.dp, vertical = 6.dp))
 }
@@ -330,7 +405,7 @@ private fun InfoNote(message: String) {
 @Composable
 internal fun PageSkeleton(
     title: String, cards: Boolean, columns: Int,
-    padding: PaddingValues, collapse: Float,
+    padding: PaddingValues, collapse: Float, onHomeTitleBounds: ((Rect) -> Unit)? = null,
 ) {
     val colors = LocalGlassColors.current
     val ink = colors.secondaryContent.copy(alpha = if (colors.isDark) 0.28f else 0.17f)
@@ -341,7 +416,7 @@ internal fun PageSkeleton(
         userScrollEnabled = false,
         verticalArrangement = Arrangement.spacedBy(if (cards) 12.dp else 9.dp),
     ) {
-        item(key = "skeleton-title") { LargeTitle(title, collapse) }
+        item(key = "skeleton-title") { LargeTitle(title, collapse, onBoundsChanged = if (title == "首页") onHomeTitleBounds else null) }
         item(key = "skeleton-section") {
             Box(Modifier.padding(top = 10.dp, bottom = 6.dp).width(116.dp).height(22.dp)
                 .clip(shape).background(ink))
@@ -440,6 +515,9 @@ private fun LazyListScope.collectionGrid(
 fun HomeScreen(
     charts: ResultPage<MusicCollection>, featured: ResultPage<MusicCollection>, loading: Boolean,
     state: LazyListState, padding: PaddingValues, collapse: Float, columns: Int,
+    daily: ResultPage<MusicTrack>, dailyLoading: Boolean, currentTrack: MusicTrack?, playing: Boolean,
+    onDailyPlay: (List<MusicTrack>, Int) -> Unit, onDailyRetry: () -> Unit,
+    onHomeTitleBounds: ((Rect) -> Unit)? = null,
     chartPage: Int, onChartPage: (Int) -> Unit,
     featuredPage: Int, onFeaturedPrev: () -> Unit, onFeaturedNext: () -> Unit,
     isSaved: (MusicCollection) -> Boolean, onSave: (MusicCollection) -> Unit,
@@ -456,7 +534,10 @@ fun HomeScreen(
     val hasMoreFeatured = featured.items.size > currentFeaturedPage * 9 || featured.hasMore
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item(key = "title") { LargeTitle("首页", collapse) }
+        item(key = "title") { LargeTitle("首页", collapse, onBoundsChanged = onHomeTitleBounds) }
+        item(key = "daily-recommendations") {
+            DailyRecommendationHero(daily, dailyLoading, currentTrack, playing, onDailyPlay, onDailyRetry)
+        }
         item(key = "board-heading") { SectionHeader("音乐排行榜") }
         if (charts.note.isNotBlank()) item(key = "board-note") { InfoNote(charts.note) }
         collectionGrid("charts-$currentChartPage-$columns", chartCards, columns, isSaved, onSave, onOpen)
@@ -496,6 +577,239 @@ fun HomeScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DailyRecommendationHero(
+    page: ResultPage<MusicTrack>, loading: Boolean, currentTrack: MusicTrack?, playing: Boolean,
+    onPlay: (List<MusicTrack>, Int) -> Unit, onRetry: () -> Unit,
+) {
+    val tracks = page.items
+    var selectedId by remember { mutableStateOf<String?>(null) }
+    val selectedIndex = tracks.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 } ?: 0
+    val selected = tracks.getOrNull(selectedIndex)
+    LaunchedEffect(selected?.platform, selected?.id) { selectedId = selected?.let { "${it.platform.key}:${it.id}" } }
+    val isSelectedPlaying = selected != null && currentTrack?.sameSong(selected) == true && playing
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 3.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("每日推荐", style = IosTypography.title2, fontWeight = FontWeight.SemiBold)
+                Text("网易云新歌 · 可用奶龙音乐音源播放", style = IosTypography.caption1,
+                    color = LocalGlassColors.current.secondaryContent)
+            }
+            GlasmioButton(onClick = { if (tracks.isNotEmpty()) onPlay(tracks, 0) },
+                enabled = tracks.isNotEmpty(), size = GlasmioButtonSize.Small) {
+                SfIcon(SfSymbol.PlayFilled, "播放全部", size = 15.dp)
+                Spacer(Modifier.width(5.dp))
+                Text("播放全部")
+            }
+        }
+        when {
+            tracks.isNotEmpty() -> {
+                key(tracks.map { "${it.platform.key}:${it.id}" }) {
+                    RecommendationCoverFlow(tracks, selectedIndex,
+                        onSelect = { index -> selectedId = "${tracks[index].platform.key}:${tracks[index].id}" },
+                        showRecord = isSelectedPlaying,
+                        onPlay = { if (selected != null) onPlay(tracks, selectedIndex) })
+                }
+                selected?.let { song ->
+                    Crossfade(song, animationSpec = tween(220), label = "daily recommendation caption") { shown ->
+                        Column(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(shown.title, style = IosTypography.headline, fontWeight = FontWeight.SemiBold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(shown.artist.ifBlank { "未知歌手" }, style = IosTypography.caption1,
+                                color = LocalGlassColors.current.secondaryContent,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                if (page.note.isNotBlank()) Text(page.note, Modifier.fillMaxWidth().padding(top = 5.dp),
+                    style = IosTypography.caption2, color = LocalGlassColors.current.secondaryContent,
+                    textAlign = TextAlign.Center)
+            }
+            loading -> RecommendationLoadingDeck()
+            else -> GlasmioGroupedList {
+                GlasmioListRow("每日推荐暂不可用", subtitle = page.note.ifBlank { "检查网络后重试" },
+                    showTopSeparator = false, onClick = onRetry,
+                    trailing = { SfIcon("arrow.clockwise", "重新加载", size = 17.dp) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecommendationLoadingDeck() {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val coverSize = (maxWidth / 2.38f).coerceIn(128.dp, 184.dp)
+            Row(Modifier.fillMaxWidth().height(coverSize + 34.dp), horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically) {
+                repeat(3) { index ->
+                    Box(Modifier.size(coverSize * if (index == 1) 1f else .78f)
+                        .offset(x = ((index - 1) * 52).dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(LocalGlassColors.current.separator.copy(alpha = .48f)))
+                }
+            }
+        }
+        Text("正在读取每日推荐…", style = IosTypography.caption1,
+            color = LocalGlassColors.current.secondaryContent)
+    }
+}
+
+@Composable
+private fun RecommendationCoverFlow(
+    tracks: List<MusicTrack>, selected: Int, onSelect: (Int) -> Unit,
+    showRecord: Boolean, onPlay: () -> Unit,
+) {
+    val select by rememberUpdatedState(onSelect)
+    val scope = rememberCoroutineScope()
+    var targetPosition by remember { mutableFloatStateOf(selected.toFloat()) }
+    val position = remember { Animatable(selected.toFloat()) }
+    var release by remember { mutableIntStateOf(0) }
+    var releaseVelocity by remember { mutableStateOf<Float?>(null) }
+    var dragPosition by remember { mutableFloatStateOf(selected.toFloat()) }
+    var dragging by remember { mutableStateOf(false) }
+    val renderedPosition = remember { derivedStateOf { if (dragging) dragPosition else position.value } }
+    val foreground = remember { derivedStateOf { renderedPosition.value.roundToInt() } }
+
+    LaunchedEffect(selected, release) {
+        val from = Math.floorMod(targetPosition.roundToInt(), tracks.size)
+        val difference = selected - from
+        val delta = when {
+            difference > tracks.size / 2 -> difference - tracks.size
+            difference < -tracks.size / 2 -> difference + tracks.size
+            else -> difference
+        }
+        targetPosition += delta
+        if (!dragging) {
+            val velocity = releaseVelocity ?: position.velocity
+            releaseVelocity = null
+            position.animateTo(targetPosition,
+                spring(dampingRatio = .94f, stiffness = 135f, visibilityThreshold = .001f),
+                initialVelocity = velocity)
+        }
+    }
+    val recordReveal by animateFloatAsState(if (showRecord) 1f else 0f,
+        spring(dampingRatio = .94f, stiffness = 115f), label = "daily vinyl reveal")
+    val rotation = remember { Animatable(0f) }
+    LaunchedEffect(showRecord, tracks.getOrNull(selected)?.id, MusicRuntime.isForeground) {
+        if (!showRecord || !MusicRuntime.isForeground) return@LaunchedEffect
+        while (true) {
+            rotation.animateTo(rotation.value + 360f, tween(6_000, easing = LinearEasing))
+            if (rotation.value > 720f) rotation.snapTo(rotation.value % 360f)
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxWidth().semantics {
+        stateDescription = "第 ${selected + 1} 首，共 ${tracks.size} 首"
+        customActions = listOf(
+            CustomAccessibilityAction("上一首推荐") {
+                if (tracks.size > 1) { onSelect(Math.floorMod(selected - 1, tracks.size)); true } else false
+            },
+            CustomAccessibilityAction("下一首推荐") {
+                if (tracks.size > 1) { onSelect((selected + 1) % tracks.size); true } else false
+            })
+    }, contentAlignment = Alignment.Center) {
+        val coverSize = (maxWidth / 2.38f).coerceIn(128.dp, 184.dp)
+        val gestureDistance = coverSize * .65f
+        val stage = Modifier.fillMaxWidth().height(coverSize + 34.dp)
+            .pointerInput(tracks.map { "${it.platform.key}:${it.id}" }, gestureDistance) {
+                var start = 0f
+                var pulled = 0f
+                var nearest = selected
+                val velocityTracker = VelocityTracker()
+                fun finish(cancelled: Boolean) {
+                    val released = dragPosition
+                    val velocity = if (cancelled || tracks.size <= 1) 0f else
+                        -velocityTracker.calculateVelocity().x / gestureDistance.toPx()
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        position.snapTo(released)
+                        targetPosition = released.roundToInt().toFloat()
+                        if (!cancelled) {
+                            targetPosition = (released + velocity * .12f)
+                                .coerceIn(released - 1f, released + 1f).roundToInt().toFloat()
+                            select(Math.floorMod(targetPosition.roundToInt(), tracks.size))
+                        }
+                        releaseVelocity = velocity
+                        dragging = false
+                        release++
+                    }
+                }
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        start = renderedPosition.value; pulled = 0f; dragPosition = start; dragging = true
+                        nearest = start.roundToInt(); velocityTracker.resetTracking()
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) { position.stop() }
+                    },
+                    onDragCancel = { finish(true) }, onDragEnd = { finish(false) },
+                ) { change, amount ->
+                    change.consume()
+                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                    pulled += amount
+                    if (tracks.size > 1) {
+                        dragPosition = start - pulled / gestureDistance.toPx()
+                        val next = dragPosition.roundToInt()
+                        if (next != nearest) {
+                            nearest = next
+                            select(Math.floorMod(next, tracks.size))
+                        }
+                    }
+                }
+            }
+        Box(stage, contentAlignment = Alignment.Center) {
+            val visible = minOf(tracks.size, 7)
+            val center = foreground.value
+            for (slot in center - (visible - 1) / 2..center + visible / 2) key(slot) {
+                val index = Math.floorMod(slot, tracks.size)
+                Box(Modifier.size(coverSize).zIndex(10f - abs(slot - center)).graphicsLayer {
+                    val relative = slot - renderedPosition.value
+                    val depth = abs(relative)
+                    val scale = exp(-depth * .20f)
+                    translationX = tanh(relative * .70f) * coverSize.toPx() * .98f
+                    translationY = (1f - scale) * coverSize.toPx() * .40f
+                    scaleX = scale; scaleY = scale
+                    rotationZ = tanh(relative * .55f) * 12f
+                    alpha = (1f - (depth - 1f).coerceAtLeast(0f) * .14f).coerceIn(.35f, 1f)
+                }) {
+                    if (index == selected) RecordArtwork(tracks[index], Modifier.size(coverSize * .9f)
+                        .align(Alignment.Center).graphicsLayer {
+                            translationX = coverSize.toPx() * .52f * recordReveal
+                            rotationZ = rotation.value
+                        })
+                    Artwork(tracks[index].cover, tracks[index].platform, tracks[index].title,
+                        Modifier.fillMaxSize().clip(RoundedCornerShape(13.dp))
+                            .clickable(role = Role.Button,
+                                onClickLabel = if (index == selected) "播放推荐歌曲" else "浏览${tracks[index].title}") {
+                                if (index == selected) onPlay() else onSelect(index)
+                            }, track = tracks[index])
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecordArtwork(track: MusicTrack, modifier: Modifier = Modifier) {
+    val accent = LocalGlassColors.current.accent
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val radius = size.minDimension / 2
+            // Do not create a zero-radius RadialGradientShader during a measure transition.
+            if (radius <= 0f || !radius.isFinite()) return@Canvas
+            drawCircle(Brush.radialGradient(listOf(Color(0xFF3B3D41), Color(0xFF131416), Color(0xFF282A2E)), radius = radius))
+            for (ring in 0..11) drawCircle(Color.White.copy(alpha = if (ring % 3 == 0) .13f else .045f),
+                radius * (.44f + ring * .042f), style = Stroke(.8.dp.toPx()))
+            drawArc(Color.White.copy(alpha = .16f), 210f, 48f, false,
+                topLeft = Offset(radius * .16f, radius * .16f), size = size * .84f, style = Stroke(2.dp.toPx()))
+            drawCircle(accent, radius * .26f)
+            drawCircle(Color(0xFF101113), radius * .055f)
+        }
+        Artwork(track.cover, track.platform, track.title,
+            Modifier.fillMaxSize(.27f), circular = true, track = track)
     }
 }
 
@@ -654,6 +968,8 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
     var scaleDraft by remember { mutableFloatStateOf(100f) }
     var bluetoothWarning by remember { mutableStateOf(false) }
     var clearHistoryConfirmation by remember { mutableStateOf(false) }
+    var safeRecoveryMessage by remember { mutableStateOf("") }
+    val context = LocalContext.current
     val s = user.settings
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -670,10 +986,11 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
         item { GlasmioPreferenceGroupTitle("主题设置") }
         item {
             GlasmioGroupedList {
-                GlasmioListRow("主题颜色", detail = s.theme, showTopSeparator = false,
-                    onClick = { picker = "theme" })
-                GlasmioListRow("歌单／排行榜展示列数", detail = s.columns.toString(),
-                    onClick = { picker = "columns" })
+                GlasmioCascadeChoiceRow("主题颜色", s.theme, listOf("跟随系统", "亮色", "暗色"),
+                    showTopSeparator = false) { user.updateSettings(user.settings.copy(theme = it)) }
+                GlasmioCascadeChoiceRow("歌单／排行榜展示列数", s.columns.toString(), listOf("2", "3", "4")) {
+                    user.updateSettings(user.settings.copy(columns = it.toInt()))
+                }
                 GlasmioListRow("全局界面缩放设置", detail = "${s.uiScalePercent}%",
                     onClick = { scaleDraft = s.uiScalePercent.toFloat(); picker = "scale" })
             }
@@ -682,18 +999,29 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
         item {
             GlasmioGroupedList {
                 GlasmioSwitchPreference(title = { Text("液态玻璃折射（实验性）") },
-                    checked = s.liquidGlassEnabled, showTopSeparator = false,
+                    checked = s.liquidGlassEnabled && !MusicRuntime.glassCompatibilityFallback &&
+                        !MusicRuntime.startupCompatibilityFallback,
+                    isEnabled = !MusicRuntime.startupCompatibilityFallback,
+                    showTopSeparator = false,
                     onCheckedChange = {
-                        user.updateSettings(s.copy(liquidGlassEnabled = it))
-                        if (it) {
-                            MusicRuntime.glassCompatibilityFallback = false
-                            MusicRuntime.glassRetryTimedOut = false
-                        }
+                        if (!MusicRuntime.startupCompatibilityFallback)
+                            user.updateSettings(s.copy(liquidGlassEnabled = it), retryGlass = it)
                     })
-                if (MusicRuntime.glassCompatibilityFallback && s.liquidGlassEnabled)
-                    InfoNote(if (MusicRuntime.glassRetryTimedOut)
-                        "液态玻璃折射启动超时，当前暂用 Glasmio 兼容材质。尝试重启软件试试。"
-                    else "检测到液态玻璃启动中断，当前暂用 Glasmio 兼容材质，并将在 15 秒内持续重试折射效果。")
+                if (MusicRuntime.startupCompatibilityFallback) {
+                    InfoNote("上次首屏或开屏动画没有完成，已启用稳定启动模式：关闭自定义开屏动画和玻璃采样。不会自动重试，音乐数据不会被清除。")
+                    GlasmioListRow("下次启动重新尝试完整视觉效果",
+                        detail = "确认运行稳定后手动恢复，不会立即启动动画",
+                        onClick = {
+                            val store = AndroidGlassStartupStore(context.getSharedPreferences(
+                                "nailong_music_v1", Context.MODE_PRIVATE))
+                            safeRecoveryMessage = if (AppStartupGuard.allowNextLaunch(store))
+                                "已解除首屏保护锁。完全退出并重新打开应用后生效；可先保持系统简洁开屏。"
+                            else "无法写入启动偏好，仍保持安全模式，请检查设备存储。"
+                        })
+                }
+                if (MusicRuntime.glassCompatibilityFallback && !MusicRuntime.startupCompatibilityFallback && s.liquidGlassEnabled)
+                    InfoNote("检测到上次液态玻璃运行可能异常退出，已自动切换 Glasmio 兼容材质，不会自动反复重试。需要时可通过上方开关手动重新开启。")
+                if (safeRecoveryMessage.isNotBlank()) InfoNote(safeRecoveryMessage)
             }
         }
         item { GlasmioPreferenceGroupTitle("播放设置") }
@@ -722,8 +1050,17 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                     description = "默认启用；不主动抢占其他应用的音频焦点",
                     checked = s.simultaneousPlayback,
                     onCheckedChange = { user.updateSettings(user.settings.copy(simultaneousPlayback = it)) })
-                GlasmioListRow("优先播放音质", detail = s.quality,
-                    onClick = { picker = "quality" })
+                GlasmioCascadeChoiceRow("优先播放音质", s.quality, listOf("FLAC", "320K", "128K"),
+                    showTopSeparator = true) { user.updateSettings(user.settings.copy(quality = it)) }
+            }
+        }
+        item { GlasmioPreferenceGroupTitle("启动动画") }
+        item {
+            GlasmioGroupedList {
+                GlasmioCascadeChoiceRow("开屏动画效果", s.launchAnimation,
+                    listOf("Nailong Music", "系统简洁"), showTopSeparator = false) {
+                    user.updateSettings(user.settings.copy(launchAnimation = it))
+                }
             }
         }
         item { GlasmioPreferenceGroupTitle("搜索设置") }
@@ -793,30 +1130,6 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                     user.updateSettings(user.settings.copy(uiScalePercent = scaleDraft.roundToInt().coerceIn(60, 120)))
                     picker = null
                 }, modifier = Modifier.fillMaxWidth()) { Text("应用缩放") }
-            }
-        }
-    } else if (picker != null) {
-        val choices = when (picker) {
-            "theme" -> listOf("跟随系统", "亮色", "暗色")
-            "columns" -> listOf("2", "3", "4")
-            else -> listOf("FLAC", "320K", "128K")
-        }
-        val title = when (picker) {
-            "theme" -> "选择主题颜色"; "columns" -> "选择展示列数"; else -> "选择优先音质"
-        }
-        GlasmioAlertDialog(onDismissRequest = { picker = null }, title = title) {
-            GlasmioGroupedList {
-                choices.forEachIndexed { index, choice ->
-                    GlasmioListRow(choice, showTopSeparator = index > 0,
-                        onClick = {
-                            when (picker) {
-                                "theme" -> user.updateSettings(s.copy(theme = choice))
-                                "columns" -> user.updateSettings(s.copy(columns = choice.toInt()))
-                                else -> user.updateSettings(s.copy(quality = choice))
-                            }
-                            picker = null
-                        })
-                }
             }
         }
     }
@@ -945,6 +1258,7 @@ fun SearchOverlay(
 @Composable
 fun MiniPlayer(player: AudioPlayer, compact: Boolean, onExpand: () -> Unit,
                onPrevious: () -> Unit, onNext: () -> Unit,
+               onArtworkBoundsChanged: (Rect?) -> Unit = {}, hideArtwork: Boolean = false,
                modifier: Modifier = Modifier,
                backdrop: Backdrop = LocalGlassBackdrop.current) {
     val song = player.track
@@ -998,7 +1312,9 @@ fun MiniPlayer(player: AudioPlayer, compact: Boolean, onExpand: () -> Unit,
                 vertical = if (compact) 2.dp else 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Artwork(song.cover, song.platform, song.title,
-                        Modifier.size(if (compact) 30.dp else 43.dp), track = song)
+                        Modifier.size(if (compact) 30.dp else 43.dp)
+                            .onGloballyPositioned { onArtworkBoundsChanged(it.boundsInRoot()) }
+                            .graphicsLayer { alpha = if (hideArtwork) 0f else 1f }, track = song)
                     Spacer(Modifier.width(if (compact) 6.dp else 9.dp))
                     Column(Modifier.weight(1f)) {
                         Text(song.title, style = if (compact) IosTypography.caption1 else IosTypography.subheadline,

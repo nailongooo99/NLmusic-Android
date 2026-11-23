@@ -57,7 +57,7 @@ checks = {
        'repo.acknowledge()' in A and 'onAnnouncement = onAnnouncement' in M and
        'GlasmioListRow("公告"' in S,
     '11 last quit progress is single-use, new song starts at zero':
-       'persistExitProgress()' in M and 'library.forgetExitProgress()' in P and
+       'persistExistingPlayerProgress()' in M and 'audio?.persistExitProgress()' in R and 'library.forgetExitProgress()' in P and
        'startupResumeUnused' in P and 'resumePositionMs ?: if (resumeStartup) restoredPositionMs else 0' in P and
        'lastSessionPosition' in U,
     '12 remove queued item instead of reorder':

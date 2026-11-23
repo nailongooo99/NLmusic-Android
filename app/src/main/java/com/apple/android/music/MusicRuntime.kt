@@ -31,7 +31,8 @@ object MusicRuntime {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var request: Job? = null
     private var backgroundWarmup: Job? = null
-    var isForeground by mutableStateOf(true)
+    // Service-only process starts must not assume a foreground Activity exists.
+    var isForeground by mutableStateOf(false)
         private set
 
     fun onForegroundChanged(context: Context, foreground: Boolean) {
@@ -67,9 +68,17 @@ object MusicRuntime {
     var resolving by mutableStateOf(false)
         private set
 
-    // An interrupted glass start does not silently rewrite the default-ON preference.
+    // A graphics-driver crash cannot be caught in-process; an unfinished session
+    // locks the next launch to Glasmio's non-sampling material until manual retry.
     var glassCompatibilityFallback by mutableStateOf(false)
-    var glassRetryTimedOut by mutableStateOf(false)
+    var glassStartupReady by mutableStateOf(false)
+    // Startup animation/first-screen faults are independent of the glass render guard.
+    var startupCompatibilityFallback by mutableStateOf(false)
+    var startupEmergencyMode by mutableStateOf(false)
+
+    /** Avoid first-use Media3 construction from Activity lifecycle callbacks. */
+    fun syncExistingPlayerVolume() { runCatching { audio?.syncVolume() } }
+    fun persistExistingPlayerProgress() { runCatching { audio?.persistExitProgress() } }
 
     @Synchronized fun user(context: Context): UserData =
         data ?: UserData(context.applicationContext).also { data = it; appContext = context.applicationContext }

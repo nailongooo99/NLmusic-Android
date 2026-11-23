@@ -96,9 +96,12 @@ checks = {
         'https://www.nailong.link/nlmusic/kyxy.md' in settings
         and 'https://www.nailong.link/nlmusic/mzsm.md' in settings
         and 'GlasmioListRow("软件包名"' not in settings,
-    'glass interruption retries to a persisted 15-second limit':
-        'GLASS_RETRY_TIMEOUT_MS = 15_000L' in main and 'glass_retry_started_at' in main
-        and 'glassRetryTimedOut' in read('MusicRuntime.kt'),
+    'glass interruption persists compatibility lock until explicit manual retry':
+        'GlassStartupGuard.recoverOnLaunch(glassStore)' in main
+        and 'GlasmioBackdropProvider(emptyBackdrop())' in main
+        and 'glassCompatibilityFallback' in read('MusicRuntime.kt')
+        and 'retryGlass: Boolean = false' in read('MusicModels.kt')
+        and 'glassRetryTimedOut' not in main,
 }
 for name, ok in checks.items():
     print(('PASS' if ok else 'FAIL'), name)

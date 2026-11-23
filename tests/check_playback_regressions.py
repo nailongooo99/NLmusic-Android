@@ -9,6 +9,7 @@ read = lambda name: (app / name).read_text(encoding='utf-8')
 player, runtime, source = read('AudioPlayer.kt'), read('MusicRuntime.kt'), read('UserApiEngine.kt')
 screens, main, api, adapters = read('Screens.kt'), read('MainActivity.kt'), read('MusicApi.kt'), read('MusicCatalogAdapters.kt')
 service, remote, gradle = read('MediaPlaybackService.kt'), read('RemoteSources.kt'), (root / 'app/build.gradle.kts').read_text()
+models = read('MusicModels.kt')
 checks = {
     'media3 player replaces legacy MediaPlayer': 'ExoPlayer.Builder(context)' in player and 'import android.media.MediaPlayer' not in player,
     'local SAF content URI routed via data source': 'DefaultDataSource.Factory(context, http)' in player and 'uri.startsWith("content://")' in player,
@@ -39,7 +40,7 @@ checks = {
     'compact media bar matches Glasmio 48dp endpoint': '72.dp - 24.dp * fraction' in main and '88.dp - 73.dp * fraction' in main,
     'compact player fits between edge controls': 'maxWidth - 172.dp' in main and 'compactWidth - expandedWidth' in main,
     'landscape rail samples native Glasmio material': 'material = NavigationGlassMaterial.RegularLarge' in screens and 'sampleBackdrop = true' in screens,
-    'glass preference default retained across interrupted launches': '.putBoolean("liquidGlassEnabled", false)' not in main and 'MusicRuntime.glassCompatibilityFallback' in main,
+    'glass preference cannot auto-reactivate after a failed glass session': 'glass_safety_v2_migrated' in models and 'MusicRuntime.glassCompatibilityFallback' in main,
 
 }
 for check, success in checks.items():

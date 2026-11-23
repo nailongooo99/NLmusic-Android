@@ -67,7 +67,9 @@ class UpdateManager(private val context: Context) {
                 remote
             } catch (e: Exception) {
                 // Once a newer version is verified, offline reopening must not bypass the gate.
-                prefs.getString("last_verified_version", null)
+                // A wrong-typed preference saved by an older build must not crash the
+                // LaunchedEffect that performs update gating on the first screen.
+                runCatching { prefs.getString("last_verified_version", null) }.getOrNull()
             }
         }
         gate = if (outcome != null && outcome != currentVersion) VersionGate.Required(outcome)

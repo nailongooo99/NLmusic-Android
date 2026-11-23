@@ -53,8 +53,8 @@ class DesktopLyricsOverlay(private val context: Context) {
             }
             val player = MusicRuntime.player(context)
             if (player.track != song) onTrackChanged(player.track)
-            player.refreshProgress()
-            render(player.position)
+            // Read the live engine clock locally; never publish global Compose state.
+            render(player.positionForLyrics())
             main.postDelayed(this, 320L)
         }
     }
@@ -208,7 +208,7 @@ class DesktopLyricsOverlay(private val context: Context) {
             lines.getOrNull(index + offset)?.text?.takeIf { it.isNotBlank() }
         } else emptyList()
         val text = (listOf(primary) + following).joinToString("\n")
-        val timed = line?.words?.takeIf { it.isNotEmpty() && it.joinToString("") { w -> w.text } == primary }
+        val timed = line?.words?.takeIf { line.hasTimedWords }
         var highlighted = 0
         if (timed != null && index >= 0) {
             for (word in timed) {

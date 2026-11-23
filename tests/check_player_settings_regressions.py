@@ -12,6 +12,9 @@ checks = {
     "cover palette and blur": "sampledColor(bitmap)" in full and "blurArtwork(bitmap)" in full and
         'MusicResourceCache.read(context, "ui", key)' in full,
     "same cover/title elements animate": all(x in full for x in ("cover-size", "cover-x", "title-y", "header-height")),
+    "mini bar and full player share a measured cover flight": all(x in main for x in ("PlayerArtworkFlight(", "miniArtworkBounds", "playerArtworkBounds")) and
+        all(x in full for x in ("snapshotFlow {", "translationX = centerX", "translationY = centerY")),
+    "immersive cover artwork uses album palette and full-screen blur": all(x in full for x in ("sampledColor(bitmap)", "blurArtwork(bitmap)", "Brush.verticalGradient")),
     "actual lyric timing": "word.startMs" in full and "word.durationMs" in full,
     "five provider cases": all(detail.count("Platform."+p+" ->") >= 2 for p in ("QQ", "NETEASE", "KUGOU", "KUWO", "MIGU")),
     "comment sort and pagination": all(x in full for x in ('true to "热门"', 'false to "最新"', "page++", "data.nextCursor")),

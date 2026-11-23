@@ -54,6 +54,10 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var candidate by remember { mutableStateOf<LibraryBackup?>(null) }
+    var statisticsRowCount by remember(user) { mutableIntStateOf(-1) }
+    LaunchedEffect(user, busy, status) {
+        statisticsRowCount = withContext(Dispatchers.IO) { user.statistics.rowCount() }
+    }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             scope.launch {
@@ -102,7 +106,7 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
                 GlasmioListRow("播放历史", detail = "${user.recent.size} 首")
                 GlasmioListRow("已导入歌单", detail = "${user.importedPlaylists.size} 个")
                 GlasmioListRow("搜索历史", detail = "${user.searches.size} 条")
-                GlasmioListRow("听歌统计", detail = "${user.statistics.rowCount()} 条分时记录")
+                GlasmioListRow("听歌统计", detail = if (statisticsRowCount < 0) "读取中…" else "${statisticsRowCount} 条分时记录")
                 GlasmioListRow("跨平台优选音源", detail = "${user.preferredSources.size} 条")
             }
         }

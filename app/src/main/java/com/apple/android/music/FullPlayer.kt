@@ -2,6 +2,7 @@ package com.apple.android.music
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.SystemClock
 import java.io.ByteArrayOutputStream
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -10,6 +11,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween as coreTween
 import androidx.compose.animation.fadeIn
@@ -37,7 +39,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
@@ -47,9 +52,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import androidx.core.view.WindowCompat
 import com.kyant.shapes.Capsule
 import io.github.neoruaa.glasmio.core.*
@@ -59,7 +66,10 @@ import io.github.neoruaa.glasmio.icons.*
 import io.github.neoruaa.glasmio.ui.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
 
 private enum class PlayerPane(val label: String, val symbol: String) {
     COVER("封面", "music.note"), LYRICS("歌词", "text.alignleft"),
@@ -124,7 +134,9 @@ private fun sampledColor(bitmap: Bitmap?): Color {
  * sampled artwork never contains controls that sample it again.
  */
 @Composable
-fun FullPlayerSheet(player: AudioPlayer, user: UserData, visible: Boolean, onDismiss: () -> Unit) {
+fun FullPlayerSheet(player: AudioPlayer, user: UserData, visible: Boolean, onDismiss: () -> Unit,
+                    artworkTransitionActive: Boolean = false,
+                    onArtworkBoundsChanged: (Rect?) -> Unit = {}) {
     val song = player.track
     val clickBlocker = remember { MutableInteractionSource() }
     AnimatedVisibility(visible = visible && song != null,
@@ -132,12 +144,15 @@ fun FullPlayerSheet(player: AudioPlayer, user: UserData, visible: Boolean, onDis
             .clickable(interactionSource = clickBlocker, indication = null) { },
         enter = slideInVertically(tween(340)) { it } + fadeIn(tween(180)),
         exit = slideOutVertically(tween(270)) { it } + fadeOut(tween(220))) {
-        if (song != null) FullPlayerContent(player, user, song, onDismiss)
+        if (song != null) FullPlayerContent(player, user, song, onDismiss,
+            artworkTransitionActive, onArtworkBoundsChanged)
     }
 }
 
 @Composable
-private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTrack, onDismiss: () -> Unit) {
+private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTrack, onDismiss: () -> Unit,
+                              artworkTransitionActive: Boolean,
+                              onArtworkBoundsChanged: (Rect?) -> Unit) {
     var pane by remember(song.platform, song.id) { mutableStateOf(PlayerPane.COVER) }
     var desktopDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -157,8 +172,8 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         }
     }
 
-    // Refresh only while the page is mounted; existing app-wide progress poll stays intact.
-    LaunchedEffect(player) { while (true) { player.refreshProgress(); delay(90) } }
+    // Playback progress is published solely by MediaPlaybackService. Lyric animation
+    // runs in the active lyric subtree and never mutates the global player state.
     var lyricRetry by remember(song.id, song.platform) { mutableIntStateOf(0) }
     var lines by remember(song.id, song.platform) { mutableStateOf<List<LyricLine>>(emptyList()) }
     var lyricMessage by remember(song.id, song.platform) { mutableStateOf("正在获取歌词…") }
@@ -216,7 +231,8 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                             Column(Modifier.weight(.92f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
                                 PlayerHandle(onDismiss)
                                 PlayerHeader(song, user, bitmap, expanded = false, coverSize = minOf(82.dp, availableHeight / 3),
-                                    backdrop = backdrop, onDismiss = onDismiss, modifier = Modifier.fillMaxWidth())
+                                    backdrop = backdrop, onDismiss = onDismiss, modifier = Modifier.fillMaxWidth(),
+                                    onArtworkBoundsChanged = {}, hideArtwork = artworkTransitionActive)
                                 Spacer(Modifier.weight(1f))
                                 PlayerControls(player, backdrop, compact = true)
                                 Spacer(Modifier.height(6.dp))
@@ -226,9 +242,11 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                                 if (pane == PlayerPane.COVER) {
                                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                                         val side = minOf(availableHeight * .54f, availableWidth * .36f, 250.dp)
-                                        PlayerArt(song, bitmap, Modifier.size(side))
+                                        PlayerArt(song, bitmap, Modifier.size(side),
+                                            onBoundsChanged = onArtworkBoundsChanged,
+                                            hidden = artworkTransitionActive)
                                     }
-                                    LyricsPreview(lines, player.position, user.settings.lyricTranslation,
+                                    PlayerLyricsPreview(player, lines, user.settings.lyricTranslation,
                                         user.settings.lyricRomanization, lyricMessage, { lyricRetry++ }, Modifier.height(76.dp))
                                 } else PlayerPaneBody(pane, player, user, song, lines, lyricMessage,
                                     { lyricRetry++ }, backdrop, Modifier.weight(1f).fillMaxWidth())
@@ -240,7 +258,8 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                             val coverSize = minOf(availableWidth, availableHeight * (if (small) .37f else .45f), 350.dp)
                             PlayerHeader(song, user, bitmap, expanded = pane == PlayerPane.COVER,
                                 coverSize = coverSize, backdrop = backdrop, onDismiss = onDismiss,
-                                modifier = Modifier.fillMaxWidth())
+                                modifier = Modifier.fillMaxWidth(), onArtworkBoundsChanged = onArtworkBoundsChanged,
+                                hideArtwork = artworkTransitionActive)
                             PlayerPaneBody(pane, player, user, song, lines, lyricMessage,
                                 { lyricRetry++ }, backdrop, Modifier.weight(1f).fillMaxWidth())
                             PlayerControls(player, backdrop, compact = small)
@@ -271,8 +290,11 @@ private fun PlayerHandle(onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun PlayerArt(song: MusicTrack, bitmap: Bitmap?, modifier: Modifier) {
-    Box(modifier.clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .12f)),
+private fun PlayerArt(song: MusicTrack, bitmap: Bitmap?, modifier: Modifier,
+                      onBoundsChanged: (Rect?) -> Unit = {}, hidden: Boolean = false) {
+    Box(modifier.onGloballyPositioned { onBoundsChanged(it.boundsInRoot()) }
+        .graphicsLayer { alpha = if (hidden) 0f else 1f }
+        .clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .12f)),
         contentAlignment = Alignment.Center) {
         if (bitmap != null) Image(bitmap.asImageBitmap(), song.title, Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop)
@@ -280,10 +302,104 @@ private fun PlayerArt(song: MusicTrack, bitmap: Bitmap?, modifier: Modifier) {
     }
 }
 
+/**
+ * One album-art node travels between the mini player and full player. The two laid-out
+ * endpoints stay measured but fade only while this overlay is active, so the cover does
+ * not pop, duplicate, or force the root screen to recompose during each animation frame.
+ */
+@Composable
+internal fun PlayerArtworkFlight(
+    song: MusicTrack?, expanded: Boolean,
+    miniBounds: State<Rect?>, playerBounds: State<Rect?>,
+    onActiveChanged: (Boolean) -> Unit,
+) {
+    val songKey = song?.let { "${it.platform.key}:${it.id}" }
+    val progress = remember(songKey) { Animatable(0f) }
+    var active by remember(songKey) { mutableStateOf(false) }
+    var startBounds by remember(songKey) { mutableStateOf<Rect?>(null) }
+    var lastExpandedPlayerBounds by remember(songKey) { mutableStateOf<Rect?>(null) }
+    var previousExpanded by remember(songKey) { mutableStateOf(expanded) }
+    val activeChanged by rememberUpdatedState(onActiveChanged)
+
+    LaunchedEffect(expanded, songKey) {
+        if (!expanded || song == null) return@LaunchedEffect
+        snapshotFlow { playerBounds.value }.collect { bounds ->
+            if (bounds != null) lastExpandedPlayerBounds = bounds
+        }
+    }
+
+    LaunchedEffect(expanded, songKey) {
+        if (song == null || previousExpanded == expanded) return@LaunchedEffect
+        previousExpanded = expanded
+        val opening = expanded
+        val endpoints = withTimeoutOrNull(850L) {
+            snapshotFlow {
+                if (opening) miniBounds.value to playerBounds.value
+                else (lastExpandedPlayerBounds ?: playerBounds.value) to miniBounds.value
+            }.first { (from, to) -> from != null && to != null }
+        } ?: return@LaunchedEffect
+        val from = endpoints.first ?: return@LaunchedEffect
+        startBounds = from
+        progress.snapTo(0f)
+        active = true
+        activeChanged(true)
+        try {
+            progress.animateTo(1f, tween(
+                durationMillis = if (opening) 380 else 320,
+                easing = LinearOutSlowInEasing,
+            ))
+        } finally {
+            active = false
+            activeChanged(false)
+            startBounds = null
+        }
+    }
+
+    val start = startBounds
+    if (active && song != null && start != null) {
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        Box(
+            Modifier.offset { IntOffset(start.left.roundToInt(), start.top.roundToInt()) }
+                .size(with(density) { start.width.coerceAtLeast(1f).toDp() },
+                    with(density) { start.height.coerceAtLeast(1f).toDp() })
+                .graphicsLayer {
+                    // Read animation and destination state in the layer phase. This keeps
+                    // every 60/120Hz frame out of the application's composition pass.
+                    val destination = (if (expanded) playerBounds.value else miniBounds.value) ?: start
+                    val fraction = progress.value.coerceIn(0f, 1f)
+                    // Match CurrentMusicX's element arc: horizontal travel eases out,
+                    // while vertical travel and cover growth ease in.
+                    val horizontal = 1f - (1f - fraction) * (1f - fraction)
+                    val vertical = fraction * fraction
+                    val width = start.width + (destination.width - start.width) * vertical
+                    val height = start.height + (destination.height - start.height) * vertical
+                    val startCenterX = start.left + start.width / 2f
+                    val startCenterY = start.top + start.height / 2f
+                    val destinationCenterX = destination.left + destination.width / 2f
+                    val destinationCenterY = destination.top + destination.height / 2f
+                    val centerX = startCenterX + (destinationCenterX - startCenterX) * horizontal
+                    val centerY = startCenterY + (destinationCenterY - startCenterY) * vertical
+                    scaleX = width / start.width.coerceAtLeast(1f)
+                    scaleY = height / start.height.coerceAtLeast(1f)
+                    translationX = centerX - (start.left + start.width / 2f)
+                    translationY = centerY - (start.top + start.height / 2f)
+                    clip = true
+                    shape = RoundedCornerShape(14.dp)
+                }
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.White.copy(alpha = .12f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Artwork(song.cover, song.platform, song.title, Modifier.fillMaxSize(), track = song)
+        }
+    }
+}
+
 @Composable
 private fun PlayerHeader(song: MusicTrack, user: UserData, bitmap: Bitmap?, expanded: Boolean,
                          coverSize: Dp, backdrop: Backdrop, onDismiss: () -> Unit,
-                         modifier: Modifier = Modifier) {
+                         modifier: Modifier = Modifier,
+                         onArtworkBoundsChanged: (Rect?) -> Unit = {}, hideArtwork: Boolean = false) {
     val dismissNow by rememberUpdatedState(onDismiss)
     BoxWithConstraints(modifier.pointerInput(expanded) {
         var drag = 0f
@@ -302,7 +418,9 @@ private fun PlayerHeader(song: MusicTrack, user: UserData, bitmap: Bitmap?, expa
         val album = song.albumName
         Box(Modifier.fillMaxWidth().height(height.coerceAtLeast(60.dp))) {
             // Artwork and metadata never leave composition when changing panes.
-            PlayerArt(song, bitmap, Modifier.offset(x = left).size(size.coerceAtLeast(1.dp)))
+            PlayerArt(song, bitmap, Modifier.offset(x = left).size(size.coerceAtLeast(1.dp)),
+                onBoundsChanged = onArtworkBoundsChanged,
+                hidden = hideArtwork)
             Column(Modifier.offset(x = textLeft, y = textTop).width(textWidth.coerceAtLeast(1.dp)),
                 horizontalAlignment = if (expanded) Alignment.CenterHorizontally else Alignment.Start) {
                 Text(song.title, style = if (expanded) IosTypography.title2 else IosTypography.headline,
@@ -331,15 +449,66 @@ private fun PlayerPaneBody(pane: PlayerPane, player: AudioPlayer, user: UserData
                            backdrop: Backdrop, modifier: Modifier = Modifier) {
     Box(modifier, contentAlignment = Alignment.Center) {
         when (pane) {
-            PlayerPane.COVER -> LyricsPreview(lines, player.position, user.settings.lyricTranslation,
+            PlayerPane.COVER -> PlayerLyricsPreview(player, lines, user.settings.lyricTranslation,
                 user.settings.lyricRomanization, message, retry,
                 Modifier.fillMaxWidth())
-            PlayerPane.LYRICS -> FullLyrics(lines, player.position, user.settings.lyricTranslation,
+            PlayerPane.LYRICS -> PlayerFullLyrics(player, lines, user.settings.lyricTranslation,
                 user.settings.lyricRomanization, message, retry, player::seekTo)
             PlayerPane.COMMENTS -> CommentPane(song, backdrop)
             PlayerPane.QUEUE -> QueuePane(player, backdrop)
         }
     }
+}
+
+/** Only composed while the cover or lyrics pane is on screen. ExoPlayer still
+ * publishes global position at 350ms; this local clock interpolates between its
+ * anchors, immediately re-anchors on seeks, and stops in the background/on exit.
+ * No Activity, queue or navigation composable observes these 90ms updates. */
+@Composable
+private fun rememberLyricPosition(player: AudioPlayer, lines: List<LyricLine>): State<Int> {
+    val published = player.position
+    val advancing = player.playing && MusicRuntime.isForeground && lines.isNotEmpty()
+    val song = player.track
+    val position = remember(player, song?.platform, song?.id) { mutableIntStateOf(published) }
+    LaunchedEffect(published, advancing) {
+        if (!advancing) position.intValue = published
+    }
+    LaunchedEffect(player, song?.platform, song?.id, advancing) {
+        if (!advancing) return@LaunchedEffect
+        var anchorMs = player.position.toLong()
+        var anchorAt = SystemClock.elapsedRealtime()
+        while (true) {
+            val now = SystemClock.elapsedRealtime()
+            val synced = player.position.toLong()
+            // Fresh global anchor, a seek, or an engine discontinuity.
+            if (synced != anchorMs &&
+                (kotlin.math.abs(synced - (anchorMs + now - anchorAt)) > 125L ||
+                    now - anchorAt >= 260L)) {
+                anchorMs = synced
+                anchorAt = now
+            }
+            val limit = player.duration.takeIf { it > 0 }?.toLong() ?: Int.MAX_VALUE.toLong()
+            position.intValue = (anchorMs + now - anchorAt).coerceIn(0L, limit).toInt()
+            delay(90L)
+        }
+    }
+    return position
+}
+
+@Composable
+private fun PlayerLyricsPreview(player: AudioPlayer, lines: List<LyricLine>,
+                                translated: Boolean, roman: Boolean, message: String,
+                                retry: () -> Unit, modifier: Modifier = Modifier) {
+    val position = rememberLyricPosition(player, lines)
+    LyricsPreview(lines, position.value, translated, roman, message, retry, modifier)
+}
+
+@Composable
+private fun PlayerFullLyrics(player: AudioPlayer, lines: List<LyricLine>,
+                             translated: Boolean, roman: Boolean, message: String,
+                             retry: () -> Unit, seek: (Int) -> Unit) {
+    val position = rememberLyricPosition(player, lines)
+    FullLyrics(lines, position, translated, roman, message, retry, seek)
 }
 
 @Composable
@@ -348,16 +517,18 @@ private fun LyricText(line: LyricLine, position: Int, active: Boolean, size: and
     val lineStrength by animateFloatAsState(if (active) 1f else 0f,
         animationSpec = coreTween(durationMillis = 240, easing = LinearOutSlowInEasing), label = "lyric-line-fade")
     val before = Color.White.copy(alpha = .38f + .14f * lineStrength)
-    val timed = active && line.words.isNotEmpty() && line.words.joinToString("") { it.text } == line.text
-    // Updating progress every 90ms is sufficient for word highlights. Do not allocate a
-    // separate Compose animation for each word of every visible (inactive) lyric row.
-    val wordProgresses = if (timed) line.words.map { word ->
-        when {
-            word.durationMs <= 0L -> if (position.toLong() >= word.startMs) 1f else 0f
-            else -> ((position.toLong() - word.startMs).toFloat() / word.durationMs).coerceIn(0f, 1f)
-        }
-    } else emptyList()
-    val rendered = buildAnnotatedString {
+    val timed = active && line.hasTimedWords
+    // Only the current line computes karaoke spans on a clock tick. Inactive rows
+    // receive a constant 0ms position, so their strings/gradients remain memoized.
+    val wordProgresses = remember(line, position, timed) {
+        if (timed) line.words.map { word ->
+            when {
+                word.durationMs <= 0L -> if (position.toLong() >= word.startMs) 1f else 0f
+                else -> ((position.toLong() - word.startMs).toFloat() / word.durationMs).coerceIn(0f, 1f)
+            }
+        } else emptyList()
+    }
+    val rendered = remember(line, position, active, before, wordProgresses) { buildAnnotatedString {
         if (!timed) {
             withStyle(SpanStyle(color = if (active) Color.White else before)) { append(line.text) }
         } else {
@@ -378,7 +549,7 @@ private fun LyricText(line: LyricLine, position: Int, active: Boolean, size: and
                 }
             }
         }
-    }
+    } }
     Text(rendered, modifier = modifier, fontSize = size,
         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
         textAlign = align, lineHeight = (size.value * 1.3f).sp,
@@ -413,7 +584,7 @@ private fun LyricsPreview(lines: List<LyricLine>, position: Int, translated: Boo
                 textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if ((!(roman && line.romanization.isNotBlank()) && !(translated && line.translation.isNotBlank()))) {
             lines.getOrNull(center + 1)?.let { next ->
-                LyricText(next, position, false, 13.sp, TextAlign.Center,
+                LyricText(next, 0, false, 13.sp, TextAlign.Center,
                     Modifier.fillMaxWidth().padding(top = 3.dp), maxLines = 1)
             }
         }
@@ -421,14 +592,18 @@ private fun LyricsPreview(lines: List<LyricLine>, position: Int, translated: Boo
 }
 
 @Composable
-private fun FullLyrics(lines: List<LyricLine>, position: Int, translated: Boolean,
+private fun FullLyrics(lines: List<LyricLine>, position: State<Int>, translated: Boolean,
                        roman: Boolean, message: String, retry: () -> Unit, seek: (Int) -> Unit) {
     if (lines.isEmpty()) {
-        LyricsPreview(lines, position, translated, roman, message, retry)
+        LyricsPreview(lines, position.value, translated, roman, message, retry)
         return
     }
     val list = rememberLazyListState()
-    val active = LyricsParser.activeIndex(lines, position.toLong())
+    // Derived state invalidates the list only when the active line changes, not
+    // on every 90ms clock tick. Only the active item reads position.value below.
+    val active by remember(lines, position) {
+        derivedStateOf { LyricsParser.activeIndex(lines, position.value.toLong()) }
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val centerPadding = (maxHeight / 2 - 25.dp).coerceAtLeast(20.dp)
         LaunchedEffect(active, lines) {
@@ -444,7 +619,8 @@ private fun FullLyrics(lines: List<LyricLine>, position: Int, translated: Boolea
                     seek(line.startMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
                 }.padding(horizontal = 2.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    LyricText(line, position, i == active, 21.sp, TextAlign.Start,
+                    LyricText(line, if (i == active) position.value else 0, i == active,
+                        21.sp, TextAlign.Start,
                         Modifier.fillMaxWidth(), maxLines = Int.MAX_VALUE)
                     if (roman && line.romanization.isNotBlank()) Text(line.romanization,
                         color = Color.White.copy(alpha = if (i == active) .76f else .42f),

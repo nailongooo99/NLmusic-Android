@@ -4,6 +4,8 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.os.SystemClock
+import java.util.ArrayDeque
+import java.util.concurrent.Executors
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -54,7 +56,16 @@ class ListeningStatistics(context: Context) : SQLiteOpenHelper(context.applicati
     private var pendingHour = -1
     private val format = DateTimeFormatter.ISO_LOCAL_DATE
 
-    /** Called only from the player's main thread; flush intervals are bounded to avoid IO churn. */
+    // All SQLite IO (including reads and backup restore) is serialized off the UI
+    // thread. The pending queue remains in memory after a failed transaction so the
+    // following flush can retry without dropping listened milliseconds or play counts.
+    private val writer = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "NailongStatistics-IO").apply { isDaemon = true }
+    }
+    private val queuedRows = ArrayDeque<ListeningRecord>()
+    private val queueLock = Any()
+
+    /** Called on the player thread; never performs a database operation. */
     @Synchronized fun observe(song: MusicTrack?, playing: Boolean) {
         val now = SystemClock.elapsedRealtime()
         val key = song?.let { "${it.platform.key}:${it.id}" }.orEmpty()
@@ -68,7 +79,8 @@ class ListeningStatistics(context: Context) : SQLiteOpenHelper(context.applicati
         }
         val clockDate = LocalDate.now().format(format)
         val hour = java.time.LocalTime.now().hour
-        if (pending > 0L && (pendingDay != clockDate || pendingHour != hour)) flushLocked()
+        if ((pending > 0L || pendingPlay > 0) &&
+            (pendingDay != clockDate || pendingHour != hour)) flushLocked()
         // Never count time spent paused, waiting for an audio focus change, or buffering.
         val delta = if (playing && lastWasPlaying) (now - lastClock).coerceIn(0L, 1_500L) else 0L
         lastClock = now
@@ -85,7 +97,7 @@ class ListeningStatistics(context: Context) : SQLiteOpenHelper(context.applicati
                 counted = true
                 pendingPlay++
             }
-            if (pending >= 5_000L || pendingPlay > 0) flushLocked()
+            if (pending >= 10_000L || pendingPlay > 0) flushLocked()
         }
         if (!playing) flushLocked()
     }
@@ -114,56 +126,92 @@ class ListeningStatistics(context: Context) : SQLiteOpenHelper(context.applicati
                 row.platform, row.millis, row.plays))
     }
 
+    /** Transfers counters to a durable write queue; no disk IO on the player's thread. */
     private fun flushLocked() {
         val song = pendingSong ?: return
         if (pending <= 0L && pendingPlay == 0) return
         val row = ListeningRecord(pendingDay, pendingHour, "${song.platform.key}:${song.id}",
             song.title, song.artist, song.platform.key, pending, pendingPlay)
-        // Write synchronously in tiny transactions; on a full disk keep the pending increments
-        // so that the next observed tick can retry instead of silently claiming they were saved.
-        try {
-            insert(writableDatabase, row)
-            pending = 0L
-            pendingPlay = 0
-            pendingSong = null
-        } catch (error: Exception) {
-            android.util.Log.w("NailongStatistics", "Recording listening time failed", error)
+        synchronized(queueLock) { queuedRows.addLast(row) }
+        pending = 0L
+        pendingPlay = 0
+        pendingSong = null
+        writer.execute { persistQueuedRows() }
+    }
+
+    /** Runs only on the statistics executor. A failed batch is retained for retry. */
+    private fun persistQueuedRows() {
+        while (true) {
+            val batch = synchronized(queueLock) { queuedRows.take(64) }
+            if (batch.isEmpty()) return
+            try {
+                val db = writableDatabase
+                db.beginTransaction()
+                try {
+                    batch.forEach { insert(db, it) }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            } catch (error: Exception) {
+                android.util.Log.w("NailongStatistics", "Recording listening time failed; batch queued for retry", error)
+                return
+            }
+            synchronized(queueLock) { repeat(batch.size) { queuedRows.removeFirst() } }
         }
     }
 
-    @Synchronized fun records(): List<ListeningRecord> {
-        flushLocked()
-        val rows = ArrayList<ListeningRecord>()
-        readableDatabase.rawQuery("""SELECT day,hour,track_key,title,artist,platform,millis,plays
-            FROM listening ORDER BY day ASC, hour ASC LIMIT 120000""", null).use { c ->
-            while (c.moveToNext()) rows.add(ListeningRecord(c.getString(0), c.getInt(1),
-                c.getString(2), c.getString(3), c.getString(4), c.getString(5),
-                c.getLong(6), c.getInt(7)))
+    /** Block only the already-off-main backup/statistics caller until queued IO finishes. */
+    private fun requireFlushed() {
+        persistQueuedRows()
+        check(synchronized(queueLock) { queuedRows.isEmpty() }) {
+            "听歌记录暂时无法写入本地数据库，请稍后重试"
         }
-        return rows
     }
 
-    @Synchronized fun rowCount(): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM listening", null).use { c ->
-        if (c.moveToFirst()) c.getInt(0) else 0
+    fun records(): List<ListeningRecord> {
+        synchronized(this) { flushLocked() }
+        return writer.submit<List<ListeningRecord>> {
+            requireFlushed()
+            val rows = ArrayList<ListeningRecord>()
+            readableDatabase.rawQuery("""SELECT day,hour,track_key,title,artist,platform,millis,plays
+                FROM listening ORDER BY day ASC, hour ASC LIMIT 120000""", null).use { c ->
+                while (c.moveToNext()) rows.add(ListeningRecord(c.getString(0), c.getInt(1),
+                    c.getString(2), c.getString(3), c.getString(4), c.getString(5),
+                    c.getLong(6), c.getInt(7)))
+            }
+            rows
+        }.get()
     }
 
-    /** SQLite commit is coupled to the caller's preference commit: rejection rolls back stats. */
+    fun rowCount(): Int = writer.submit<Int> {
+        requireFlushed()
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM listening", null).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    }.get()
+
+    /** Preserve backup/preferences atomicity, serialized after pending playback writes. */
     @Synchronized fun restore(records: List<ListeningRecord>, commitOtherData: () -> Boolean) {
         flushLocked()
-        val db = writableDatabase
-        db.beginTransaction()
-        try {
-            db.delete("listening", null, null)
-            records.forEach { insert(db, it) }
-            check(commitOtherData()) { "备份无法写入，原有数据未被修改" }
-            db.setTransactionSuccessful()
-        } finally { db.endTransaction() }
+        writer.submit {
+            requireFlushed()
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                db.delete("listening", null, null)
+                records.forEach { insert(db, it) }
+                check(commitOtherData()) { "备份无法写入，原有数据未被修改" }
+                db.setTransactionSuccessful()
+            } finally { db.endTransaction() }
+        }.get()
         sessionKey = ""; sessionMillis = 0L; counted = false
         pending = 0L; pendingPlay = 0; pendingSong = null
         lastWasPlaying = false
+        lastClock = 0L
     }
 
-    @Synchronized fun snapshot(): ListeningSnapshot {
+    fun snapshot(): ListeningSnapshot {
         val all = records()
         val today = LocalDate.now()
         val thisWeek = today.with(DayOfWeek.MONDAY)

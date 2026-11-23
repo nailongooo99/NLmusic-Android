@@ -10,7 +10,13 @@ data class LyricLine(
     val words: List<LyricWord> = emptyList(),
     val translation: String = "",
     val romanization: String = "",
-)
+) {
+    // Shared by the full-screen and floating lyric renderers. Validate only once per
+    // parsed line, rather than allocating a joinToString on every karaoke frame.
+    val hasTimedWords: Boolean by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        words.isNotEmpty() && words.joinToString("") { it.text } == text
+    }
+}
 enum class LyricFormat { LRC, YRC, QRC, KRC, LRCX, MRC }
 
 /**

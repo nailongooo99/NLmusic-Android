@@ -29,6 +29,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
+import androidx.compose.material3.Button
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -54,6 +55,7 @@ import com.kyant.shapes.Capsule
 import io.github.neoruaa.glasmio.core.*
 import io.github.neoruaa.glasmio.glass.*
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberSidebarBackgroundExtensionBackdrop
 import io.github.neoruaa.glasmio.icons.*
 import io.github.neoruaa.glasmio.scaffold.*
@@ -63,100 +65,179 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 
 class MainActivity : ComponentActivity() {
+    private val glassStore by lazy(LazyThreadSafetyMode.NONE) {
+        AndroidGlassStartupStore(getSharedPreferences("nailong_music_v1", Context.MODE_PRIVATE))
+    }
+    private var bootPending = false
+
     override fun onStart() {
         super.onStart()
         MusicRuntime.onForegroundChanged(applicationContext, true)
+        // Returning from the background can trigger more GPU work; arm the guard again
+        // before the first foreground frame if glass was already active.
+        if (MusicRuntime.glassStartupReady && !MusicRuntime.glassCompatibilityFallback &&
+            !GlassStartupGuard.arm(glassStore)) {
+            MusicRuntime.glassStartupReady = false
+            MusicRuntime.glassCompatibilityFallback = true
+            android.util.Log.w("NailongMusic", "Cannot protect glass resume; using compatibility material")
+        }
+        // Do not construct Media3/SQLite/player before the first safe Compose frame.
+        MusicRuntime.syncExistingPlayerVolume()
     }
 
     override fun onStop() {
-        MusicRuntime.player(applicationContext).persistExitProgress()
+        // A normal Activity background/rotation is not a startup crash. Native crashes
+        // skip onStop, so they leave the pending marker for the next cold launch.
+        if (bootPending) {
+            AppStartupGuard.finish(glassStore)
+            bootPending = false
+        }
+        // Normal backgrounding is not a rendering failure. A fatal native/driver crash
+        // kills the process without calling this lifecycle method, leaving PENDING set.
+        if (MusicRuntime.glassStartupReady && !MusicRuntime.glassCompatibilityFallback) {
+            GlassStartupGuard.finishNormalSession(glassStore)
+        }
+        MusicRuntime.persistExistingPlayerProgress()
         MusicRuntime.onForegroundChanged(applicationContext, false)
         super.onStop()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // A renderer/driver failure cannot reliably be caught by a Kotlin try/catch.
-        // If enabling experimental glass interrupted the previous launch, recover to the
-        // opaque Glasmio material *before* Compose creates any hardware render layers.
-        runCatching {
-            getSharedPreferences("nailong_music_v1", Context.MODE_PRIVATE).let { prefs ->
-                if (prefs.getBoolean("liquidGlassEnabled", true)) {
-                    val now = System.currentTimeMillis()
-                    val interrupted = prefs.getBoolean("glass_trial_incomplete", false)
-                    val firstAttempt = prefs.getLong("glass_retry_started_at", 0L)
-                        .takeIf { it > 0L } ?: now
-                    if (interrupted && now - firstAttempt >= GLASS_RETRY_TIMEOUT_MS) {
-                        MusicRuntime.glassCompatibilityFallback = true
-                        MusicRuntime.glassRetryTimedOut = true
-                        prefs.edit().remove("glass_trial_incomplete").remove("glass_retry_started_at").commit()
-                        android.util.Log.w("NailongMusic", "Liquid Glass retry timed out")
-                    } else if (interrupted) {
-                        // First come up on Glasmio's compatibility material, then retry
-                        // within the same 15-second window that survives process restarts.
-                        MusicRuntime.glassCompatibilityFallback = true
-                        prefs.edit().remove("glass_trial_incomplete")
-                            .putLong("glass_retry_started_at", firstAttempt).commit()
-                        android.util.Log.w("NailongMusic", "Retrying Liquid Glass after compatibility startup")
-                    } else {
-                        // Protect every glass-enabled cold start, not just first opt-in.
-                        prefs.edit().putBoolean("glass_trial_incomplete", true)
-                            .putLong("glass_retry_started_at", firstAttempt).commit()
-                    }
-                }
-            }
+        // Independent boot marker: catches interrupted intro/first-screen composition,
+        // including cases that never reached the original glass guard.
+        MusicRuntime.startupCompatibilityFallback = AppStartupGuard.recoverOnLaunch(glassStore)
+        MusicRuntime.startupEmergencyMode = AppStartupGuard.isEmergency(glassStore)
+        bootPending = AppStartupGuard.begin(glassStore)
+        if (!bootPending) MusicRuntime.startupCompatibilityFallback = true
+        MusicRuntime.glassStartupReady = false
+        MusicRuntime.glassCompatibilityFallback =
+            GlassStartupGuard.recoverOnLaunch(glassStore) || MusicRuntime.startupCompatibilityFallback
+        if (MusicRuntime.startupCompatibilityFallback) {
+            android.util.Log.w("NailongMusic", "Interrupted first screen detected; simple startup and opaque material selected")
+        } else if (MusicRuntime.glassCompatibilityFallback) {
+            android.util.Log.w("NailongMusic", "Recovered an incomplete glass session: compatible material active")
         }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
         )
-        setContent { NailongApplication() }
+        setContent {
+            NailongApplication(onFirstScreenStable = {
+                if (bootPending && AppStartupGuard.finish(glassStore)) bootPending = false
+            })
+        }
     }
 }
 
 @Composable
-private fun NailongApplication() {
+private fun NailongApplication(onFirstScreenStable: () -> Unit) {
+    // Two interrupted cold starts, including one in safe mode, require a user-controlled
+    // recovery attempt. This screen does NOT initialize Media3, Glasmio, or shaders.
+    var tryCompatibleUi by rememberSaveable { mutableStateOf(false) }
+    if (MusicRuntime.startupEmergencyMode && !tryCompatibleUi) {
+        Column(Modifier.fillMaxSize().background(Color(0xFFF8F7F2))
+            .padding(horizontal = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center) {
+            Text("奶龙音乐 · 安全启动", color = Color(0xFF263C42), fontSize = 24.sp)
+            Spacer(Modifier.height(16.dp))
+            Text("检测到连续启动中断。已关闭自定义开屏动画和液态玻璃。为避免反复闪退，暂不自动加载复杂界面。",
+                color = Color(0xFF263C42))
+            Spacer(Modifier.height(12.dp))
+            Text("建议使用 adb logcat 导出闪退原因；不会清除歌单、收藏或音源设置。",
+                color = Color(0xFF526168))
+            Spacer(Modifier.height(22.dp))
+            Button(onClick = { tryCompatibleUi = true }) { Text("尝试进入兼容界面") }
+        }
+        return
+    }
+    // Render one completely plain frame before initializing any player or Glasmio tree.
+    // In particular, the first frame must not touch custom animation/shader code.
+    var plainFrameShown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { withFrameNanos { }; plainFrameShown = true }
+    if (!plainFrameShown) {
+        Box(Modifier.fillMaxSize().background(Color(0xFFF8F7F2)),
+            contentAlignment = Alignment.Center) {
+            Text("奶龙音乐", color = Color(0xFF263C42), fontSize = 24.sp)
+        }
+        return
+    }
     val context = LocalContext.current
     val user = remember(context.applicationContext) { MusicRuntime.user(context.applicationContext) }
-    val player = remember(context.applicationContext) { MusicRuntime.player(context.applicationContext) }
+    val player = remember(context.applicationContext) {
+        try { MusicRuntime.player(context.applicationContext) }
+        catch (error: Exception) {
+            android.util.Log.e("NailongMusic", "Audio player initialization failed", error)
+            null
+        }
+    }
+    if (player == null) {
+        Box(Modifier.fillMaxSize().background(Color(0xFFF8F7F2)),
+            contentAlignment = Alignment.Center) {
+            Text("播放器初始化异常，请导出 Logcat 日志排查。", color = Color(0xFF263C42))
+        }
+        return
+    }
     val remote = remember(context.applicationContext) { MusicRuntime.remote(context.applicationContext) }
     val updater = remember(context.applicationContext) { UpdateManager(context.applicationContext) }
     val announcement = remember(context.applicationContext) { AnnouncementRepository(context.applicationContext) }
     val announcementScope = rememberCoroutineScope()
+    var introCompleted by remember { mutableStateOf(false) }
+    val completeBoot by rememberUpdatedState(onFirstScreenStable)
+    // Clear the startup marker only after the route has composed, the optional intro
+    // has finished, and extra frames have passed. A flash-crash leaves it armed.
+    LaunchedEffect(updater.gate, user.dataLoaded, introCompleted, MusicRuntime.isForeground) {
+        val contentIsReady = when (updater.gate) {
+            is VersionGate.Required -> true
+            VersionGate.Ready -> user.dataLoaded && introCompleted
+            VersionGate.Checking -> false
+        }
+        if (contentIsReady && MusicRuntime.isForeground) {
+            repeat(2) { withFrameNanos { } }
+            delay(600)
+            if (MusicRuntime.isForeground) completeBoot()
+        }
+    }
     LaunchedEffect(announcement) { announcement.check() }
     LaunchedEffect(updater) { updater.check() }
 
-    // Playback lives in the application-scoped runtime; activity recreation must not stop music.
-    LaunchedEffect(player) {
-        while (true) { player.refreshProgress(); delay(950) }
+    // MediaPlaybackService is the sole progress publisher, including in the background.
+    // Activity recomposition must never launch an independent media polling loop.
+    LaunchedEffect(player, user, user.dataLoaded) {
+        // Avoid reading an empty list before UserData has restored previous sessions.
+        if (user.dataLoaded) runCatching { player.restoreLastTrack(user.recent.firstOrNull()) }
+            .onFailure { android.util.Log.e("NailongMusic", "Track restore failed", it) }
     }
-    LaunchedEffect(player, user) { player.restoreLastTrack(user.recent.firstOrNull()) }
-    LaunchedEffect(user) { MusicRuntime.desktopLyrics(context.applicationContext).applySettings(user.settings.desktop) }
+    LaunchedEffect(user, user.settings.desktop) {
+        // OEM overlay restrictions must not kill the whole music application at boot.
+        runCatching {
+            MusicRuntime.desktopLyrics(context.applicationContext).applySettings(user.settings.desktop)
+        }.onFailure { android.util.Log.w("NailongMusic", "Desktop lyrics unavailable", it) }
+    }
 
     val liquidGlassEnabled = user.settings.liquidGlassEnabled &&
-        !MusicRuntime.glassCompatibilityFallback
-    LaunchedEffect(user, user.settings.liquidGlassEnabled,
-        MusicRuntime.glassCompatibilityFallback, MusicRuntime.glassRetryTimedOut) {
-        if (user.settings.liquidGlassEnabled && !MusicRuntime.glassRetryTimedOut) {
-            if (MusicRuntime.glassCompatibilityFallback) {
-                delay(900)
+        MusicRuntime.glassStartupReady && !MusicRuntime.glassCompatibilityFallback
+    // Load the music/settings shell using the opaque Glasmio material first. Only after
+    // the root route exists and frames have passed do we opt into expensive refraction.
+    LaunchedEffect(user, updater, user.dataLoaded, updater.gate,
+        user.settings.liquidGlassEnabled, MusicRuntime.glassCompatibilityFallback,
+        MusicRuntime.glassStartupReady, MusicRuntime.isForeground) {
+        if (!MusicRuntime.glassStartupReady && !MusicRuntime.glassCompatibilityFallback &&
+            user.settings.liquidGlassEnabled && MusicRuntime.isForeground &&
+            user.dataLoaded && updater.gate is VersionGate.Ready) {
+            repeat(2) { withFrameNanos { } }
+            delay(1_500)
+            if (MusicRuntime.isForeground && user.settings.liquidGlassEnabled &&
+                !MusicRuntime.glassCompatibilityFallback && !MusicRuntime.glassStartupReady) {
                 val prefs = context.getSharedPreferences("nailong_music_v1", Context.MODE_PRIVATE)
-                val started = prefs.getLong("glass_retry_started_at", System.currentTimeMillis())
-                if (System.currentTimeMillis() - started < GLASS_RETRY_TIMEOUT_MS) {
-                    // Persist before enabling the GPU path, so another interrupted attempt
-                    // resumes on compatibility material and keeps the original deadline.
-                    prefs.edit().putBoolean("glass_trial_incomplete", true).commit()
-                    MusicRuntime.glassCompatibilityFallback = false
+                if (GlassStartupGuard.arm(AndroidGlassStartupStore(prefs))) {
+                    MusicRuntime.glassStartupReady = true
                 } else {
+                    // Without a durable crash marker we must not activate the GPU path.
                     MusicRuntime.glassCompatibilityFallback = true
-                    MusicRuntime.glassRetryTimedOut = true
-                    prefs.edit().remove("glass_trial_incomplete").remove("glass_retry_started_at").commit()
+                    android.util.Log.w("NailongMusic", "Unable to persist glass start guard")
                 }
-            } else {
-                // A rendered stable frame is our best platform-neutral signal of success.
-                withFrameNanos { }
-                delay(1800)
-                if (!MusicRuntime.glassCompatibilityFallback) user.acknowledgeGlassTrial()
             }
         }
     }
@@ -180,24 +261,43 @@ private fun NailongApplication() {
         ),
     ) {
         val canvasColor = LocalGlassColors.current.groupedBackground
-        GlasmioBackdropHost(
-            // Glasmio can avoid repeated sampling when the source is a uniform fill.
-            sampledColor = canvasColor,
-            modifier = Modifier.fillMaxSize(),
-            overlayContent = {
+        // Move the same Compose subtree between compatible/glass hosts. Switching
+        // material must not recreate the player, page or startup animation state.
+        val appContent = remember(user, player, updater, announcement, announcementScope) {
+            movableContentOf {
                 when (val gate = updater.gate) {
                     is VersionGate.Checking -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text("正在检测奶龙音乐版本…", style = IosTypography.subheadline)
                     }
                     is VersionGate.Required -> UpdateRequiredScreen(updater, gate.version)
-                    VersionGate.Ready -> MusicRoot(user, player, onAnnouncement = {
-                        announcement.openManual()
-                        announcementScope.launch { announcement.check(force = true) }
-                    })
+                    VersionGate.Ready -> if (user.dataLoaded) MusicRoot(user, player,
+                        onFirstScreenReady = { introCompleted = true }, onAnnouncement = {
+                            announcement.openManual()
+                            announcementScope.launch { announcement.check(force = true) }
+                        }) else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("正在准备奶龙音乐…", style = IosTypography.subheadline,
+                            color = LocalGlassColors.current.secondaryContent)
+                    }
                 }
-                if (updater.gate == VersionGate.Ready) AnnouncementDialog(announcement)
-            },
-        )
+                // A malformed announcement/Markdown renderer must not reopen the crash
+                // loop in recovery mode; the announcement is still accessible in Settings.
+                if (updater.gate == VersionGate.Ready && !MusicRuntime.startupCompatibilityFallback)
+                    AnnouncementDialog(announcement)
+            }
+        }
+        if (liquidGlassEnabled) {
+            GlasmioBackdropHost(
+                sampledColor = canvasColor,
+                modifier = Modifier.fillMaxSize(),
+                overlayContent = { appContent() },
+            )
+        } else {
+            // The true fallback has no backdrop capture/recording host at all. Glasmio
+            // controls still receive a valid (empty) backdrop and their native shapes.
+            GlasmioBackdropProvider(emptyBackdrop()) {
+                Box(Modifier.fillMaxSize().background(canvasColor)) { appContent() }
+            }
+        }
     }
     }
 }
@@ -205,6 +305,7 @@ private fun NailongApplication() {
 /** Keep Glasmio's original navigation/search motion while isolating every glass sample layer. */
 @Composable
 private fun MusicRoot(user: UserData, player: AudioPlayer,
+                      onFirstScreenReady: () -> Unit,
                       onAnnouncement: () -> Unit) {
     val context = LocalContext.current
     // Retained Activity handles orientation updates, so portrait/landscape navigation
@@ -232,6 +333,20 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
     var searchQuery by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     var searchKind by remember { mutableStateOf(SearchKind.MUSIC) }
     var searchBounds by remember { mutableStateOf<Rect?>(null) }
+    var launchPlayed by rememberSaveable { mutableStateOf(false) }
+    val launchAnimationAtStartup = remember { user.settings.launchAnimation }
+    val useCustomLaunch = launchAnimationAtStartup == "Nailong Music" &&
+        !MusicRuntime.startupCompatibilityFallback && !MusicRuntime.glassCompatibilityFallback
+    val currentOnFirstScreenReady by rememberUpdatedState(onFirstScreenReady)
+    LaunchedEffect(useCustomLaunch, launchPlayed) {
+        if (!useCustomLaunch || launchPlayed) currentOnFirstScreenReady()
+    }
+    var launchTitleBounds by remember { mutableStateOf<Rect?>(null) }
+    // Keep rapidly changing layout bounds in holders so the full application tree does
+    // not recompose as the navigation bar and player artwork animate.
+    val miniArtworkBounds = remember { mutableStateOf<Rect?>(null) }
+    val playerArtworkBounds = remember { mutableStateOf<Rect?>(null) }
+    var sharedArtworkFlightActive by remember { mutableStateOf(false) }
 
     val homeState = rememberLazyListState()
     val playlistState = rememberLazyListState()
@@ -276,6 +391,10 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
     }
 
     var charts by remember { mutableStateOf(ResultPage(MusicApi.baselineCharts(Platform.NETEASE), "正在更新封面…", false)) }
+    var daily by remember { mutableStateOf(ResultPage<MusicTrack>(emptyList(), "正在读取每日推荐…", false)) }
+    var dailyBusy by remember { mutableStateOf(true) }
+    var dailyLoaded by remember { mutableStateOf(false) }
+    var dailyRefreshGeneration by remember { mutableIntStateOf(0) }
     var playlists by remember { mutableStateOf(ResultPage<MusicCollection>(emptyList(), "正在加载…", false)) }
     var recentPlaylists by remember { mutableStateOf(ResultPage<MusicCollection>(emptyList(), "正在加载…", false)) }
     var detailTracks by remember { mutableStateOf(ResultPage<MusicTrack>(emptyList(), "正在加载…", false)) }
@@ -329,6 +448,17 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
             charts = MusicApi.charts(platform)
             pageGate.contentReady = true
         } finally { chartBusy = false }
+    }
+    LaunchedEffect(tab, collection, secondary, searchActive, MusicRuntime.isForeground,
+        pageGate.ready, dailyRefreshGeneration) {
+        if (!pageGate.ready || !MusicRuntime.isForeground || tab != "home" ||
+            collection != null || secondary != null || searchActive ||
+            (dailyLoaded && dailyRefreshGeneration == 0)) return@LaunchedEffect
+        dailyBusy = true
+        try {
+            daily = MusicApi.dailyRecommendations(force = dailyRefreshGeneration > 0)
+            dailyLoaded = true
+        } finally { dailyBusy = false }
     }
     // The home page displays charts first; never fetch the offscreen featured section
     // until its LazyColumn header actually enters the viewport.
@@ -539,12 +669,14 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
     var railBounds by remember { mutableStateOf(Rect.Zero) }
     val reservePx = with(LocalDensity.current) { 86.dp.toPx() }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val railBackdrop = rememberSidebarBackgroundExtensionBackdrop(
-        source = rememberRasterizedBackdrop(backdrop),
-        contentBoundsInWindow = { pageBounds },
-        consumerBoundsInWindow = { railBounds },
-        isLeftEdge = rtl,
-    )
+    val railBackdrop = if (LocalGlassAppearance.current.usesBackdrop) {
+        rememberSidebarBackgroundExtensionBackdrop(
+            source = rememberRasterizedBackdrop(backdrop),
+            contentBoundsInWindow = { pageBounds },
+            consumerBoundsInWindow = { railBounds },
+            isLeftEdge = rtl,
+        )
+    } else emptyBackdrop()
     val tabs = listOf(
         GlasmioTabItem("home", "首页", SfSymbol.House),
         GlasmioTabItem("playlists", "歌单", SfSymbol.MusicNoteList),
@@ -702,7 +834,9 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
                             PageSkeleton(screen.title,
                                 cards = screen.collection == null && screen.secondary == null &&
                                     screen.tab in setOf("home", "playlists"),
-                                columns = user.settings.columns, padding = padding, collapse = collapse)
+                                columns = user.settings.columns, padding = padding, collapse = collapse,
+                                onHomeTitleBounds = if (screen.tab == "home" && screen.collection == null && screen.secondary == null)
+                                    { bounds -> if (launchTitleBounds == null) launchTitleBounds = bounds } else null)
                         } else when {
                             screen.collection != null -> CollectionScreen(screen.title, detailTracks, detailState, padding, collapse,
                                 onSong = { song -> player.setQueue(detailTracks.items); onSong(song) }, user = user,
@@ -719,6 +853,16 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
                             screen.secondary == "license" -> LicenseScreen(licenseState, padding, collapse)
                             screen.tab == "home" -> HomeScreen(charts, recentPlaylists, chartBusy, homeState,
                                 padding, collapse, user.settings.columns,
+                                daily = daily, dailyLoading = dailyBusy, currentTrack = player.track,
+                                playing = player.playing,
+                                onDailyPlay = { tracks, index ->
+                                    tracks.getOrNull(index)?.let { song ->
+                                        if (player.track?.sameSong(song) == true) player.toggle()
+                                        else { player.setQueue(tracks); player.requestTrack(song) }
+                                    }
+                                },
+                                onDailyRetry = { dailyRefreshGeneration++ },
+                                onHomeTitleBounds = { bounds -> if (launchTitleBounds == null) launchTitleBounds = bounds },
                                 chartPage = chartPage, onChartPage = { chartPage = it },
                                 featuredPage = featuredPage,
                                 onFeaturedPrev = { if (featuredPage > 1) featuredPage-- },
@@ -808,6 +952,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
                     val bottom = if (landscape) 8.dp else 88.dp - 73.dp * fraction
                     MiniPlayer(player, compact, onExpand = { playerExpanded = true },
                         onNext = { player.skip(1) }, onPrevious = { player.skip(-1) },
+                        onArtworkBoundsChanged = { bounds -> miniArtworkBounds.value = bounds },
+                        hideArtwork = sharedArtworkFlightActive,
                         backdrop = backdrop,
                         modifier = Modifier.align(Alignment.BottomCenter)
                             .width(width).height(height)
@@ -816,9 +962,11 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
                 }
             }
             val statusMessage = when {
-                MusicRuntime.glassRetryTimedOut -> "液态玻璃折射启动超时，尝试重启软件试试"
                 MusicRuntime.resolving -> "正在解析音乐音源…"
                 player.message.isNotBlank() -> player.message
+                MusicRuntime.startupCompatibilityFallback -> "检测到上次启动未完成，已关闭开屏特效和液态玻璃；可在设置中手动解除安全保护"
+                MusicRuntime.glassCompatibilityFallback && user.settings.liquidGlassEnabled ->
+                    "检测到液态玻璃可能导致异常退出，已自动切换兼容材质；可在设置中重新尝试"
                 else -> ""
             }
             var dismissedBubble by remember { mutableStateOf<String?>(null) }
@@ -871,7 +1019,11 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
             }
         }
     }
-    FullPlayerSheet(player, user, playerExpanded, onDismiss = { playerExpanded = false })
+    FullPlayerSheet(player, user, playerExpanded, onDismiss = { playerExpanded = false },
+        artworkTransitionActive = sharedArtworkFlightActive,
+        onArtworkBoundsChanged = { bounds -> playerArtworkBounds.value = bounds })
+    PlayerArtworkFlight(player.track, playerExpanded, miniArtworkBounds, playerArtworkBounds,
+        onActiveChanged = { sharedArtworkFlightActive = it })
     if (importDialog) {
         GlasmioAlertDialog(onDismissRequest = { importDialog = false },
             title = "导入在线歌单",
@@ -895,6 +1047,11 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
             }
         }
     }
+    NailongLaunchAnimation(
+        enabled = useCustomLaunch && !launchPlayed,
+        targetBounds = launchTitleBounds,
+        onFinished = { launchPlayed = true },
+    )
 }
 
 /** Observable gate: request work stays parked until the incoming Glasmio page is settled. */
@@ -903,4 +1060,3 @@ private class PageLoadGate {
     var contentReady by mutableStateOf(false)
 }
 
-private const val GLASS_RETRY_TIMEOUT_MS = 15_000L

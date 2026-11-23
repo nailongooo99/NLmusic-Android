@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import android.media.AudioManager
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
 import androidx.compose.runtime.mutableFloatStateOf
 import android.net.Uri
 import android.os.Handler
@@ -52,6 +55,20 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     var volume by mutableFloatStateOf(readVolume())
         private set
+
+    // System volume buttons are independent of playback position. This receiver reads
+    // volume only when Android reports a change, even if music is paused.
+    private val volumeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == "android.media.VOLUME_CHANGED_ACTION") syncVolume()
+        }
+    }
+    init {
+        runCatching {
+            context.applicationContext.registerReceiver(volumeReceiver,
+                IntentFilter("android.media.VOLUME_CHANGED_ACTION"), Context.RECEIVER_EXPORTED)
+        }.onFailure { Log.w("NailongPlayback", "Volume broadcast unavailable", it) }
+    }
     private val shuffleHistory = ArrayDeque<MusicTrack>()
     private var shufflePending by mutableStateOf<List<MusicTrack>>(emptyList())
     private var restoredTrackKey: String? = null
@@ -62,6 +79,11 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
     }.getOrDefault(0f).coerceIn(0f, 1f)
+
+    fun syncVolume() {
+        val sampled = readVolume()
+        if (volume != sampled) volume = sampled
+    }
 
     fun changeVolume(value: Float) {
         val target = value.coerceIn(0f, 1f)
@@ -285,6 +307,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                             }
                         }
                         Player.STATE_ENDED -> {
+                            if (playing) library.statistics.observe(track, true)
                             library.statistics.restartSession()
                             playing = false
                             buffering = false
@@ -306,6 +329,12 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (engine !== player) return
+                    if (playing != isPlaying) {
+                        // Account for the final audible fraction on pause, focus loss
+                        // or buffering without waiting for the next service tick.
+                        if (playing) library.statistics.observe(track, true)
+                        library.statistics.observe(track, isPlaying)
+                    }
                     playing = isPlaying
                     if (isPlaying) buffering = false
                     MediaPlaybackService.notifyPlayerChanged()
@@ -400,18 +429,36 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         MediaPlaybackService.notifyPlayerChanged()
     }
 
+    /** The foreground media service is the only recurring caller of this method.
+     * Explicit seek, pause and lifecycle saves may also request an immediate sample. */
     fun refreshProgress() {
-        volume = readVolume()
         engine?.let { player ->
             if (player.playbackState != Player.STATE_IDLE) {
-                if (player.playbackState == Player.STATE_ENDED) position = 0
-                else if (player.currentPosition >= 0) position = player.currentPosition.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                val sampled = when {
+                    player.playbackState == Player.STATE_ENDED -> 0
+                    player.currentPosition >= 0 -> player.currentPosition.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                    else -> position
+                }
+                // Quantize global UI updates to 250ms, but always apply a real seek.
+                // Karaoke reads its own interpolated clock and is not affected.
+                if (kotlin.math.abs(sampled.toLong() - position.toLong()) >= 250L ||
+                    player.playbackState == Player.STATE_ENDED) position = sampled
                 val length = player.duration
-                if (length != C.TIME_UNSET && length >= 0) duration = length.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                if (length != C.TIME_UNSET && length >= 0) {
+                    val sampledDuration = length.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                    if (duration != sampledDuration) duration = sampledDuration
+                }
             }
         }
         library.statistics.observe(track, engine?.isPlaying == true)
     }
+
+    /** Side-effect-free clock for the optional desktop lyric window. Never posts UI state. */
+    fun positionForLyrics(): Int = engine?.let { player ->
+        if (player.playbackState != Player.STATE_IDLE && player.currentPosition >= 0L)
+            player.currentPosition.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        else position
+    } ?: position
 
     fun updateAudioFocusPreference() {
         engine?.setAudioAttributes(AudioAttributes.Builder()
@@ -427,13 +474,13 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     fun saveProgress() {
-        // Kept as an engine-position refresh for existing pause/skip call sites.
-        // Session progress is ONLY committed from persistExitProgress on lifecycle stop.
+        // Preserve millisecond-accurate recovery even though visible UI updates are bucketed.
         refreshProgress()
+        position = positionForLyrics()
     }
 
     fun persistExitProgress() {
-        refreshProgress()
+        saveProgress()
         library.saveExitProgress(track?.playableUri.orEmpty(), position)
     }
 

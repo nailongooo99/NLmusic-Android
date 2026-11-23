@@ -42,6 +42,9 @@ class MediaPlaybackService : Service() {
     private var art: Bitmap? = null
     private var requestedLyricTrack = ""
     private var currentBluetoothLine = ""
+    private var artRevision = 0
+    private var metadataIdentity = ""
+    private var notificationIdentity = ""
     private val progressTicker = object : Runnable {
         override fun run() {
             if (!::player.isInitialized) return
@@ -53,7 +56,9 @@ class MediaPlaybackService : Service() {
                 currentBluetoothLine = next
                 publish()
             }
-            handler.postDelayed(this, 580L)
+            // Single authoritative progress tick: keep the UI responsive while visible,
+            // then reduce work when only the background media session is active.
+            handler.postDelayed(this, if (MusicRuntime.isForeground) 350L else 1_200L)
         }
     }
 
@@ -145,46 +150,65 @@ class MediaPlaybackService : Service() {
             .setState(state, player.position.toLong(), if (player.playing) 1f else 0f,
                 SystemClock.elapsedRealtime())
             .build())
+
         val albumArtKey = track?.let { "${it.platform.key}:${it.id}:${it.cover}" }.orEmpty()
+        val coverChanged = albumArtKey != currentCover
+        if (coverChanged) {
+            // Clear old cover before publishing the new track's metadata/notification.
+            currentCover = albumArtKey
+            art = null
+            artRevision++
+        }
         val bluetoothEnabled = MusicRuntime.user(applicationContext).settings.bluetoothFullLyrics
         if (!bluetoothEnabled) { requestedLyricTrack = ""; currentBluetoothLine = "" }
         else requestBluetoothLyrics(track)
         val lyricText = if (bluetoothEnabled && track != null) bluetoothLine(track) else ""
-        session.setMetadata(MediaMetadata.Builder().apply {
-            // AVRCP has no standardized lyric stream. For opted-in, supported receivers,
-            // publish the *current* full lyric line in title/display title metadata.
-            putString(MediaMetadata.METADATA_KEY_TITLE,
-                lyricText.ifBlank { track?.title.orEmpty() })
-            putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE,
-                lyricText.ifBlank { track?.title.orEmpty() })
-            putString(MediaMetadata.METADATA_KEY_ALBUM, track?.title.orEmpty())
-            putString(MediaMetadata.METADATA_KEY_ARTIST, track?.artist.orEmpty())
-            putLong(MediaMetadata.METADATA_KEY_DURATION, player.duration.toLong())
-            if (art != null && albumArtKey == currentCover) {
-                putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art)
-                putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, art)
-            }
-        }.build())
-        notificationManager.notify(NOTIFICATION_ID, buildNotification())
-        if (albumArtKey != currentCover) {
-            currentCover = albumArtKey
-            art = null
-            if (track != null) {
-                // Use the same LX-based artwork fallback as visible song rows.
-                // Download/decode on IO, never block the media-session callback.
-                scope.launch {
-                    val decoded = if (track.playableUri.startsWith("content://")) {
-                        LocalArtwork.load(applicationContext, track.playableUri)
-                    } else {
-                        val image = if (track.cover.isNotBlank()) track.cover
-                            else MusicCatalogAdapters.resolveSongCover(track)
-                        if (image.startsWith("https://")) loadAlbumArt(image) else null
-                    }
-                    withContext(Dispatchers.Main) {
-                        if (currentCover == albumArtKey && active === this@MediaPlaybackService) {
-                            art = decoded
-                            publish()
-                        }
+
+        // MediaSession metadata/notification contents do not change with every seek
+        // or progress sample. Avoid re-uploading album bitmaps through binder and
+        // rebuilding the notification for every slider gesture.
+        val metadataKey = listOf(albumArtKey, track?.title.orEmpty(), track?.artist.orEmpty(),
+            player.duration.toString(), lyricText, bluetoothEnabled.toString(),
+            artRevision.toString()).joinToString("\u0000")
+        if (metadataIdentity != metadataKey) {
+            metadataIdentity = metadataKey
+            session.setMetadata(MediaMetadata.Builder().apply {
+                putString(MediaMetadata.METADATA_KEY_TITLE,
+                    lyricText.ifBlank { track?.title.orEmpty() })
+                putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE,
+                    lyricText.ifBlank { track?.title.orEmpty() })
+                putString(MediaMetadata.METADATA_KEY_ALBUM, track?.title.orEmpty())
+                putString(MediaMetadata.METADATA_KEY_ARTIST, track?.artist.orEmpty())
+                putLong(MediaMetadata.METADATA_KEY_DURATION, player.duration.toLong())
+                art?.let { cover ->
+                    putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cover)
+                    putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, cover)
+                }
+            }.build())
+        }
+        val notificationKey = listOf(albumArtKey, track?.title.orEmpty(),
+            track?.artist.orEmpty(), player.playing.toString(), artRevision.toString())
+            .joinToString("\u0000")
+        if (notificationIdentity != notificationKey) {
+            notificationIdentity = notificationKey
+            notificationManager.notify(NOTIFICATION_ID, buildNotification())
+        }
+        if (coverChanged && track != null) {
+            // Use the same LX-based artwork fallback as visible song rows.
+            // Download/decode on IO, never block the media-session callback.
+            scope.launch {
+                val decoded = if (track.playableUri.startsWith("content://")) {
+                    LocalArtwork.load(applicationContext, track.playableUri)
+                } else {
+                    val image = if (track.cover.isNotBlank()) track.cover
+                        else MusicCatalogAdapters.resolveSongCover(track)
+                    if (image.startsWith("https://")) loadAlbumArt(image) else null
+                }
+                withContext(Dispatchers.Main) {
+                    if (currentCover == albumArtKey && active === this@MediaPlaybackService) {
+                        art = decoded
+                        artRevision++
+                        publish()
                     }
                 }
             }

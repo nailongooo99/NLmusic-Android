@@ -165,6 +165,28 @@ internal object MusicCatalogAdapters {
             if (duration > 100000) duration / 1000 else duration)
     }
 
+    /**
+     * Public fallback used by the Home recommendation carousel when no signed-in
+     * NetEase account is available. CurrentMusicX prefers its authenticated daily feed,
+     * then falls back to this platform's new-song recommendation list; keep the same
+     * source-first behavior while the Nailong client routes playback through its LX sources.
+     */
+    fun neteaseDailyRecommendations(): List<MusicTrack> {
+        val root = json("https://music.163.com/api/personalized/newsong?limit=30")
+        val data = root.obj("data")
+        val records = when {
+            data.arr("dailySongs").length() > 0 -> data.arr("dailySongs").objects()
+            root.arr("recommend").length() > 0 -> root.arr("recommend").objects()
+            else -> root.arr("result").objects().mapNotNull { it.optJSONObject("song") ?: it }
+        }
+        val songs = records.mapNotNull(::wyTrack)
+            .filter { it.id.isNotBlank() && it.title.isNotBlank() }
+            .distinctBy { "${it.platform.key}:${it.id}" }
+            .take(30)
+        if (songs.isEmpty()) throw IOException("网易云没有返回每日新歌推荐")
+        return songs
+    }
+
     private fun kgTrack(item: JSONObject): MusicTrack? {
         // LX getMusicInfos v3 returns nested audio_info + album_info, unlike
         // flattened song_search_v2 and rank/song records. Never discard these.

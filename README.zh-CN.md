@@ -1,3 +1,5 @@
+> **启动闪退专项修复 v2（2026-11-23）**：已修正开屏动画零尺寸渐变等源码风险，默认使用“系统简洁”开屏，并提供双层异常启动恢复与诊断页面。详见 [`docs/NAILONG_STARTUP_ANIMATION_CRASH_RECOVERY_V2.md`](docs/NAILONG_STARTUP_ANIMATION_CRASH_RECOVERY_V2.md)。本包是修复后的完整源码，未在实际闪退设备上编译／运行验证。
+
 > **奶龙音乐项目维护提示（2026-11-19）：**本文件是原 Glasmio 上游组件库的历史文档。当前奶龙音乐已移除 Glasmio `:sample` 示例模块，不再执行下方 `:sample` 构建命令；请使用根目录 `README.md` 的 `:app:assembleDebug` 说明。上游文档仅为技术/许可参考。
 
 # Glasmio

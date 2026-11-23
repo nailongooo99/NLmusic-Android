@@ -97,14 +97,25 @@ check("All requested playlist sorting options", all(x in models for x in
 check("Glasmio search and scroll", all(x in main for x in
     ("GlasmioFloatingSearch", "GlasmioNavigationBarWithTrailingItem", "GlasmioPinnedPage",
      "rememberGlasmioHeaderCollapse", "rememberGlasmioHeaderScrollEdge")))
-check("Liquid Glass default enabled with GPU recovery guard",
-    'val liquidGlassEnabled: Boolean = true' in models
+check("Liquid Glass default opt-in with existing GPU recovery guard",
+    'val liquidGlassEnabled: Boolean = false' in models
+    and 'glass_safety_v2_migrated' in models
     and 'reduceTransparency = !liquidGlassEnabled' in main)
-check("Render startup guard recovers from incomplete trials",
-    'glass_trial_incomplete' in models and 'glass_trial_incomplete' in main
-    and 'MusicRuntime.glassCompatibilityFallback = true' in main
-    and '.putBoolean("liquidGlassEnabled", false)' not in main
-    and 'user.acknowledgeGlassTrial()' in main)
+guard = (PACKAGE/"GlassStartupGuard.kt").read_text()
+check("Interrupted glass session triggers persistent compat recovery",
+    'glass_trial_incomplete' in guard and 'glass_compatibility_lock' in guard
+    and 'GlassStartupGuard.recoverOnLaunch(glassStore)' in main
+    and 'MusicRuntime.glassCompatibilityFallback' in main
+    and 'GlassStartupGuard.finishNormalSession(glassStore)' in main
+    and 'user.acknowledgeGlassTrial()' not in main)
+check("Opaque Glasmio fallback skips GPU backdrop recording",
+    'GlasmioBackdropProvider(emptyBackdrop())' in main
+    and 'if (liquidGlassEnabled)' in main
+    and 'reduceTransparency = !liquidGlassEnabled' in main)
+check("Background staging never automatically retries locked glass",
+    'user.dataLoaded && updater.gate is VersionGate.Ready' in main
+    and 'MusicRuntime.isForeground' in main
+    and 'glassRetryTimedOut' not in main)
 check("Backdrop host uses uniform-fill Glasmio capture",
     'GlasmioBackdropHost(' in main and 'sampledColor = canvasColor' in main)
 check("Page sampled separately from glass navigation/search/player",

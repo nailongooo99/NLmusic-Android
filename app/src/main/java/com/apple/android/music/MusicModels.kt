@@ -6,6 +6,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -118,8 +123,8 @@ data class DesktopLyricPreferences(
 data class Preferences(
     val theme: String = "跟随系统",
     val columns: Int = 3,
-    // Liquid Glass is enabled by default; interrupted starts recover to Glasmio fallback.
-    val liquidGlassEnabled: Boolean = true,
+    val liquidGlassEnabled: Boolean = false,
+    val launchAnimation: String = "系统简洁",
     val rememberProgress: Boolean = true,
     val simultaneousPlayback: Boolean = true,
     val lyricTranslation: Boolean = true,
@@ -137,6 +142,9 @@ class UserData(context: Context) {
     private val appContext = context.applicationContext
     val statistics = ListeningStatistics(appContext)
     private val prefs = context.applicationContext.getSharedPreferences("nailong_music_v1", Context.MODE_PRIVATE)
+    private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    var dataLoaded by mutableStateOf(false)
+        private set
 
     // An older build or corrupted preferences file may contain unexpected value types;
     // never let that prevent the user from reaching the main screen.
@@ -149,11 +157,42 @@ class UserData(context: Context) {
     private fun boolPreference(key: String, fallback: Boolean): Boolean =
         runCatching { prefs.getBoolean(key, fallback) }.getOrDefault(fallback)
 
+    private fun safeGlassPreference(): Boolean {
+        // An app that has repeatedly crashed during startup must not automatically enter
+        // the experimental shader path on the very next clean install or upgrade.
+        // One-time migration is deliberately non-destructive to music data and may be
+        // overridden later from Settings after the device has started successfully.
+        if (!boolPreference("glass_safety_v2_migrated", false)) {
+            runCatching {
+                prefs.edit().putBoolean("liquidGlassEnabled", false)
+                    .putBoolean("glass_safety_v2_migrated", true).commit()
+            }
+            return false
+        }
+        return boolPreference("liquidGlassEnabled", false)
+    }
+
+    private fun safeLaunchAnimationPreference(): String {
+        // Previous builds defaulted to a shader-backed custom splash with a zero-radius
+        // first-frame bug. Disable it ONCE for new and existing installations. Users can
+        // opt back in explicitly from Settings after verifying stable operation.
+        if (!boolPreference("launch_animation_safety_v2_migrated", false)) {
+            runCatching {
+                prefs.edit().putString("launchAnimation", "系统简洁")
+                    .putBoolean("launch_animation_safety_v2_migrated", true).commit()
+            }
+            return "系统简洁" // Remain safe even when preferences are read-only.
+        }
+        return stringPreference("launchAnimation", "系统简洁")
+            .takeIf { it in setOf("Nailong Music", "系统简洁") } ?: "系统简洁"
+    }
+
     var settings by mutableStateOf(
         Preferences(
             theme = stringPreference("theme", "跟随系统"),
             columns = intPreference("columns", 3).coerceIn(2, 4),
-            liquidGlassEnabled = boolPreference("liquidGlassEnabled", true),
+            liquidGlassEnabled = safeGlassPreference(),
+            launchAnimation = safeLaunchAnimationPreference(),
             rememberProgress = boolPreference("rememberProgress", true),
             simultaneousPlayback = boolPreference("simultaneousPlayback", true),
             lyricTranslation = boolPreference("lyricTranslation", true),
@@ -189,20 +228,34 @@ class UserData(context: Context) {
     val preferredSources = mutableStateMapOf<String, MusicTrack>()
 
     init {
-        loadTracks("favorites").forEach(favorites::add)
-        loadTracks("recent").forEach(recent::add)
-        loadStrings("searches").forEach(searches::add)
-        loadStrings("userSources").forEach(customScriptUrls::add)
-        loadCollections().forEach(importedPlaylists::add)
-        loadPreferredSources().forEach { preferredSources[it.originalKey] = it.track }
+        // Large preference JSON is decoded away from the first Compose frame. Publish each
+        // collection in one state-list transaction so startup does not recompose per item.
+        loadScope.launch {
+            val loadedFavorites = loadTracks("favorites")
+            val loadedRecent = loadTracks("recent")
+            val loadedSearches = loadStrings("searches")
+            val loadedSources = loadStrings("userSources")
+            val loadedCollections = loadCollections()
+            val loadedPreferred = loadPreferredSources()
+            withContext(Dispatchers.Main.immediate) {
+                favorites.addAll(loadedFavorites)
+                recent.addAll(loadedRecent)
+                searches.addAll(loadedSearches)
+                customScriptUrls.addAll(loadedSources)
+                importedPlaylists.addAll(loadedCollections)
+                loadedPreferred.forEach { preferredSources[it.originalKey] = it.track }
+                dataLoaded = true
+            }
+        }
     }
 
-    fun updateSettings(next: Preferences) {
+    fun updateSettings(next: Preferences, retryGlass: Boolean = false) {
         val previous = settings
         val editor = prefs.edit()
             .putString("theme", next.theme)
             .putInt("columns", next.columns)
             .putBoolean("liquidGlassEnabled", next.liquidGlassEnabled)
+            .putString("launchAnimation", next.launchAnimation)
             .putBoolean("rememberProgress", next.rememberProgress)
             .putBoolean("simultaneousPlayback", next.simultaneousPlayback)
             .putBoolean("lyricTranslation", next.lyricTranslation)
@@ -226,16 +279,32 @@ class UserData(context: Context) {
             .putBoolean("searchHistory", next.searchHistory)
             .putInt("uiScalePercent", next.uiScalePercent.coerceIn(60, 120))
 
-        // Commit the guard BEFORE enabling experimental GPU rendering in Compose.
-        // This also protects the very first frame after the user changes this setting.
-        if (next.liquidGlassEnabled && !settings.liquidGlassEnabled) {
-            editor.putBoolean("glass_trial_incomplete", true)
-                .putLong("glass_retry_started_at", System.currentTimeMillis()).commit()
+        // The switch can read OFF while the saved preference is still ON in safe mode.
+        // Manual re-enable must therefore arm the same durable guard even when the
+        // preference value itself does not change. Never enable glass if commit fails.
+        val retryingGlass = next.liquidGlassEnabled &&
+            (!settings.liquidGlassEnabled || retryGlass)
+        if (retryingGlass) {
+            editor.putBoolean(GlassStartupGuard.PENDING, true)
+                .remove(GlassStartupGuard.COMPATIBILITY_LOCK)
+                .remove("glass_retry_started_at")
+            if (!runCatching { editor.commit() }.getOrDefault(false)) {
+                MusicRuntime.glassCompatibilityFallback = true
+                return
+            }
         } else {
-            if (!next.liquidGlassEnabled) editor.remove("glass_trial_incomplete").remove("glass_retry_started_at")
+            if (!next.liquidGlassEnabled) editor.remove(GlassStartupGuard.PENDING)
+                .remove(GlassStartupGuard.COMPATIBILITY_LOCK).remove("glass_retry_started_at")
             editor.apply()
         }
         settings = next
+        if (retryingGlass) {
+            MusicRuntime.glassCompatibilityFallback = false
+            MusicRuntime.glassStartupReady = true
+        } else if (!next.liquidGlassEnabled) {
+            MusicRuntime.glassStartupReady = false
+            MusicRuntime.glassCompatibilityFallback = false
+        }
         if (previous.desktop != next.desktop) MusicRuntime.desktopLyrics(appContext).applySettings(next.desktop)
         if (previous.simultaneousPlayback != next.simultaneousPlayback)
             MusicRuntime.onAudioFocusPreferenceChanged()
@@ -245,11 +314,6 @@ class UserData(context: Context) {
             searches.clear()
             saveStrings("searches", searches)
         }
-    }
-
-    /** A successfully drawn, stable session can opt out of next-launch recovery. */
-    fun acknowledgeGlassTrial() {
-        prefs.edit().remove("glass_trial_incomplete").remove("glass_retry_started_at").apply()
     }
 
     fun addFavorite(song: MusicTrack) {
