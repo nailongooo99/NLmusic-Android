@@ -16,7 +16,7 @@ manifest = (r/'app/src/main/AndroidManifest.xml').read_text()
 checks = {
     '1 lyric JSON is rejected and genuine word/line timing rendered':
        'jsonFragment' in p['LyricsData.kt'] and 'lrcTime' in p['LyricsData.kt'] and
-       'wordProgresses' in F and 'lyric-line-fade' in F and 'Brush.horizontalGradient' in F and
+       'layout.getPathForRange' in F and 'lyric-focus-scale' in F and 'clipPath(lit)' in F and 'withFrameNanos' in F and
        'if (lines.isNotEmpty()) memory[cacheKey]' in p['LyricRepository.kt'],
     '2 no sample component or demo packaging':
        not (r/'sample').exists() and 'include(":sample")' not in (r/'settings.gradle.kts').read_text() and
@@ -37,7 +37,7 @@ checks = {
        'isEnabled = !bluetoothWarning' in S and 'onDismissRequest = { bluetoothWarning = false }' in S and
        'user.updateSettings(user.settings.copy(bluetoothFullLyrics = true))' in S,
     '6 listening statistics inherits parent glass without nested sampling':
-       'GlasmioPinnedPage(' in M and
+       'AppPinnedPage(' in M and
        'GlassSurface(modifier = Modifier.padding(end = 4.dp)' not in M and
        'Text("听歌统计"' in M,
     '7 desktop text-only overlay and provider word highlighting':
@@ -55,22 +55,22 @@ checks = {
        'https://www.nailong.link/nlmusic/gonggao.md' in A and 'SHA-256' in A and
        'readHash' in A and 'MarkdownContent(repo.content' in A and
        'repo.acknowledge()' in A and 'onAnnouncement = onAnnouncement' in M and
-       'GlasmioListRow("公告"' in S,
+       'AppListRow("公告"' in S,
     '11 last quit progress is single-use, new song starts at zero':
        'persistExistingPlayerProgress()' in M and 'audio?.persistExitProgress()' in R and 'library.forgetExitProgress()' in P and
        'startupResumeUnused' in P and 'resumePositionMs ?: if (resumeStartup) restoredPositionMs else 0' in P and
        'lastSessionPosition' in U,
     '12 remove queued item instead of reorder':
-       'SfIcon("xmark"' in F and 'player.removeQueueItem' in F and 'fun removeQueueItem' in P,
+       'AppIcon("xmark"' in F and 'player.removeQueueItem' in F and 'fun removeQueueItem' in P,
     '13 NetEase is the first default source':
        'var platform by remember { mutableStateOf(Platform.NETEASE) }' in M,
     '14 confirmed source preference is backed-up user data':
        'rememberPreferredSource(origin, candidate)' in R and
        'preferredFor(song)' in R and 'preferredSources' in U and
-       'private const val VERSION = 3' in B and '"preferredSources"' in B,
+       'private const val VERSION = 4' in B and '"preferredSources"' in B,
     '15 played and bounded background prefetch use same Media3 cache':
        'MusicResourceCache.audioCache(context)' in P and 'CacheDataSource.Factory()' in P and
-       'MusicResourceCache.prefetch(app, song.playableUri)' in R and
+       'MusicResourceCache.prefetch(app, song.playableUri, user(app).settings.preloadOnMetered)' in R and
        'setLength(12L * 1024 * 1024)' in C,
     '16 four individually selectable resource categories; no preferences deletion':
        'listOf("audio", "artworks", "lyrics", "ui")' in C and

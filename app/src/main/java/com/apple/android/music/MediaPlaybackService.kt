@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -18,14 +17,14 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
 
 /** Android framework media session, with no OEM/private APIs or external player dependency.
  * Standard lock-screen/notification/QS controls follow MediaSession metadata and actions.
@@ -39,6 +38,8 @@ class MediaPlaybackService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val handler = Handler(Looper.getMainLooper())
     private var currentCover: String = ""
+    private var artworkJob: Job? = null
+    private var lyricJob: Job? = null
     private var art: Bitmap? = null
     private var requestedLyricTrack = ""
     private var currentBluetoothLine = ""
@@ -63,10 +64,10 @@ class MediaPlaybackService : Service() {
     }
 
     private fun bluetoothLine(track: MusicTrack): String {
-        val lines = LyricRepository.cached(track) ?: return ""
+        val settings = MusicRuntime.user(applicationContext).settings
+        val lines = LyricRepository.cached(track, settings.lyricSource) ?: return ""
         val index = LyricsParser.activeIndex(lines, player.position.toLong())
         val activeLine = lines.getOrNull(index) ?: return ""
-        val settings = MusicRuntime.user(applicationContext).settings
         return buildList {
             add(activeLine.text)
             if (settings.lyricRomanization && activeLine.romanization.isNotBlank())
@@ -77,16 +78,23 @@ class MediaPlaybackService : Service() {
     }
 
     private fun requestBluetoothLyrics(track: MusicTrack?) {
-        if (track == null || !MusicRuntime.user(applicationContext).settings.bluetoothFullLyrics) return
-        val trackKey = "${track.platform.key}:${track.id}"
+        val settings = MusicRuntime.user(applicationContext).settings
+        if (track == null || !settings.bluetoothFullLyrics) {
+            lyricJob?.cancel()
+            requestedLyricTrack = ""
+            return
+        }
+        val trackKey = "${track.platform.key}:${track.id}:${settings.lyricSource}"
         if (trackKey == requestedLyricTrack) return
         requestedLyricTrack = trackKey
-        scope.launch {
+        lyricJob?.cancel()
+        lyricJob = scope.launch {
             try { LyricRepository.get(applicationContext, track) }
+            catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { /* Missing lyrics do not affect normal media metadata. */ }
             withContext(Dispatchers.Main) {
-                if (player.track?.sameSong(track) == true && active === this@MediaPlaybackService)
-                    publish()
+                if (requestedLyricTrack == trackKey && player.track?.sameSong(track) == true &&
+                    active === this@MediaPlaybackService) publish()
             }
         }
     }
@@ -156,12 +164,13 @@ class MediaPlaybackService : Service() {
         if (coverChanged) {
             // Clear old cover before publishing the new track's metadata/notification.
             currentCover = albumArtKey
+            artworkJob?.cancel()
             art = null
             artRevision++
         }
         val bluetoothEnabled = MusicRuntime.user(applicationContext).settings.bluetoothFullLyrics
-        if (!bluetoothEnabled) { requestedLyricTrack = ""; currentBluetoothLine = "" }
-        else requestBluetoothLyrics(track)
+        if (!bluetoothEnabled) currentBluetoothLine = ""
+        requestBluetoothLyrics(track)
         val lyricText = if (bluetoothEnabled && track != null) bluetoothLine(track) else ""
 
         // MediaSession metadata/notification contents do not change with every seek
@@ -196,13 +205,14 @@ class MediaPlaybackService : Service() {
         if (coverChanged && track != null) {
             // Use the same LX-based artwork fallback as visible song rows.
             // Download/decode on IO, never block the media-session callback.
-            scope.launch {
+            artworkJob = scope.launch {
                 val decoded = if (track.playableUri.startsWith("content://")) {
                     LocalArtwork.load(applicationContext, track.playableUri)
                 } else {
-                    val image = if (track.cover.isNotBlank()) track.cover
-                        else MusicCatalogAdapters.resolveSongCover(track)
-                    if (image.startsWith("https://")) loadAlbumArt(image) else null
+                    ArtworkCache.load(track.cover) ?: run {
+                        val alternate = ArtworkCache.coverFor(track.copy(cover = ""))
+                        if (alternate.isNotBlank() && alternate != track.cover) ArtworkCache.load(alternate) else null
+                    }
                 }
                 withContext(Dispatchers.Main) {
                     if (currentCover == albumArtKey && active === this@MediaPlaybackService) {
@@ -243,29 +253,6 @@ class MediaPlaybackService : Service() {
     private fun actionPendingIntent(action: String, code: Int): PendingIntent = PendingIntent.getService(
         this, code, Intent(this, MediaPlaybackService::class.java).setAction(action),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-
-    private fun loadAlbumArt(uri: String): Bitmap? {
-        if (!SafeNet.validHttps(uri)) return null
-        val connection = (URL(uri).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 4000
-            readTimeout = 5000
-            instanceFollowRedirects = false
-        }
-        return try {
-            if (connection.responseCode !in 200..299) return null
-            val bytes = connection.inputStream.use { it.readNBytes(800001) }
-            if (bytes.size > 800000) return null
-            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-            if (options.outWidth <= 0 || options.outHeight <= 0) return null
-            var sample = 1
-            while (options.outWidth / sample > 400 || options.outHeight / sample > 400) sample *= 2
-            options.inJustDecodeBounds = false
-            options.inSampleSize = sample
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-        } catch (_: Exception) { null }
-        finally { connection.disconnect() }
-    }
 
     override fun onDestroy() {
         handler.removeCallbacks(progressTicker)

@@ -8,6 +8,13 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,36 +45,79 @@ import kotlin.coroutines.resume
 /**
  * LX UserApi v2 compatibility bridge, driven by the protocol from the uploaded LX source.
  * JS runs in a non-navigable WebView; no filesystem, intent, Java reflection, or direct web
- * networking is exposed. A narrowly bounded HTTPS and crypto bridge is provided instead.
+ * networking is exposed. A bounded public HTTP(S) and crypto bridge is provided instead.
  * Note: unreviewed remote JS is still untrusted code and is NOT a full process sandbox.
  */
 class UserApiEngine(private val context: Context, private val cloud: RemoteSources, private val user: UserData) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var web: WebView? = null
-    private var initialization: CompletableDeferred<Set<String>>? = null
+    private var initialization: CompletableDeferred<Map<String, Set<String>>>? = null
     private val pending = mutableMapOf<String, CompletableDeferred<String>>()
-    private val bridge = Bridge()
+    private class ScriptRequestControl {
+        private val cancelled = AtomicBoolean(false)
+        private val connection = AtomicReference<HttpURLConnection?>(null)
+        fun check() {
+            if (cancelled.get() || Thread.currentThread().isInterrupted) throw IOException("音源请求已取消")
+        }
+        fun attach(value: HttpURLConnection) {
+            check()
+            connection.set(value)
+            if (cancelled.get()) {
+                connection.getAndSet(null)?.disconnect()
+                throw IOException("音源请求已取消")
+            }
+        }
+        fun detach(value: HttpURLConnection) {
+            connection.compareAndSet(value, null)
+            value.disconnect()
+        }
+        fun cancel() {
+            cancelled.set(true)
+            val active = connection.getAndSet(null)
+            if (active != null) cancellationExecutor.execute { runCatching { active.disconnect() } }
+        }
+        companion object {
+            private val cancellationExecutor = java.util.concurrent.Executors.newFixedThreadPool(2) { task ->
+                Thread(task, "Nailong-HTTP-cancel").apply { isDaemon = true }
+            }
+        }
+    }
+    private data class ScriptHttpTask(val control: ScriptRequestControl, val job: Job)
+    private val httpTasks = mutableMapOf<String, ScriptHttpTask>()
+    private val failureCooldown = mutableMapOf<String, Long>()
     private var activeScript = ""
-    private var supported = emptySet<String>()
+    private var supported = emptyMap<String, Set<String>>()
     private val preferred = mutableMapOf<Platform, String>()
     private var closed = false
     // A cancelled request must finish disposing its JS WebView before another starts.
     private val resolveMutex = Mutex()
 
-    /** Iterate every configured cloud script then the user's additional scripts; never show cloud URLs in UI. */
+    /** Try user-configured scripts first, then cached cloud scripts; cloud URLs remain hidden in UI. */
     suspend fun resolve(track: MusicTrack, quality: String, rejectedUrls: Set<String> = emptySet()): MusicTrack? = resolveMutex.withLock {
         withContext(Dispatchers.Main.immediate) {
         if (closed) return@withContext null
-        val links = (cloud.sourceUrls + user.customScriptUrls).distinct()
+        // A user-configured source must not sit behind dozens of stale cloud URLs.
+        // Both groups remain available, but user choice takes priority.
+        val links = (user.customScriptUrls + cloud.sourceUrls).distinct()
             .filter(RemoteSources::isValidJsUrl)
         if (links.isEmpty()) throw IOException("暂无可用音源：${cloud.lastRefreshIssue.ifBlank { "云端 yinyuan.md 没有可用链接" }}，也没有有效的用户自定义源")
-        var lastFailure = "当前音源不支持该平台"
-        val ordered = (listOfNotNull(preferred[track.platform]) + links).distinct()
-        for (link in ordered) {
+        var lastFailure = "当前音源不支持${track.platform.title}或所选音质"
+        val now = android.os.SystemClock.elapsedRealtime()
+        val priority = listOfNotNull(preferred[track.platform]?.takeIf { it in links })
+        failureCooldown.entries.removeAll { it.key !in links || it.value <= now }
+        val ordered = (priority + links).distinct().sortedBy { if (failureCooldown.containsKey(it)) 1 else 0 }
+        // A failing script cannot monopolize a quality request. The runtime also enforces an
+        // overall deadline across quality and platform fallback attempts.
+        for (link in ordered.take(12)) {
+            currentCoroutineContext().ensureActive()
             try {
                 // Bound both script download and JS init, not only the inited event.
                 if (activeScript != link || web == null) withTimeout(18_000) { initialize(link) }
-                if (track.platform.key !in supported) continue
+                val availableQualities = supported[track.platform.key]
+                if (availableQualities == null || quality.lowercase() !in availableQualities) {
+                    lastFailure = "音源不支持${track.platform.title}的 $quality 音质"
+                    continue
+                }
                 val id = "music-${System.nanoTime()}"
                 val deferred = CompletableDeferred<String>()
                 pending[id] = deferred
@@ -76,21 +126,26 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                         .put("info", track.toLxInfo()).put("quality", quality)
                     evaluate("__nailongMusicUrl(${JSONObject.quote(id)}, ${JSONObject.quote(track.platform.key)}, ${payload.getJSONObject("info")}, ${JSONObject.quote(quality)});")
                     val uri = withTimeout(18_000) { deferred.await() }
-                    if (!SafeNet.validHttps(uri)) throw IOException("音源返回了非 HTTPS 地址")
+                    if (!SafeNet.validAudio(uri)) throw IOException("音源返回了无效或非公网 HTTP/HTTPS 播放地址")
+                    runInterruptible(Dispatchers.IO) { SafeNet.requirePublicHost(uri) }
                     if (uri in rejectedUrls) throw IOException("音源返回了刚刚播放失败的旧链接")
                     preferred[track.platform] = link
+                    failureCooldown.remove(link)
                     return@withContext track.copy(playableUri = uri)
                 } finally { pending.remove(id) }
             } catch (timeout: TimeoutCancellationException) {
                 // withTimeout is CancellationException too: handle a *source* timeout as
                 // an ordinary failed source, not as cancellation of the whole playlist.
+                disposeWebView()
+                currentCoroutineContext().ensureActive()
+                failureCooldown[link] = android.os.SystemClock.elapsedRealtime() + 60_000L
                 lastFailure = "音源初始化或解析超时"
                 if (preferred[track.platform] == link) preferred.remove(track.platform)
-                disposeWebView()
             } catch (cancel: CancellationException) {
                 disposeWebView()
                 throw cancel
             } catch (e: Exception) {
+                failureCooldown[link] = android.os.SystemClock.elapsedRealtime() + 60_000L
                 lastFailure = e.message.orEmpty().take(110)
                 if (preferred[track.platform] == link) preferred.remove(track.platform)
                 // A failed initialization or timed-out source must not leak a WebView,
@@ -109,7 +164,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
         web = w
         activeScript = link
         initialization = CompletableDeferred()
-        supported = emptySet()
+        supported = emptyMap()
         w.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = false
@@ -119,7 +174,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
             setSupportMultipleWindows(false)
             blockNetworkLoads = true
         }
-        w.addJavascriptInterface(bridge, "NailongJsBridge")
+        w.addJavascriptInterface(Bridge(w), "NailongJsBridge")
         w.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
         }
@@ -138,7 +193,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
         // JS source is executed explicitly as a script, not as an external URL/page.
         evaluate("(0,eval)(${JSONObject.quote(js)}); ")
         supported = withTimeout(8_000) { initialization!!.await() }
-        if (supported.isEmpty()) throw IOException("音源初始化未声明可用的平台")
+        if (supported.isEmpty()) throw IOException("音源初始化未声明受支持的音乐平台及音质")
     }
 
     private fun evaluate(script: String) { web?.evaluateJavascript(script, null) }
@@ -148,10 +203,12 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
         initialization = null
         pending.values.forEach { it.cancel() }
         pending.clear()
+        httpTasks.values.forEach { it.control.cancel(); it.job.cancel() }
+        httpTasks.clear()
         web?.apply { stopLoading(); removeJavascriptInterface("NailongJsBridge"); destroy() }
         web = null
         activeScript = ""
-        supported = emptySet()
+        supported = emptyMap()
     }
 
     fun close() {
@@ -160,22 +217,37 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
         disposeWebView()
     }
 
-    private inner class Bridge {
+    private inner class Bridge(private val owner: WebView) {
         @JavascriptInterface
         fun post(action: String, raw: String) {
             if (raw.length > 2_000_000 || action.length > 32) return
             scope.launch {
+                if (web !== owner || closed) return@launch
                 when (action) {
                     "inited" -> {
                         val info = runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
                         val sources = info.optJSONObject("sources") ?: JSONObject()
-                        val enabled = Platform.entries.filter { platform ->
-                            val desc = sources.optJSONObject(platform.key)
-                            desc?.optString("type") == "music" &&
-                                (desc.optJSONArray("actions") ?: JSONArray()).toString().contains("musicUrl")
-                        }.map { it.key }.toSet()
-                        if (info.optBoolean("status", false)) initialization?.complete(enabled)
-                        else initialization?.completeExceptionally(IOException("音源初始化失败"))
+                        // LX Mobile v2 sends { sources: { kw: {type,actions,qualitys}, ... } }.
+                        // The standard event has NO 'status' field; rejecting its absence
+                        // made every standards-compliant source fail before URL resolution.
+                        val enabled = Platform.entries.mapNotNull { platform ->
+                            val desc = sources.optJSONObject(platform.key) ?: return@mapNotNull null
+                            if (desc.optString("type") != "music") return@mapNotNull null
+                            val actions = desc.optJSONArray("actions") ?: return@mapNotNull null
+                            if ((0 until actions.length()).none { actions.optString(it) == "musicUrl" })
+                                return@mapNotNull null
+                            val qualitys = desc.optJSONArray("qualitys")
+                            // Older scripts omitted qualitys; keep compatibility with their
+                            // declared musicUrl support, but honor explicit restrictions.
+                            val offered = if (qualitys == null)
+                                setOf("128k", "320k", "flac", "flac24bit")
+                            else (0 until qualitys.length()).map { qualitys.optString(it).lowercase() }
+                                .filter { it in setOf("128k", "320k", "flac", "flac24bit") }.toSet()
+                            if (offered.isEmpty()) null else platform.key to offered
+                        }.toMap()
+                        if (!info.has("status") || info.optBoolean("status", true))
+                            initialization?.complete(enabled)
+                        else initialization?.completeExceptionally(IOException("音源显式报告初始化失败"))
                     }
                     "musicUrl", "error" -> {
                         val json = runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
@@ -186,18 +258,34 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                     }
                     "http" -> {
                         val request = runCatching { JSONObject(raw) }.getOrNull() ?: return@launch
-                        // In-flight HTTP from an old source must never be delivered into
-                        // a new WebView after cancellation or a source switch.
-                        val requestOwner = web
-                        scope.launch {
-                            val result = withContext(Dispatchers.IO) { fetchScriptRequest(request) }
-                            val key = request.optString("requestKey")
-                            if (key.isNotBlank() && requestOwner != null && web === requestOwner)
-                                requestOwner.evaluateJavascript("__nailongHttpResponse(${JSONObject.quote(key)}, $result);", null)
+                        val key = request.optString("requestKey")
+                        if (key.isBlank() || key.length > 128 || httpTasks.containsKey(key)) return@launch
+                        if (httpTasks.size >= 6) {
+                            owner.evaluateJavascript("__nailongHttpResponse(${JSONObject.quote(key)}, {error:'Too many pending requests'});", null)
+                            return@launch
                         }
+                        val control = ScriptRequestControl()
+                        val job = scope.launch(start = CoroutineStart.LAZY) {
+                            try {
+                                val result = runInterruptible(Dispatchers.IO) { fetchScriptRequest(request, control) }
+                                if (web === owner && httpTasks[key]?.control === control)
+                                    owner.evaluateJavascript("__nailongHttpResponse(${JSONObject.quote(key)}, $result);", null)
+                            } finally {
+                                if (httpTasks[key]?.control === control) httpTasks.remove(key)
+                            }
+                        }
+                        httpTasks[key] = ScriptHttpTask(control, job)
+                        job.start()
                     }
-                    "cancel" -> Unit // Request key is ignored after script switches; bounded timeouts remain.
-                    "scriptError" -> Unit // A later request delivers the actionable source failure.
+                    "cancel" -> httpTasks.remove(raw)?.let { task ->
+                        task.control.cancel()
+                        task.job.cancel()
+                    }
+                    "scriptError" -> {
+                        if (initialization?.isCompleted == false)
+                            initialization?.completeExceptionally(
+                                IOException("音源脚本执行失败：${raw.take(160)}"))
+                    }
                 }
             }
         }
@@ -236,12 +324,13 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
         }.getOrDefault("")
     }
 
-    /** Script-facing HTTP is capped, HTTPS-only and limited to JSON/text responses (LX request shape). */
-    private fun fetchScriptRequest(request: JSONObject): JSONObject {
+    /** Source requests follow LX UserApi v2: public HTTP(S), JSON/form/multipart and bounded binary responses. */
+    private fun fetchScriptRequest(request: JSONObject, control: ScriptRequestControl): JSONObject {
         val result = JSONObject()
         try {
             val url = request.optString("url")
-            if (!SafeNet.validHttps(url)) throw IOException("音源请求必须使用公网 HTTPS")
+            control.check()
+            if (!SafeNet.validAudio(url)) throw IOException("音源请求必须使用公网 HTTP/HTTPS")
             val options = request.optJSONObject("options") ?: JSONObject()
             val verb = options.optString("method", "GET").uppercase()
             if (verb !in setOf("GET", "POST")) throw IOException("仅支持 GET / POST")
@@ -255,7 +344,25 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
             var body: ByteArray? = null
             if (verb == "POST") {
                 val form = options.optJSONObject("form")
-                if (form != null) {
+                val formData = options.optJSONObject("formData")
+                if (formData != null) {
+                    // LX supports multipart formData. A source script's field values are
+                    // capped as text; no arbitrary local file paths can be referenced.
+                    val boundary = "NailongMusic" + System.nanoTime().toString(16)
+                    val stream = java.io.ByteArrayOutputStream()
+                    formData.keys().forEach { field ->
+                        if (!field.matches(Regex("[A-Za-z0-9_.-]{1,80}")))
+                            throw IOException("音源 multipart 字段名非法")
+                        val value = formData.opt(field)
+                        if (value !is String && value !is Number && value !is Boolean)
+                            throw IOException("音源 multipart 只支持文本字段")
+                        val part = "--$boundary\r\nContent-Disposition: form-data; name=\"$field\"\r\n\r\n$value\r\n"
+                        stream.write(part.toByteArray(Charsets.UTF_8))
+                    }
+                    stream.write("--$boundary--\r\n".toByteArray(Charsets.UTF_8))
+                    body = stream.toByteArray()
+                    headers.putIfAbsent("Content-Type", "multipart/form-data; boundary=$boundary")
+                } else if (form != null) {
                     val encoded = form.keys().asSequence().joinToString("&") { key ->
                         "${URLEncoder.encode(key, "UTF-8") }=${URLEncoder.encode(form.optString(key), "UTF-8")}"
                     }
@@ -269,38 +376,84 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
             }
             if ((body?.size ?: 0) > 256 * 1024) throw IOException("音源请求体超限")
             var target = url
+            var currentMethod = verb
+            var currentBody = body
             var connection: HttpURLConnection? = null
             try {
                 for (redirect in 0..4) {
-                    if (!SafeNet.validHttps(target)) throw IOException("无效的 HTTPS 重定向")
-                    val c = (URL(target).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 8000; readTimeout = 12000
+                    control.check()
+                    if (!SafeNet.validAudio(target)) throw IOException("音源请求重定向到了无效地址")
+                    SafeNet.requirePublicHost(target)
+                    InteractionNetworkGate.awaitIdleOnWorker()
+                    val c = URL(target).openConnection() as HttpURLConnection
+                    connection = c
+                    control.attach(c)
+                    c.apply {
+                        val timeout = options.optInt("timeout", 13_000).coerceIn(1_000, 60_000)
+                        connectTimeout = minOf(timeout, 10_000); readTimeout = timeout
                         instanceFollowRedirects = false
-                        requestMethod = verb
+                        requestMethod = currentMethod
                         headers.forEach { (k, v) -> setRequestProperty(k, v) }
-                        if (body != null) {
+                        val payload = currentBody
+                        if (payload != null) {
                             doOutput = true
-                            outputStream.use { it.write(body) }
+                            outputStream.use { destination ->
+                                var offset = 0
+                                while (offset < payload.size) {
+                                    control.check()
+                                    InteractionNetworkGate.awaitIdleOnWorker()
+                                    val length = minOf(8192, payload.size - offset)
+                                    destination.write(payload, offset, length)
+                                    offset += length
+                                }
+                            }
                         }
                     }
                     val code = c.responseCode
                     if (code in setOf(301, 302, 303, 307, 308) && redirect < 4) {
-                        target = URL(URL(target), c.getHeaderField("Location") ?: "").toString()
-                        c.disconnect()
+                        val redirectLocation = c.getHeaderField("Location")
+                            ?: throw IOException("音源请求重定向缺少 Location")
+                        val destination = URL(URL(target), redirectLocation).toString()
+                        if (!SafeNet.validAudio(destination)) throw IOException("音源请求重定向到非公网地址")
+                        // Preserve method/body on 307/308, but follow conventional
+                        // POST-to-GET semantics for 301/302/303 redirects.
+                        if (code in setOf(301, 302, 303) && currentMethod == "POST") {
+                            currentMethod = "GET"
+                            currentBody = null
+                        }
+                        // Do not forward credentials/cookies to a different origin or downgrade HTTPS.
+                        val from = URL(target); val to = URL(destination)
+                        if (from.protocol == "https" && to.protocol != "https") throw IOException("拒绝 HTTPS 降级")
+                        if (from.host != to.host || from.port != to.port || from.protocol != to.protocol)
+                            headers.keys.removeAll { it.equals("Authorization", true) || it.equals("Cookie", true) }
+                        target = destination
+                        control.detach(c)
+                        connection = null
                     } else { connection = c; break }
                 }
                 val c = connection ?: throw IOException("重定向过多")
                 result.put("statusCode", c.responseCode)
                 result.put("statusMessage", c.responseMessage.orEmpty())
                 val bytes = (if (c.responseCode in 200..299) c.inputStream else c.errorStream)
-                    ?.use { it.readNBytes(2 * 1024 * 1024 + 1) } ?: byteArrayOf()
+                    ?.use { InteractionNetworkGate.readLimited(it, 2 * 1024 * 1024) } ?: byteArrayOf()
                 if (bytes.size > 2 * 1024 * 1024) throw IOException("音源响应过大")
-                val text = bytes.toString(Charsets.UTF_8)
-                val json = runCatching { JSONObject(text) }.getOrNull()
-                    ?: runCatching { JSONArray(text) }.getOrNull()
-                result.put("body", json ?: text)
-                result.put("headers", JSONObject().put("content-type", c.contentType.orEmpty()))
-            } finally { connection?.disconnect() }
+                if (options.optBoolean("binary", false)) {
+                    // JSON cannot encode Uint8Array. JS rebuilds its byte array from
+                    // the bounded base64 field before invoking the LX callback.
+                    result.put("binaryBase64", Base64.getEncoder().encodeToString(bytes))
+                } else {
+                    val text = bytes.toString(Charsets.UTF_8)
+                    val json = runCatching { JSONObject(text) }.getOrNull()
+                        ?: runCatching { JSONArray(text) }.getOrNull()
+                    result.put("body", json ?: text)
+                }
+                val responseHeaders = JSONObject()
+                c.headerFields.forEach { (name, values) ->
+                    if (name != null && values != null && name.length <= 80 && values.isNotEmpty())
+                        responseHeaders.put(name.lowercase(), values.first().take(1024))
+                }
+                result.put("headers", responseHeaders)
+            } finally { connection?.let(control::detach) }
         } catch (e: Exception) { result.put("error", e.message.orEmpty().take(180)) }
         return result
     }
@@ -316,6 +469,14 @@ private fun MusicTrack.toLxInfo(): JSONObject {
     fields.put("source", platform.key)
     fields.put("img", cover)
     fields.put("albumName", fields.optString("albumName", ""))
+    // Some LX sources compute signed requests from the LX interval string.
+    if (!fields.has("interval") && duration > 0) {
+        val totalSeconds = duration / 1000
+        fields.put("interval", "%02d:%02d".format(java.util.Locale.ROOT,
+            totalSeconds / 60, totalSeconds % 60))
+    }
+    if (!fields.has("_interval") && duration > 0)
+        fields.put("_interval", duration / 1000)
     // Do not erase LX metadata quality entries or per-quality hashes. Some providers
     // require _types[quality].hash instead of the top-level song ID.
     if (!fields.has("types")) fields.put("types", JSONArray()

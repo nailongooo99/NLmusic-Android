@@ -1,0 +1,18 @@
+No syntax errors detected in /mnt/data/nailong_work/NailongMusic-2.0/server/analytics/private/bootstrap.php
+No syntax errors detected in /mnt/data/nailong_work/NailongMusic-2.0/server/analytics/private/config.example.php
+No syntax errors detected in /mnt/data/nailong_work/NailongMusic-2.0/server/analytics/private/purge.php
+No syntax errors detected in /mnt/data/nailong_work/NailongMusic-2.0/server/analytics/private/selftest.php
+No syntax errors detected in /mnt/data/nailong_work/NailongMusic-2.0/server/analytics/public/api.php
+Dashboard JS: syntax OK
+PASS: valid 10-minute visit
+PASS: reject invalid elapsed
+PASS: reject invalid page
+PASS: reject invalid sdk
+PASS: reject invalid visit
+PASS: reject invalid closed
+PASS: reject invalid model
+PASS: Beijing day and previous-day boundary
+PASS: reject invalid calendar date
+Validation-only tests passed; database and Android tests require deployment.
+
+Android SDK/Gradle cache/MySQL not present; live QQ page timed out; Android JUnit/APK and database integration NOT RUN.

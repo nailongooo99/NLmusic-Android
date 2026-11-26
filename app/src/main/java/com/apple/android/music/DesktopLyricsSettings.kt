@@ -38,21 +38,21 @@ fun DesktopLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
         user.updateSettings(user.settings.copy(desktop = block(user.settings.desktop)))
     }
     val s = user.settings.desktop
-    GlasmioAlertDialog(onDismissRequest = onClose, title = "桌面歌词设置",
+    AppAlertDialog(onDismissRequest = onClose, title = "桌面歌词设置",
         message = "可将歌词拖动到喜欢的位置；锁定歌词后支持触摸穿透。",
         // The Glasmio dialog title stays fixed while the settings below scroll.
         titleContent = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
-                Text("桌面歌词设置", style = IosTypography.headline)
-                GlasmioButton(onClick = onClose, size = GlasmioButtonSize.Small,
+                Text("桌面歌词设置", style = AppTypography.headline)
+                AppButton(onClick = onClose, size = GlasmioButtonSize.Small,
                     sampleBackdrop = false) { Text("完成") }
             }
         }) {
         Column(Modifier.heightIn(max = 495.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            GlasmioGroupedList {
-                GlasmioSwitchPreference(title = { Text("显示桌面歌词") },
+            AppGroupedList {
+                AppSwitchPreference(title = { Text("显示桌面歌词") },
                     showTopSeparator = false, checked = s.enabled,
                     onCheckedChange = { enabled ->
                         if (enabled && !Settings.canDrawOverlays(context)) {
@@ -64,31 +64,31 @@ fun DesktopLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
                             }
                         } else update { it.copy(enabled = enabled) }
                     })
-                GlasmioSwitchPreference(title = { Text("锁定歌词窗口") },
+                AppSwitchPreference(title = { Text("锁定歌词窗口") },
                     description = "锁定后可穿透点击，不影响其他应用",
                     checked = s.locked, onCheckedChange = { checked -> update { it.copy(locked = checked) } })
-                GlasmioSwitchPreference(title = { Text("歌词切换动画") }, checked = s.animate,
+                AppSwitchPreference(title = { Text("歌词切换动画") }, checked = s.animate,
                     onCheckedChange = { checked -> update { it.copy(animate = checked) } })
-                GlasmioSwitchPreference(title = { Text("单行歌词") }, checked = s.singleLine,
+                AppSwitchPreference(title = { Text("单行歌词") }, checked = s.singleLine,
                     onCheckedChange = { checked -> update { it.copy(singleLine = checked) } })
             }
-            Text("歌词主题色", style = IosTypography.subheadline)
+            Text("歌词主题色", style = AppTypography.subheadline)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 listOf("#07C556" to "经典绿", "#42A5F5" to "晴空蓝", "#F7B65E" to "暖金",
                     "#E68FB6" to "樱粉", "#FCFCFC" to "纯白", "#AD95E5" to "丁香紫")
                     .forEach { (value, label) ->
-                        GlasmioIconButton(onClick = { update { it.copy(color = value) } }, size = 40.dp) {
+                        AppIconButton(onClick = { update { it.copy(color = value) } }, size = 40.dp) {
                             Box(Modifier.size(if (s.color == value) 30.dp else 25.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(Color(android.graphics.Color.parseColor(value))),
                                 contentAlignment = Alignment.Center) {
                                 if (s.color == value) Text("✓", color = Color(0xFF22323A),
-                                    style = IosTypography.caption1)
+                                    style = AppTypography.caption1)
                             }
                         }
                     }
             }
-            Text("当前颜色：${s.color}", style = IosTypography.caption2,
+            Text("当前颜色：${s.color}", style = AppTypography.caption2,
                 color = LocalGlassColors.current.secondaryContent)
             DesktopSlider("歌词字体大小", "${s.fontSize}", s.fontSize, 70, 240) {
                 update { d -> d.copy(fontSize = it) }
@@ -102,17 +102,30 @@ fun DesktopLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
             DesktopSlider("歌词字体透明度", "${s.opacityPercent}%", s.opacityPercent, 10, 100) {
                 update { d -> d.copy(opacityPercent = it) }
             }
-            Text("歌词水平对齐方式", style = IosTypography.subheadline)
-            GlasmioSegmentedControl(items = listOf("left" to "居左", "center" to "居中", "right" to "居右"),
+            AppButton(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    val preset = DesktopLyricPreferences()
+                    update { current -> current.copy(
+                        fontSize = preset.fontSize,
+                        widthPercent = preset.widthPercent,
+                        maxLines = preset.maxLines,
+                        opacityPercent = preset.opacityPercent,
+                    ) }
+                },
+                sampleBackdrop = false,
+            ) { Text("重置预设") }
+            Text("歌词水平对齐方式", style = AppTypography.subheadline)
+            AppSegmentedControl(items = listOf("left" to "居左", "center" to "居中", "right" to "居右"),
                 selected = s.horizontal, onSelected = { value -> update { it.copy(horizontal = value) } },
                 modifier = Modifier.fillMaxWidth())
-            Text("歌词垂直对齐方式", style = IosTypography.subheadline)
-            GlasmioSegmentedControl(items = listOf("top" to "居顶", "middle" to "居中", "bottom" to "居底"),
+            Text("歌词垂直对齐方式", style = AppTypography.subheadline)
+            AppSegmentedControl(items = listOf("top" to "居顶", "middle" to "居中", "bottom" to "居底"),
                 selected = s.vertical, onSelected = { value -> update { it.copy(vertical = value) } },
                 modifier = Modifier.fillMaxWidth())
             if (!Settings.canDrawOverlays(context)) {
                 Text("尚未授予悬浮窗权限。点击“显示桌面歌词”后，将前往系统设置完成授权。部分品牌还需要开启“显示在其他应用上层”。",
-                    style = IosTypography.footnote, color = LocalGlassColors.current.secondaryContent)
+                    style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
             }
         }
     }
@@ -123,11 +136,11 @@ private fun DesktopSlider(label: String, suffix: String, value: Int, min: Int, m
                           onValue: (Int) -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, style = IosTypography.subheadline)
-            Text(suffix, style = IosTypography.caption1,
+            Text(label, style = AppTypography.subheadline)
+            Text(suffix, style = AppTypography.caption1,
                 color = LocalGlassColors.current.secondaryContent)
         }
-        GlasmioSlider(value = (value - min).toFloat() / (max - min),
+        AppSlider(value = (value - min).toFloat() / (max - min),
             onValueChange = { ratio -> onValue((min + ratio * (max - min)).roundToInt().coerceIn(min, max)) },
             modifier = Modifier.fillMaxWidth())
     }

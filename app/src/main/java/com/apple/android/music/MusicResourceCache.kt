@@ -35,6 +35,9 @@ internal object MusicResourceCache {
     private const val AUDIO_BUDGET = MAX_BYTES - ARTWORK_BUDGET - LYRICS_BUDGET - UI_BUDGET
     val categories = listOf("audio", "artworks", "lyrics", "ui")
     private var audio: SimpleCache? = null
+    private val metadataLock = Any()
+    private val metadataSizes = mutableMapOf<String, Long>()
+    private val metadataBudgets = mapOf("artworks" to ARTWORK_BUDGET, "lyrics" to LYRICS_BUDGET, "ui" to UI_BUDGET)
 
     @Synchronized fun audioCache(context: Context): SimpleCache {
         audio?.let { return it }
@@ -43,52 +46,77 @@ internal object MusicResourceCache {
             StandaloneDatabaseProvider(context.applicationContext)).also { audio = it }
     }
 
+    /** LX retry must not re-open a poisoned partial stream from disk cache. */
+    fun invalidateAudioUrl(context: Context, url: String) {
+        if (!SafeNet.validAudio(url)) return
+        runCatching { audioCache(context).removeResource(url) }
+    }
+
     private fun folder(context: Context, category: String) =
         File(context.applicationContext.cacheDir, "nailong_resources/$category").apply { mkdirs() }
 
     private fun file(context: Context, category: String, key: String): File {
-        val hash = MessageDigest.getInstance("SHA-256")
-            .digest(key.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
-        return File(folder(context, category), hash)
+        val hash = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
+        val hex = "0123456789abcdef"
+        val name = buildString(hash.size * 2) {
+            for (byte in hash) {
+                val value = byte.toInt() and 0xff
+                append(hex[value ushr 4])
+                append(hex[value and 0x0f])
+            }
+        }
+        return File(folder(context, category), name)
     }
 
-    @Synchronized fun read(context: Context, category: String, key: String): ByteArray? {
-        if (category !in setOf("artworks", "lyrics", "ui")) return null
-        val f = file(context, category, key)
+    fun read(context: Context, category: String, key: String): ByteArray? = synchronized(metadataLock) {
+        if (category !in metadataBudgets) return@synchronized null
+        val entry = file(context, category, key)
         val limit = if (category == "artworks") 1_500_000L else 2_000_000L
-        if (!f.isFile || f.length() <= 0 || f.length() > limit) return null
-        return runCatching { f.readBytes().also { f.setLastModified(System.currentTimeMillis()) } }.getOrNull()
+        if (!entry.isFile || entry.length() !in 1L..limit) return@synchronized null
+        runCatching {
+            entry.readBytes().also {
+                val now = System.currentTimeMillis()
+                if (now - entry.lastModified() >= 60_000L) entry.setLastModified(now)
+            }
+        }.getOrNull()
     }
 
-    @Synchronized fun write(context: Context, category: String, key: String, value: ByteArray) {
-        if (category !in setOf("artworks", "lyrics", "ui") || value.isEmpty()) return
+    fun write(context: Context, category: String, key: String, value: ByteArray) {
+        val budget = metadataBudgets[category] ?: return
         val limit = if (category == "artworks") 1_500_000 else 2_000_000
-        if (value.size > limit) return
-        val f = file(context, category, key)
-        val temp = File(f.parentFile, "${f.name}.tmp")
-        try {
-            temp.outputStream().use { it.write(value) }
-            if (!temp.renameTo(f)) {
-                temp.copyTo(f, overwrite = true)
+        if (value.size !in 1..limit) return
+        synchronized(metadataLock) {
+            val entry = file(context, category, key)
+            val directory = entry.parentFile ?: return
+            val previousSize = entry.length()
+            val used = metadataSizes.getOrPut(category) { byteSize(directory) }
+            val temp = File(directory, "${entry.name}.tmp")
+            try {
+                temp.outputStream().use { it.write(value) }
+                if (!temp.renameTo(entry)) {
+                    temp.copyTo(entry, overwrite = true)
+                    temp.delete()
+                }
+                val estimated = (used - previousSize).coerceAtLeast(0L) + value.size
+                metadataSizes[category] = if (estimated > budget) trim(directory, budget) else estimated
+            } catch (_: Exception) {
+                metadataSizes.remove(category)
                 temp.delete()
             }
-            trim(f.parentFile!!, when (category) {
-                "artworks" -> ARTWORK_BUDGET
-                "ui" -> UI_BUDGET
-                else -> LYRICS_BUDGET
-            })
-        } catch (_: Exception) { temp.delete() }
+        }
     }
 
-    private fun trim(directory: File, max: Long) {
-        val files = directory.listFiles()?.filter { it.isFile } ?: return
+    private fun trim(directory: File, max: Long): Long {
+        val files = directory.listFiles()?.filter { it.isFile } ?: return 0L
         var bytes = files.sumOf { it.length() }
-        if (bytes <= max) return
+        if (bytes <= max) return bytes
+        // Reconcile the estimate with Android's own cache evictions only when needed.
         for (entry in files.sortedBy { it.lastModified() }) {
-            val len = entry.length()
-            if (entry.delete()) bytes -= len
+            val length = entry.length()
+            if (entry.delete()) bytes -= length
             if (bytes <= max) break
         }
+        return bytes
     }
 
     private fun byteSize(dir: File): Long = if (!dir.exists()) 0L else if (dir.isFile) dir.length()
@@ -102,14 +130,17 @@ internal object MusicResourceCache {
 
     /** Explicit app-private resource-cache categories only. No SharedPreferences, filesDir,
      * imported content:// audio, database, backup or verified preferred provider is touched. */
-    @Synchronized fun clear(context: Context, selected: Set<String>) {
+    fun clear(context: Context, selected: Set<String>) {
         require(selected.all { it in categories }) { "未知缓存类别" }
         if ("audio" in selected) {
             val cache = audioCache(context)
             cache.keys.toList().forEach { key -> cache.removeResource(key) }
         }
-        selected.filter { it != "audio" }.forEach { category ->
-            folder(context, category).listFiles()?.forEach { if (it.isFile) it.delete() }
+        synchronized(metadataLock) {
+            selected.filter { it != "audio" }.forEach { category ->
+                folder(context, category).listFiles()?.forEach { if (it.isFile) it.delete() }
+                metadataSizes.remove(category)
+            }
         }
         if ("artworks" in selected) ArtworkCache.clearMemory()
         if ("lyrics" in selected) LyricRepository.clearMemory()
@@ -125,9 +156,12 @@ internal object MusicResourceCache {
     /** Background Wi-Fi prefetch uses the EXACT same Media3 SimpleCache as playback.
      * Bound data length, single request, and respect cancellation/storage/network limitations.
      * Streaming playlists (m3u8) and user content:// files must not be prefetched. */
-    suspend fun prefetch(context: Context, httpsUrl: String) = withContext(Dispatchers.IO) {
+    suspend fun prefetch(context: Context, httpsUrl: String,
+                         allowMetered: Boolean = false) = withContext(Dispatchers.IO) {
         if (!SafeNet.validHttps(httpsUrl) || httpsUrl.length > 2048 ||
             httpsUrl.substringBefore('?').endsWith(".m3u8", true)) return@withContext
+        InteractionNetworkGate.awaitIdle()
+        if (!NextTrackPolicy.canPreload(context, allowMetered)) return@withContext
         val fs = StatFs(context.cacheDir.absolutePath)
         if (fs.availableBytes < 256L * 1024 * 1024) return@withContext
         val upstream = DefaultHttpDataSource.Factory()
@@ -144,6 +178,10 @@ internal object MusicResourceCache {
             var total = 0L
             while (total < 12L * 1024 * 1024) {
                 currentCoroutineContext().ensureActive()
+                InteractionNetworkGate.awaitIdle()
+                // The transport can change from Wi-Fi to mobile data in mid-request.
+                // Never keep consuming a metered plan without the user's opt-in.
+                if (!NextTrackPolicy.canPreload(context, allowMetered)) break
                 val length = source.read(buffer, 0, minOf(buffer.size.toLong(),
                     12L * 1024 * 1024 - total).toInt())
                 if (length < 0) break

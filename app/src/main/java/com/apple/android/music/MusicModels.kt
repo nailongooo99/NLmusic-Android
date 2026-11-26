@@ -55,6 +55,11 @@ fun Platform.availableSorts(): List<SortType> = when (this) {
     Platform.MIGU -> listOf(SortType.RECOMMEND)
 }
 
+/** CurrentMusicX transition choices; OFF never starts a second decoder. */
+enum class SongTransition(val label: String) {
+    NONE("无"), SMART("智能过渡"), CROSSFADE("淡入淡出")
+}
+
 enum class CollectionKind { BOARD, PLAYLIST }
 
 data class MusicCollection(
@@ -65,7 +70,8 @@ data class MusicCollection(
     val cover: String = "",
     val subtitle: String = ""
 ) {
-    val officialUrl: String get() = when (kind) {
+    val isLocalPlaylist: Boolean get() = id.startsWith("local-") && kind == CollectionKind.PLAYLIST
+    val officialUrl: String get() = if (isLocalPlaylist) "" else when (kind) {
         CollectionKind.BOARD -> when (platform) {
             Platform.QQ -> "https://y.qq.com/n/ryqq/toplist/$id"
             Platform.NETEASE -> "https://music.163.com/#/discover/toplist?id=$id"
@@ -76,8 +82,16 @@ data class MusicCollection(
         CollectionKind.PLAYLIST -> when (platform) {
             Platform.QQ -> "https://y.qq.com/n/ryqq/playlist/$id"
             Platform.NETEASE -> "https://music.163.com/#/playlist?id=$id"
-            Platform.KUGOU -> "https://www.kugou.com/yy/special/single/$id.html"
-            Platform.KUWO -> "https://www.kuwo.cn/playlist_detail/$id"
+            Platform.KUGOU -> when {
+                id.startsWith("kg-chain-") -> "https://m.kugou.com/share/?chain=${id.removePrefix("kg-chain-")}"
+                id.startsWith("kg-global-") -> "https://m3ws.kugou.com/share/index.php?global_collection_id=${id.removePrefix("kg-global-")}"
+                id.startsWith("kg-code-") -> "https://www.kugou.com/"
+                else -> "https://www.kugou.com/yy/special/single/$id.html"
+            }
+            Platform.KUWO -> if (id.startsWith("kw-bd-")) {
+                val parts = id.removePrefix("kw-bd-").split('-', limit = 2)
+                "https://h5app.kuwo.cn/m/bodian/collection.html?source=${parts.first()}&playlistId=${parts.last()}"
+            } else "https://www.kuwo.cn/playlist_detail/$id"
             Platform.MIGU -> "https://music.migu.cn/v3/music/playlist/$id"
         }
     }
@@ -122,9 +136,21 @@ data class DesktopLyricPreferences(
 
 data class Preferences(
     val theme: String = "跟随系统",
+    val uiStyle: String = "ColorOS流体",
     val columns: Int = 3,
+    val floatingBarLabelMode: String = "图标+文本",
     val liquidGlassEnabled: Boolean = false,
-    val launchAnimation: String = "系统简洁",
+    val couiBlurEnabled: Boolean = true,
+    val analyticsEnabled: Boolean = true,
+    val glassClarityLevel: Int = 0, // 0 = original, clearest Glasmio optics; 4 = most frosted
+    val launchAnimation: String = "Nailong Music",
+    val musicSource: String = "Current平台直连",
+    val lyricSource: String = "自动择优·逐字优先",
+    val autoSelectCurrentService: Boolean = true,
+    val pauseOnBluetoothDisconnect: Boolean = true,
+    val transitionMode: SongTransition = SongTransition.NONE,
+    val preloadNext: Boolean = true,
+    val preloadOnMetered: Boolean = false,
     val rememberProgress: Boolean = true,
     val simultaneousPlayback: Boolean = true,
     val lyricTranslation: Boolean = true,
@@ -143,6 +169,8 @@ class UserData(context: Context) {
     val statistics = ListeningStatistics(appContext)
     private val prefs = context.applicationContext.getSharedPreferences("nailong_music_v1", Context.MODE_PRIVATE)
     private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val localStore = LocalPlaylistStore(appContext)
+    val localPlaylists = mutableStateListOf<MusicCollection>()
     var dataLoaded by mutableStateOf(false)
         private set
 
@@ -173,26 +201,40 @@ class UserData(context: Context) {
     }
 
     private fun safeLaunchAnimationPreference(): String {
-        // Previous builds defaulted to a shader-backed custom splash with a zero-radius
-        // first-frame bug. Disable it ONCE for new and existing installations. Users can
-        // opt back in explicitly from Settings after verifying stable operation.
-        if (!boolPreference("launch_animation_safety_v2_migrated", false)) {
-            runCatching {
-                prefs.edit().putString("launchAnimation", "系统简洁")
-                    .putBoolean("launch_animation_safety_v2_migrated", true).commit()
+        // The splash style is fixed by product design; migrate older user selections once.
+        runCatching {
+            if (!boolPreference("launch_animation_nailong_v1_migrated", false)) {
+                prefs.edit().putString("launchAnimation", "Nailong Music")
+                    .putBoolean("launch_animation_nailong_v1_migrated", true).commit()
             }
-            return "系统简洁" // Remain safe even when preferences are read-only.
         }
-        return stringPreference("launchAnimation", "系统简洁")
-            .takeIf { it in setOf("Nailong Music", "系统简洁") } ?: "系统简洁"
+        return "Nailong Music"
     }
 
     var settings by mutableStateOf(
         Preferences(
             theme = stringPreference("theme", "跟随系统"),
+            uiStyle = stringPreference("uiStyle", "ColorOS流体")
+                .takeIf { it in setOf("iOS液态玻璃", "ColorOS流体") } ?: "ColorOS流体",
             columns = intPreference("columns", 3).coerceIn(2, 4),
+            floatingBarLabelMode = stringPreference("floatingBarLabelMode", "图标+文本")
+                .takeIf { it in setOf("图标+文本", "仅图标", "仅文本") } ?: "图标+文本",
             liquidGlassEnabled = safeGlassPreference(),
+            couiBlurEnabled = boolPreference("couiBlurEnabled", true),
+            analyticsEnabled = boolPreference("analyticsEnabled", true),
+            glassClarityLevel = intPreference("glassClarityLevel", 0).coerceIn(0, 4),
             launchAnimation = safeLaunchAnimationPreference(),
+            musicSource = stringPreference("musicSource", "Current平台直连")
+                .takeIf { it in setOf("Current平台直连", "Nailong平台直连") } ?: "Current平台直连",
+            lyricSource = stringPreference("lyricSource", "自动择优·逐字优先")
+                .takeIf { it in setOf("自动择优·逐字优先", "CurrentMusic歌词") } ?: "自动择优·逐字优先",
+            autoSelectCurrentService = boolPreference("autoSelectCurrentService", true),
+            pauseOnBluetoothDisconnect = boolPreference("pauseOnBluetoothDisconnect", true),
+            transitionMode = SongTransition.entries.firstOrNull {
+                it.name == stringPreference("transitionMode", SongTransition.NONE.name)
+            } ?: SongTransition.NONE,
+            preloadNext = boolPreference("preloadNext", true),
+            preloadOnMetered = boolPreference("preloadOnMetered", false),
             rememberProgress = boolPreference("rememberProgress", true),
             simultaneousPlayback = boolPreference("simultaneousPlayback", true),
             lyricTranslation = boolPreference("lyricTranslation", true),
@@ -236,6 +278,7 @@ class UserData(context: Context) {
             val loadedSearches = loadStrings("searches")
             val loadedSources = loadStrings("userSources")
             val loadedCollections = loadCollections()
+            val loadedLocal = runCatching { localStore.collections() }.getOrDefault(emptyList())
             val loadedPreferred = loadPreferredSources()
             withContext(Dispatchers.Main.immediate) {
                 favorites.addAll(loadedFavorites)
@@ -243,19 +286,39 @@ class UserData(context: Context) {
                 searches.addAll(loadedSearches)
                 customScriptUrls.addAll(loadedSources)
                 importedPlaylists.addAll(loadedCollections)
+                localPlaylists.addAll(loadedLocal)
                 loadedPreferred.forEach { preferredSources[it.originalKey] = it.track }
                 dataLoaded = true
             }
         }
     }
 
+    /** Only reset the COUI preference at a fresh Activity launch, not on recomposition. */
+    internal fun restoreCouiBlurForLaunch() {
+        if (!settings.couiBlurEnabled) settings = settings.copy(couiBlurEnabled = true)
+        prefs.edit().putBoolean("couiBlurEnabled", true).apply()
+    }
+
     fun updateSettings(next: Preferences, retryGlass: Boolean = false) {
         val previous = settings
         val editor = prefs.edit()
             .putString("theme", next.theme)
+            .putString("uiStyle", next.uiStyle.takeIf { it in setOf("iOS液态玻璃", "ColorOS流体") } ?: "ColorOS流体")
             .putInt("columns", next.columns)
+            .putString("floatingBarLabelMode", next.floatingBarLabelMode
+                .takeIf { it in setOf("图标+文本", "仅图标", "仅文本") } ?: "图标+文本")
             .putBoolean("liquidGlassEnabled", next.liquidGlassEnabled)
-            .putString("launchAnimation", next.launchAnimation)
+            .putBoolean("couiBlurEnabled", next.couiBlurEnabled)
+            .putBoolean("analyticsEnabled", next.analyticsEnabled)
+            .putInt("glassClarityLevel", next.glassClarityLevel.coerceIn(0, 4))
+            .putString("launchAnimation", "Nailong Music")
+            .putString("musicSource", next.musicSource.takeIf { it in setOf("Current平台直连", "Nailong平台直连") } ?: "Current平台直连")
+            .putString("lyricSource", next.lyricSource.takeIf { it in setOf("自动择优·逐字优先", "CurrentMusic歌词") } ?: "自动择优·逐字优先")
+            .putBoolean("autoSelectCurrentService", next.autoSelectCurrentService)
+            .putBoolean("pauseOnBluetoothDisconnect", next.pauseOnBluetoothDisconnect)
+            .putString("transitionMode", next.transitionMode.name)
+            .putBoolean("preloadNext", next.preloadNext)
+            .putBoolean("preloadOnMetered", next.preloadOnMetered)
             .putBoolean("rememberProgress", next.rememberProgress)
             .putBoolean("simultaneousPlayback", next.simultaneousPlayback)
             .putBoolean("lyricTranslation", next.lyricTranslation)
@@ -298,6 +361,14 @@ class UserData(context: Context) {
             editor.apply()
         }
         settings = next
+        if (!next.couiBlurEnabled) {
+            MusicRuntime.couiBlurReady = false
+            GlassStartupGuard.finishNormalSession(couiGuardStore(appContext))
+        }
+        if (previous.analyticsEnabled != next.analyticsEnabled && !next.analyticsEnabled)
+            ActivityAnalytics.disable(appContext)
+        if (previous.autoSelectCurrentService != next.autoSelectCurrentService && next.autoSelectCurrentService)
+            MusicRuntime.preselectCurrentService(appContext)
         if (retryingGlass) {
             MusicRuntime.glassCompatibilityFallback = false
             MusicRuntime.glassStartupReady = true
@@ -308,7 +379,13 @@ class UserData(context: Context) {
         if (previous.desktop != next.desktop) MusicRuntime.desktopLyrics(appContext).applySettings(next.desktop)
         if (previous.simultaneousPlayback != next.simultaneousPlayback)
             MusicRuntime.onAudioFocusPreferenceChanged()
-        if (previous.bluetoothFullLyrics != next.bluetoothFullLyrics)
+        if (previous.pauseOnBluetoothDisconnect != next.pauseOnBluetoothDisconnect)
+            MusicRuntime.onBluetoothDisconnectPreferenceChanged()
+        if (previous.transitionMode != next.transitionMode || previous.preloadNext != next.preloadNext ||
+            previous.preloadOnMetered != next.preloadOnMetered || previous.quality != next.quality ||
+            previous.musicSource != next.musicSource)
+            MusicRuntime.onNextTrackSettingsChanged()
+        if (previous.bluetoothFullLyrics != next.bluetoothFullLyrics || previous.lyricSource != next.lyricSource)
             MediaPlaybackService.notifyPlayerChanged()
         if (!next.searchHistory) {
             searches.clear()
@@ -400,8 +477,29 @@ class UserData(context: Context) {
         prefs.edit().putString("preferredSources", arr.toString()).apply()
     }
 
+    internal suspend fun localSongs(collection: MusicCollection): List<MusicTrack> =
+        withContext(Dispatchers.IO) { localStore.songs(collection.id) }
+
+    internal suspend fun createLocalPlaylist(name: String, songs: List<MusicTrack>, platform: Platform): MusicCollection {
+        val collection = MusicCollection("local-${java.util.UUID.randomUUID()}", name.trim().take(80).ifBlank { "本地歌单" },
+            platform, CollectionKind.PLAYLIST, songs.firstOrNull()?.cover.orEmpty(), "本地歌单 · 歌曲信息快照")
+        saveLocalPlaylist(collection, songs)
+        return collection
+    }
+
+    internal suspend fun saveLocalPlaylist(collection: MusicCollection, songs: List<MusicTrack>) {
+        withContext(Dispatchers.IO) { localStore.save(collection, songs) }
+        val index = localPlaylists.indexOfFirst { it.id == collection.id }
+        if (index < 0) localPlaylists.add(0, collection) else localPlaylists[index] = collection
+    }
+
+    internal suspend fun deleteLocalPlaylist(collection: MusicCollection) {
+        withContext(Dispatchers.IO) { localStore.delete(collection.id) }
+        localPlaylists.removeAll { it.id == collection.id }
+    }
+
     fun saveImportedPlaylist(collection: MusicCollection) {
-        importedPlaylists.removeAll { it.id == collection.id && it.platform == collection.platform }
+        importedPlaylists.removeAll { it.id == collection.id && it.platform == collection.platform && it.kind == collection.kind }
         importedPlaylists.add(0, collection)
         persistCollections()
     }
@@ -423,7 +521,7 @@ class UserData(context: Context) {
     }
 
     fun deleteImportedPlaylist(collection: MusicCollection) {
-        importedPlaylists.removeAll { it.id == collection.id && it.platform == collection.platform }
+        importedPlaylists.removeAll { it.id == collection.id && it.platform == collection.platform && it.kind == collection.kind }
         persistCollections()
     }
 
@@ -465,7 +563,7 @@ class UserData(context: Context) {
     // Temporary streaming URLs, script URLs, device permissions and credentials are excluded.
     fun exportBackup(): String = BackupCodec.encode(favorites.toList(), recent.toList(),
         importedPlaylists.toList(), searches.toList(), statistics.records(),
-        preferredSources.map { PreferredSourceEntry(it.key, it.value) })
+        preferredSources.map { PreferredSourceEntry(it.key, it.value) }, localStore.snapshots())
 
     /** Transactional restore: never mutate visible state until the entire file validates and saves. */
     suspend fun restoreBackup(backup: LibraryBackup) = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
@@ -478,12 +576,19 @@ class UserData(context: Context) {
         if (backup.preferredIncluded) editor.putString("preferredSources",
             BackupCodec.preferredJson(backup.preferredSources).toString())
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            if (backup.statsIncluded) statistics.restore(backup.statistics) { editor.commit() }
-            else check(editor.commit()) { "保存备份失败，未更新界面" }
+            fun persist() {
+                if (backup.statsIncluded) statistics.restore(backup.statistics) { editor.commit() }
+                else check(editor.commit()) { "保存备份失败，未更新界面" }
+            }
+            if (backup.localIncluded) localStore.replaceAll(backup.localPlaylists) { persist() } else persist()
         }
         favorites.clear(); favorites.addAll(backup.favorites)
         recent.clear(); recent.addAll(backup.recent)
         importedPlaylists.clear(); importedPlaylists.addAll(backup.playlists)
+        if (backup.localIncluded) {
+            localPlaylists.clear()
+            localPlaylists.addAll(backup.localPlaylists.map { it.collection })
+        }
         searches.clear(); searches.addAll(safeSearches)
         if (backup.preferredIncluded) {
             preferredSources.clear()
@@ -491,20 +596,42 @@ class UserData(context: Context) {
         }
     }
 
-    fun savedPosition(uri: String) = if (settings.rememberProgress && uri.isNotBlank() &&
-        stringPreference("lastSessionUri", "") == uri) intPreference("lastSessionPosition", 0)
-    else 0
+    internal fun savedPosition(song: MusicTrack): Int {
+        if (!settings.rememberProgress) return 0
+        val key = sourceKey(song)
+        return if (stringPreference("lastSessionTrack", "") == key ||
+            (stringPreference("lastSessionTrack", "").isEmpty() &&
+                song.playableUri.isNotBlank() && stringPreference("lastSessionUri", "") == song.playableUri))
+            intPreference("lastSessionPosition", 0) else 0
+    }
 
-    fun saveExitProgress(uri: String, position: Int) {
-        val editor = prefs.edit()
-        if (settings.rememberProgress && uri.isNotBlank()) editor
-            .putString("lastSessionUri", uri).putInt("lastSessionPosition", position.coerceAtLeast(0))
-        else editor.remove("lastSessionUri").remove("lastSessionPosition")
+    internal fun saveExitProgress(song: MusicTrack?, position: Int) {
+        val editor = prefs.edit().remove("lastSessionUri")
+        if (settings.rememberProgress && song != null) editor
+            .putString("lastSessionTrack", sourceKey(song)).putInt("lastSessionPosition", position.coerceAtLeast(0))
+        else editor.remove("lastSessionTrack").remove("lastSessionPosition")
         editor.apply()
     }
 
+    internal fun savePlaybackQueue(items: List<MusicTrack>, current: MusicTrack?,
+                                   history: List<MusicTrack>, pending: List<MusicTrack>) {
+        fun stable(song: MusicTrack) = if (song.playableUri.startsWith("content://")) song else song.copy(playableUri = "")
+        fun array(songs: List<MusicTrack>) = JSONArray().apply { songs.take(10_000).forEach { put(stable(it).toJson()) } }
+        prefs.edit().putString("sessionQueue", array(items).toString())
+            .putString("sessionQueueCurrent", current?.let { stable(it).toJson().toString() }.orEmpty())
+            .putString("sessionShuffleHistory", array(history.takeLast(500)).toString())
+            .putString("sessionShufflePending", array(pending).toString()).apply()
+    }
+
+    internal fun restoredQueue() = loadTracks("sessionQueue")
+    internal fun restoredShuffleHistory() = loadTracks("sessionShuffleHistory")
+    internal fun restoredShufflePending() = loadTracks("sessionShufflePending")
+    internal fun restoredQueueCurrent(): MusicTrack? = runCatching {
+        MusicTrack.fromJson(JSONObject(stringPreference("sessionQueueCurrent", "")))
+    }.getOrNull()
+
     fun forgetExitProgress() {
-        prefs.edit().remove("lastSessionUri").remove("lastSessionPosition").apply()
+        prefs.edit().remove("lastSessionUri").remove("lastSessionTrack").remove("lastSessionPosition").apply()
     }
     private fun loadTracks(key: String): List<MusicTrack> = try {
         val arr = JSONArray(prefs.getString(key, "[]") ?: "[]")

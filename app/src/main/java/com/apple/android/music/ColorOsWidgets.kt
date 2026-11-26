@@ -1,0 +1,616 @@
+package com.apple.android.music
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
+import io.github.neoruaa.glasmio.core.LocalGlassColors
+import io.github.neoruaa.glasmio.glass.GlassEmphasis
+import io.github.neoruaa.glasmio.glass.GlassSurfaceStyle
+import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
+import io.github.neoruaa.glasmio.glass.LocalGlassSurfaceStyle
+import io.github.neoruaa.glasmio.glass.render.Backdrop
+import io.github.neoruaa.glasmio.icons.SfSymbol
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonLayout
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
+import io.github.neoruaa.glasmio.ui.GlasmioButtonSize
+import io.github.neoruaa.glasmio.ui.GlasmioButton
+import io.github.neoruaa.glasmio.ui.GlasmioIconButton
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButton
+import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
+import io.github.neoruaa.glasmio.ui.GlasmioCard
+import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
+import io.github.neoruaa.glasmio.ui.GlasmioListRow
+import io.github.neoruaa.glasmio.ui.GlasmioSectionTitle
+import io.github.neoruaa.glasmio.ui.GlasmioTextField
+import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
+import io.github.neoruaa.glasmio.ui.GlasmioSlider
+import io.github.neoruaa.glasmio.preference.GlasmioSwitchPreference
+import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.Button as COUIButton
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
+import io.github.suqi8.coui.kmp.basic.ButtonMaterial
+import io.github.suqi8.coui.kmp.basic.Card as COUICard
+import io.github.suqi8.coui.kmp.basic.CardDefaults
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.IconButton as COUIIconButton
+import io.github.suqi8.coui.kmp.basic.Switch
+import io.github.suqi8.coui.kmp.basic.TextField as COUITextField
+import io.github.suqi8.coui.kmp.basic.TextFieldMode
+import io.github.suqi8.coui.kmp.basic.TextFieldDefaults
+import io.github.suqi8.coui.kmp.basic.SegmentButton
+import io.github.suqi8.coui.kmp.basic.SegmentButtonDefaults
+import io.github.suqi8.coui.kmp.basic.Slider as COUISlider
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
+import io.github.suqi8.coui.kmp.icon.extended.Music
+import io.github.suqi8.coui.kmp.preference.PreferenceCategory
+import io.github.suqi8.coui.kmp.preference.PreferenceCategoryTitleType
+import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.COUIRoundCorner
+import io.github.suqi8.coui.kmp.overlay.OverlayDialog
+import io.github.suqi8.coui.kmp.layout.DialogButtonBar
+import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
+import io.github.suqi8.coui.kmp.layout.DialogButtonBarDefaults
+import io.github.suqi8.coui.kmp.layout.DialogDefaults
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+
+private val LocalColorOsGroupedContent = staticCompositionLocalOf { false }
+
+@Composable
+internal fun AppButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    backdrop: Backdrop = LocalBlurBackdrop.current,
+    style: GlassSurfaceStyle = LocalGlassSurfaceStyle.current,
+    navigationSurfaceColor: Color? = null,
+    enabled: Boolean = true,
+    emphasis: GlassEmphasis = GlassEmphasis.Regular,
+    navigationSurfaceAlphaMultiplier: Float = 1.25f,
+    sampleBackdrop: Boolean = true,
+    detailAction: Boolean = false,
+    size: GlasmioButtonSize? = null,
+    destructive: Boolean = false,
+    content: @Composable RowScope.() -> Unit,
+) {
+    if (!LocalColorOsFluidStyle.current) {
+        GlasmioButton(onClick, modifier, backdrop, style, navigationSurfaceColor, enabled,
+            emphasis, navigationSurfaceAlphaMultiplier, sampleBackdrop, detailAction, size,
+            destructive, content = content)
+        return
+    }
+    val primary = emphasis == GlassEmphasis.Prominent
+    val colors = when {
+        destructive -> ButtonDefaults.buttonColors(
+            color = COUITheme.colorScheme.error.copy(alpha = .12f),
+            disabledColor = COUITheme.colorScheme.dialogButton,
+            contentColor = COUITheme.colorScheme.error,
+            disabledContentColor = COUITheme.colorScheme.error.copy(alpha = .3f),
+        )
+        primary -> ButtonDefaults.buttonColorsPrimary()
+        else -> ButtonDefaults.buttonColors()
+    }
+    val minHeight = when (size) {
+        GlasmioButtonSize.Small -> 36.dp
+        GlasmioButtonSize.Medium -> 40.dp
+        GlasmioButtonSize.Large -> 48.dp
+        null -> 44.dp
+    }
+    val foreground = if (enabled) colors.contentColor else colors.disabledContentColor
+    COUIButton(
+        onClick = onClick,
+        enabled = enabled,
+        // COUI Button draws its own material edge after applying touch motion.
+        modifier = modifier,
+        minHeight = minHeight,
+        colors = colors,
+        material = if (MusicRuntime.startupCompatibilityFallback) ButtonMaterial.None else ButtonMaterial.Auto,
+        materialBackdrop = false,
+    ) {
+        CompositionLocalProvider(LocalContentColor provides foreground) {
+            ProvideTextStyle(COUITheme.textStyles.buttonL.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium)) {
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AppIconButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    backdrop: Backdrop = LocalBlurBackdrop.current,
+    style: GlassSurfaceStyle = LocalGlassSurfaceStyle.current,
+    navigationSurfaceColor: Color? = null,
+    navigationSurfaceAlphaMultiplier: Float = 1.25f,
+    enabled: Boolean = true,
+    emphasis: GlassEmphasis = GlassEmphasis.Regular,
+    sampleBackdrop: Boolean = true,
+    morphProgress: androidx.compose.runtime.State<Float>? = null,
+    morphCaptureWidth: Dp? = null,
+    nativeNavigationFlex: Boolean = false,
+    groupSurfaceSeparation: (() -> Float)? = null,
+    onLongClick: (() -> Unit)? = null,
+    detailAction: Boolean = false,
+    size: Dp? = null,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    if (!LocalColorOsFluidStyle.current) {
+        GlasmioIconButton(onClick = onClick, modifier = modifier, backdrop = backdrop,
+            style = style, navigationSurfaceColor = navigationSurfaceColor,
+            navigationSurfaceAlphaMultiplier = navigationSurfaceAlphaMultiplier,
+            enabled = enabled, emphasis = emphasis, sampleBackdrop = sampleBackdrop,
+            morphProgress = morphProgress, morphCaptureWidth = morphCaptureWidth,
+            nativeNavigationFlex = nativeNavigationFlex, groupSurfaceSeparation = groupSurfaceSeparation,
+            onLongClick = onLongClick, detailAction = detailAction, size = size, content = content)
+        return
+    }
+    val diameter = size ?: 40.dp
+    COUIIconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.size(diameter),
+        cornerRadius = diameter / 2,
+        material = LocalCouiBlurEnabled.current,
+        minWidth = diameter,
+        minHeight = diameter,
+        content = { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center, content = content) },
+    )
+}
+
+@Composable
+internal fun AppAlertDialog(
+    onDismissRequest: () -> Unit,
+    title: String,
+    message: String? = null,
+    modifier: Modifier = Modifier,
+    backdrop: Backdrop = LocalBlurBackdrop.current,
+    buttonLayout: GlasmioAlertButtonLayout = GlasmioAlertButtonLayout.SideBySide,
+    buttons: List<GlasmioAlertButtonSpec> = emptyList(),
+    properties: DialogProperties = DialogProperties(
+        dismissOnBackPress = true, dismissOnClickOutside = true, usePlatformDefaultWidth = false,
+    ),
+    titleContent: (@Composable () -> Unit)? = null,
+    visible: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit = {},
+) {
+    if (!LocalColorOsFluidStyle.current) {
+        GlasmioAlertDialog(onDismissRequest, title, message, modifier, backdrop, buttonLayout,
+            buttons, properties, titleContent, visible, content)
+        return
+    }
+    // An opaque COUI panel must use the upstream non-material dialog button
+    // palette. The translucent material palette is for a genuinely blurred panel.
+    OverlayDialog(
+        show = visible,
+        modifier = modifier,
+        title = title,
+        titleColor = COUITheme.colorScheme.labelPrimary,
+        summary = message,
+        summaryColor = COUITheme.colorScheme.labelSecondary,
+        backgroundColor = DialogDefaults.backgroundColor(),
+        customContent = titleContent,
+        onDismissRequest = if (properties.dismissOnBackPress || properties.dismissOnClickOutside) onDismissRequest else null,
+        materialStroke = false,
+        renderInRootScaffold = true,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            content()
+        }
+        if (buttons.isNotEmpty()) {
+            DialogButtonBar(
+                negative = buttons.firstOrNull { it.role == GlasmioAlertButtonRole.Cancel }?.let {
+                    DialogButtonBarAction(it.label, it.enabled, onClick = it.onClick)
+                },
+                positive = buttons.firstOrNull { it.role == GlasmioAlertButtonRole.Default }?.let {
+                    DialogButtonBarAction(it.label, it.enabled, recommended = true, onClick = it.onClick)
+                },
+                neutral = buttons.firstOrNull { it.role == GlasmioAlertButtonRole.Destructive }?.let {
+                    DialogButtonBarAction(it.label, it.enabled, onClick = it.onClick)
+                },
+                material = false,
+                colors = DialogButtonBarDefaults.buttonColors(),
+                neutralColors = DialogButtonBarDefaults.neutralButtonColors(),
+                recommendedColors = DialogButtonBarDefaults.recommendedButtonColors(),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun AppAlertButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    role: GlasmioAlertButtonRole = GlasmioAlertButtonRole.Default,
+    enabled: Boolean = true,
+    content: (@Composable RowScope.() -> Unit)? = null,
+) {
+    if (!LocalColorOsFluidStyle.current) {
+        if (content == null) GlasmioAlertButton(text, onClick, modifier, role, enabled)
+        else GlasmioAlertButton(text, onClick, modifier, role, enabled, content)
+        return
+    }
+    val destructive = role == GlasmioAlertButtonRole.Destructive
+    val primary = role == GlasmioAlertButtonRole.Default
+    val colors = when {
+        primary -> ButtonDefaults.buttonColorsPrimary()
+        destructive -> ButtonDefaults.buttonColors(
+            color = COUITheme.colorScheme.dialogButton,
+            disabledColor = COUITheme.colorScheme.dialogButton,
+            contentColor = COUITheme.colorScheme.error,
+            disabledContentColor = COUITheme.colorScheme.error.copy(alpha = .3f),
+        )
+        else -> ButtonDefaults.buttonColors(
+            color = COUITheme.colorScheme.dialogButton,
+            disabledColor = COUITheme.colorScheme.dialogButton,
+            disabledContentColor = COUITheme.colorScheme.disabledNeutral,
+        )
+    }
+    val textColor = if (enabled) colors.contentColor else colors.disabledContentColor
+    val buttonContent: @Composable RowScope.() -> Unit = content ?: {
+        Text(text, style = COUITheme.textStyles.buttonL, color = textColor)
+    }
+    COUIButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(44.dp),
+        minHeight = 44.dp,
+        colors = colors,
+        material = ButtonMaterial.None,
+        materialBackdrop = false,
+    ) {
+        CompositionLocalProvider(LocalContentColor provides textColor) { buttonContent() }
+    }
+}
+
+@Composable
+internal fun AppCard(
+    modifier: Modifier = Modifier,
+    backdrop: Backdrop = LocalBlurBackdrop.current,
+    onClick: (() -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    if (!LocalColorOsFluidStyle.current) {
+        GlasmioCard(modifier, backdrop, onClick, content)
+        return
+    }
+    val outlineShape = colorOsSurfaceShape(CardDefaults.CornerRadius, COUIRoundCorner.Normal.Weight)
+    val outlineColor = COUITheme.colorScheme.divider
+    val cardContent: @Composable ColumnScope.() -> Unit = {
+        // Inside BasicCard's press/tilt layer, using the same actual COUI outline.
+        Box(Modifier.fillMaxWidth().border(1.dp, outlineColor, outlineShape), content = content)
+    }
+    if (onClick == null) {
+        COUICard(modifier = modifier, insideMargin = PaddingValues(0.dp), content = cardContent)
+    } else {
+        COUICard(modifier = modifier, insideMargin = PaddingValues(0.dp), onClick = onClick, content = cardContent)
+    }
+}
+
+@Composable
+internal fun AppGroupedList(
+    modifier: Modifier = Modifier,
+    framed: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (!LocalColorOsFluidStyle.current) {
+        GlasmioGroupedList(modifier, framed, content)
+        return
+    }
+    if (framed) {
+        AppCard(modifier.fillMaxWidth()) {
+            CompositionLocalProvider(LocalColorOsGroupedContent provides true) {
+                Column(Modifier.fillMaxWidth(), content = content)
+            }
+        }
+    } else {
+        CompositionLocalProvider(LocalColorOsGroupedContent provides true) {
+            Column(modifier.fillMaxWidth(), content = content)
+        }
+    }
+}
+
+@Composable
+internal fun AppListRow(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    detail: String? = null,
+    systemName: String? = null,
+    leading: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    showTopSeparator: Boolean = true,
+    enabled: Boolean = true,
+    showDisclosure: Boolean = onClick != null && trailing == null,
+    titleColor: Color = Color.Unspecified,
+    titleAlignment: TextAlign = TextAlign.Start,
+) {
+    if (!LocalColorOsFluidStyle.current) {
+        GlasmioListRow(title, modifier, subtitle, detail, systemName, leading, onClick, trailing,
+            showTopSeparator, enabled, showDisclosure, titleColor, titleAlignment)
+        return
+    }
+    val dividerColor = COUITheme.colorScheme.divider
+    val rowModifier = modifier.fillMaxWidth().then(
+        if (showTopSeparator) Modifier.drawBehind {
+            val inset = 16.dp.toPx()
+            drawLine(dividerColor, Offset(inset, 0f), Offset(size.width - inset, 0f), 1.dp.toPx())
+        } else Modifier,
+    )
+    val content: @Composable ColumnScope.() -> Unit = {
+        Column(Modifier.fillMaxWidth()) {
+            ProvideTextStyle(COUITheme.textStyles.headlineXS) {
+                Text(title, modifier = Modifier.fillMaxWidth(), color = titleColor.takeIf { it != Color.Unspecified }
+                    ?: COUITheme.colorScheme.labelPrimary, textAlign = titleAlignment, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
+            subtitle?.let { Text(it, style = COUITheme.textStyles.bodyS,
+                color = COUITheme.colorScheme.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+    }
+    val startAction: (@Composable () -> Unit)? = leading ?: systemName?.let {
+        @Composable { Icon(colorOsIcon(it), contentDescription = null, tint = COUITheme.colorScheme.primary) }
+    }
+    val endActions: (@Composable RowScope.() -> Unit)? = if (detail == null && trailing == null && !showDisclosure) null else {
+        @Composable {
+            detail?.let { Text(it, style = COUITheme.textStyles.bodyM,
+                color = COUITheme.colorScheme.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            trailing?.invoke()
+            if (showDisclosure) Icon(COUIIcons.ChevronForward, contentDescription = null,
+                tint = COUITheme.colorScheme.labelTertiary, modifier = Modifier.size(18.dp))
+        }
+    }
+    val row: @Composable () -> Unit = {
+        BasicComponent(
+            modifier = rowModifier,
+            insideMargin = PaddingValues(horizontal = 16.dp, vertical = if (subtitle == null) 10.dp else 8.dp),
+            startAction = startAction,
+            endActions = endActions,
+            onClick = onClick,
+            role = if (onClick != null) Role.Button else null,
+            enabled = enabled,
+            content = content,
+        )
+    }
+    if (LocalColorOsGroupedContent.current) row()
+    else AppCard(Modifier.fillMaxWidth(), onClick = null) { row() }
+}
+
+@Composable
+internal fun AppPreferenceGroupTitle(title: String, modifier: Modifier = Modifier) {
+    if (!LocalColorOsFluidStyle.current) {
+        GlasmioSectionTitle(title, modifier)
+    } else {
+        PreferenceCategory(title, modifier = modifier, titleType = PreferenceCategoryTitleType.Large)
+    }
+}
+
+@Composable
+internal fun AppSwitchPreference(
+    modifier: Modifier = Modifier,
+    title: @Composable () -> Unit,
+    description: String? = null,
+    icon: (@Composable () -> Unit)? = null,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    isEnabled: Boolean = true,
+    showTopSeparator: Boolean = true,
+) {
+    if (!LocalColorOsFluidStyle.current) {
+        GlasmioSwitchPreference(modifier, title, description, icon, checked, onCheckedChange,
+            isEnabled, showTopSeparator)
+        return
+    }
+    val dividerColor = COUITheme.colorScheme.divider
+    val rowModifier = modifier.fillMaxWidth().then(
+        if (showTopSeparator) Modifier.drawBehind {
+            val inset = 16.dp.toPx()
+            drawLine(dividerColor, Offset(inset, 0f), Offset(size.width - inset, 0f), 1.dp.toPx())
+        } else Modifier,
+    )
+    BasicComponent(
+        modifier = rowModifier,
+        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        startAction = icon,
+        endActions = { Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = isEnabled) },
+        onClick = { if (isEnabled) onCheckedChange(!checked) },
+        role = Role.Switch,
+        enabled = isEnabled,
+        content = {
+            Column {
+                CompositionLocalProvider(LocalContentColor provides COUITheme.colorScheme.labelPrimary) {
+                    ProvideTextStyle(COUITheme.textStyles.headlineXS, content = title)
+                }
+                description?.let { Text(it, style = COUITheme.textStyles.bodyS,
+                    color = COUITheme.colorScheme.labelSecondary) }
+            }
+        },
+    )
+}
+
+@Composable
+internal fun AppTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String = "",
+    enabled: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+) {
+    if (!LocalColorOsFluidStyle.current) {
+        GlasmioTextField(value, onValueChange, modifier, placeholder, enabled, trailing,
+            visualTransformation, keyboardOptions, keyboardActions)
+        return
+    }
+    var owned by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(TextFieldValue(value)) }
+    var lastText by androidx.compose.runtime.remember(value) { androidx.compose.runtime.mutableStateOf(value) }
+    val current = owned.copy(text = value)
+    androidx.compose.runtime.SideEffect {
+        if (owned.selection != current.selection || owned.composition != current.composition) owned = current
+    }
+    AppTextField(
+        value = current,
+        onValueChange = { next ->
+            owned = next
+            if (next.text != lastText) {
+                lastText = next.text
+                onValueChange(next.text)
+            }
+        },
+        modifier = modifier,
+        placeholder = placeholder,
+        enabled = enabled,
+        trailing = trailing,
+        visualTransformation = visualTransformation,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+    )
+}
+
+@Composable
+internal fun AppTextField(
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String = "",
+    enabled: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+) {
+    if (!LocalColorOsFluidStyle.current) {
+        GlasmioTextField(value, onValueChange, modifier, placeholder, enabled, trailing,
+            visualTransformation, keyboardOptions, keyboardActions)
+        return
+    }
+    COUITextField(
+        value = value,
+        onValueChange = onValueChange,
+        // TextFieldChrome already draws the focus/error outline at the actual field bounds.
+        modifier = modifier.fillMaxWidth(),
+        backgroundMode = TextFieldMode.Rectangle,
+        cornerRadius = 16.dp,
+        minHeight = 52.dp,
+        label = placeholder,
+        enabled = enabled,
+        trailingIcon = trailing,
+        visualTransformation = visualTransformation,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        singleLine = true,
+        colors = TextFieldDefaults.textFieldColors(),
+    )
+}
+
+@Composable
+internal fun <T> AppSegmentedControl(
+    items: List<Pair<T, String>>,
+    selected: T?,
+    onSelected: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    backdrop: Backdrop = LocalBlurBackdrop.current,
+    positionAnimation: Animatable<Float, AnimationVector1D>? = null,
+    height: Dp = 32.dp,
+    enabled: Boolean = true,
+    deferSelection: Boolean = false,
+    itemContent: (@Composable BoxScope.(value: T, selected: Boolean) -> Unit)? = null,
+) {
+    if (!LocalColorOsFluidStyle.current) {
+        GlasmioSegmentedControl(items, selected, onSelected, modifier, backdrop, positionAnimation,
+            height, enabled, deferSelection, itemContent)
+        return
+    }
+    if (items.isEmpty()) return
+    val selectedIndex = items.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+    // COUI's native non-shader segment retains the indicator/drag springs. Keep its
+    // state scoped to the actual set of options, e.g. when a playlist platform changes.
+    // Do not request intrinsic responsive sizing or a sampled shader in a LazyColumn.
+    androidx.compose.runtime.key(items.map { it.first }) {
+        SegmentButton(
+            items = items.map { it.second },
+            selectedIndex = selectedIndex,
+            onSelectedIndexChange = { index -> items.getOrNull(index)?.first?.let(onSelected) },
+            modifier = modifier,
+            enabled = enabled,
+            materialEffect = false,
+            responsiveWidthEnabled = false,
+            height = height.coerceAtLeast(SegmentButtonDefaults.MinHeight),
+            colors = SegmentButtonDefaults.segmentButtonColors(),
+            textStyle = COUITheme.textStyles.buttonM,
+        )
+    }
+}
+
+@Composable
+internal fun AppSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    enabled: Boolean = true,
+    backdrop: Backdrop = LocalBlurBackdrop.current,
+    onValueChangeFinished: (() -> Unit)? = null,
+    onValueChangeCancelled: (() -> Unit)? = null,
+) {
+    if (!LocalColorOsFluidStyle.current) {
+        GlasmioSlider(value, onValueChange, modifier, valueRange, enabled, backdrop,
+            onValueChangeFinished, onValueChangeCancelled)
+    } else {
+        COUISlider(value = value, onValueChange = onValueChange, modifier = modifier,
+            valueRange = valueRange, enabled = enabled, onValueChangeFinished = onValueChangeFinished,
+            height = 4.dp, material = LocalCouiBlurEnabled.current)
+    }
+}
+

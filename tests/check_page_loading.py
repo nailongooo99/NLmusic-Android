@@ -12,7 +12,7 @@ link = (src / "PlaylistLinks.kt").read_text(encoding="utf8")
 
 checks = {
     "Glasmio components are retained for placeholders":
-        "internal fun PageSkeleton(" in screens and "GlasmioCard(" in screens and
+        "internal fun PageSkeleton(" in screens and "AppCard(" in screens and
         "LocalGlassColors.current" in screens and "LargeTitle(title, collapse)" in screens,
     "no animating shimmer or network calls in skeleton":
         all(item not in screens[screens.index("internal fun PageSkeleton("):screens.index("/** The settings entry")]
@@ -41,13 +41,13 @@ checks = {
         'searchGate.ready && MusicRuntime.isForeground' in main and
         '!searchRequestGate.contentReady' in main,
     "full page iOS ordered transition within fixed backdrop":
-        main.index('pageTransition.AnimatedContent(') > main.index('glassBackdropSource(backdrop)') and
+        main.index('pageTransition.AnimatedContent(') > main.index('glassBackdropSource(backdropLayer)') and
         'slideInHorizontally(tween(370, easing = FastOutSlowInEasing))' in main and
         'slideOutHorizontally(tween(370, easing = FastOutSlowInEasing))' in main and
         'val forward = targetState.order >= initialState.order' in main,
     "route covers Glasmio tabs and both drill-down depths":
         'tabIndex * 10 + depth' in route and
-        'secondary == "disclaimer" || secondary == "license" -> 2' in route and
+        'secondary in setOf("disclaimer", "license", "privacy") -> 2' in route and
         'collection != null -> MusicPageDestination(' in route,
     "QQ modern + CgiGetDiss + LX legacy fallback with status checks":
         all(x in qq for x in ('uniform_get_Dissinfo', 'CgiGetDiss',
@@ -58,9 +58,9 @@ checks = {
     "requested build metadata remains":
         all(x in (root / 'app/build.gradle.kts').read_text() for x in (
             'applicationId = "com.apple.android.music"',
-            'minSdk = 33', 'versionName = "1.0"', 'versionCode = 1')),
+            'minSdk = 33', 'versionName = "3.0"', 'versionCode = 3')),
     "fixed README prompt remains unchanged":
-        '请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须以考我给你上传的Glasmio-main.zip' in
+        '请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip' in
         (root / 'README.md').read_text(encoding='utf8'),
 }
 

@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -86,6 +87,9 @@ import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
 import io.github.neoruaa.glasmio.glass.trackBackdropPosition
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.icons.SfSymbol
+import io.github.neoruaa.glasmio.ui.LocalNavigationTabDisplayMode
+import io.github.neoruaa.glasmio.ui.NavigationTabDisplayMode
+import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.ui.CompactBottomControlIconSize
 import io.github.neoruaa.glasmio.ui.CompactBottomControlSize
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
@@ -123,6 +127,7 @@ fun GlasmioFloatingSearch(
     transition: GlasmioSearchTransition? = null,
     sourceBoundsInWindow: Rect? = null,
     results: @Composable BoxScope.(PaddingValues) -> Unit = {},
+    showEmptyResults: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val density = LocalDensity.current
@@ -220,7 +225,7 @@ fun GlasmioFloatingSearch(
     }
     Box(modifier.fillMaxSize()) {
         Box(Modifier.matchParentSize().then(
-            if (active && query.text.isNotEmpty()) Modifier.clearAndSetSemantics {} else Modifier,
+            if (active && (showEmptyResults || query.text.isNotEmpty())) Modifier.clearAndSetSemantics {} else Modifier,
         )) { content() }
         // Record the fading results alone. The toolbar remains a sibling and can never
         // feed its own glass pixels back into the sampled source.
@@ -233,10 +238,10 @@ fun GlasmioFloatingSearch(
             AnimatedVisibility(visible = active, enter = fadeIn(), exit = fadeOut()) {
                 Box(
                     Modifier.fillMaxSize().background(
-                        if (query.text.isEmpty()) Color.Transparent else MaterialTheme.colorScheme.background,
+                        if (query.text.isEmpty() && !showEmptyResults) Color.Transparent else MaterialTheme.colorScheme.background,
                     ),
                 ) {
-                    if (query.text.isNotEmpty()) results(resultsPadding)
+                    if (showEmptyResults || query.text.isNotEmpty()) results(resultsPadding)
                 }
             }
         }
@@ -364,6 +369,7 @@ fun <T> GlasmioNavigationBarWithTrailingItem(
     }
     val auxiliaryContactActive = remember(auxiliaryActive) { { auxiliaryActive.value } }
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
+    val labelDisplayMode = LocalNavigationTabDisplayMode.current
     var hostOrigin by remember { mutableStateOf(Offset.Zero) }
     var sourceIconBounds by remember { mutableStateOf<Rect?>(null) }
     val sourceIconCenter = rememberUpdatedState(sourceIconBounds?.center?.minus(hostOrigin))
@@ -410,7 +416,12 @@ fun <T> GlasmioNavigationBarWithTrailingItem(
                         itemContentDescription = trailingItem.contentDescription,
                         onBoundsChanged = { bounds -> onItemBoundsChanged?.invoke(trailingItem.key, bounds) },
                     ) { progress ->
-                        SfIcon(
+                        if (labelDisplayMode == NavigationTabDisplayMode.TEXT_ONLY) {
+                            Text(trailingItem.label, style = IosTypography.caption1,
+                                color = LocalGlassColors.current.let {
+                                    if (trailingItem.key == selectedKey) it.accent else it.content
+                                }, maxLines = 1)
+                        } else SfIcon(
                             trailingItem.symbol,
                             contentDescription = trailingItem.contentDescription,
                             tint = LocalGlassColors.current.let { if (trailingItem.key == selectedKey) it.accent else it.content },

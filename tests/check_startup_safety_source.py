@@ -11,21 +11,22 @@ screens = (src / "Screens.kt").read_text()
 checks = {
     "intro never creates a radial shader until both dimensions are valid":
         "val radius = LaunchAnimationMath.gradientRadius(rootSize.width, rootSize.height)" in anim and
-        "if (radius != null) {" in anim and anim.index("if (radius != null) {") < anim.index("Brush.radialGradient("),
+        "if (!colorOs && radius != null) {" in anim and anim.index("if (!colorOs && radius != null) {") < anim.index("Brush.radialGradient("),
     "intro can be skipped and completion does not get trapped by ordinary exceptions":
-        ".clickable(interactionSource = interaction, indication = null) { finish() }" in anim and
+        ".clickable(interactionSource = interaction, indication = null) { handoff(1f); finish() }" in anim and
         "catch (error: Exception)" in anim and "if (coroutineContext.isActive) finish()" in anim,
     "correctly maps window bounds to overlay local coordinates":
-        "coordinates.positionInWindow()" in anim and "it.center - rootOrigin" in anim,
+        "coordinates.boundsInRoot().topLeft" in anim and "target?.center?.minus(rootOrigin)" in anim and
+        "coordinates.localToRoot(" in screens,
     "glass is opt-in on both new installs and the first upgraded launch":
         'liquidGlassEnabled: Boolean = false' in models and
         'glass_safety_v2_migrated' in models and
         'putBoolean("liquidGlassEnabled", false)' in models,
-    "legacy installs migrate to simple animation and can opt back in":
-        'launchAnimation: String = "系统简洁"' in models and
-        'launch_animation_safety_v2_migrated' in models and
-        'putString("launchAnimation", "系统简洁")' in models and
-        'listOf("Nailong Music", "系统简洁")' in screens,
+    "legacy installs use the fixed brand animation with the safety guard":
+        'launchAnimation: String = "Nailong Music"' in models and
+        'launch_animation_nailong_v1_migrated' in models and
+        'putString("launchAnimation", "Nailong Music")' in models and
+        'GlasmioCascadeChoiceRow("开屏动画效果"' not in screens,
     "first frame renders before Player and Glasmio initialization":
         "if (!plainFrameShown)" in main and
         main.index("if (!plainFrameShown)") < main.index("MusicRuntime.player(context.applicationContext)") and
@@ -36,7 +37,7 @@ checks = {
         "introCompleted" in main and "onFirstScreenReady = { introCompleted = true }" in main and
         "if (bootPending && AppStartupGuard.finish(glassStore))" in main,
     "startup fallback disables the custom animation and glass":
-        "!MusicRuntime.startupCompatibilityFallback && !MusicRuntime.glassCompatibilityFallback" in main and
+        "!MusicRuntime.startupCompatibilityFallback && (colorOsStyle || !MusicRuntime.glassCompatibilityFallback)" in main and
         "GlassStartupGuard.recoverOnLaunch(glassStore) || MusicRuntime.startupCompatibilityFallback" in main and
         "isEnabled = !MusicRuntime.startupCompatibilityFallback" in screens,
     "repeated safe-mode failures show a separate emergency screen":

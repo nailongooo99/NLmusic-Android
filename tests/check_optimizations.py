@@ -31,7 +31,7 @@ checks = {
     'Screens module remains valid Compose UI':
         '@Composable' in screens and 'internal object ArtworkCache' in screens and 'internal object MusicCatalogAdapters' not in screens,
     'chart/playlist detail virtualizes songs':
-        'items(page.items' in screens and 'contentType = { "song" }' in screens,
+        'items(visibleSongs' in screens and 'contentType = { "song" }' in screens,
     'song search virtualized': 'items(results.items' in screens,
     'image requests bounded and cached':
         'Semaphore(4)' in screens and 'LruCache<String, Bitmap>(24 * 1024)' in screens,
@@ -63,9 +63,9 @@ checks = {
     'imported playlists persisted':
         'fun saveImportedPlaylist' in models and 'fun deleteImportedPlaylist' in models,
     'imported playlist Glasmio dialog present':
-        '导入在线歌单' in main and 'PlaylistLinks.parse' in main,
+        '导入在线歌单' in main and 'PlaylistLinks.resolve' in main and 'previewPlaylist(imported)' in main and 'user.saveImportedPlaylist(verified)' in main,
     'local import uses understandable Glasmio symbol':
-        'local-import' in screens and 'SfIcon(SfSymbol.Download' in screens and 'SfSymbol.Download' not in main,
+        'local-import' in screens and 'AppIcon(SfSymbol.Download' in screens and 'SfSymbol.Download' not in main,
     'application-scope media resolver available when Activity closes':
         'fun playOrResolve(' in runtime and 'onTrackRequest =' in runtime and 'sources(app).resolve' in runtime,
     'media foreground service exposes platform media session':
@@ -75,14 +75,14 @@ checks = {
     'hidden always-on server source index retained':
         'https://www.nailong.link/nlmusic/yinyuan.md' in remote and 'www.nailong.link/nlmusic/yinyuan.md' not in screens,
     'required prompt intact in README':
-        '请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须以考我给你上传的Glasmio-main.zip' in (root/'README.md').read_text(),
+        '请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip' in (root/'README.md').read_text(),
     'saved playlist details and chart songs are pageable':
         'fun tracks(collection: MusicCollection, page: Int = 1)' in adapters
         and 'page.hasMore' in read('Screens.kt') and 'MusicApi.tracks(selected, previous.page + 1)' in main,
     'comment emoji codes and photo URLs are rendered':
         'neteaseEmojis' in details and 'qqEmojis' in details and 'comment.images.forEach' in full_player,
     'active lyric and word progress use animation':
-        'label = "lyric-line-fade"' in full_player and 'wordProgresses' in full_player and 'Brush.horizontalGradient' in full_player,
+        'label = "lyric-focus-scale"' in full_player and 'layout.getPathForRange' in full_player and 'lit.addRect(Rect(left, bounds.top' in full_player and 'clipPath(lit)' in full_player,
     'player closes on downward gesture and blocks page underneath':
         'detectVerticalDragGestures' in full_player and '.zIndex(50f)' in full_player and 'onDismiss' in full_player,
     'favorite and recent entries can be removed':

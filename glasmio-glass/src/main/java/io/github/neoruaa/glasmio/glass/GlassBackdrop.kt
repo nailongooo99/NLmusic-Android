@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.hasBuiltInLayerBlockIndependentSource
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
@@ -76,7 +77,15 @@ fun GlasmioBackdropHost(
     modifier: Modifier = Modifier,
     sampledContent: @Composable BoxScope.(LayerBackdrop) -> Unit,
     overlayContent: @Composable BoxScope.(LayerBackdrop) -> Unit,
-) = BackdropHost(modifier, uniformFill = false, sampledContent, overlayContent)
+) = GlasmioBackdropHost(modifier, sampledContent, captureEnabled = true, overlayContent = overlayContent)
+
+@Composable
+fun GlasmioBackdropHost(
+    modifier: Modifier = Modifier,
+    sampledContent: @Composable BoxScope.(LayerBackdrop) -> Unit,
+    captureEnabled: Boolean,
+    overlayContent: @Composable BoxScope.(LayerBackdrop) -> Unit,
+) = BackdropHost(modifier, uniformFill = false, sampledContent, overlayContent, captureEnabled)
 
 /**
  * A [GlasmioBackdropHost] whose sampled content is [sampledColor] filling the host.
@@ -98,20 +107,22 @@ private fun BackdropHost(
     uniformFill: Boolean,
     sampledContent: @Composable BoxScope.(LayerBackdrop) -> Unit,
     overlayContent: @Composable BoxScope.(LayerBackdrop) -> Unit,
+    captureEnabled: Boolean = true,
 ) {
     val backdrop = rememberLayerBackdrop()
+    val providedBackdrop = if (captureEnabled) backdrop else emptyBackdrop()
     // The fill draws nothing else and covers the layer bounds exactly.
     backdrop.fillsBoundsUniformly = uniformFill
     CompositionLocalProvider(
-        LocalGlassBackdrop provides backdrop,
-        LocalBlurBackdrop provides backdrop,
+        LocalGlassBackdrop provides providedBackdrop,
+        LocalBlurBackdrop provides providedBackdrop,
     ) {
         Box(modifier) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .layerBackdrop(backdrop)
-                    .trackBackdropPosition(backdrop),
+                    .then(if (captureEnabled) Modifier.layerBackdrop(backdrop).trackBackdropPosition(backdrop)
+                        else Modifier),
             ) {
                 sampledContent(backdrop)
             }

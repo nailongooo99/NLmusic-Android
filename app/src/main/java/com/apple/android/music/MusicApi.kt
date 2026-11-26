@@ -2,6 +2,9 @@ package com.apple.android.music
 
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
@@ -15,7 +18,8 @@ import java.net.URLEncoder
 
 data class ResultPage<T>(
     val items: List<T>, val note: String = "", val isLive: Boolean = true,
-    val page: Int = 1, val hasMore: Boolean = false, val total: Int = 0
+    val page: Int = 1, val hasMore: Boolean = false, val total: Int = 0,
+    val failed: Boolean = false
 )
 
 /** Metadata requests follow LX source adapters. Unofficial upstream endpoints may change without notice. */
@@ -34,23 +38,7 @@ object MusicApi {
 
     /** Maximum 2 MiB JSON, 8s connect / 10s read, HTTPS only. No permissive TLS or user tokens. */
     internal fun get(url: String): JSONObject {
-        require(url.startsWith("https://")) { "Only HTTPS music metadata is allowed" }
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 8000
-            readTimeout = 10000
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; NailongMusic/1.0)")
-            setRequestProperty("Accept", "application/json")
-            instanceFollowRedirects = true
-        }
-        try {
-            if (conn.responseCode !in 200..299) throw IOException("HTTP ${conn.responseCode}")
-            val bytes = conn.inputStream.use { stream ->
-                val data = stream.readNBytes(2 * 1024 * 1024 + 1)
-                if (data.size > 2 * 1024 * 1024) throw IOException("Response too large")
-                data
-            }
-            return JSONObject(bytes.toString(Charsets.UTF_8))
-        } finally { conn.disconnect() }
+        return JSONObject(MusicCatalogAdapters.requestBytes(url).toString(Charsets.UTF_8))
     }
 
     /**
@@ -159,7 +147,8 @@ object MusicApi {
                 updated.any { it.cover.isNotBlank() })
             synchronized(cachedLists) { cachedLists[key] = System.currentTimeMillis() to page }
             page
-        } catch (e: Exception) {
+        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (e: Exception) {
             ResultPage(baseline, "在线榜单封面更新失败，已显示 LX 榜单名称（${e.message?.take(64) ?: "网络错误"}）", false)
         }
     }
@@ -182,8 +171,9 @@ object MusicApi {
             }
             if (page.items.isNotEmpty()) synchronized(cachedLists) { cachedLists[key] = System.currentTimeMillis() to page }
             page
-        } catch (e: Exception) {
-            ResultPage(emptyList(), "${p.title} 歌单暂不可用：${e.message?.take(100) ?: "请求失败"}", false)
+        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (e: Exception) {
+            ResultPage(emptyList(), "${p.title} 歌单暂不可用：${e.message?.take(100) ?: "请求失败"}", false, requestedPage, failed = true)
         }
     }
 
@@ -325,6 +315,22 @@ object MusicApi {
         if (keywords.isBlank()) ResultPage(emptyList()) else
             MusicCatalogAdapters.searchPlaylists(platform, keywords, page.coerceIn(1, 100))
 
+    // Keep the source identity on every item. Do not merge different recordings by title alone.
+    internal suspend fun <T> aggregateSearch(page: Int, fetch: suspend (Platform) -> ResultPage<T>,
+                                             key: (T) -> String): ResultPage<T> = coroutineScope {
+        val results = Platform.entries.map { platform -> async { fetch(platform) } }.awaitAll()
+        val successful = results.filterNot { it.failed }
+        val items = successful.flatMap { it.items }.distinctBy(key)
+        val failures = results.count { it.failed }
+        ResultPage(items, if (failures > 0) "$failures 个平台暂不可用，可切换单平台重试" else "",
+            successful.isNotEmpty(), page, page < 100 && successful.any { it.hasMore },
+            successful.sumOf { it.total }, failures == results.size)
+    }
+    suspend fun searchAll(keywords: String, page: Int = 1): ResultPage<MusicTrack> =
+        aggregateSearch(page, { search(it, keywords, page) }, { "${it.platform.key}:${it.id}" })
+    suspend fun searchAllPlaylists(keywords: String, page: Int = 1): ResultPage<MusicCollection> =
+        aggregateSearch(page, { searchPlaylists(it, keywords, page) }, { "${it.platform.key}:${it.id}:${it.kind}" })
+
     suspend fun hotWords(platform: Platform): ResultPage<String> = MusicCatalogAdapters.hotWords(platform)
 
     /** Canonicalize provider image placeholders without allowing insecure image downloads. */
@@ -339,6 +345,15 @@ object MusicApi {
     }
 
     /** Playlist and chart detail from LX-compatible provider metadata adapters. */
-    suspend fun tracks(collection: MusicCollection, page: Int = 1): ResultPage<MusicTrack> =
-        MusicCatalogAdapters.tracks(collection, page.coerceIn(1, 100))
+    suspend fun tracks(collection: MusicCollection, page: Int = 1): ResultPage<MusicTrack> {
+        if (collection.isLocalPlaylist) {
+            val app = MusicRuntime.appContext ?: return ResultPage(emptyList(), "本地歌单尚未初始化", false, failed = true)
+            val songs = try { MusicRuntime.user(app).localSongs(collection) }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (e: Exception) { return ResultPage(emptyList(), "本地歌单读取失败：${e.message.orEmpty().take(80)}", false, failed = true) }
+            return ResultPage(if (page == 1) songs else emptyList(), page = page,
+                hasMore = false, total = songs.size)
+        }
+        return MusicCatalogAdapters.tracks(collection, page.coerceIn(1, 100))
+    }
 }

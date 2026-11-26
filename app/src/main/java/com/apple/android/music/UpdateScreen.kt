@@ -33,28 +33,28 @@ fun UpdateRequiredScreen(manager: UpdateManager, version: String) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("奶龙音乐", style = IosTypography.largeTitle)
+        Text("奶龙音乐", style = AppTypography.largeTitle)
         Spacer(Modifier.height(12.dp))
-        Text("发现新版本 $version", style = IosTypography.title2)
+        Text("发现新版本 $version", style = AppTypography.title2)
         Spacer(Modifier.height(14.dp))
         Text("当前版本需要更新后继续使用。请从以下渠道选择安装包，安装过程由 Android 系统确认。",
-            style = IosTypography.subheadline)
+            style = AppTypography.subheadline)
         Spacer(Modifier.height(22.dp))
-        GlasmioCard(Modifier.fillMaxWidth()) {
+        AppCard(Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("更新说明", style = IosTypography.headline)
-                Text(manager.release?.message ?: "点击下方按钮获取新版更新内容。", style = IosTypography.body)
+                Text("更新说明", style = AppTypography.headline)
+                Text(manager.release?.message ?: "点击下方按钮获取新版更新内容。", style = AppTypography.body)
             }
         }
         Spacer(Modifier.height(16.dp))
         if (manager.release == null) {
-            GlasmioButton(onClick = { scope.launch { manager.loadRelease() } },
+            AppButton(onClick = { scope.launch { manager.loadRelease() } },
                 modifier = Modifier.fillMaxWidth(), enabled = !manager.busy) {
                 Text("在线立即更新")
             }
         } else {
             manager.release?.channels?.forEach { channel ->
-                GlasmioButton(onClick = {
+                AppButton(onClick = {
                     scope.launch {
                         manager.download(channel)
                         if (manager.downloaded != null) manager.openInstaller()
@@ -66,22 +66,22 @@ fun UpdateRequiredScreen(manager: UpdateManager, version: String) {
         }
         Spacer(Modifier.height(12.dp))
         if (manager.busy && manager.progress >= 0) {
-            Text("下载进度：${manager.progress}%", style = IosTypography.subheadline)
+            Text("下载进度：${manager.progress}%", style = AppTypography.subheadline)
         }
         if (manager.status.isNotBlank()) {
-            Text(manager.status, style = IosTypography.subheadline,
+            Text(manager.status, style = AppTypography.subheadline,
                 modifier = Modifier.padding(top = 12.dp))
         }
         if (manager.downloaded != null) {
             Spacer(Modifier.height(22.dp))
             Text("安装包所在目录：手机内部存储 / Download",
-                style = IosTypography.caption1)
+                style = AppTypography.caption1)
             Spacer(Modifier.height(12.dp))
-            GlasmioButton(onClick = { manager.openInstaller() }, modifier = Modifier.fillMaxWidth()) {
+            AppButton(onClick = { manager.openInstaller() }, modifier = Modifier.fillMaxWidth()) {
                 Text("立即打开安装包")
             }
             Spacer(Modifier.height(8.dp))
-            GlasmioButton(onClick = { manager.openInstaller(otherApps = true) },
+            AppButton(onClick = { manager.openInstaller(otherApps = true) },
                 modifier = Modifier.fillMaxWidth()) {
                 Text("采用其他方式打开")
             }

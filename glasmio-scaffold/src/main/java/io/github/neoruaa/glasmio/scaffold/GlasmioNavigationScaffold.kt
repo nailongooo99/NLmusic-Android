@@ -488,22 +488,30 @@ fun GlasmioPageBody(
     topBarBlurProgress: Float = 0f,
     backdrop: LayerBackdrop = rememberLayerBackdrop(),
     background: (@Composable BoxScope.() -> Unit)? = null,
+    topBarBlurProgressProvider: (() -> Float)? = null,
     content: @Composable BoxScope.(PaddingValues) -> Unit,
 ) {
     val appearance = LocalGlassAppearance.current
     val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val headerHeight = statusBarHeight + 62.dp
-    val progress = topBarBlurProgress.coerceIn(0f, 1f)
+    val readProgress = topBarBlurProgressProvider ?: { topBarBlurProgress }
+    val capture = appearance.usesBackdrop
+    // With the opaque material the header hides the content directly. There is no
+    // glass consumer, so recording the scroll view and masking a full-screen layer is redundant.
+    val useLegacyFade = topBarBlurProgressProvider == null
+    val blurredProgress = if (capture || useLegacyFade) readProgress().coerceIn(0f, 1f) else 0f
     Box(modifier.fillMaxSize()) {
         Box(
-            Modifier.fillMaxSize().glassBackdropSource(backdrop).trackBackdropPosition(backdrop),
+            Modifier.fillMaxSize().then(if (capture || useLegacyFade)
+                Modifier.glassBackdropSource(backdrop).trackBackdropPosition(backdrop)
+            else Modifier),
         ) {
             Box(
                 Modifier.matchParentSize()
                     .then(if (backgroundBrush != null) Modifier.background(backgroundBrush) else Modifier.background(backgroundColor)),
             ) { background?.invoke(this) }
             Box(Modifier.fillMaxSize()
-                .scrollEdgeContentFade(progress, headerHeight, headerTop = statusBarHeight)) {
+                .scrollEdgeContentFade(blurredProgress, headerHeight, headerTop = statusBarHeight)) {
                 GlasmioOverscrollHost {
                     Box(Modifier.fillMaxSize()
                         .windowInsetsPadding(glasmioPageHorizontalInsets().add(LocalGlasmioSidebarInsets.current))) {
@@ -515,9 +523,9 @@ fun GlasmioPageBody(
         Box(
             Modifier.fillMaxWidth().glasmioAdaptiveContent().height(headerHeight + if (appearance.usesBackdrop) 34.dp else 0.dp)
                 .then(if (appearance.usesBackdrop) {
-                    Modifier.progressiveBlurBackdrop(backdrop, progress)
+                    Modifier.progressiveBlurBackdrop(backdrop, blurredProgress)
                 } else {
-                    Modifier.graphicsLayer { alpha = progress }.background(backgroundColor.copy(alpha = 1f))
+                    Modifier.graphicsLayer { alpha = readProgress().coerceIn(0f, 1f) }.background(backgroundColor.copy(alpha = 1f))
                 }),
         )
     }

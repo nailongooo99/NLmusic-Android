@@ -12,7 +12,7 @@ service, remote, gradle = read('MediaPlaybackService.kt'), read('RemoteSources.k
 models = read('MusicModels.kt')
 checks = {
     'media3 player replaces legacy MediaPlayer': 'ExoPlayer.Builder(context)' in player and 'import android.media.MediaPlayer' not in player,
-    'local SAF content URI routed via data source': 'DefaultDataSource.Factory(context, http)' in player and 'uri.startsWith("content://")' in player,
+    'local SAF content URI routed via data source': 'DefaultDataSource.Factory(context, upstream)' in player and 'if (speculative) DataSource.Factory' in player and 'uri.startsWith("content://")' in player,
     'HLS and decoder fallback supported': 'MimeTypes.APPLICATION_M3U8' in player and 'setEnableDecoderFallback(true)' in player,
     'audio focus and noisy earphone logic': 'setAudioAttributes(' in player and '.setHandleAudioBecomingNoisy(true)' in player,
     'specific playback errors logged': 'error.errorCodeName' in player and 'Log.e("NailongPlayback"' in player,
@@ -26,11 +26,11 @@ checks = {
     'Kugou rank and songs use alternate HTTPS host': 'https://m.kugou.com/rank/list?json=true' in api and 'https://m.kugou.com/rank/info/' in adapters,
     'five source badges bold before singer': 'withStyle(SpanStyle(fontWeight = FontWeight.Bold' in screens and all(b in screens for b in ('"网易云"', '"酷狗"', '"酷我"', '"QQ"')),
     'local embedded artwork present in list and notification': 'LocalArtwork.load' in screens and 'LocalArtwork.load' in service,
-    'welcome and playing states show appropriate mini player content': 'if (song == null)' in screens and '欢迎使用奶龙音乐' in screens and 'if (compact)' in screens and 'player.position.toFloat() / player.duration' in screens and 'Artwork(song.cover' in screens,
+    'welcome and playing states show appropriate mini player content': 'if (song == null)' in screens and '欢迎使用奶龙音乐' in screens and 'if (compact)' in screens and 'player.position.toFloat() / duration' in screens and 'Artwork(song.cover' in screens,
     'native Glasmio GlassSurface used for capsule': screens.count('GlassSurface(') >= 2 and screens.count('shape = Capsule()') >= 2,
     'search landing page has hot search history and delete': 'if (query.isBlank())' in screens and '最近搜索' in screens and '清空' in screens,
     'landscape right rail and orientation transitions': 'GlasmioLandscapeNavigationRail(' in main and 'Alignment.CenterEnd' in main and 'slideInHorizontally' in main,
-    'hidden mandatory cloud JS source preserved': 'https://www.nailong.link/nlmusic/yinyuan.md' in remote and 'cloud.sourceUrls + user.customScriptUrls' in source,
+    'hidden mandatory cloud JS source preserved': 'https://www.nailong.link/nlmusic/yinyuan.md' in remote and 'user.customScriptUrls + cloud.sourceUrls' in source,
     'media3 dependencies declared': 'media3-exoplayer:1.11.1' in gradle and 'media3-exoplayer-hls:1.11.1' in gradle,
     'cloud index failure diagnosed without hiding HTTP 404': 'lastRefreshIssue' in remote and 'request.responseCode' in remote,
     'HTTP media response code surfaced': 'HttpDataSource.InvalidResponseCodeException' in player and 'httpStatus(error)' in player,

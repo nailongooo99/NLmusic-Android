@@ -276,6 +276,19 @@ fun GlasmioSlider(
     enabled: Boolean = true,
     backdrop: Backdrop = LocalGlassBackdrop.current,
     onValueChangeFinished: (() -> Unit)? = null,
+) = GlasmioSlider(value, onValueChange, modifier, valueRange, enabled, backdrop,
+    onValueChangeFinished, onValueChangeCancelled = null)
+
+@Composable
+fun GlasmioSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    enabled: Boolean = true,
+    backdrop: Backdrop = LocalGlassBackdrop.current,
+    onValueChangeFinished: (() -> Unit)? = null,
+    onValueChangeCancelled: (() -> Unit)?,
 ) {
     require(value.isFinite()) { "Slider value must be finite." }
     require(valueRange.start.isFinite() && valueRange.endInclusive.isFinite() &&
@@ -299,6 +312,7 @@ fun GlasmioSlider(
     val currentValue by rememberUpdatedState(value.coerceIn(valueRange))
     val currentOnValueChange by rememberUpdatedState(onValueChange)
     val currentOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
+    val currentOnValueChangeCancelled by rememberUpdatedState(onValueChangeCancelled)
     var dragValue by remember(valueRange, enabled) {
         mutableFloatStateOf(value.coerceIn(valueRange))
     }
@@ -368,8 +382,11 @@ fun GlasmioSlider(
                 else lerp(valueRange.endInclusive, valueRange.start, fraction),
             )
         }
-        val finishGesture by rememberUpdatedState {
-            if (currentEnabled) currentOnValueChangeFinished?.invoke()
+        val finishGesture by rememberUpdatedState<(Boolean) -> Unit> { cancelled ->
+            if (currentEnabled) {
+                if (cancelled && currentOnValueChangeCancelled != null) currentOnValueChangeCancelled?.invoke()
+                else currentOnValueChangeFinished?.invoke()
+            }
             dragging = false
             animation.release()
         }
@@ -461,8 +478,8 @@ fun GlasmioSlider(
                                 updateFromPosition(position.x)
                             }
                         },
-                        onDragEnd = { finishGesture() },
-                        onDragCancel = { finishGesture() },
+                        onDragEnd = { finishGesture(false) },
+                        onDragCancel = { finishGesture(true) },
                         onHorizontalDrag = { change, _ ->
                             if (currentEnabled) updateFromPosition(change.position.x)
                         },

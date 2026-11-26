@@ -16,8 +16,8 @@ import java.net.URL
 class RemoteSources(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("cloud_source_index", Context.MODE_PRIVATE)
     private val indexUrl = "https://www.nailong.link/nlmusic/yinyuan.md"
-    @Volatile private var entries: List<String> = (runCatching { prefs.getString("urls", "") }.getOrNull() ?: "").lines()
-        .map(String::trim).filter(::isValidJsUrl)
+    @Volatile private var entries: List<String> = parseIndex(
+        runCatching { prefs.getString("urls", "") }.getOrNull() ?: "")
 
     val sourceUrls: List<String> get() = entries.toList()
     @Volatile var lastRefreshIssue: String = ""
@@ -25,6 +25,7 @@ class RemoteSources(context: Context) {
 
     suspend fun refresh(): Boolean = withContext(Dispatchers.IO) {
         try {
+            InteractionNetworkGate.awaitIdle()
             val request = URL(indexUrl).openConnection() as HttpURLConnection
             request.connectTimeout = 7000
             request.readTimeout = 9000
@@ -34,15 +35,12 @@ class RemoteSources(context: Context) {
                     lastRefreshIssue = "云端音源清单返回 HTTP ${request.responseCode}"
                     return@withContext false
                 }
-                val bytes = request.inputStream.use { it.readNBytes(128 * 1024 + 1) }
+                val bytes = request.inputStream.use { InteractionNetworkGate.readLimited(it, 128 * 1024) }
                 if (bytes.size > 128 * 1024) {
                     lastRefreshIssue = "云端音源清单超出 128 KiB 限制"
                     return@withContext false
                 }
-                val parsed = bytes.toString(Charsets.UTF_8).lines()
-                    .map(String::trim)
-                    .filter { it.isNotBlank() && !it.startsWith("#") }
-                    .filter(::isValidJsUrl).distinct().take(512)
+                val parsed = parseIndex(bytes.toString(Charsets.UTF_8))
                 // Do not overwrite a previously healthy index with an error page / empty payload.
                 if (parsed.isEmpty()) {
                     lastRefreshIssue = "云端音源清单没有有效 HTTPS .js 地址"
@@ -60,11 +58,22 @@ class RemoteSources(context: Context) {
     }
 
     companion object {
+        /** Cloud index is Markdown, while cached values are plain URLs. Accept both
+         * bare links and [source](https://host/source.js) without treating headings as URLs. */
+        internal fun parseIndex(text: String): List<String> {
+            if (text.take(512).contains("<html", ignoreCase = true)) return emptyList()
+            val urls = Regex("""https://[^\s<>"'`)\]]+""", RegexOption.IGNORE_CASE)
+            return text.lineSequence()
+                .filterNot { it.trimStart().startsWith("#") }
+                .flatMap { line -> urls.findAll(line).map { it.value }.asSequence() }
+                .map { it.trimEnd('.', ',', ';') }
+                .filter(::isValidJsUrl).distinct().take(512).toList()
+        }
+
         fun isValidJsUrl(value: String): Boolean = try {
             val u = Uri.parse(value.trim())
-            u.scheme.equals("https", true) && !u.host.isNullOrBlank() &&
-                !u.authority.orEmpty().contains('@') && u.port in -1..65535 &&
-                u.path?.endsWith(".js", true) == true && value.length <= 2048
+            SafeNet.validHttps(value) && u.path?.endsWith(".js", true) == true &&
+                value.length <= 2048
         } catch (_: Exception) { false }
     }
 }

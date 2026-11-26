@@ -2,7 +2,7 @@ package com.apple.android.music
 
 /**
  * iOS-style navigation order for the four existing Glasmio tabs and their drill-down pages.
- * A detail page is pushed from its owning tab; About -> Disclaimer/License is a second push.
+ * A detail page is pushed from its owning tab; About -> legal documents is a second push.
  * Identity is separate from order so changing a playlist title does not animate a new page.
  */
 internal data class MusicPageDestination(
@@ -20,7 +20,7 @@ internal data class MusicPageDestination(
             else -> 3
         }
         val depth = when {
-            secondary == "disclaimer" || secondary == "license" -> 2
+            secondary in setOf("disclaimer", "license", "privacy") -> 2
             secondary != null || collection != null -> 1
             else -> 0
         }
@@ -41,10 +41,12 @@ internal fun musicDestination(
         "about" -> "关于软件"
         "disclaimer" -> "免责声明"
         "license" -> "开源协议"
+        "privacy" -> "隐私政策"
+        "network" -> "音源与网络"
         else -> "设置"
     }, secondary = secondary)
     else -> MusicPageDestination("tab:$tab", tab, when (tab) {
-        "home" -> "首页"
+        "home" -> "Nailong Music"
         "playlists" -> "歌单"
         "mine" -> "我的"
         else -> "设置"

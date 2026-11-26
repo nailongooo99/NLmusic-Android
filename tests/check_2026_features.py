@@ -15,8 +15,8 @@ screens, main, stats, statsui, cache, backup, service = map(src, [
 player, details, api = map(src,['AudioPlayer.kt','SettingsDetail.kt','MusicRuntime.kt'])
 checks = {
     '1 JSON and LRC filters with word/line animation':
-        'jsonFragment' in parser and 'lrcTime' in parser and 'lyric-line-fade' in full and
-        'wordProgresses' in full and 'word.startMs' in full and 'word.durationMs' in full,
+        'jsonFragment' in parser and 'lrcTime' in parser and 'lyric-focus-scale' in full and
+        'layout.getPathForRange' in full and 'word.startMs' in full and 'word.durationMs' in full,
     '1 cross-source multi-format lyric parsing':
         all(f'LyricFormat.{kind}' in detail for kind in ['YRC','QRC','KRC','LRCX','MRC']),
     '2 four action buttons with lyric settings':
@@ -76,7 +76,7 @@ checks = {
         all(k in statsui for k in ['今天','本周','本月','累计','每日听歌趋势',
             '听歌日历','最爱歌曲榜','最爱歌手榜','听歌时间分布','连续听歌天数']),
     '12 versioned stats backup, old v1 supported':
-        '"statistics"' in backup and 'private const val VERSION = 3' in backup and 'preferredSources' in backup and
+        '"statistics"' in backup and 'private const val VERSION = 4' in backup and 'preferredSources' in backup and
         'version in 1..VERSION' in backup and 'statistics.restore(' in models and
         '听歌统计' in details,
     'glasmio libraries still present and reference LX retained':

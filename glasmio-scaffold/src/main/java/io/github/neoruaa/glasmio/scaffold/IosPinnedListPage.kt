@@ -34,6 +34,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -97,12 +98,17 @@ internal fun nextCollapsed(
 fun rememberGlasmioHeaderScrollEdge(
     state: LazyListState,
     distance: Dp = GlasmioHeaderCollapseDefaults.EnterBreakpoint,
-): Float {
+): Float = rememberGlasmioHeaderScrollEdgeState(state, distance).value
+
+@Composable
+fun rememberGlasmioHeaderScrollEdgeState(
+    state: LazyListState,
+    distance: Dp = GlasmioHeaderCollapseDefaults.EnterBreakpoint,
+): State<Float> {
     val distancePx = with(LocalDensity.current) { distance.toPx().coerceAtLeast(1f) }
-    val progress by remember(state, distancePx) {
+    return remember(state, distancePx) {
         derivedStateOf { scrollEdge(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset, distancePx) }
     }
-    return progress
 }
 
 /** Grid counterpart of [rememberGlasmioHeaderScrollEdge]. */
@@ -132,7 +138,15 @@ fun rememberGlasmioHeaderCollapse(
     enterBreakpoint: Dp = GlasmioHeaderCollapseDefaults.EnterBreakpoint,
     exitBreakpoint: Dp = GlasmioHeaderCollapseDefaults.ExitBreakpoint,
     animationSpec: AnimationSpec<Float> = GlasmioHeaderCollapseDefaults.Spring,
-): Float = rememberBreakpointCollapse(
+): Float = rememberGlasmioHeaderCollapseState(state, enterBreakpoint, exitBreakpoint, animationSpec).value
+
+@Composable
+fun rememberGlasmioHeaderCollapseState(
+    state: LazyListState,
+    enterBreakpoint: Dp = GlasmioHeaderCollapseDefaults.EnterBreakpoint,
+    exitBreakpoint: Dp = GlasmioHeaderCollapseDefaults.ExitBreakpoint,
+    animationSpec: AnimationSpec<Float> = GlasmioHeaderCollapseDefaults.Spring,
+): State<Float> = rememberBreakpointCollapse(
     stateKey = state,
     firstVisibleItemIndex = { state.firstVisibleItemIndex },
     firstVisibleItemScrollOffset = { state.firstVisibleItemScrollOffset },
@@ -155,7 +169,7 @@ fun rememberGlasmioHeaderCollapse(
     enterBreakpoint = enterBreakpoint,
     exitBreakpoint = exitBreakpoint,
     animationSpec = animationSpec,
-)
+).value
 
 @Composable
 private fun rememberBreakpointCollapse(
@@ -165,7 +179,7 @@ private fun rememberBreakpointCollapse(
     enterBreakpoint: Dp,
     exitBreakpoint: Dp,
     animationSpec: AnimationSpec<Float>,
-): Float {
+): State<Float> {
     val density = LocalDensity.current
     val enterPx = with(density) { enterBreakpoint.toPx().coerceAtLeast(1f) }
     // A wider exit threshold would make the state flip back and forth around one offset.
@@ -174,18 +188,17 @@ private fun rememberBreakpointCollapse(
         mutableStateOf(nextCollapsed(false, firstVisibleItemIndex(), firstVisibleItemScrollOffset(), enterPx, exitPx))
     }
     LaunchedEffect(stateKey, enterPx, exitPx) {
-        snapshotFlow { firstVisibleItemIndex() to firstVisibleItemScrollOffset() }
-            .collect { (index, offset) ->
-                val next = nextCollapsed(collapsed, index, offset, enterPx, exitPx)
-                if (next != collapsed) collapsed = next
-            }
+        snapshotFlow {
+            nextCollapsed(collapsed, firstVisibleItemIndex(), firstVisibleItemScrollOffset(), enterPx, exitPx)
+        }.collect { next ->
+            if (next != collapsed) collapsed = next
+        }
     }
-    val progress by animateFloatAsState(
+    return animateFloatAsState(
         targetValue = if (collapsed) 1f else 0f,
         animationSpec = animationSpec,
         label = "GlasmioHeaderCollapse",
     )
-    return progress
 }
 
 /**
@@ -338,6 +351,8 @@ fun GlasmioPinnedPage(
     topBarBlurProgress: Float = 0f,
     backgroundBrush: Brush? = null,
     background: (@Composable BoxScope.() -> Unit)? = null,
+    collapseProgressProvider: (() -> Float)? = null,
+    topBarBlurProgressProvider: (() -> Float)? = null,
     content: @Composable BoxScope.(PaddingValues) -> Unit,
 ) {
     val pageBackdrop = rememberLayerBackdrop()
@@ -361,6 +376,7 @@ fun GlasmioPinnedPage(
                 backgroundBrush = backgroundBrush,
                 background = background,
                 topBarBlurProgress = topBarBlurProgress,
+                topBarBlurProgressProvider = topBarBlurProgressProvider,
                 backdrop = pageBackdrop,
                 content = content,
             )
@@ -371,6 +387,7 @@ fun GlasmioPinnedPage(
                     modifier = Modifier.fillMaxWidth()
                         .statusBarsPadding().align(Alignment.TopCenter),
                     collapseProgress = collapseProgress,
+                    collapseProgressProvider = collapseProgressProvider,
                     navigation = onNavigateBack?.let { navigateBack ->
                         {
                             GlasmioIconButton(navigateBack) {

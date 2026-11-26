@@ -9,6 +9,7 @@
   'use strict';
   const pending = new Map();
   const events = { request: null };
+  let initialized = false;
   const EVENT_NAMES = Object.freeze({ request: 'request', inited: 'inited', updateAlert: 'updateAlert' });
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
@@ -42,7 +43,7 @@
         if (!Number.isInteger(size) || size < 0 || size > 65536) throw new Error('Invalid size');
         const bytes = new Uint8Array(size); crypto.getRandomValues(bytes); return bytes;
       },
-      md5(str) { return NailongJsBridge.md5(String(str)); },
+      md5(str) { return NailongJsBridge.md5(encodeURIComponent(String(str))); },
       aesEncrypt(buf, mode, key, iv) {
         return b64ToBytes(NailongJsBridge.aesEncrypt(
           bytesToBase64(from(buf)), String(mode), bytesToBase64(from(key)),
@@ -55,6 +56,9 @@
   });
   const send = (event, data) => {
     if (event === EVENT_NAMES.inited) {
+      if (initialized) return Promise.reject(new Error('Script is inited'));
+      initialized = true;
+      // LX Mobile sends {sources} here, NOT {status: true, sources}.
       NailongJsBridge.post('inited', JSON.stringify(data || {}));
       return Promise.resolve();
     }
@@ -86,7 +90,9 @@
     pending.delete(key);
     if (payload.error) { cb(new Error(payload.error), null, null); return; }
     const response = { statusCode: payload.statusCode, statusMessage: payload.statusMessage || '',
-      headers: payload.headers || {}, body: payload.body };
+      headers: payload.headers || {},
+      body: typeof payload.binaryBase64 === 'string'
+        ? b64ToBytes(payload.binaryBase64) : payload.body };
     cb(null, response, response.body);
   };
   globalThis.__nailongMusicUrl = (key, source, info, quality) => {
@@ -97,13 +103,13 @@
     Promise.resolve().then(() => events.request({
       source, action: 'musicUrl', info: { musicInfo: info, type: quality },
     })).then(url => {
-      // LX UserApi v2 returns a string. Some existing sources still emit http://
-      // even when their CDN supports HTTPS. Upgrade, never permit cleartext or
-      // disable certificate validation. Unsupported HTTPS servers still fail safely.
+      // LX Mobile accepts both HTTP and HTTPS. Never rewrite a CDN URL's
+      // protocol: an HTTPS endpoint may not exist even when HTTP works.
+      // Android validates the real URL and redirect policy before playback.
       if (typeof url !== 'string') throw new Error('音源没有返回有效播放地址');
-      const mediaUrl = url.trim().replace(/^http:\/\//i, 'https://');
-      if (mediaUrl.length > 2048 || !mediaUrl.startsWith('https://'))
-        throw new Error('音源没有返回可播放的 HTTPS 地址');
+      const mediaUrl = url.trim();
+      if (mediaUrl.length > 2048 || !/^https?:\/\//i.test(mediaUrl))
+        throw new Error('音源没有返回有效的 HTTP/HTTPS 播放地址');
       NailongJsBridge.post('musicUrl', JSON.stringify({ key, url: mediaUrl }));
     }).catch(error => {
       NailongJsBridge.post('error', JSON.stringify({ key, message: String(error?.message || error).slice(0, 250) }));

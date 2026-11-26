@@ -1,0 +1,845 @@
+// Copyright 2026, compose-coui-ui contributors
+// SPDX-License-Identifier: Apache-2.0
+// ColorOS components are hosted only while the user-selected ColorOS fluid style is active.
+package com.apple.android.music
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import io.github.neoruaa.glasmio.scaffold.rememberGlasmioNavigationScrollState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.ImageVector.Builder
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import io.github.suqi8.coui.kmp.basic.FloatingNavigationBarDefaults
+import io.github.suqi8.coui.kmp.effect.LocalCOUIMaterialEffectEnabled
+import io.github.neoruaa.glasmio.core.GlassColors
+import io.github.neoruaa.glasmio.core.GlassAppearance
+import io.github.neoruaa.glasmio.core.LocalGlassAppearance
+import io.github.neoruaa.glasmio.core.LocalGlassColors
+import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
+import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
+import io.github.neoruaa.glasmio.glass.render.Backdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
+import io.github.neoruaa.glasmio.scaffold.GlasmioFloatingSearch
+import io.github.neoruaa.glasmio.ui.GlasmioIconButton
+import io.github.neoruaa.glasmio.scaffold.GlasmioSearchTransition
+import io.github.suqi8.coui.kmp.basic.CancelButton
+import io.github.suqi8.coui.kmp.basic.COUIScrollBehavior
+import io.github.suqi8.coui.kmp.basic.FloatingNavigationBar
+import io.github.suqi8.coui.kmp.basic.FloatingNavigationBarAccessory
+import io.github.suqi8.coui.kmp.basic.FloatingNavigationBarItem
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.IconButton
+import io.github.suqi8.coui.kmp.basic.Card as COUICard
+import io.github.suqi8.coui.kmp.basic.CardDefaults
+import io.github.suqi8.coui.kmp.basic.InputField
+import io.github.suqi8.coui.kmp.basic.NavigationRail
+import io.github.suqi8.coui.kmp.basic.NavigationRailItem
+import io.github.suqi8.coui.kmp.basic.NavigationRailDisplayMode
+import io.github.suqi8.coui.kmp.basic.SearchBar
+import io.github.suqi8.coui.kmp.basic.TopAppBar
+import io.github.suqi8.coui.kmp.basic.TopAppBarDefaults
+import io.github.suqi8.coui.kmp.basic.ToolbarTextButton
+import io.github.suqi8.coui.kmp.blur.LayerBackdrop
+import io.github.suqi8.coui.kmp.blur.MaterialBlendMode
+import io.github.suqi8.coui.kmp.blur.MaterialBlurStyle
+import io.github.suqi8.coui.kmp.blur.TopAppBarGlow
+import io.github.suqi8.coui.kmp.blur.ViewBlurStyle
+import io.github.suqi8.coui.kmp.blur.couiMaterialBlur
+import io.github.suqi8.coui.kmp.blur.couiViewBlur
+import io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported
+import io.github.suqi8.coui.kmp.blur.layerBackdrop
+import io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop
+import io.github.suqi8.coui.kmp.effect.LocalMaterialBackdrop
+import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
+import io.github.suqi8.coui.kmp.effect.MaterialBackdropSpec
+import io.github.suqi8.coui.kmp.effect.MaterialBackdropProvider
+import io.github.suqi8.coui.kmp.effect.MaterialBlurBlendMode as CouiMaterialBlurBlendMode
+import io.github.suqi8.coui.kmp.effect.MaterialBlurProvider
+import io.github.suqi8.coui.kmp.effect.MaterialBlurSpec
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.basic.Search
+import io.github.suqi8.coui.kmp.icon.basic.Close
+import io.github.suqi8.coui.kmp.icon.extended.Back
+import io.github.suqi8.coui.kmp.icon.extended.Favorites
+import io.github.suqi8.coui.kmp.icon.extended.Home
+import io.github.suqi8.coui.kmp.icon.extended.Music
+import io.github.suqi8.coui.kmp.icon.extended.Playlist
+import io.github.suqi8.coui.kmp.icon.extended.Settings
+import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
+import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.COUIRoundCorner
+import io.github.suqi8.coui.kmp.squircle.SquircleShape
+import io.github.suqi8.coui.kmp.squircle.isSquircleEnabled
+import io.github.suqi8.coui.kmp.squircle.LocalSquircleEnabled
+import androidx.compose.ui.graphics.Shape
+import io.github.suqi8.coui.kmp.theme.COUIThemeColors
+import io.github.suqi8.coui.kmp.theme.ColorSchemeMode
+import io.github.suqi8.coui.kmp.theme.ThemeController
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import io.github.suqi8.coui.kmp.basic.glowScrollOffsetPx
+
+internal val LocalColorOsFluidStyle = staticCompositionLocalOf { false }
+internal val LocalCouiBlurEnabled = staticCompositionLocalOf { false }
+
+private val EmptyColorOsNavIcon by lazy { Builder(
+    name = "ColorOsNavTextOnly",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).build() }
+
+@Composable
+internal fun ColorOsFluidTheme(theme: String, blurEnabled: Boolean, content: @Composable () -> Unit) {
+    val mode = when (theme) {
+        "亮色" -> ColorSchemeMode.Light
+        "暗色" -> ColorSchemeMode.Dark
+        else -> ColorSchemeMode.System
+    }
+    val controller = remember(mode) { ThemeController(colorSchemeMode = mode, themeColor = COUIThemeColors.Green) }
+    COUITheme(controller = controller) {
+        val colors = COUITheme.colorScheme
+        val glassColors = GlassColors(
+            isDark = colors.isDark,
+            accent = colors.primary,
+            content = colors.labelPrimary,
+            secondaryContent = colors.labelSecondary,
+            container = colors.card,
+            prominentContainer = colors.containerTheme,
+            subtleStroke = colors.divider,
+            groupedBackground = colors.backgroundWithCard,
+            elevatedBackground = colors.cardBackground,
+            separator = colors.divider,
+            tertiaryContent = colors.labelTertiary,
+            destructive = colors.red,
+        )
+        // Shared screen wrappers have Glasmio default arguments. The ColorOS host must
+        // supply harmless locals for those arguments without starting a Glass capture or
+        // enabling refraction in the COUI tree.
+        val inertBackdrop = emptyBackdrop()
+        CompositionLocalProvider(
+            LocalColorOsFluidStyle provides true,
+            LocalGlassColors provides glassColors,
+            LocalGlassAppearance provides GlassAppearance(
+                liquidGlassEnabled = false,
+                reduceTransparency = true,
+            ),
+            LocalGlassBackdrop provides inertBackdrop,
+            LocalBlurBackdrop provides inertBackdrop,
+            LocalCOUIMaterialEffectEnabled provides blurEnabled,
+            LocalCouiBlurEnabled provides blurEnabled,
+            LocalSquircleEnabled provides !MusicRuntime.startupCompatibilityFallback,
+        ) {
+            // Material3 Text is used by shared business screens; bridge only its text and
+            // color locals, not its widgets or design. No Glasmio theme or font is installed.
+            val base = if (colors.isDark) darkColorScheme() else lightColorScheme()
+            MaterialTheme(colorScheme = base.copy(
+                primary = colors.primary, onPrimary = colors.onPrimary,
+                secondary = colors.labelSecondary, onSecondary = colors.onPrimary,
+                background = colors.backgroundWithCard, onBackground = colors.labelPrimary,
+                surface = colors.card, onSurface = colors.labelPrimary,
+                surfaceVariant = colors.cardBackground, onSurfaceVariant = colors.labelSecondary,
+                outline = colors.divider, error = colors.error,
+            )) {
+                CompositionLocalProvider(LocalContentColor provides colors.labelPrimary) {
+                    ProvideTextStyle(COUITheme.textStyles.bodyXL, content = content)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ColorOsRootScaffold(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    io.github.suqi8.coui.kmp.basic.Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = COUITheme.colorScheme.backgroundWithCard,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+    ) { content() }
+}
+
+@Composable
+internal fun ColorOsChoice(title: String, value: String, choices: List<String>, onSelect: (String) -> Unit) {
+    OverlayDropdownPreference(
+        items = choices,
+        selectedIndex = choices.indexOf(value).coerceAtLeast(0),
+        title = title,
+        onSelectedIndexChange = { index -> choices.getOrNull(index)?.let(onSelect) },
+    )
+}
+
+/** Same outline selection as COUI BasicCard and FloatingNavigationBar. */
+@Composable
+internal fun colorOsSurfaceShape(radius: Dp, weight: Float): Shape {
+    val squircle = isSquircleEnabled() && !MusicRuntime.startupCompatibilityFallback
+    return remember(radius, weight, squircle) {
+        if (squircle) SquircleShape(radius, weight) else RoundedCornerShape(radius)
+    }
+}
+
+@Composable
+internal fun rememberColorOsViewBackdrop(backdrop: LayerBackdrop?): MaterialBackdropProvider? {
+    val active = backdrop != null && LocalCouiBlurEnabled.current
+    return remember(backdrop, active) {
+        if (backdrop == null || !active) null
+        else MaterialBackdropProvider { spec, shape ->
+            Modifier.couiViewBlur(backdrop, spec.toViewBlurStyle(), shape)
+        }
+    }
+}
+
+@Composable
+internal fun rememberColorOsPopupBlur(backdrop: LayerBackdrop?): MaterialBlurProvider? {
+    val active = backdrop != null && LocalCouiBlurEnabled.current
+    return remember(backdrop, active) {
+        if (backdrop == null || !active) null
+        else MaterialBlurProvider { spec, shape ->
+            Modifier.couiMaterialBlur(backdrop, spec.toMaterialBlurStyle(), shape)
+        }
+    }
+}
+
+private fun MaterialBackdropSpec.toViewBlurStyle() = ViewBlurStyle(
+    blurRadiusPx = blurRadiusPx,
+    layer1 = layer1,
+    mode1 = mode1,
+    layer2 = layer2,
+    mode2 = mode2,
+)
+
+private fun MaterialBlurSpec.toMaterialBlurStyle() = MaterialBlurStyle(
+    blurRadiusPx = blurRadiusPx,
+    mixColor = mixColor,
+    blendColor = blendColor,
+    blendMode = when (blendMode) {
+        CouiMaterialBlurBlendMode.Overlay -> MaterialBlendMode.Overlay
+        CouiMaterialBlurBlendMode.ColorDodge -> MaterialBlendMode.ColorDodge
+        CouiMaterialBlurBlendMode.GlowOverlay -> MaterialBlendMode.GlowOverlay
+        CouiMaterialBlurBlendMode.GlowColorDodge -> MaterialBlendMode.GlowColorDodge
+    },
+)
+
+@Composable
+internal fun ColorOsPinnedPage(
+    title: String,
+    modifier: Modifier = Modifier,
+    bottomPadding: Dp = 24.dp,
+    onNavigateBack: (() -> Unit)? = null,
+    onLargeTitleBoundsChanged: ((Rect) -> Unit)? = null,
+    largeTitleAlpha: () -> Float = { 1f },
+    actions: @Composable RowScope.() -> Unit = {},
+    content: @Composable BoxScope.(PaddingValues) -> Unit,
+) {
+    val backdrop = rememberLayerBackdrop()
+    val scroll = COUIScrollBehavior()
+    val viewBackdrop = rememberColorOsViewBackdrop(backdrop)
+    val popupBlur = rememberColorOsPopupBlur(backdrop)
+    val surface = COUITheme.colorScheme.backgroundWithCard
+    val configuration = LocalConfiguration.current
+    val titlePadding = TopAppBarDefaults.horizontalPadding(
+        configuration.screenWidthDp.dp,
+        configuration.screenHeightDp.dp,
+    )
+    val statusBarInset = WindowInsets.statusBars.getTop(LocalDensity.current)
+    val titleGlyphBounds = remember(title) { mutableStateOf<Rect?>(null) }
+    val titleCoordinates = remember(title) { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    fun publishTitleBounds() {
+        val coordinates = titleCoordinates.value ?: return
+        val bounds = titleGlyphBounds.value ?: return
+        if (coordinates.isAttached) onLargeTitleBoundsChanged?.invoke(Rect(
+            coordinates.localToRoot(bounds.topLeft), coordinates.localToRoot(bounds.bottomRight)))
+    }
+    val material = LocalCouiBlurEnabled.current
+    val titleColor = COUITheme.colorScheme.labelPrimary
+    io.github.suqi8.coui.kmp.basic.Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = surface,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            Box {
+                TopAppBar(
+                    title = title,
+                    modifier = Modifier.fillMaxWidth(),
+                    color = if (material) Color.Transparent else surface,
+                    titleColor = titleColor.copy(alpha = titleColor.alpha * largeTitleAlpha().coerceIn(0f, 1f)),
+                    largeTitleColor = titleColor.copy(alpha = titleColor.alpha * largeTitleAlpha().coerceIn(0f, 1f)),
+                    titlePadding = titlePadding,
+                    dividerColor = COUITheme.colorScheme.divider,
+                    navigationIcon = {
+                        if (onNavigateBack != null) {
+                            IconButton(onClick = onNavigateBack, material = material) {
+                                Icon(COUIIcons.Back, "返回")
+                            }
+                        }
+                    },
+                    actions = actions,
+                    scrollBehavior = scroll,
+                    glow = if (material) {{
+                        TopAppBarGlow(
+                            backdrop = backdrop,
+                            scrollOffsetPx = scroll.glowScrollOffsetPx(),
+                            // TopAppBarGlow applies the upstream light 1/.7/0 and dark
+                            // .4/0 alpha stops; use the active COUI surface, never an iOS tint.
+                            isDark = COUITheme.colorScheme.isDark,
+                            baseColor = surface,
+                            enabled = true,
+                        )
+                    }} else null,
+                )
+                if (onLargeTitleBoundsChanged != null) {
+                    io.github.suqi8.coui.kmp.basic.Text(
+                        text = title,
+                        modifier = Modifier
+                            .offset(
+                                x = titlePadding,
+                                y = with(LocalDensity.current) { statusBarInset.toDp() } + TopAppBarDefaults.LargeTitleTopPadding,
+                            )
+                            .onGloballyPositioned { coordinates ->
+                                titleCoordinates.value = coordinates
+                                publishTitleBounds()
+                            }
+                            .clearAndSetSemantics { }
+                            .graphicsLayer { alpha = 0f },
+                        onTextLayout = { titleGlyphBounds.value = it.glyphBounds(title); publishTitleBounds() },
+                        fontSize = TopAppBarDefaults.largeTitleFontSize(),
+                        fontWeight = FontWeight.SemiBold,
+                        color = COUITheme.colorScheme.labelPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        softWrap = false,
+                    )
+                }
+            }
+        },
+    ) { innerPadding ->
+        val pagePadding = PaddingValues(
+            start = 16.dp,
+            top = innerPadding.calculateTopPadding() + 8.dp,
+            end = 16.dp,
+            bottom = innerPadding.calculateBottomPadding() + bottomPadding + 16.dp,
+        )
+        CompositionLocalProvider(
+            // The content is the recorded source. Only sibling chrome / external popups
+            // may sample it; recording a segment that samples itself creates a layer cycle.
+            LocalMaterialBackdrop provides null,
+            LocalPopupMaterialBlur provides popupBlur,
+        ) {
+            Box(
+                Modifier.fillMaxSize()
+                    .nestedScroll(scroll.nestedScrollConnection)
+                    .then(if (viewBackdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
+            ) {
+                content(pagePadding)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AppPinnedPage(
+    title: String,
+    modifier: Modifier = Modifier,
+    bottomPadding: Dp = 24.dp,
+    topBarBlurProgressProvider: (() -> Float)? = null,
+    collapseProgressProvider: (() -> Float)? = null,
+    onNavigateBack: (() -> Unit)? = null,
+    onLargeTitleBoundsChanged: ((Rect) -> Unit)? = null,
+    largeTitleAlpha: () -> Float = { 1f },
+    actions: @Composable RowScope.() -> Unit = {},
+    content: @Composable BoxScope.(PaddingValues) -> Unit,
+) {
+    if (LocalColorOsFluidStyle.current) {
+        ColorOsPinnedPage(
+            title = title,
+            modifier = modifier,
+            bottomPadding = bottomPadding,
+            onNavigateBack = onNavigateBack,
+            onLargeTitleBoundsChanged = onLargeTitleBoundsChanged,
+            largeTitleAlpha = largeTitleAlpha,
+            actions = actions,
+            content = content,
+        )
+    } else {
+        io.github.neoruaa.glasmio.scaffold.GlasmioPinnedPage(
+            title = title,
+            modifier = modifier,
+            bottomPadding = bottomPadding,
+            topBarBlurProgressProvider = topBarBlurProgressProvider,
+            collapseProgressProvider = collapseProgressProvider,
+            onNavigateBack = onNavigateBack,
+            actions = actions,
+            content = content,
+        )
+    }
+}
+
+@Composable
+internal fun AppToolbarIconButton(onClick: () -> Unit, content: @Composable BoxScope.() -> Unit) {
+    if (LocalColorOsFluidStyle.current) {
+        IconButton(onClick = onClick, material = LocalCouiBlurEnabled.current, minWidth = 40.dp, minHeight = 40.dp) {
+            Box(content = content)
+        }
+    } else {
+        GlasmioIconButton(onClick = onClick, content = content)
+    }
+}
+
+@Composable
+internal fun ColorOsToolbarTextButton(text: String, onClick: () -> Unit) {
+    ToolbarTextButton(text = text, onClick = onClick, material = LocalCouiBlurEnabled.current)
+}
+
+@Composable
+internal fun ColorOsFloatingNavigationBar(
+    selectedKey: String,
+    onSelected: (String) -> Unit,
+    onSearch: () -> Unit,
+    backdrop: LayerBackdrop?,
+    modifier: Modifier = Modifier,
+    labelMode: String = "图标+文本",
+) {
+    val provider = rememberColorOsViewBackdrop(backdrop)
+    val material = LocalCouiBlurEnabled.current && provider != null
+    val surfaceColor = FloatingNavigationBarDefaults.color()
+    CompositionLocalProvider(LocalMaterialBackdrop provides provider) {
+        BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+            FloatingNavigationBar(
+                modifier = Modifier.width(maxWidth.coerceAtMost(
+                    FloatingNavigationBarDefaults.ItemMaxWidth * 4 +
+                        FloatingNavigationBarDefaults.ItemSpacing * 3 +
+                        FloatingNavigationBarDefaults.HorizontalPadding * 2 +
+                        FloatingNavigationBarDefaults.ExpansionSlotSize +
+                        FloatingNavigationBarDefaults.ExpansionSpacing)),
+                materialEffect = material,
+                color = surfaceColor,
+                defaultWindowInsetsPadding = false,
+                horizontalOutSidePadding = 0.dp,
+                expansionVisible = true,
+                expansion = {
+                    FloatingNavigationBarAccessory(
+                        onClick = onSearch,
+                        icon = COUIIcons.Basic.Search,
+                        contentDescription = "搜索",
+                        modifier = Modifier.size(FloatingNavigationBarDefaults.Height),
+                        materialEffect = material,
+                        color = surfaceColor,
+                    )
+                },
+            ) {
+                ColorOsNavigationItem("home", "首页", COUIIcons.Home, selectedKey, onSelected, labelMode)
+                ColorOsNavigationItem("playlists", "歌单", COUIIcons.Playlist, selectedKey, onSelected, labelMode)
+                ColorOsNavigationItem("mine", "我的", COUIIcons.Favorites, selectedKey, onSelected, labelMode)
+                ColorOsNavigationItem("settings", "设置", COUIIcons.Settings, selectedKey, onSelected, labelMode)
+            }
+        }
+    }
+}
+
+/**
+ * UI-neutral scroll contract. In ColorOS mode use the upstream COUI accessory spring;
+ * do not create a Glasmio navigation motion state or a Glasmio material host.
+ */
+internal class AppNavigationScroll(
+    val compactProgress: State<Float>,
+    val scrollHintProgress: State<Float>,
+    val nestedScrollConnection: NestedScrollConnection,
+    private val expandAction: () -> Unit,
+) {
+    fun expand() = expandAction()
+}
+
+@Composable
+internal fun rememberAppNavigationScrollState(
+    listState: LazyListState, enabled: Boolean, colorOsStyle: Boolean,
+): AppNavigationScroll {
+    if (!colorOsStyle) {
+        val legacy = rememberGlasmioNavigationScrollState(listState, enabled = enabled)
+        return AppNavigationScroll(legacy.compactProgress, legacy.scrollHintProgress,
+            legacy.nestedScrollConnection, legacy::expand)
+    }
+    val compact = remember(listState) { mutableStateOf(false) }
+    val enabledNow = rememberUpdatedState(enabled)
+    val thresholdPx = with(LocalDensity.current) { 24.dp.toPx() }
+    val connection = remember(listState, thresholdPx) {
+        object : NestedScrollConnection {
+            private var distance = 0f
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (!enabledNow.value || source != NestedScrollSource.UserInput) return Offset.Zero
+                val delta = -consumed.y
+                if (delta == 0f) return Offset.Zero
+                if ((delta > 0f) != (distance > 0f)) distance = 0f
+                distance += delta
+                if (distance >= thresholdPx && listState.canScrollBackward) {
+                    compact.value = true
+                    distance = 0f
+                } else if (distance <= -thresholdPx || !listState.canScrollBackward) {
+                    compact.value = false
+                    distance = 0f
+                }
+                return Offset.Zero
+            }
+        }
+    }
+    LaunchedEffect(listState, enabled) {
+        snapshotFlow { listState.canScrollBackward }.collect { canScrollBackward ->
+            if (!canScrollBackward || !enabled) compact.value = false
+        }
+    }
+    val progress = animateFloatAsState(
+        targetValue = if (compact.value) 1f else 0f,
+        // COUI COUITouchMotion.kt: omega = 2π / response; dampingRatio = 1 - bounce.
+        // TouchMotion is internal to COUI, so use its equivalent public Compose spring.
+        animationSpec = spring(
+            dampingRatio = (1f - .35f).coerceAtLeast(0f),
+            stiffness = (2f * kotlin.math.PI.toFloat() / .55f).let { it * it },
+            visibilityThreshold = .001f,
+        ),
+        label = "COUIAccessorySpring",
+    )
+    val noHint = remember { mutableStateOf(0f) }
+    return AppNavigationScroll(progress, noHint, connection) { compact.value = false }
+}
+
+/**
+ * COUI FloatingAccessoryNavigationBar metrics: a 56dp accessory, 12dp gap and
+ * 16dp outer vertical spacing. The mini-player first contracts into the start
+ * slot, then descends; this ensures its bounds never intersect the tab/search row.
+ * The navigation itself remains the upstream FloatingNavigationBar.
+ */
+@Composable
+internal fun ColorOsBottomChrome(
+    selectedKey: String, onSelected: (String) -> Unit, onSearch: () -> Unit,
+    backdrop: LayerBackdrop?, player: AudioPlayer, collapseProgress: Float,
+    labelMode: String, onExpand: () -> Unit, onNext: () -> Unit, onPrevious: () -> Unit,
+    onArtworkBoundsChanged: (Rect?) -> Unit, hideArtwork: Boolean, modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(modifier.height(168.dp), contentAlignment = Alignment.BottomCenter) {
+        val width = maxWidth.coerceAtMost(396.dp)
+        val slot = FloatingNavigationBarDefaults.ExpansionSlotSize
+        val gap = FloatingNavigationBarDefaults.ExpansionSpacing
+        // On extremely narrow / heavily scaled layouts, keep the audio bar above
+        // rather than leave the four navigation items without readable hit targets.
+        val p = if (width >= 288.dp) collapseProgress.coerceIn(0f, 1f) else 0f
+        val shrink = (p * 2f).coerceIn(0f, 1f)
+        val descent = (p * 2f - 1f).coerceIn(0f, 1f)
+        val reserved = (slot + gap) * shrink
+        val navWidth = width - reserved
+        val playerWidth = width + (slot - width) * shrink
+        val playerHeight = 72.dp + (slot - 72.dp) * shrink
+        val playerBottom = 88.dp - (88.dp - FloatingNavigationBarDefaults.VerticalOutSidePadding) * descent
+        val playerStartOffset = -(width - playerWidth) / 2
+        // offset is relative to layout direction; the start accessory follows RTL as well.
+        ColorOsFloatingNavigationBar(
+            selectedKey = selectedKey, onSelected = onSelected, onSearch = onSearch,
+            backdrop = backdrop, labelMode = labelMode,
+            modifier = Modifier.width(navWidth).offset(x = reserved / 2),
+        )
+        ColorOsMiniPlayer(
+            player = player, compact = shrink >= .75f, collapseProgress = shrink,
+            onExpand = onExpand, onPrevious = onPrevious, onNext = onNext,
+            onArtworkBoundsChanged = onArtworkBoundsChanged, hideArtwork = hideArtwork,
+            modifier = Modifier.width(playerWidth).height(playerHeight)
+                .offset(x = playerStartOffset, y = -playerBottom),
+            accessoryOnly = shrink >= .75f,
+            colorOsBackdrop = backdrop,
+        )
+    }
+}
+
+@Composable
+internal fun ColorOsNavigationRail(
+    selectedKey: String,
+    onSelected: (String) -> Unit,
+    onSearch: () -> Unit,
+    modifier: Modifier = Modifier,
+    labelMode: String = "图标+文本",
+) {
+    NavigationRail(
+        modifier = modifier,
+        defaultWindowInsetsPadding = false,
+        mode = if (labelMode == "仅文本") NavigationRailDisplayMode.TextOnly
+            else NavigationRailDisplayMode.IconAndText,
+        header = {
+            IconButton(onClick = onSearch, material = LocalCouiBlurEnabled.current) {
+                Icon(COUIIcons.Basic.Search, "搜索")
+            }
+        },
+    ) {
+        ColorOsRailItem("home", "首页", COUIIcons.Home, selectedKey, onSelected, labelMode)
+        ColorOsRailItem("playlists", "歌单", COUIIcons.Playlist, selectedKey, onSelected, labelMode)
+        ColorOsRailItem("mine", "我的", COUIIcons.Favorites, selectedKey, onSelected, labelMode)
+        ColorOsRailItem("settings", "设置", COUIIcons.Settings, selectedKey, onSelected, labelMode)
+    }
+}
+
+@Composable
+private fun ColorOsRailItem(
+    key: String,
+    label: String,
+    icon: ImageVector,
+    selectedKey: String,
+    onSelected: (String) -> Unit,
+    labelMode: String,
+) {
+    NavigationRailItem(
+        selected = key == selectedKey,
+        onClick = { onSelected(key) },
+        icon = if (labelMode == "仅文本") EmptyColorOsNavIcon else icon,
+        label = if (labelMode == "仅图标") "" else label,
+    )
+}
+
+@Composable
+private fun ColorOsNavigationItem(
+    key: String,
+    label: String,
+    icon: ImageVector,
+    selectedKey: String,
+    onSelected: (String) -> Unit,
+    labelMode: String,
+) {
+    // COUI 17 exposes a vertical icon+label item. Retain its measured hit area,
+    // selection spring and semantics while centering the remaining visible content.
+    androidx.compose.runtime.key(labelMode) {
+        FloatingNavigationBarItem(
+            selected = key == selectedKey,
+            onClick = { onSelected(key) },
+            icon = if (labelMode == "仅文本") EmptyColorOsNavIcon else icon,
+            label = if (labelMode == "仅图标") "" else label,
+            modifier = Modifier.semantics { contentDescription = label }.drawWithContent {
+                val offset = when (labelMode) {
+                    "仅图标" -> 8.dp.toPx()
+                    "仅文本" -> -12.dp.toPx()
+                    else -> 0f
+                }
+                translate(top = offset) { this@drawWithContent.drawContent() }
+            },
+        )
+    }
+}
+
+@Composable
+internal fun ColorOsSearchHost(
+    active: Boolean,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onSearch: (String) -> Unit,
+    onDismiss: () -> Unit,
+    placeholder: String,
+    cancelLabel: String,
+    backdrop: LayerBackdrop?,
+    content: @Composable BoxScope.() -> Unit,
+    results: @Composable BoxScope.(PaddingValues) -> Unit,
+) {
+    if (!active) {
+        Box(Modifier.fillMaxSize(), content = content)
+        return
+    }
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val dismissSearch = {
+        onQueryChange("")
+        onDismiss()
+    }
+    androidx.activity.compose.BackHandler(enabled = !imeVisible, onBack = dismissSearch)
+    val viewBackdrop = rememberColorOsViewBackdrop(backdrop)
+    Box(Modifier.fillMaxSize().background(COUITheme.colorScheme.backgroundWithCard)) {
+        CompositionLocalProvider(LocalMaterialBackdrop provides viewBackdrop) {
+            Box(Modifier.fillMaxSize()) {
+                SearchBar(
+                    inputField = {
+                        InputField(
+                            query = query,
+                            onQueryChange = onQueryChange,
+                            onSearch = onSearch,
+                            expanded = true,
+                            onExpandedChange = { if (!it) dismissSearch() },
+                            label = placeholder,
+                        )
+                    },
+                    onExpandedChange = { if (!it) dismissSearch() },
+                    modifier = Modifier.fillMaxSize().statusBarsPadding(),
+                    expanded = true,
+                    outsideEndAction = { CancelButton(onClick = dismissSearch, text = cancelLabel) },
+                ) {
+                    CompositionLocalProvider(LocalMaterialBackdrop provides null) {
+                        Box(Modifier.fillMaxSize()
+                            .then(if (viewBackdrop != null && backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
+                            .background(COUITheme.colorScheme.backgroundWithCard)
+                            .padding(bottom = if (imeVisible) 0.dp else 80.dp)) {
+                            results(PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 20.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AppFloatingSearch(
+    active: Boolean,
+    query: androidx.compose.ui.text.input.TextFieldValue,
+    onQueryChange: (androidx.compose.ui.text.input.TextFieldValue) -> Unit,
+    onSearch: (String) -> Unit,
+    onDismiss: () -> Unit,
+    placeholder: String,
+    cancelLabel: String,
+    extraBottomSpacing: Dp,
+    handleBack: Boolean,
+    transition: GlasmioSearchTransition?,
+    sourceBoundsInWindow: androidx.compose.ui.geometry.Rect?,
+    backdrop: Backdrop,
+    colorOsBackdrop: LayerBackdrop?,
+    results: @Composable BoxScope.(PaddingValues) -> Unit,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    if (LocalColorOsFluidStyle.current) {
+        ColorOsSearchHost(
+            active = active,
+            query = query.text,
+            onQueryChange = { onQueryChange(androidx.compose.ui.text.input.TextFieldValue(it)) },
+            onSearch = onSearch,
+            onDismiss = onDismiss,
+            placeholder = placeholder,
+            cancelLabel = cancelLabel,
+            backdrop = colorOsBackdrop,
+            content = content,
+            results = results,
+        )
+    } else {
+        GlasmioFloatingSearch(
+            active = active,
+            query = query,
+            onQueryChange = onQueryChange,
+            onSearch = onSearch,
+            onDismiss = onDismiss,
+            placeholder = placeholder,
+            cancelLabel = cancelLabel,
+            extraBottomSpacing = extraBottomSpacing,
+            handleBack = handleBack,
+            transition = transition,
+            sourceBoundsInWindow = sourceBoundsInWindow,
+            backdrop = backdrop,
+            showEmptyResults = true,
+            results = results,
+            content = content,
+        )
+    }
+}
+
+private fun TextLayoutResult.glyphBounds(value: String): Rect? {
+    if (value.isEmpty()) return null
+    var left = Float.POSITIVE_INFINITY
+    var top = Float.POSITIVE_INFINITY
+    var right = Float.NEGATIVE_INFINITY
+    var bottom = Float.NEGATIVE_INFINITY
+    for (index in value.indices) {
+        val glyph = getBoundingBox(index)
+        left = minOf(left, glyph.left)
+        top = minOf(top, glyph.top)
+        right = maxOf(right, glyph.right)
+        bottom = maxOf(bottom, glyph.bottom)
+    }
+    return Rect(left, top, right, bottom)
+}
+
+@Composable
+internal fun ColorOsStatusBanner(
+    message: String,
+    resolving: Boolean,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    COUICard(
+        modifier = modifier.border(1.dp, COUITheme.colorScheme.divider, RoundedCornerShape(24.dp)),
+        cornerRadius = 24.dp,
+        insideMargin = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        colors = CardDefaults.defaultColors(color = COUITheme.colorScheme.card),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(22.dp).clip(CircleShape)
+                .border(1.dp, COUITheme.colorScheme.primary, CircleShape),
+                contentAlignment = Alignment.Center) {
+                if (resolving) Icon(COUIIcons.Music, null, tint = COUITheme.colorScheme.primary,
+                    modifier = Modifier.size(14.dp))
+                else Text("i", style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.primary)
+            }
+            Spacer(Modifier.width(9.dp))
+            Text(message, modifier = Modifier.weight(1f), style = COUITheme.textStyles.bodyS,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                color = COUITheme.colorScheme.labelPrimary)
+            Spacer(Modifier.width(6.dp))
+            IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)
+                .border(1.dp, COUITheme.colorScheme.divider, CircleShape), material = LocalCouiBlurEnabled.current,
+                minWidth = 32.dp, minHeight = 32.dp) {
+                Icon(COUIIcons.Basic.Close, "关闭提示", tint = COUITheme.colorScheme.labelSecondary,
+                    modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}

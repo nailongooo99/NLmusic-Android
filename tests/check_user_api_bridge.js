@@ -1,44 +1,70 @@
 #!/usr/bin/env node
-/* Execute the exact shipped JS bridge in a fake WebView-like runtime. No network. */
+/* LX Music Mobile UserApi v2 behavioral tests: shipped JS, mocked native IO only. */
 'use strict';
 const fs = require('node:fs');
 const vm = require('node:vm');
-const { webcrypto } = require('node:crypto');
 const path = require('node:path');
+const assert = require('node:assert/strict');
+const { webcrypto } = require('node:crypto');
 const source = fs.readFileSync(path.join(__dirname, '../app/src/main/assets/lx-user-api-bridge.js'), 'utf8');
 const output = [];
 const context = vm.createContext({
   crypto: webcrypto, TextEncoder, TextDecoder, Uint8Array, Promise, Date, Math,
-  NailongJsBridge: { post: (action, raw) => output.push({ action, raw: String(raw) }), md5: () => '',
+  NailongJsBridge: { post: (action, raw) => output.push({ action, raw: String(raw) }), md5: () => 'md5-ok',
     aesEncrypt: () => '', rsaEncrypt: () => '' },
   btoa: str => Buffer.from(str, 'binary').toString('base64'),
   atob: str => Buffer.from(str, 'base64').toString('binary'),
   addEventListener: () => {},
 });
 vm.runInContext(source, context);
-if (!context.lx || context.lx.version !== '2.0.0') throw Error('LX UserApi v2 missing');
-if (context.lx.utils.buffer.bufToString(context.lx.utils.buffer.from('奶龙')) !== '奶龙')
-  throw Error('UTF-8 buffer adapter failed');
+assert.equal(context.lx.version, '2.0.0');
+assert.equal(context.lx.utils.buffer.bufToString(context.lx.utils.buffer.from('奶龙')), '奶龙');
+assert.equal(context.lx.utils.crypto.md5('测试'), 'md5-ok');
+
+let returnedBody = null;
 context.lx.on(context.lx.EVENT_NAMES.request, ({ action, source, info }) => {
-  if (action !== 'musicUrl' || source !== 'tx') throw Error('Wrong LX musicUrl request shape');
+  assert.equal(action, 'musicUrl');
+  assert.equal(source, 'tx');
+  assert.equal(info.musicInfo.songmid, 'abc');
+  assert.ok(['128k', 'flac'].includes(info.type));
   return Promise.resolve(info.type === 'flac'
-    ? 'https://example.test/music.mp3' : 'http://example.test/music-legacy.flac');
+    ? 'https://cdn.music.example/audio.flac?sig=abc'
+    : 'http://cdn.music.example/audio.mp3?sig=keep-http');
 });
-context.lx.send(context.lx.EVENT_NAMES.inited,
-  { status: true, sources: { tx: { type: 'music', actions: ['musicUrl'] } } });
+const declaration = { sources: { tx: { type: 'music', actions: ['musicUrl'], qualitys: ['128k', 'flac'] } } };
+// Genuine LX script initialization does NOT send status:true.
+context.lx.send(context.lx.EVENT_NAMES.inited, declaration);
 vm.runInContext("__nailongMusicUrl('id1','tx',{songmid:'abc'},'flac')", context);
-// Existing LX sources sometimes return HTTP URLs that have HTTPS equivalents.
-// The bridge must upgrade these without making any cleartext request.
 vm.runInContext("__nailongMusicUrl('id2','tx',{songmid:'abc'},'128k')", context);
+// HTTP response contract: callback's third parameter is the body; binary returns Uint8Array.
+context.lx.request('http://api.music.example/resolve', { method: 'post', form: { id: 'abc' } }, (error, response, body) => {
+  assert.equal(error, null);
+  assert.equal(response.statusCode, 200);
+  assert.equal(body.url, 'https://cdn.music.example/a.mp3');
+  returnedBody = body;
+});
+context.lx.request('https://api.music.example/binary', { binary: true }, (error, response, body) => {
+  assert.equal(error, null);
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(Array.from(body), [0, 255, 16, 128]);
+  returnedBody = 'binary-ok';
+});
+for (const item of output.filter(it => it.action === 'http')) {
+  const req = JSON.parse(item.raw);
+  if (req.url.includes('binary')) {
+    context.__nailongHttpResponse(req.requestKey, { statusCode: 200, binaryBase64: Buffer.from([0, 255, 16, 128]).toString('base64') });
+  } else {
+    context.__nailongHttpResponse(req.requestKey, { statusCode: 200, body: { url: 'https://cdn.music.example/a.mp3' } });
+  }
+}
 setImmediate(() => {
-  const init = output.find(x => x.action === 'inited');
-  const play = output.find(x => x.action === 'musicUrl');
-  if (!init || !play) throw Error('LX init/musicUrl flow not completed');
-  const parsed = JSON.parse(play.raw);
-  if (parsed.key !== 'id1' || parsed.url !== 'https://example.test/music.mp3')
-    throw Error('Returned music URL did not reach native bridge');
-  const upgraded = output.find(x => x.action === 'musicUrl' && JSON.parse(x.raw).key === 'id2');
-  if (!upgraded || JSON.parse(upgraded.raw).url !== 'https://example.test/music-legacy.flac')
-    throw Error('Legacy HTTP playback URL was not upgraded safely to HTTPS');
-  console.log('PASS LX UserApi v2 init/event/request/buffer/musicUrl + HTTPS upgrade simulated flow');
+  const init = output.find(it => it.action === 'inited');
+  assert.ok(init);
+  assert.deepEqual(JSON.parse(JSON.stringify(JSON.parse(init.raw))), declaration);
+  const music = output.filter(it => it.action === 'musicUrl').map(it => JSON.parse(it.raw));
+  assert.equal(music.length, 2);
+  assert.equal(music.find(it => it.key === 'id1').url, 'https://cdn.music.example/audio.flac?sig=abc');
+  assert.equal(music.find(it => it.key === 'id2').url, 'http://cdn.music.example/audio.mp3?sig=keep-http');
+  assert.equal(returnedBody, 'binary-ok');
+  console.log('PASS LX standard status-free init, song/quality mapping, signed HTTP+HTTPS URLs, POST callback and binary response');
 });

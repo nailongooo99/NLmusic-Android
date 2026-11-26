@@ -9,8 +9,8 @@ android {
         applicationId = "com.apple.android.music"
         minSdk = 33
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 3
+        versionName = "3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }
@@ -46,5 +46,11 @@ dependencies {
     implementation("androidx.media3:media3-database:1.11.1")
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
+    // COUI 17 components are composed only when the user selects ColorOS流体.
+    // Keep the Android-only artifact version aligned with the uploaded coui-coui17 source (2.1.0).
+    implementation("io.github.suqi8.coui.kmp:coui-ui-android:2.1.0")
+    implementation("io.github.suqi8.coui.kmp:coui-preference-android:2.1.0")
+    implementation("io.github.suqi8.coui.kmp:coui-icons-android:2.1.0")
+    implementation("io.github.suqi8.coui.kmp:coui-blur-android:2.1.0")
     testImplementation("junit:junit:4.13.2")
 }

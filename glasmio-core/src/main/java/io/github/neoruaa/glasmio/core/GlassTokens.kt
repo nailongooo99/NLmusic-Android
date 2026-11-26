@@ -18,6 +18,8 @@ data class GlassAppearance(
     val reduceTransparency: Boolean = false,
     /** Resolve an individual glass surface from its sampled backdrop, with hysteresis. */
     val adaptiveColorScheme: Boolean = false,
+    /** App-controlled frosting intensity; 1f preserves the untouched upstream material. */
+    val blurMultiplier: Float = 1f,
 ) {
     val usesRefraction: Boolean
         get() = liquidGlassEnabled && !reduceTransparency

@@ -65,6 +65,13 @@ data class MusicTrack(val id: String, val title: String, val artist: String,
     val platform: Platform, val cover: String = "", val playableUri: String = "",
     val duration: Long = 0, val extra: String = "")
 object SafeNet { fun validHttps(url: String): Boolean = url.startsWith("https://") }
+// Standalone JVM harness has no Android Looper; the real gate is tested by
+// source integration checks. No network is executed by these parser cases.
+object InteractionNetworkGate {
+    fun awaitIdleOnWorker() { }
+    fun readLimited(input: java.io.InputStream, max: Int): ByteArray = input.readNBytes(max + 1)
+}
+
 object MusicSignatures {
     fun txSign(value: String): String = ""
     fun neteaseEapi(path: String, params: JSONObject): String = ""

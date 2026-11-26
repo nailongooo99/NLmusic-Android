@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
@@ -194,8 +193,8 @@ fun GlasmioTopBar(
     navigationStyle: GlasmioToolbarActionStyle = GlasmioToolbarActionStyle.Merged,
     actionsStyle: GlasmioToolbarActionStyle = GlasmioToolbarActionStyle.Merged,
     actionsSeparationProgress: Float? = null,
+    collapseProgressProvider: (() -> Float)? = null,
 ) {
-    val progress = collapseProgress.coerceIn(0f, 1f)
     CompositionLocalProvider(
         LocalGlassSurfaceBrightness provides 1f,
         LocalGlassSurfaceStyle provides GlassSurfaceStyle.Navigation,
@@ -282,12 +281,15 @@ fun GlasmioTopBar(
                             .fillMaxWidth()
                             .then(if (startsAtLeading) Modifier.padding(start = leadingPad, end = trailingPad) else Modifier)
                             .graphicsLayer {
+                                val progress = (collapseProgressProvider?.invoke() ?: collapseProgress).coerceIn(0f, 1f)
                                 alpha = progress
                                 val scale = 0.92f + 0.08f * progress
                                 scaleX = scale
                                 scaleY = scale
                             }
-                            .blur(8.dp * (1f - progress)),
+                            .then(if (collapseProgressProvider == null)
+                                Modifier.blur(8.dp * (1f - collapseProgress.coerceIn(0f, 1f)))
+                            else Modifier),
                         horizontalAlignment = if (startsAtLeading) Alignment.Start else Alignment.CenterHorizontally,
                     ) {
                         GlasmioToolbarTitle(

@@ -14,6 +14,9 @@ full, stats, screens = (read(x) for x in ('FullPlayer.kt', 'ListeningStatistics.
 models, lyrics, overlay = (read(x) for x in ('MusicModels.kt', 'LyricsData.kt', 'DesktopLyricsOverlay.kt'))
 api, catalog, launch = (read(x) for x in ('MusicApi.kt', 'MusicCatalogAdapters.kt', 'NailongLaunchAnimation.kt'))
 settings = read('SettingsDetail.kt')
+cache = read('MusicResourceCache.kt')
+lyric_repo = read('LyricRepository.kt')
+scaffold = (root/'glasmio-scaffold/src/main/java/io/github/neoruaa/glasmio/scaffold/GlasmioNavigationScaffold.kt').read_text(encoding='utf-8')
 
 # The service alone owns the periodic global progress tick. One-shot lifecycle
 # save/seek/error paths in AudioPlayer intentionally still sample immediately.
@@ -51,18 +54,20 @@ checks = {
         'GlasmioBackdropProvider(emptyBackdrop())' in main and
         'GlasmioTheme(' in main and 's.copy(liquidGlassEnabled = it)' in screens,
     'titles avoid GPU blur on compatibility material':
-        'LocalGlassAppearance.current.usesRefraction' in screens and
-        '.then(blurEffect)' in screens,
-    'full-screen lyrics interpolate locally and stop in the background':
+        'collapseProgressProvider = collapse' in main and 'val progress = collapse().coerceIn' in screens and
+        'topBarBlurProgressProvider = edge' in main and 'if (capture || useLegacyFade)' in scaffold and
+        'captureEnabled = appearance.usesBackdrop' in full,
+    'full-screen lyrics read the local engine clock only while visible and playing':
         'private fun rememberLyricPosition(' in full and
         'MusicRuntime.isForeground && lines.isNotEmpty()' in full and
-        'delay(90L)' in full and 'rememberLyricPosition(player, lines)' in full and
-        'derivedStateOf { LyricsParser.activeIndex' in full,
+        'withFrameNanos' in full and 'if (position.intValue != sample)' in full and 'player.positionForLyrics()' in full and
+        'derivedStateOf(structuralEqualityPolicy()) { LyricsParser.activeIndex' in full,
     'only active lyric rows read local clock and cache exact word timings':
-        'if (i == active) position.value else 0' in full and
+        'if (i == active) position else null' in full and
         'line.hasTimedWords' in full and
         'val hasTimedWords: Boolean by lazy' in lyrics and
-        'LyricText(next, 0, false' in full,
+        'LyricText(next, null, false' in full and
+        'Modifier.drawWithCache' in full and 'drawText(layout, color = lyricInk)' in full,
     'desktop overlay reads clock without mutating player state':
         'render(player.positionForLyrics())' in overlay and
         'fun positionForLyrics(): Int' in player,
@@ -87,16 +92,29 @@ checks = {
         'PlayerArtworkFlight(' in main and 'snapshotFlow {' in full and
         'playerBounds.value' in full and 'miniBounds.value' in full and
         'hideArtwork = sharedArtworkFlightActive' in main,
-    'safe launch defaults to system intro and retains optional measured title flight':
-        'launchAnimation: String = "系统简洁"' in models and
-        'launch_animation_safety_v2_migrated' in models and
+    'fixed brand launch keeps measured flight and the startup fallback':
+        'launchAnimation: String = "Nailong Music"' in models and
+        'launch_animation_nailong_v1_migrated' in models and
         'launchAnimationAtStartup' in main and 'targetBounds = launchTitleBounds' in main and
         'flight.animateTo(1f' in launch and 'gradientRadius(' in launch,
     'settings choice rows use Glasmio cascading menus':
         'GlasmioCascadeChoiceRow("主题颜色"' in screens and
         'GlasmioCascadeChoiceRow("歌单／排行榜展示列数"' in screens and
         'GlasmioCascadingMenu(' in screens and
-        'GlasmioCascadeChoiceRow("开屏动画效果"' in screens,
+        'GlasmioCascadeChoiceRow("音源"' in screens and
+        'GlasmioCascadeChoiceRow("开屏动画效果"' not in screens,
+    'drag seeks only on commit, with cancellation clearing preview':
+        'onValueChange = { pendingSeek = it }' in full and
+        'onValueChangeCancelled = { pendingSeek = null }' in full and
+        'player.seekTo((target * duration).roundToInt())' in full,
+    'artwork single-flight and budget tracking keep cache work off the UI lock':
+        'lockFor(url).withLock' in screens and 'ArtworkCache.load(track.cover)' in service and
+        'synchronized(metadataLock)' in cache and 'if (estimated > budget) trim(directory, budget)' in cache and
+        'withContext(Dispatchers.IO)' in lyric_repo,
+    'navigation animation does not read fractional progress in root composition':
+        'showMainNavigation by remember(searchProgress)' in main and
+        'val searchMorph = searchProgress.value' in main and
+        '.offset {\n                            val fraction = compactProgress.value' in main,
 }
 for name, ok in checks.items():
     print(('PASS ' if ok else 'FAIL ') + name)

@@ -18,13 +18,19 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.core.tween
 import androidx.activity.ComponentActivity
+import androidx.core.view.WindowCompat
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -34,26 +40,34 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.isSystemInDarkTheme
+import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import com.kyant.shapes.Capsule
 import io.github.neoruaa.glasmio.core.*
 import io.github.neoruaa.glasmio.glass.*
+import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberSidebarBackgroundExtensionBackdrop
@@ -69,6 +83,7 @@ class MainActivity : ComponentActivity() {
         AndroidGlassStartupStore(getSharedPreferences("nailong_music_v1", Context.MODE_PRIVATE))
     }
     private var bootPending = false
+    private val couiStore by lazy { couiGuardStore(applicationContext) }
 
     override fun onStart() {
         super.onStart()
@@ -82,6 +97,11 @@ class MainActivity : ComponentActivity() {
             android.util.Log.w("NailongMusic", "Cannot protect glass resume; using compatibility material")
         }
         // Do not construct Media3/SQLite/player before the first safe Compose frame.
+        if (MusicRuntime.couiBlurReady && !MusicRuntime.couiCompatibilityFallback &&
+            !GlassStartupGuard.arm(couiStore)) {
+            MusicRuntime.couiBlurReady = false
+            MusicRuntime.couiCompatibilityFallback = true
+        }
         MusicRuntime.syncExistingPlayerVolume()
     }
 
@@ -97,13 +117,18 @@ class MainActivity : ComponentActivity() {
         if (MusicRuntime.glassStartupReady && !MusicRuntime.glassCompatibilityFallback) {
             GlassStartupGuard.finishNormalSession(glassStore)
         }
+        if (MusicRuntime.couiBlurReady)
+            GlassStartupGuard.finishNormalSession(couiStore)
         MusicRuntime.persistExistingPlayerProgress()
+        ActivityAnalytics.foregroundStopped()
         MusicRuntime.onForegroundChanged(applicationContext, false)
         super.onStop()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // A fresh launch restores COUI's opt-in; background/resume and rotation do not.
+        MusicRuntime.restoreCouiBlurForLaunch(applicationContext, freshActivity = savedInstanceState == null)
         // Independent boot marker: catches interrupted intro/first-screen composition,
         // including cases that never reached the original glass guard.
         MusicRuntime.startupCompatibilityFallback = AppStartupGuard.recoverOnLaunch(glassStore)
@@ -111,6 +136,10 @@ class MainActivity : ComponentActivity() {
         bootPending = AppStartupGuard.begin(glassStore)
         if (!bootPending) MusicRuntime.startupCompatibilityFallback = true
         MusicRuntime.glassStartupReady = false
+        MusicRuntime.couiBlurReady = false
+        MusicRuntime.couiCompatibilityFallback = GlassStartupGuard.recoverOnLaunch(couiStore)
+        MusicRuntime.couiRecoveryDelayMillis = couiRecoveryDelayOnLaunch(applicationContext,
+            MusicRuntime.couiCompatibilityFallback)
         MusicRuntime.glassCompatibilityFallback =
             GlassStartupGuard.recoverOnLaunch(glassStore) || MusicRuntime.startupCompatibilityFallback
         if (MusicRuntime.startupCompatibilityFallback) {
@@ -132,21 +161,46 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun NailongApplication(onFirstScreenStable: () -> Unit) {
+    val earlyContext = LocalContext.current
+    val earlyTheme = remember(earlyContext.applicationContext) {
+        runCatching {
+            earlyContext.getSharedPreferences("nailong_music_v1", Context.MODE_PRIVATE)
+                .getString("theme", "跟随系统")
+        }.getOrNull()
+    }
+    val earlyColorOs = remember(earlyContext.applicationContext) {
+        runCatching {
+            earlyContext.getSharedPreferences("nailong_music_v1", Context.MODE_PRIVATE)
+                .getString("uiStyle", "ColorOS流体") != "iOS液态玻璃"
+        }.getOrDefault(true)
+    }
+    val earlyDark = when (earlyTheme) {
+        "亮色" -> false
+        "暗色" -> true
+        else -> isSystemInDarkTheme()
+    }
+    // Deliberately shader-free startup frame: use the same neutral contrast as COUI.
+    val earlyBackground = if (!earlyColorOs) Color(0xFFF8F7F2)
+        else if (earlyDark) Color(0xFF000000) else Color(0xFFF0F1F2)
+    val earlyForeground = if (!earlyColorOs) Color(0xFF263C42)
+        else if (earlyDark) Color(0xE6FFFFFF) else Color(0xE6000000)
+    val earlySecondary = if (!earlyColorOs) Color(0xFF526168)
+        else if (earlyDark) Color(0x99FFFFFF) else Color(0x99000000)
     // Two interrupted cold starts, including one in safe mode, require a user-controlled
     // recovery attempt. This screen does NOT initialize Media3, Glasmio, or shaders.
     var tryCompatibleUi by rememberSaveable { mutableStateOf(false) }
     if (MusicRuntime.startupEmergencyMode && !tryCompatibleUi) {
-        Column(Modifier.fillMaxSize().background(Color(0xFFF8F7F2))
+        Column(Modifier.fillMaxSize().background(earlyBackground)
             .padding(horizontal = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center) {
-            Text("奶龙音乐 · 安全启动", color = Color(0xFF263C42), fontSize = 24.sp)
+            Text("奶龙音乐 · 安全启动", color = earlyForeground, fontSize = 24.sp)
             Spacer(Modifier.height(16.dp))
             Text("检测到连续启动中断。已关闭自定义开屏动画和液态玻璃。为避免反复闪退，暂不自动加载复杂界面。",
-                color = Color(0xFF263C42))
+                color = earlyForeground)
             Spacer(Modifier.height(12.dp))
             Text("建议使用 adb logcat 导出闪退原因；不会清除歌单、收藏或音源设置。",
-                color = Color(0xFF526168))
+                color = earlySecondary)
             Spacer(Modifier.height(22.dp))
             Button(onClick = { tryCompatibleUi = true }) { Text("尝试进入兼容界面") }
         }
@@ -157,9 +211,9 @@ private fun NailongApplication(onFirstScreenStable: () -> Unit) {
     var plainFrameShown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { withFrameNanos { }; plainFrameShown = true }
     if (!plainFrameShown) {
-        Box(Modifier.fillMaxSize().background(Color(0xFFF8F7F2)),
+        Box(Modifier.fillMaxSize().background(earlyBackground),
             contentAlignment = Alignment.Center) {
-            Text("奶龙音乐", color = Color(0xFF263C42), fontSize = 24.sp)
+            Text("奶龙音乐", color = earlyForeground, fontSize = 24.sp)
         }
         return
     }
@@ -173,9 +227,9 @@ private fun NailongApplication(onFirstScreenStable: () -> Unit) {
         }
     }
     if (player == null) {
-        Box(Modifier.fillMaxSize().background(Color(0xFFF8F7F2)),
+        Box(Modifier.fillMaxSize().background(earlyBackground),
             contentAlignment = Alignment.Center) {
-            Text("播放器初始化异常，请导出 Logcat 日志排查。", color = Color(0xFF263C42))
+            Text("播放器初始化异常，请导出 Logcat 日志排查。", color = earlyForeground)
         }
         return
     }
@@ -183,6 +237,7 @@ private fun NailongApplication(onFirstScreenStable: () -> Unit) {
     val updater = remember(context.applicationContext) { UpdateManager(context.applicationContext) }
     val announcement = remember(context.applicationContext) { AnnouncementRepository(context.applicationContext) }
     val announcementScope = rememberCoroutineScope()
+    LaunchedEffect(user) { MusicRuntime.preselectCurrentService(context.applicationContext) }
     var introCompleted by remember { mutableStateOf(false) }
     val completeBoot by rememberUpdatedState(onFirstScreenStable)
     // Clear the startup marker only after the route has composed, the optional intro
@@ -216,19 +271,20 @@ private fun NailongApplication(onFirstScreenStable: () -> Unit) {
         }.onFailure { android.util.Log.w("NailongMusic", "Desktop lyrics unavailable", it) }
     }
 
-    val liquidGlassEnabled = user.settings.liquidGlassEnabled &&
+    val colorOsStyle = user.settings.uiStyle == "ColorOS流体"
+    val liquidGlassEnabled = !colorOsStyle && user.settings.liquidGlassEnabled &&
         MusicRuntime.glassStartupReady && !MusicRuntime.glassCompatibilityFallback
     // Load the music/settings shell using the opaque Glasmio material first. Only after
     // the root route exists and frames have passed do we opt into expensive refraction.
     LaunchedEffect(user, updater, user.dataLoaded, updater.gate,
-        user.settings.liquidGlassEnabled, MusicRuntime.glassCompatibilityFallback,
+        user.settings.liquidGlassEnabled, user.settings.uiStyle, MusicRuntime.glassCompatibilityFallback, introCompleted,
         MusicRuntime.glassStartupReady, MusicRuntime.isForeground) {
         if (!MusicRuntime.glassStartupReady && !MusicRuntime.glassCompatibilityFallback &&
-            user.settings.liquidGlassEnabled && MusicRuntime.isForeground &&
-            user.dataLoaded && updater.gate is VersionGate.Ready) {
+            !colorOsStyle && user.settings.liquidGlassEnabled && MusicRuntime.isForeground &&
+            user.dataLoaded && introCompleted && updater.gate is VersionGate.Ready) {
             repeat(2) { withFrameNanos { } }
             delay(1_500)
-            if (MusicRuntime.isForeground && user.settings.liquidGlassEnabled &&
+            if (MusicRuntime.isForeground && !colorOsStyle && user.settings.liquidGlassEnabled &&
                 !MusicRuntime.glassCompatibilityFallback && !MusicRuntime.glassStartupReady) {
                 val prefs = context.getSharedPreferences("nailong_music_v1", Context.MODE_PRIVATE)
                 if (GlassStartupGuard.arm(AndroidGlassStartupStore(prefs))) {
@@ -242,40 +298,99 @@ private fun NailongApplication(onFirstScreenStable: () -> Unit) {
         }
     }
 
+    val couiBlurEnabled = colorOsStyle && user.settings.couiBlurEnabled &&
+        MusicRuntime.couiBlurReady && !MusicRuntime.couiCompatibilityFallback &&
+        !MusicRuntime.startupCompatibilityFallback &&
+        io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported()
+    // COUI's sample gates material blur on runtime shader support. Keep the existing
+    // durable crash guard and retry failed guard writes with a bounded backoff; never
+    // enable shaders before the marker has been written. A recovered native crash
+    // gets a stable opaque first screen and a longer foreground delay before retry.
+    LaunchedEffect(colorOsStyle, user.settings.couiBlurEnabled, user.dataLoaded,
+        introCompleted, updater.gate, MusicRuntime.isForeground,
+        MusicRuntime.startupCompatibilityFallback) {
+        if (!colorOsStyle || !user.settings.couiBlurEnabled) {
+            if (MusicRuntime.couiBlurReady) GlassStartupGuard.finishNormalSession(couiGuardStore(context))
+            MusicRuntime.couiBlurReady = false
+        } else if (!MusicRuntime.couiBlurReady && !MusicRuntime.startupCompatibilityFallback &&
+            user.dataLoaded && introCompleted && MusicRuntime.isForeground &&
+            updater.gate is VersionGate.Ready &&
+            io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported()) {
+            repeat(2) { withFrameNanos { } }
+            delay(if (MusicRuntime.couiCompatibilityFallback) MusicRuntime.couiRecoveryDelayMillis else 1_500L)
+            val store = couiGuardStore(context)
+            var retryDelay = 2_000L
+            while (MusicRuntime.isForeground && user.settings.couiBlurEnabled &&
+                user.settings.uiStyle == "ColorOS流体" && !MusicRuntime.startupCompatibilityFallback &&
+                !MusicRuntime.couiBlurReady) {
+                if (GlassStartupGuard.arm(store)) {
+                    MusicRuntime.couiCompatibilityFallback = false
+                    MusicRuntime.couiBlurReady = true
+                    break
+                }
+                MusicRuntime.couiCompatibilityFallback = true
+                delay(retryDelay)
+                retryDelay = (retryDelay * 2).coerceAtMost(30_000L)
+            }
+        }
+    }
+
     val systemDark = isSystemInDarkTheme()
     val isDark = when (user.settings.theme) {
         "亮色" -> false
         "暗色" -> true
         else -> systemDark
     }
+    DisposableEffect(context, colorOsStyle, isDark) {
+        val window = (context as? ComponentActivity)?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        val oldStatus = controller?.isAppearanceLightStatusBars
+        val oldNavigation = controller?.isAppearanceLightNavigationBars
+        if (colorOsStyle) {
+            controller?.isAppearanceLightStatusBars = !isDark
+            controller?.isAppearanceLightNavigationBars = !isDark
+        }
+        onDispose {
+            if (oldStatus != null) controller?.isAppearanceLightStatusBars = oldStatus
+            if (oldNavigation != null) controller?.isAppearanceLightNavigationBars = oldNavigation
+        }
+    }
     val baseDensity = LocalDensity.current
     val scaledDensity = remember(baseDensity, user.settings.uiScalePercent) {
         Density(baseDensity.density * (user.settings.uiScalePercent / 100f), baseDensity.fontScale)
     }
+    // Observe on the Initial pass so child scrolls/sliders still receive their gestures.
+    // No pointer is consumed here; streaming audio and local UI never wait on network.
+    val touchGate = Modifier.fillMaxSize().pointerInput(Unit) {
+        try {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                InteractionNetworkGate.startTouch()
+                try {
+                    // A local variable inside a do block is not visible to its condition.
+                    while (true) {
+                        if (awaitPointerEvent(PointerEventPass.Initial).changes.none { it.pressed }) break
+                    }
+                } finally { InteractionNetworkGate.finishTouch() }
+            }
+        } finally { InteractionNetworkGate.finishTouch() }
+    }
     CompositionLocalProvider(LocalDensity provides scaledDensity) {
-    GlasmioTheme(
-        isDark = isDark,
-        appearance = GlassAppearance(
-            liquidGlassEnabled = liquidGlassEnabled,
-            reduceTransparency = !liquidGlassEnabled,
-        ),
-    ) {
-        val canvasColor = LocalGlassColors.current.groupedBackground
         // Move the same Compose subtree between compatible/glass hosts. Switching
         // material must not recreate the player, page or startup animation state.
         val appContent = remember(user, player, updater, announcement, announcementScope) {
             movableContentOf {
                 when (val gate = updater.gate) {
                     is VersionGate.Checking -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("正在检测奶龙音乐版本…", style = IosTypography.subheadline)
+                        Text("正在检测奶龙音乐版本…", style = AppTypography.subheadline)
                     }
                     is VersionGate.Required -> UpdateRequiredScreen(updater, gate.version)
-                    VersionGate.Ready -> if (user.dataLoaded) MusicRoot(user, player,
+                    VersionGate.Ready -> if (user.dataLoaded) MusicRoot(user, player, updater,
                         onFirstScreenReady = { introCompleted = true }, onAnnouncement = {
                             announcement.openManual()
                             announcementScope.launch { announcement.check(force = true) }
                         }) else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("正在准备奶龙音乐…", style = IosTypography.subheadline,
+                        Text("正在准备奶龙音乐…", style = AppTypography.subheadline,
                             color = LocalGlassColors.current.secondaryContent)
                     }
                 }
@@ -285,29 +400,49 @@ private fun NailongApplication(onFirstScreenStable: () -> Unit) {
                     AnnouncementDialog(announcement)
             }
         }
-        if (liquidGlassEnabled) {
-            GlasmioBackdropHost(
-                sampledColor = canvasColor,
-                modifier = Modifier.fillMaxSize(),
-                overlayContent = { appContent() },
-            )
+        if (colorOsStyle) {
+            ColorOsFluidTheme(user.settings.theme, couiBlurEnabled) {
+                ColorOsRootScaffold(modifier = touchGate) { appContent() }
+            }
         } else {
-            // The true fallback has no backdrop capture/recording host at all. Glasmio
-            // controls still receive a valid (empty) backdrop and their native shapes.
-            GlasmioBackdropProvider(emptyBackdrop()) {
-                Box(Modifier.fillMaxSize().background(canvasColor)) { appContent() }
+            GlasmioTheme(
+                isDark = isDark,
+                appearance = GlassAppearance(
+                    liquidGlassEnabled = liquidGlassEnabled,
+                    reduceTransparency = !liquidGlassEnabled,
+                    // Level 0 is the upstream Glasmio look, with unchanged shader parameters.
+                    blurMultiplier = 1f + user.settings.glassClarityLevel.coerceIn(0, 4) * 0.35f,
+                ),
+            ) {
+                val canvasColor = LocalGlassColors.current.groupedBackground
+                if (liquidGlassEnabled) {
+                    GlasmioBackdropHost(sampledColor = canvasColor, modifier = touchGate,
+                        overlayContent = { appContent() })
+                } else {
+                    // Compatibility fallback is kept inside the iOS-style branch only.
+                    GlasmioBackdropProvider(emptyBackdrop()) {
+                        Box(touchGate.background(canvasColor)) { appContent() }
+                    }
+                }
             }
         }
-    }
     }
 }
 
 /** Keep Glasmio's original navigation/search motion while isolating every glass sample layer. */
+private data class SearchPlaylistReturn(
+    val parent: MusicPageDestination,
+    val query: TextFieldValue,
+    val kind: SearchKind,
+    val platform: Platform,
+)
+
 @Composable
-private fun MusicRoot(user: UserData, player: AudioPlayer,
+private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManager,
                       onFirstScreenReady: () -> Unit,
                       onAnnouncement: () -> Unit) {
     val context = LocalContext.current
+    val colorOsStyle = LocalColorOsFluidStyle.current
     // Retained Activity handles orientation updates, so portrait/landscape navigation
     // can animate instead of jumping between two newly-created Compose trees.
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -323,7 +458,9 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
     var importLink by remember { mutableStateOf("") }
     var importPlatform by remember { mutableStateOf(Platform.NETEASE) }
     var importError by remember { mutableStateOf("") }
+    var importBusy by remember { mutableStateOf(false) }
     var searchActive by remember { mutableStateOf(false) }
+    val searchReturns = remember { mutableStateListOf<SearchPlaylistReturn>() }
     var playerExpanded by rememberSaveable { mutableStateOf(false) }
     var secondary by rememberSaveable { mutableStateOf<String?>(null) }
     val playScope = rememberCoroutineScope()
@@ -332,21 +469,52 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
     }
     var searchQuery by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     var searchKind by remember { mutableStateOf(SearchKind.MUSIC) }
+    var searchAllPlatforms by remember { mutableStateOf(false) }
+    var searchSuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
     var searchBounds by remember { mutableStateOf<Rect?>(null) }
     var launchPlayed by rememberSaveable { mutableStateOf(false) }
     val launchAnimationAtStartup = remember { user.settings.launchAnimation }
     val useCustomLaunch = launchAnimationAtStartup == "Nailong Music" &&
-        !MusicRuntime.startupCompatibilityFallback && !MusicRuntime.glassCompatibilityFallback
+        !MusicRuntime.startupCompatibilityFallback && (colorOsStyle || !MusicRuntime.glassCompatibilityFallback)
+    val launchOverlayVisible = useCustomLaunch && !launchPlayed
     val currentOnFirstScreenReady by rememberUpdatedState(onFirstScreenReady)
     LaunchedEffect(useCustomLaunch, launchPlayed) {
         if (!useCustomLaunch || launchPlayed) currentOnFirstScreenReady()
     }
     var launchTitleBounds by remember { mutableStateOf<Rect?>(null) }
+    val launchHandoff = remember { mutableFloatStateOf(0f) }
+    // Keep measuring until landing: a one-time prelayout anchor can move once lazy
+    // content and insets settle, which caused the final-frame title teleport.
+    val measureLaunchTitle: ((Rect) -> Unit)? = if (launchOverlayVisible) {
+        { bounds -> if (bounds != launchTitleBounds) launchTitleBounds = bounds }
+    } else null
     // Keep rapidly changing layout bounds in holders so the full application tree does
     // not recompose as the navigation bar and player artwork animate.
     val miniArtworkBounds = remember { mutableStateOf<Rect?>(null) }
     val playerArtworkBounds = remember { mutableStateOf<Rect?>(null) }
     var sharedArtworkFlightActive by remember { mutableStateOf(false) }
+
+    val analyticsPage = when {
+        playerExpanded -> "player"
+        searchActive -> "search"
+        collection != null -> "collection"
+        secondary != null -> when (secondary) {
+            "stats", "backup", "storage", "about", "privacy", "network", "license", "disclaimer" -> secondary!!
+            else -> "detail"
+        }
+        else -> tab
+    }
+    LaunchedEffect(user.settings.analyticsEnabled, MusicRuntime.isForeground, analyticsPage) {
+        if (user.settings.analyticsEnabled && MusicRuntime.isForeground) {
+            val visitId = ActivityAnalytics.visit(context.applicationContext, analyticsPage)
+            if (visitId != null) try {
+                while (true) {
+                    delay(30000)
+                    ActivityAnalytics.heartbeat(visitId)
+                }
+            } finally { ActivityAnalytics.leave(visitId) }
+        }
+    }
 
     val homeState = rememberLazyListState()
     val playlistState = rememberLazyListState()
@@ -359,6 +527,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
     val aboutState = rememberLazyListState()
     val disclaimerState = rememberLazyListState()
     val licenseState = rememberLazyListState()
+    val privacyState = rememberLazyListState()
+    val networkState = rememberLazyListState()
     val searchState = rememberLazyListState()
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val showSearchNav = searchActive && !imeVisible
@@ -371,20 +541,25 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
         secondary == "about" -> aboutState
         secondary == "disclaimer" -> disclaimerState
         secondary == "license" -> licenseState
+        secondary == "privacy" -> privacyState
+        secondary == "network" -> networkState
         tab == "home" -> homeState
         tab == "playlists" -> playlistState
         tab == "mine" -> mineState
         else -> settingsState
     }
-    val navScroll = rememberGlasmioNavigationScrollState(activeState,
-        enabled = !imeVisible)
-    val searchTransition = rememberGlasmioSearchTransition(searchActive)
-    val searchMorph = searchTransition.progressState.value.coerceIn(0f, 1f)
+    val navScroll = rememberAppNavigationScrollState(activeState,
+        enabled = !imeVisible, colorOsStyle = colorOsStyle)
+    val searchTransition = if (!colorOsStyle) rememberGlasmioSearchTransition(searchActive) else null
+    val colorOsSearchProgress = rememberUpdatedState(if (searchActive) 1f else 0f)
+    val searchProgress = searchTransition?.progressState ?: colorOsSearchProgress
+    val showMainNavigation by remember(searchProgress) { derivedStateOf(structuralEqualityPolicy()) { searchProgress.value < 1f } }
+    val showSearchNavigation by remember(searchProgress) { derivedStateOf(structuralEqualityPolicy()) { searchProgress.value > .97f } }
     val searchGate = remember(searchActive) { PageLoadGate() }
-    LaunchedEffect(searchGate, searchActive) {
+    LaunchedEffect(searchGate, searchActive, colorOsStyle) {
         if (!searchActive) return@LaunchedEffect
         // Respect Glasmio's search morph before exposing expensive search results.
-        snapshotFlow { searchTransition.progressState.value }.first { it >= .999f }
+        if (searchTransition != null) snapshotFlow { searchTransition.progressState.value }.first { it >= .999f }
         withFrameNanos { }
         withFrameNanos { }
         searchGate.ready = true
@@ -402,6 +577,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
     var searchPlaylists by remember { mutableStateOf(ResultPage<MusicCollection>(emptyList())) }
     var hotWords by remember { mutableStateOf(ResultPage<String>(emptyList())) }
     var loadingMore by remember { mutableStateOf(false) }
+    var searchGeneration by remember { mutableIntStateOf(0) }
     var loadingMorePlaylists by remember { mutableStateOf(false) }
     var loadingMoreFeatured by remember { mutableStateOf(false) }
     var loadingMoreTracks by remember { mutableStateOf(false) }
@@ -505,8 +681,9 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
             pageGate.contentReady = true
         } finally { detailBusy = false }
     }
-    LaunchedEffect(searchActive, searchQuery.text, searchKind, platform,
+    LaunchedEffect(searchActive, searchQuery.text, searchKind, platform, searchAllPlatforms,
         MusicRuntime.isForeground, searchGate.ready) {
+        searchGeneration++
         searchResults = ResultPage(emptyList())
         searchPlaylists = ResultPage(emptyList())
         loadingMore = false
@@ -515,10 +692,20 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
         if (!searchBusy) return@LaunchedEffect
         try {
             delay(480)
-            if (searchKind == SearchKind.MUSIC) searchResults = MusicApi.search(platform, term)
-            else searchPlaylists = MusicApi.searchPlaylists(platform, term)
+            if (searchKind == SearchKind.MUSIC) searchResults = if (searchAllPlatforms)
+                MusicApi.searchAll(term) else MusicApi.search(platform, term)
+            else searchPlaylists = if (searchAllPlatforms) MusicApi.searchAllPlaylists(term)
+                else MusicApi.searchPlaylists(platform, term)
             searchRequestGate.contentReady = true
         } finally { searchBusy = false }
+    }
+    LaunchedEffect(searchActive, searchQuery.text, platform, searchAllPlatforms, MusicRuntime.isForeground) {
+        searchSuggestions = emptyList()
+        val query = searchQuery.text.trim()
+        if (searchActive && MusicRuntime.isForeground && query.length >= 2 && !searchAllPlatforms) {
+            delay(280)
+            searchSuggestions = MusicCatalogAdapters.suggestions(platform, query)
+        }
     }
     LaunchedEffect(searchActive, platform, user.settings.hotSearch,
         MusicRuntime.isForeground, searchGate.ready) {
@@ -531,28 +718,27 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
             val expectedPlatform = platform
             val expectedKind = searchKind
             val expectedTerm = searchQuery.text.trim()
+            val all = searchAllPlatforms
+            val generation = searchGeneration
             loadingMore = true
             playScope.launch {
                 try {
                     if (expectedKind == SearchKind.MUSIC) {
                         val original = searchResults
-                        val next = MusicApi.search(expectedPlatform, expectedTerm, original.page + 1)
-                        if (platform == expectedPlatform && searchKind == expectedKind &&
-                            searchQuery.text.trim() == expectedTerm) {
-                            searchResults = next.copy(items = (original.items + next.items)
-                                .distinctBy { "${it.platform.key}:${it.id}" },
-                                note = next.note, isLive = next.isLive)
+                        val next = if (all) MusicApi.searchAll(expectedTerm, original.page + 1) else MusicApi.search(expectedPlatform, expectedTerm, original.page + 1)
+                        if (generation == searchGeneration && all == searchAllPlatforms && platform == expectedPlatform && searchKind == expectedKind &&
+                            searchQuery.text.trim() == expectedTerm && searchResults === original) {
+                            searchResults = original.appendPage(next) { "${it.platform.key}:${it.id}" }
                         }
                     } else {
                         val original = searchPlaylists
-                        val next = MusicApi.searchPlaylists(expectedPlatform, expectedTerm, original.page + 1)
-                        if (platform == expectedPlatform && searchKind == expectedKind &&
-                            searchQuery.text.trim() == expectedTerm) {
-                            searchPlaylists = next.copy(items = (original.items + next.items)
-                                .distinctBy { "${it.platform.key}:${it.id}" }, note = next.note)
+                        val next = if (all) MusicApi.searchAllPlaylists(expectedTerm, original.page + 1) else MusicApi.searchPlaylists(expectedPlatform, expectedTerm, original.page + 1)
+                        if (generation == searchGeneration && all == searchAllPlatforms && platform == expectedPlatform && searchKind == expectedKind &&
+                            searchQuery.text.trim() == expectedTerm && searchPlaylists === original) {
+                            searchPlaylists = original.appendPage(next) { "${it.platform.key}:${it.id}:${it.kind}" }
                         }
                     }
-                } finally { loadingMore = false }
+                } finally { if (generation == searchGeneration) loadingMore = false }
             }
         }
     }
@@ -565,9 +751,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
             playScope.launch {
                 try {
                     val next = MusicApi.playlists(expectedPlatform, expectedSort, previous.page + 1)
-                    if (platform == expectedPlatform && sort == expectedSort) {
-                        playlists = next.copy(items = (previous.items + next.items)
-                            .distinctBy { "${it.platform.key}:${it.id}:${it.kind}" })
+                    if (platform == expectedPlatform && sort == expectedSort && playlists === previous) {
+                        playlists = previous.appendPage(next) { "${it.platform.key}:${it.id}:${it.kind}" }
                     }
                 } finally { loadingMorePlaylists = false }
             }
@@ -588,15 +773,9 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
                 playScope.launch {
                     try {
                         val next = MusicApi.playlists(expectedPlatform, featuredSort, previous.page + 1)
-                        if (platform == expectedPlatform && featuredPage == requested - 1) {
-                            val combined = (previous.items + next.items).distinctBy {
-                                "${it.platform.key}:${it.id}:${it.kind}"
-                            }
-                            // A changed upstream page that repeats all its cards must not
-                            // leave the next button requesting the same content forever.
-                            recentPlaylists = next.copy(items = combined,
-                                hasMore = next.hasMore && combined.size > previous.items.size)
-                            if (combined.size > (requested - 1) * 9) featuredPage = requested
+                        if (platform == expectedPlatform && featuredPage == requested - 1 && recentPlaylists === previous) {
+                            recentPlaylists = previous.appendPage(next) { "${it.platform.key}:${it.id}:${it.kind}" }
+                            if (recentPlaylists.items.size > (requested - 1) * 9) featuredPage = requested
                         }
                     } finally { loadingMoreFeatured = false }
                 }
@@ -612,11 +791,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
             playScope.launch {
                 try {
                     val next = MusicApi.tracks(selected, previous.page + 1)
-                    if (collection == selected) {
-                        detailTracks = next.copy(items = (previous.items + next.items)
-                            .distinctBy { "${it.platform.key}:${it.id}" },
-                            note = next.note.ifBlank { previous.note },
-                            isLive = previous.isLive || next.isLive)
+                    if (collection == selected && detailTracks === previous) {
+                        detailTracks = previous.appendPage(next) { "${it.platform.key}:${it.id}" }
                     }
                 } finally { loadingMoreTracks = false }
             }
@@ -651,33 +827,65 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
             tab = "mine"
             collection = null
             secondary = null
+            searchReturns.clear()
+            searchActive = false
         }
     }
     val backPage: () -> Unit = {
-        if (collection != null) collection = null
-        else secondary = if (secondary == "disclaimer" || secondary == "license") "about" else null
+        when {
+            collection != null && searchReturns.isNotEmpty() -> {
+                val previous = searchReturns.removeAt(searchReturns.lastIndex)
+                tab = previous.parent.tab
+                secondary = previous.parent.secondary
+                collection = previous.parent.collection
+                platform = previous.platform
+                searchKind = previous.kind
+                searchQuery = previous.query
+                searchActive = true
+            }
+            collection != null -> collection = null
+            secondary != null -> secondary = if (secondary in setOf("disclaimer", "license", "privacy"))
+                "about" else null
+            tab != "home" -> {
+                searchReturns.clear()
+                tab = "home"
+            }
+        }
         navScroll.expand()
     }
-    BackHandler(enabled = (collection != null || secondary != null) && !searchActive && !playerExpanded,
-        onBack = backPage)
+    // Overlay/IME/dialog handlers take priority. Finish only from the actual Home
+    // root, so opening the app again begins a new session even on Android 12+.
+    val activity = LocalActivity.current
+    BackHandler(enabled = !searchActive && !playerExpanded &&
+        (collection != null || secondary != null || tab != "home" || activity != null)) {
+        if (collection == null && secondary == null && tab == "home") activity?.finish()
+        else backPage()
+    }
 
     // Only the page itself is recorded. The navigation bar, mini-player and floating search
     // must be sibling overlays, NEVER descendants of their own backdrop source.
-    val backdrop = rememberLayerBackdrop()
-    val searchBackdrop = rememberLayerBackdrop()
+    // COUI uses its own blur capture; Glasmio layers exist only for Glasmio mode.
+    val backdropLayer = if (colorOsStyle) null else rememberLayerBackdrop()
+    val searchBackdropLayer = if (colorOsStyle) null else rememberLayerBackdrop()
+    val backdrop: Backdrop = backdropLayer ?: emptyBackdrop()
+    val searchBackdrop: Backdrop = searchBackdropLayer ?: emptyBackdrop()
+    val couiBackdrop = if (colorOsStyle && LocalCouiBlurEnabled.current)
+        io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop() else null
+    val couiSearchBackdrop = if (colorOsStyle && searchActive && LocalCouiBlurEnabled.current)
+        io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop() else null
     var pageBounds by remember { mutableStateOf(Rect.Zero) }
     var railBounds by remember { mutableStateOf(Rect.Zero) }
     val reservePx = with(LocalDensity.current) { 86.dp.toPx() }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val railBackdrop = if (LocalGlassAppearance.current.usesBackdrop) {
+    val railBackdrop = if (landscape && LocalGlassAppearance.current.usesBackdrop && backdropLayer != null) {
         rememberSidebarBackgroundExtensionBackdrop(
-            source = rememberRasterizedBackdrop(backdrop),
+            source = rememberRasterizedBackdrop(backdropLayer),
             contentBoundsInWindow = { pageBounds },
             consumerBoundsInWindow = { railBounds },
             isLeftEdge = rtl,
         )
     } else emptyBackdrop()
-    val tabs = listOf(
+    val tabs = if (colorOsStyle) emptyList() else listOf(
         GlasmioTabItem("home", "首页", SfSymbol.House),
         GlasmioTabItem("playlists", "歌单", SfSymbol.MusicNoteList),
         GlasmioTabItem("mine", "我的", SfSymbol.Heart),
@@ -688,12 +896,13 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
         else {
             collection = null
             secondary = null
+            searchReturns.clear()
             searchActive = false
             tab = key
             navScroll.expand()
         }
     }
-    GlasmioFloatingSearch(
+    AppFloatingSearch(
         active = searchActive,
         query = searchQuery,
         onQueryChange = { searchQuery = it },
@@ -703,25 +912,29 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
         cancelLabel = "取消",
         transition = searchTransition,
         backdrop = backdrop,
+        colorOsBackdrop = couiSearchBackdrop,
         handleBack = true,
         sourceBoundsInWindow = searchBounds,
         extraBottomSpacing = if (showSearchNav && !landscape) 80.dp else 0.dp,
         results = { padding ->
             Box(Modifier.fillMaxSize()
                 .nestedScroll(navScroll.nestedScrollConnection)
-                .then(if (LocalGlassAppearance.current.usesBackdrop)
-                    Modifier.glassBackdropSource(searchBackdrop).trackBackdropPosition(searchBackdrop)
+                .then(if (LocalGlassAppearance.current.usesBackdrop && searchBackdropLayer != null)
+                    Modifier.glassBackdropSource(searchBackdropLayer).trackBackdropPosition(searchBackdropLayer)
                     else Modifier)
                 .padding(end = if (landscape && showSearchNav) 86.dp else 0.dp)) {
             if (!searchGate.ready || (searchQuery.text.isNotBlank() &&
                 !searchRequestGate.contentReady)) {
                 PageSkeleton("搜索", cards = false, columns = user.settings.columns,
-                    padding = padding, collapse = 0f)
+                    padding = padding, collapse = { 0f })
             } else SearchOverlay(
                 state = searchState,
                 query = searchQuery.text,
                 platform = platform,
-                onPlatform = { platform = it },
+                onPlatform = { platform = it; searchAllPlatforms = false },
+                allPlatforms = searchAllPlatforms,
+                onAllPlatforms = { searchAllPlatforms = it },
+                suggestions = searchSuggestions,
                 kind = searchKind,
                 onKind = { searchKind = it },
                 results = searchResults,
@@ -732,7 +945,16 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
                 user = user,
                 contentPadding = padding,
                 onSong = { track -> player.setQueue(searchResults.items); onSong(track) },
-                onOpenPlaylist = { secondary = null; collection = it; searchActive = false; navScroll.expand() },
+                onOpenPlaylist = {
+                    // Keep the underlying detail and search context; Back returns to the
+                    // same result list before dismissing search to its original page.
+                    searchReturns.add(SearchPlaylistReturn(
+                        musicDestination(tab, secondary, collection), searchQuery, searchKind, platform))
+                    secondary = null
+                    collection = it
+                    searchActive = false
+                    navScroll.expand()
+                },
                 onSavePlaylist = saveCollection,
                 onKeyword = { keyword -> searchQuery = TextFieldValue(keyword); user.recordSearch(keyword) },
                 onLoadMore = onSearchMore
@@ -745,23 +967,28 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
             // The outgoing page remains composed until its push/pop has completed.
             Box(
                 Modifier.matchParentSize().then(
-                    if (LocalGlassAppearance.current.usesBackdrop) {
-                        Modifier.glassBackdropSource(backdrop).trackBackdropPosition(backdrop)
+                    if (LocalGlassAppearance.current.usesBackdrop && backdropLayer != null) {
+                        Modifier.glassBackdropSource(backdropLayer).trackBackdropPosition(backdropLayer)
                     } else Modifier
-                ).onGloballyPositioned {
+                ).then(if (colorOsStyle && couiBackdrop != null)
+                    Modifier.layerBackdrop(couiBackdrop) else Modifier
+                ).then(if (landscape && LocalGlassAppearance.current.usesBackdrop && backdropLayer != null) Modifier.onGloballyPositioned {
                     val bounds = it.boundsInWindow()
                     pageBounds = if (landscape && bounds.width > reservePx)
                         Rect(if (rtl) bounds.left + reservePx else bounds.left, bounds.top,
                             if (rtl) bounds.right else bounds.right - reservePx, bounds.bottom)
                     else bounds
-                },
+                } else Modifier),
             ) {
                 pageTransition.AnimatedContent(
                     modifier = Modifier.matchParentSize(),
                     contentKey = { it.key },
                     transitionSpec = {
                         val forward = targetState.order >= initialState.order
-                        (slideInHorizontally(tween(370, easing = FastOutSlowInEasing)) {
+                        if (colorOsStyle) {
+                            // COUI content transition: avoid translating a backdrop capture with an iOS push.
+                            fadeIn(tween(200)) togetherWith fadeOut(tween(150))
+                        } else (slideInHorizontally(tween(370, easing = FastOutSlowInEasing)) {
                             if (forward) it else -it
                         } + fadeIn(tween(160))) togetherWith
                             (slideOutHorizontally(tween(370, easing = FastOutSlowInEasing)) {
@@ -777,25 +1004,46 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
                         screen.secondary == "about" -> aboutState
                         screen.secondary == "disclaimer" -> disclaimerState
                         screen.secondary == "license" -> licenseState
+                        screen.secondary == "privacy" -> privacyState
+                        screen.secondary == "network" -> networkState
                         screen.tab == "home" -> homeState
                         screen.tab == "playlists" -> playlistState
                         screen.tab == "mine" -> mineState
                         else -> settingsState
                     }
-                    val collapse = rememberGlasmioHeaderCollapse(screenState)
-                    val edge = rememberGlasmioHeaderScrollEdge(screenState)
-                    GlasmioPinnedPage(
+                    val collapseState = if (colorOsStyle) null else rememberGlasmioHeaderCollapseState(screenState)
+                    val edgeState = if (colorOsStyle) null else rememberGlasmioHeaderScrollEdgeState(screenState)
+                    val collapse = remember(collapseState) { { collapseState?.value ?: 0f } }
+                    val edge = remember(edgeState) { { edgeState?.value ?: 0f } }
+                    AppPinnedPage(
                         title = screen.title,
                         modifier = Modifier.padding(end = if (landscape) 86.dp else 0.dp),
                         bottomPadding = if (landscape) {
                             100.dp
                         } else 172.dp,
-                        topBarBlurProgress = edge,
-                        collapseProgress = collapse,
+                        topBarBlurProgressProvider = edge,
+                        collapseProgressProvider = collapse,
+                        onLargeTitleBoundsChanged = if (colorOsStyle && screen.key == destination.key &&
+                            screen.tab == "home" && screen.collection == null && screen.secondary == null)
+                            measureLaunchTitle else null,
+                        largeTitleAlpha = {
+                            if (colorOsStyle && screen.tab == "home" && screen.collection == null &&
+                                screen.secondary == null && launchOverlayVisible) launchHandoff.floatValue else 1f
+                        },
                         onNavigateBack = if (screen.key == destination.key &&
                             (screen.collection != null || screen.secondary != null)) backPage else null,
                         actions = {
-                            if (screen.key == destination.key && screen.collection == null &&
+                            if (screen.key == destination.key && screen.collection != null) {
+                                val chosen = screen.collection
+                                val isSaved = user.isCollectionSaved(chosen)
+                                AppToolbarIconButton(onClick = { saveCollection(chosen) }) {
+                                    AppIcon(if (isSaved) "heart.fill" else "heart",
+                                        if (isSaved) "取消收藏" else "收藏到我的歌单",
+                                        tint = if (isSaved) androidx.compose.ui.graphics.Color(0xFFEA394B)
+                                            else LocalGlassColors.current.content,
+                                        size = 20.dp)
+                                }
+                            } else if (screen.key == destination.key && screen.collection == null &&
                                 screen.secondary == null && screen.tab in setOf("home", "playlists")) {
                                 PlatformSelector(platform) {
                                     platform = it
@@ -805,18 +1053,20 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
                                 // GlasmioTopBar already owns the optical glass layer: an
                                 // additional sampled GlassSurface here can recurse on the
                                 // page backdrop and crash GPU drivers when entering 我的.
-                                Row(Modifier.padding(end = 4.dp)
+                                if (colorOsStyle) ColorOsToolbarTextButton("听歌统计") {
+                                    secondary = "stats"; navScroll.expand()
+                                } else Row(Modifier.padding(end = 4.dp)
                                     .clickable { secondary = "stats"; navScroll.expand() }
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
-                                        SfIcon("chart.bar.xaxis", "听歌统计", size = 16.dp)
-                                        Spacer(Modifier.width(5.dp))
-                                        Text("听歌统计", style = IosTypography.subheadline)
+                                    AppIcon("chart.bar.xaxis", "听歌统计", size = 16.dp)
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("听歌统计", style = AppTypography.subheadline)
                                 }
-                                GlasmioIconButton(onClick = {
+                                AppToolbarIconButton(onClick = {
                                     importPlatform = platform; importLink = ""; importError = ""; importDialog = true
                                 }) {
-                                    SfIcon(SfSymbol.MusicNoteSquareStackFilled, "导入在线歌单")
+                                    AppIcon(SfSymbol.MusicNoteSquareStackFilled, "导入在线歌单")
                                 }
                             }
                         },
@@ -831,26 +1081,50 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
                             }
                         )
                         if (showSkeleton) {
-                            PageSkeleton(screen.title,
+                            PageSkeleton(if (screen.tab == "home" && screen.secondary == null) "Nailong Music" else screen.title,
                                 cards = screen.collection == null && screen.secondary == null &&
                                     screen.tab in setOf("home", "playlists"),
                                 columns = user.settings.columns, padding = padding, collapse = collapse,
                                 onHomeTitleBounds = if (screen.tab == "home" && screen.collection == null && screen.secondary == null)
-                                    { bounds -> if (launchTitleBounds == null) launchTitleBounds = bounds } else null)
+                                    measureLaunchTitle else null,
+                                hideTitle = screen.tab == "home" && screen.secondary == null && launchOverlayVisible,
+                                homeTitleAlpha = { launchHandoff.floatValue })
                         } else when {
                             screen.collection != null -> CollectionScreen(screen.title, detailTracks, detailState, padding, collapse,
-                                onSong = { song -> player.setQueue(detailTracks.items); onSong(song) }, user = user,
-                                saved = user.isCollectionSaved(screen.collection), onSave = saveCollection,
+                                onSong = { song ->
+                                    player.setQueue(detailTracks.items)
+                                    onSong(song)
+                                    MusicRuntime.completePlaylistQueue(context.applicationContext, screen.collection, detailTracks)
+                                }, user = user,
                                 collection = screen.collection,
-                                onLoadMore = onDetailMore, loadingMore = loadingMoreTracks)
+                                onLoadMore = onDetailMore, loadingMore = loadingMoreTracks,
+                                onLocalChanged = { collectionRefreshGeneration++ },
+                                onLocalSnapshot = {
+                                    val selected = screen.collection
+                                    var current = detailTracks
+                                    while (current.hasMore && current.page < 100) {
+                                        val next = MusicApi.tracks(selected, current.page + 1)
+                                        if (next.failed || (!next.isLive && next.note.isNotBlank()))
+                                            error(next.note.ifBlank { "歌单读取不完整，请重试" })
+                                        val merged = current.appendPage(next) { "${it.platform.key}:${it.id}" }
+                                        if (next.hasMore && merged.items.size <= current.items.size)
+                                            error("平台重复返回相同歌曲，未保存不完整歌单")
+                                        current = merged
+                                    }
+                                    check(!current.hasMore && (current.total <= 0 || current.items.size >= current.total)) { "未取得完整歌单，请重试" }
+                                    user.createLocalPlaylist(selected.name, current.items, selected.platform)
+                                })
                             screen.secondary == "backup" -> BackupScreen(user, backupState, padding, collapse)
                             screen.secondary == "storage" -> StorageManagerScreen(storageState, padding, collapse)
                             screen.secondary == "stats" -> ListeningStatisticsScreen(user, statsState, padding, collapse)
                             screen.secondary == "about" -> AboutScreen(aboutState, padding, collapse,
                                 onDisclaimer = { secondary = "disclaimer"; navScroll.expand() },
-                                onLicense = { secondary = "license"; navScroll.expand() })
+                                onLicense = { secondary = "license"; navScroll.expand() },
+                                onPrivacy = { secondary = "privacy"; navScroll.expand() })
                             screen.secondary == "disclaimer" -> DisclaimerScreen(disclaimerState, padding, collapse)
                             screen.secondary == "license" -> LicenseScreen(licenseState, padding, collapse)
+                            screen.secondary == "privacy" -> PrivacyScreen(user, privacyState, padding, collapse)
+                            screen.secondary == "network" -> NetworkSettingsScreen(user, networkState, padding, collapse)
                             screen.tab == "home" -> HomeScreen(charts, recentPlaylists, chartBusy, homeState,
                                 padding, collapse, user.settings.columns,
                                 daily = daily, dailyLoading = dailyBusy, currentTrack = player.track,
@@ -862,13 +1136,15 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
                                     }
                                 },
                                 onDailyRetry = { dailyRefreshGeneration++ },
-                                onHomeTitleBounds = { bounds -> if (launchTitleBounds == null) launchTitleBounds = bounds },
+                                onHomeTitleBounds = measureLaunchTitle,
                                 chartPage = chartPage, onChartPage = { chartPage = it },
                                 featuredPage = featuredPage,
                                 onFeaturedPrev = { if (featuredPage > 1) featuredPage-- },
                                 onFeaturedNext = onFeaturedNext, isSaved = user::isCollectionSaved,
                                 onSave = saveCollection, onOpen = { collection = it },
-                                onLists = { tab = "playlists" }, loadingMoreFeatured = loadingMoreFeatured)
+                                onLists = { tab = "playlists" }, loadingMoreFeatured = loadingMoreFeatured,
+                                hideHomeTitle = launchOverlayVisible,
+                                homeTitleAlpha = { launchHandoff.floatValue })
                             screen.tab == "playlists" -> PlaylistScreen(platform, playlists, listsBusy, sort, { sort = it },
                                 playlistState, padding, collapse, user.settings.columns,
                                 isSaved = user::isCollectionSaved, onSave = saveCollection,
@@ -885,7 +1161,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
                                 onAnnouncement = onAnnouncement,
                                 onBackup = { secondary = "backup"; navScroll.expand() },
                                 onStorage = { secondary = "storage"; navScroll.expand() },
-                                onAbout = { secondary = "about"; navScroll.expand() })
+                                onAbout = { secondary = "about"; navScroll.expand() },
+                                onNetwork = { secondary = "network"; navScroll.expand() })
                         }
                     }
                 }
@@ -894,78 +1171,121 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
             val selected = when(tab) {
                 "home" -> "home"; "playlists" -> "playlists"; "mine" -> "mine"; else -> "settings"
             }
-            AnimatedVisibility(
-                visible = !landscape && searchMorph < 1f,
+            if (colorOsStyle && !landscape && !searchActive) {
+                ColorOsBottomChrome(
+                    selectedKey = selected, onSelected = selectTab,
+                    onSearch = { selectTab("search") }, backdrop = couiBackdrop,
+                    player = player, collapseProgress = navScroll.compactProgress.value,
+                    labelMode = user.settings.floatingBarLabelMode,
+                    onExpand = { playerExpanded = true },
+                    onNext = { player.skip(1) }, onPrevious = { player.skip(-1) },
+                    onArtworkBoundsChanged = { miniArtworkBounds.value = it },
+                    hideArtwork = sharedArtworkFlightActive,
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .navigationBarsPadding().padding(horizontal = 16.dp),
+                )
+            }
+            if (!colorOsStyle) AnimatedVisibility(
+                visible = !landscape && showMainNavigation,
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .zIndex(1f)
                     .padding(horizontal = 20.dp, vertical = 8.dp)
-                    .glasmioNavigationScrollHint(navScroll.scrollHintProgress)
                     .navigationBarsPadding(),
                 enter = fadeIn(tween(260)) + slideInVertically(tween(300)) { it / 3 },
                 exit = fadeOut(tween(180)) + slideOutVertically(tween(220)) { it / 3 },
             ) {
-                GlasmioNavigationBarWithTrailingItem(
-                    items = tabs,
-                    trailingItem = GlasmioTabItem("search", "搜索", SfSymbol.Search),
-                    selectedKey = selected,
-                    onSelected = selectTab,
-                    onExpand = navScroll::expand,
-                    compactProgress = navScroll.compactProgress,
-                    detachTrailingItem = true,
-                    onItemBoundsChanged = { key, bounds -> if (key == "search") searchBounds = bounds },
-                    backdrop = backdrop,
-                    modifier = Modifier.fillMaxWidth().graphicsLayer {
-                        alpha = 1f - searchMorph
-                        scaleX = 1f - .08f * searchMorph
-                        scaleY = scaleX
-                    },
-                )
+                CompositionLocalProvider(LocalNavigationTabDisplayMode provides when (user.settings.floatingBarLabelMode) {
+                    "仅图标" -> NavigationTabDisplayMode.ICON_ONLY
+                    "仅文本" -> NavigationTabDisplayMode.TEXT_ONLY
+                    else -> NavigationTabDisplayMode.ICON_AND_TEXT
+                }) {
+                    GlasmioNavigationBarWithTrailingItem(
+                        items = tabs,
+                        trailingItem = GlasmioTabItem("search", "搜索", SfSymbol.Search),
+                        selectedKey = selected,
+                        onSelected = selectTab,
+                        onExpand = navScroll::expand,
+                        compactProgress = navScroll.compactProgress,
+                        detachTrailingItem = true,
+                        onItemBoundsChanged = { key, bounds -> if (key == "search") searchBounds = bounds },
+                        backdrop = backdrop,
+                        modifier = Modifier.fillMaxWidth()
+                            .glasmioNavigationScrollHint(navScroll.scrollHintProgress).graphicsLayer {
+                            val searchMorph = searchProgress.value.coerceIn(0f, 1f)
+                            alpha = 1f - searchMorph
+                            scaleX = 1f - .08f * searchMorph
+                            scaleY = scaleX
+                        },
+                    )
+                }
             }
             AnimatedVisibility(
-                visible = landscape && searchMorph < 1f,
+                visible = landscape && showMainNavigation,
                 modifier = Modifier.align(Alignment.CenterEnd)
+                    .zIndex(1f)
                     .safeDrawingPadding()
                     .padding(end = 8.dp),
                 enter = fadeIn(tween(270)) + slideInHorizontally(tween(340)) { it },
                 exit = fadeOut(tween(180)) + slideOutHorizontally(tween(260)) { it },
             ) {
-                GlasmioLandscapeNavigationRail(
+                if (colorOsStyle) ColorOsNavigationRail(
+                    selectedKey = selected,
+                    onSelected = selectTab,
+                    onSearch = { selectTab("search") },
+                    modifier = Modifier,
+                    labelMode = user.settings.floatingBarLabelMode,
+                ) else GlasmioLandscapeNavigationRail(
                     selectedKey = selected,
                     onSelected = selectTab,
                     backdrop = railBackdrop,
                     onSearchBoundsChanged = { searchBounds = it },
                     modifier = Modifier.onGloballyPositioned { railBounds = it.boundsInWindow() },
+                    labelMode = user.settings.floatingBarLabelMode,
                 )
             }
-            if (!searchActive) {
-                // Native Glasmio glass in both positions: no square, artwork-only state.
-                val fraction = navScroll.compactProgress.value.coerceIn(0f, 1f)
-                val compact = !landscape && fraction >= .55f
-                BoxWithConstraints(Modifier.fillMaxSize()) {
-                    // The native Glasmio navigation morphs from 62dp to 48dp. Its compact
-                    // controls occupy the two ends; the 48dp player rests *between* them,
-                    // at exactly the same vertical center (8dp + 62dp / 2 = 39dp).
-                    val expandedWidth = (maxWidth - 40.dp).coerceAtLeast(112.dp)
-                    val compactWidth = (maxWidth - 172.dp).coerceIn(112.dp, 260.dp)
-                    val width = if (landscape) 330.dp.coerceAtMost(maxWidth - 116.dp)
-                        else expandedWidth + (compactWidth - expandedWidth) * fraction
-                    val height = if (landscape) 72.dp else 72.dp - 24.dp * fraction
-                    val bottom = if (landscape) 8.dp else 88.dp - 73.dp * fraction
-                    MiniPlayer(player, compact, onExpand = { playerExpanded = true },
-                        onNext = { player.skip(1) }, onPrevious = { player.skip(-1) },
-                        onArtworkBoundsChanged = { bounds -> miniArtworkBounds.value = bounds },
-                        hideArtwork = sharedArtworkFlightActive,
-                        backdrop = backdrop,
-                        modifier = Modifier.align(Alignment.BottomCenter)
-                            .width(width).height(height)
-                            .offset(x = if (landscape) (-40).dp else 0.dp,
-                                y = -(bottom + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())))
+            if (!searchActive && (!colorOsStyle || landscape)) {
+                val compactProgress = navScroll.compactProgress
+                val compact by remember(landscape, compactProgress) {
+                    derivedStateOf(structuralEqualityPolicy()) {
+                        !landscape && compactProgress.value >= .55f
+                    }
                 }
+                val navigationInsets = WindowInsets.navigationBars
+                MiniPlayer(player, compact, onExpand = { playerExpanded = true },
+                    onNext = { player.skip(1) }, onPrevious = { player.skip(-1) },
+                    onArtworkBoundsChanged = { bounds -> miniArtworkBounds.value = bounds },
+                    hideArtwork = sharedArtworkFlightActive,
+                    backdrop = backdrop,
+                    colorOsBackdrop = couiBackdrop,
+                    collapseProgress = compactProgress.value,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .offset {
+                            val fraction = compactProgress.value.coerceIn(0f, 1f)
+                            val bottom = if (landscape) 8.dp else 88.dp - 73.dp * fraction
+                            IntOffset(if (landscape) (-40).dp.roundToPx() else 0,
+                                -bottom.roundToPx() - navigationInsets.getBottom(this))
+                        }
+                        .layout { measurable, constraints ->
+                            // The capsule changes size, but the surrounding page never reads the morph.
+                            val fraction = compactProgress.value.coerceIn(0f, 1f)
+                            val maxWidth = constraints.maxWidth.toDp()
+                            val expandedWidth = (maxWidth - 40.dp).coerceAtLeast(112.dp)
+                            val compactWidth = (maxWidth - 172.dp).coerceIn(112.dp, 260.dp)
+                            val width = if (landscape) 330.dp.coerceAtMost(maxWidth - 116.dp)
+                                else expandedWidth + (compactWidth - expandedWidth) * fraction
+                            val height = if (landscape) 72.dp else 72.dp - 24.dp * fraction
+                            val child = measurable.measure(Constraints.fixed(
+                                constraints.constrainWidth(width.roundToPx().coerceAtLeast(0)),
+                                constraints.constrainHeight(height.roundToPx()),
+                            ))
+                            layout(child.width, child.height) { child.placeRelative(0, 0) }
+                        })
             }
             val statusMessage = when {
                 MusicRuntime.resolving -> "正在解析音乐音源…"
                 player.message.isNotBlank() -> player.message
                 MusicRuntime.startupCompatibilityFallback -> "检测到上次启动未完成，已关闭开屏特效和液态玻璃；可在设置中手动解除安全保护"
-                MusicRuntime.glassCompatibilityFallback && user.settings.liquidGlassEnabled ->
+                !colorOsStyle && MusicRuntime.glassCompatibilityFallback && user.settings.liquidGlassEnabled ->
                     "检测到液态玻璃可能导致异常退出，已自动切换兼容材质；可在设置中重新尝试"
                 else -> ""
             }
@@ -978,21 +1298,27 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
                 enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it / 3 },
                 exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { -it / 3 },
             ) {
-                GlassSurface(modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(),
-                    shape = Capsule(), style = GlassSurfaceStyle.Navigation,
-                    backdrop = backdrop, onClick = { }) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        SfIcon(if (MusicRuntime.resolving) "waveform" else "info.circle", null,
-                            tint = LocalGlassColors.current.accent, size = 18.dp)
-                        Spacer(Modifier.width(9.dp))
-                        Text(statusMessage, modifier = Modifier.weight(1f), style = IosTypography.caption1,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            color = LocalGlassColors.current.content)
-                        Box(Modifier.size(30.dp).clickable { dismissedBubble = statusMessage },
-                            contentAlignment = Alignment.Center) {
-                            SfIcon(SfSymbol.Close, "关闭提示", size = 15.dp,
-                                tint = LocalGlassColors.current.secondaryContent)
+                if (colorOsStyle) {
+                    ColorOsStatusBanner(statusMessage, MusicRuntime.resolving,
+                        onDismiss = { dismissedBubble = statusMessage },
+                        modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth())
+                } else {
+                    GlassSurface(modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(),
+                        shape = Capsule(), style = GlassSurfaceStyle.Navigation,
+                        backdrop = backdrop, onClick = { }) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            AppIcon(if (MusicRuntime.resolving) "waveform" else "info.circle", null,
+                                tint = LocalGlassColors.current.accent, size = 18.dp)
+                            Spacer(Modifier.width(9.dp))
+                            Text(statusMessage, modifier = Modifier.weight(1f), style = AppTypography.caption1,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                color = LocalGlassColors.current.content)
+                            Box(Modifier.size(30.dp).clickable { dismissedBubble = statusMessage },
+                                contentAlignment = Alignment.Center) {
+                                AppIcon(SfSymbol.Close, "关闭提示", size = 15.dp,
+                                    tint = LocalGlassColors.current.secondaryContent)
+                            }
                         }
                     }
                 }
@@ -1000,22 +1326,39 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
         }
     }
     // Search has its own live sample source; keep the navigation above it when the IME closes.
-    if (showSearchNav && searchMorph > .97f) {
+    if (showSearchNav && showSearchNavigation) {
         Box(Modifier.fillMaxSize()) {
             if (landscape) {
-                GlasmioLandscapeNavigationRail("search", selectTab, searchBackdrop, {},
-                    Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(end = 8.dp))
+                if (colorOsStyle) ColorOsNavigationRail("search", selectTab,
+                    onSearch = { selectTab("search") },
+                    modifier = Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(end = 8.dp),
+                    labelMode = user.settings.floatingBarLabelMode)
+                else GlasmioLandscapeNavigationRail("search", selectTab, searchBackdrop, {},
+                    Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(end = 8.dp),
+                    labelMode = user.settings.floatingBarLabelMode)
             } else {
-                GlasmioNavigationBarWithTrailingItem(
-                    items = tabs,
-                    trailingItem = GlasmioTabItem("search", "搜索", SfSymbol.Search),
+                if (colorOsStyle) ColorOsFloatingNavigationBar(
                     selectedKey = "search", onSelected = selectTab,
-                    onExpand = navScroll::expand, compactProgress = navScroll.compactProgress,
-                    detachTrailingItem = true, backdrop = searchBackdrop,
+                    onSearch = { selectTab("search") }, backdrop = couiSearchBackdrop,
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 8.dp)
-                        .glasmioNavigationScrollHint(navScroll.scrollHintProgress).navigationBarsPadding(),
-                )
+                        .padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding(),
+                    labelMode = user.settings.floatingBarLabelMode,
+                ) else CompositionLocalProvider(LocalNavigationTabDisplayMode provides when (user.settings.floatingBarLabelMode) {
+                    "仅图标" -> NavigationTabDisplayMode.ICON_ONLY
+                    "仅文本" -> NavigationTabDisplayMode.TEXT_ONLY
+                    else -> NavigationTabDisplayMode.ICON_AND_TEXT
+                }) {
+                    GlasmioNavigationBarWithTrailingItem(
+                        items = tabs,
+                        trailingItem = GlasmioTabItem("search", "搜索", SfSymbol.Search),
+                        selectedKey = "search", onSelected = selectTab,
+                        onExpand = navScroll::expand, compactProgress = navScroll.compactProgress,
+                        detachTrailingItem = true, backdrop = searchBackdrop,
+                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 8.dp)
+                            .glasmioNavigationScrollHint(navScroll.scrollHintProgress).navigationBarsPadding(),
+                    )
+                }
             }
         }
     }
@@ -1025,31 +1368,55 @@ private fun MusicRoot(user: UserData, player: AudioPlayer,
     PlayerArtworkFlight(player.track, playerExpanded, miniArtworkBounds, playerArtworkBounds,
         onActiveChanged = { sharedArtworkFlightActive = it })
     if (importDialog) {
-        GlasmioAlertDialog(onDismissRequest = { importDialog = false },
+        AppAlertDialog(onDismissRequest = { if (!importBusy) importDialog = false },
             title = "导入在线歌单",
             message = "请在下方粘贴歌单链接，并确保歌来来源于已选择的平台一致。其中，酷狗源歌单不支持用歌单ID或概念版链接打开，但支持用普通版链接或酷狗码打开。汽水音乐歌单暂不支持直接导入，可手动下载网易云音乐APP，将其转为网易云音乐歌单后导入。如遇无法打开的歌单链接，欢迎反馈。") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 PlatformSelector(importPlatform) { importPlatform = it }
-                GlasmioTextField(value = importLink, onValueChange = { importLink = it },
+                AppTextField(value = importLink, onValueChange = { importLink = it },
                     placeholder = "https://music.163.com/#/playlist?id=123456")
-                if (importError.isNotBlank()) Text(importError, style = IosTypography.subheadline)
-                GlasmioButton(modifier = Modifier.fillMaxWidth(), onClick = {
-                    val imported = PlaylistLinks.parse(importLink, importPlatform)
-                    if (imported == null) importError = "链接格式不支持。请输入 QQ／网易云／酷狗／酷我／咪咕的公开歌单直链或数字 ID。"
-                    else {
-                        user.saveImportedPlaylist(imported)
-                        importDialog = false
-                        collection = null
-                        secondary = null
-                        tab = "mine"
+                if (importError.isNotBlank()) Text(importError, style = AppTypography.subheadline)
+                AppButton(modifier = Modifier.fillMaxWidth(), enabled = !importBusy, onClick = {
+                    val link = importLink
+                    val source = importPlatform
+                    importBusy = true
+                    importError = ""
+                    playScope.launch {
+                        try {
+                            val imported = PlaylistLinks.resolve(link, source)
+                            if (imported == null) {
+                                importError = "链接格式不支持或分享链接无法解析，请使用公开歌单直链。"
+                            } else {
+                                val (verified, result) = MusicCatalogAdapters.previewPlaylist(imported)
+                                if (result.items.isEmpty()) {
+                                    val reason = result.note.ifBlank { "平台未返回歌曲，未保存歌单。" }
+                                    importError = if (imported.platform == Platform.QQ)
+                                        "已识别 QQ 音乐歌单 ID：${imported.id}。$reason"
+                                    else reason
+                                } else {
+                                    user.saveImportedPlaylist(verified)
+                                    importDialog = false
+                                    collection = null
+                                    secondary = null
+                                    searchReturns.clear()
+                                    searchActive = false
+                                    tab = "mine"
+                                }
+                            }
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            importError = "导入失败，请检查网络或歌单权限后重试。"
+                        } finally { importBusy = false }
                     }
-                }) { Text("保存到我的歌单") }
+                }) { Text(if (importBusy) "正在验证歌单…" else "保存到我的歌单") }
             }
         }
     }
     NailongLaunchAnimation(
         enabled = useCustomLaunch && !launchPlayed,
         targetBounds = launchTitleBounds,
+        onFlightHandoff = { launchHandoff.floatValue = it },
         onFinished = { launchPlayed = true },
     )
 }

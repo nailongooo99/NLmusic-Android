@@ -46,9 +46,10 @@ import java.net.URL
 
 private const val DISCLAIMER_URL = "https://www.nailong.link/nlmusic/mzsm.md"
 private const val LICENSE_URL = "https://www.nailong.link/nlmusic/kyxy.md"
+private const val PRIVACY_URL = "https://www.nailong.link/nlmusic/yszc.md"
 
 @Composable
-fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, collapse: Float) {
+fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, collapse: () -> Float) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
@@ -99,42 +100,42 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { LargeTitle("备份管理", collapse) }
-        item { GlasmioPreferenceGroupTitle("本地数据") }
+        item { AppPreferenceGroupTitle("本地数据") }
         item {
-            GlasmioGroupedList {
-                GlasmioListRow("我的收藏", detail = "${user.favorites.size} 首", showTopSeparator = false)
-                GlasmioListRow("播放历史", detail = "${user.recent.size} 首")
-                GlasmioListRow("已导入歌单", detail = "${user.importedPlaylists.size} 个")
-                GlasmioListRow("搜索历史", detail = "${user.searches.size} 条")
-                GlasmioListRow("听歌统计", detail = if (statisticsRowCount < 0) "读取中…" else "${statisticsRowCount} 条分时记录")
-                GlasmioListRow("跨平台优选音源", detail = "${user.preferredSources.size} 条")
+            AppGroupedList {
+                AppListRow("我的收藏", detail = "${user.favorites.size} 首", showTopSeparator = false)
+                AppListRow("播放历史", detail = "${user.recent.size} 首")
+                AppListRow("已导入歌单", detail = "${user.importedPlaylists.size} 个")
+                AppListRow("搜索历史", detail = "${user.searches.size} 条")
+                AppListRow("听歌统计", detail = if (statisticsRowCount < 0) "读取中…" else "${statisticsRowCount} 条分时记录")
+                AppListRow("跨平台优选音源", detail = "${user.preferredSources.size} 条")
             }
         }
-        item { GlasmioPreferenceGroupTitle("导入与导出") }
+        item { AppPreferenceGroupTitle("导入与导出") }
         item {
-            GlasmioGroupedList {
-                GlasmioListRow("导出备份文件", subtitle = "保存为奶龙音乐 JSON 备份", showTopSeparator = false,
+            AppGroupedList {
+                AppListRow("导出备份文件", subtitle = "保存为奶龙音乐 JSON 备份", showTopSeparator = false,
                     onClick = { if (!busy) exporter.launch("奶龙音乐备份-${System.currentTimeMillis()}.json") },
-                    leading = { SfIcon("square.and.arrow.up", null) })
-                GlasmioListRow("导入备份文件", subtitle = "验证文件后确认恢复",
+                    leading = { AppIcon("square.and.arrow.up", null) })
+                AppListRow("导入备份文件", subtitle = "验证文件后确认恢复",
                     onClick = { if (!busy) importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
-                    leading = { SfIcon("square.and.arrow.down", null) })
+                    leading = { AppIcon("square.and.arrow.down", null) })
             }
         }
         item {
             Text("备份包含收藏、历史、公开歌单引用、搜索历史、听歌统计与跨平台优选音源。不会包含音频文件、缓存、账号、音源脚本或授权。换设备后，本地音频需重新授权；旧版 v1/v2 备份仍可导入且不清空新增数据。",
-                style = IosTypography.footnote, color = LocalGlassColors.current.secondaryContent)
+                style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
         }
         if (busy || status.isNotBlank()) item {
-            Text(if (busy) "正在处理备份…" else status, style = IosTypography.subheadline,
+            Text(if (busy) "正在处理备份…" else status, style = AppTypography.subheadline,
                 color = LocalGlassColors.current.content)
         }
     }
     candidate?.let { pending ->
-        GlasmioAlertDialog(onDismissRequest = { if (!busy) candidate = null }, title = "确认恢复备份",
+        AppAlertDialog(onDismissRequest = { if (!busy) candidate = null }, title = "确认恢复备份",
             message = "收藏 ${pending.favorites.size} 首，播放历史 ${pending.recent.size} 首，歌单 ${pending.playlists.size} 个，搜索历史 ${pending.searches.size} 条，听歌统计 ${pending.statistics.size} 条，跨平台优选 ${pending.preferredSources.size} 条。恢复会覆盖备份中包含的本地数据。建议先导出当前备份。") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlasmioButton(onClick = {
+                AppButton(onClick = {
                     if (!busy) {
                         candidate = null
                         scope.launch {
@@ -148,7 +149,7 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
                         }
                     }
                 }, modifier = Modifier.fillMaxWidth()) { Text("确认恢复") }
-                GlasmioButton(onClick = { candidate = null }, modifier = Modifier.fillMaxWidth()) { Text("取消") }
+                AppButton(onClick = { candidate = null }, modifier = Modifier.fillMaxWidth()) { Text("取消") }
             }
         }
     }
@@ -163,11 +164,11 @@ private fun openSafeLink(context: Context, value: String) {
 }
 
 @Composable
-fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: Float,
-                onDisclaimer: () -> Unit, onLicense: () -> Unit) {
+fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Float,
+                onDisclaimer: () -> Unit, onLicense: () -> Unit, onPrivacy: () -> Unit) {
     val context = LocalContext.current
     val version = remember(context) {
-        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "1.0"
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "2.0"
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -178,35 +179,37 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: Float,
                 AndroidView(factory = { c ->
                     android.widget.ImageView(c).apply { setImageResource(R.drawable.ic_launcher); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER }
                 }, modifier = Modifier.size(80.dp))
-                Text("奶龙音乐", style = IosTypography.title1, fontWeight = FontWeight.SemiBold)
-                Text("版本 $version", style = IosTypography.subheadline, color = LocalGlassColors.current.secondaryContent)
-                Text("全网音乐 · 用心聆听", style = IosTypography.footnote, color = LocalGlassColors.current.secondaryContent)
+                Text("奶龙音乐", style = AppTypography.title1, fontWeight = FontWeight.SemiBold)
+                Text("版本 $version", style = AppTypography.subheadline, color = LocalGlassColors.current.secondaryContent)
+                Text("全网音乐 · 用心聆听", style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
             }
         }
-        item { GlasmioPreferenceGroupTitle("软件信息") }
+        item { AppPreferenceGroupTitle("软件信息") }
         item {
-            GlasmioGroupedList {
-                GlasmioListRow("软件名称", detail = "奶龙音乐", showTopSeparator = false)
-                GlasmioListRow("软件版本", detail = version)
-                GlasmioListRow("系统要求", detail = "Android 13 及以上")
-                GlasmioListRow("开发者", detail = "@奶龙")
-                GlasmioListRow("联系方式", subtitle = "nailong1229@icloud.com",
+            AppGroupedList {
+                AppListRow("软件名称", detail = "奶龙音乐", showTopSeparator = false)
+                AppListRow("软件版本", detail = version)
+                AppListRow("系统要求", detail = "Android 13 及以上")
+                AppListRow("开发者", detail = "@奶龙")
+                AppListRow("联系方式", subtitle = "nailong1229@icloud.com",
                     onClick = { openSafeLink(context, "mailto:nailong1229@icloud.com") },
-                    trailing = { SfIcon("chevron.right", null, size = 14.dp) })
+                    trailing = { AppIcon("chevron.right", null, size = 14.dp) })
             }
         }
-        item { GlasmioPreferenceGroupTitle("协议与声明") }
+        item { AppPreferenceGroupTitle("协议与声明") }
         item {
-            GlasmioGroupedList {
-                GlasmioListRow("开源协议", showTopSeparator = false,
-                    onClick = onLicense, trailing = { SfIcon("chevron.right", null, size = 14.dp) })
-                GlasmioListRow("免责声明", onClick = onDisclaimer,
-                    trailing = { SfIcon("chevron.right", null, size = 14.dp) })
+            AppGroupedList {
+                AppListRow("开源协议", showTopSeparator = false,
+                    onClick = onLicense, trailing = { AppIcon("chevron.right", null, size = 14.dp) })
+                AppListRow("免责声明", onClick = onDisclaimer,
+                    trailing = { AppIcon("chevron.right", null, size = 14.dp) })
+                AppListRow("隐私政策", onClick = onPrivacy,
+                    trailing = { AppIcon("chevron.right", null, size = 14.dp) })
             }
         }
         item {
             Text("本软件由 @奶龙 开发，ChatGPT 辅助生成代码。非官方音乐客户端；请尊重音乐平台及版权所有者的合法权益。",
-                style = IosTypography.footnote, color = LocalGlassColors.current.secondaryContent)
+                style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
         }
     }
 }
@@ -263,8 +266,13 @@ internal fun MarkdownContent(markdown: String, baseUrl: String = DISCLAIMER_URL)
                 }
             }).build()
     }
-    // Parse only when document/theme changes, not on every navigation animation frame.
-    val spanned = remember(renderer, markdown) { renderer.toMarkdown(markdown) }
+    val spanned by produceState<android.text.Spanned?>(null, renderer, markdown) {
+        value = null
+        value = withContext(Dispatchers.Default) {
+            runCatching { renderer.toMarkdown(markdown) }
+                .getOrElse { android.text.SpannableString(markdown) }
+        }
+    }
     AndroidView(factory = { c -> TextView(c).apply {
         setTextIsSelectable(true)
         setLineSpacing(4f, 1.15f)
@@ -275,56 +283,77 @@ internal fun MarkdownContent(markdown: String, baseUrl: String = DISCLAIMER_URL)
         view.setTextColor(foreground)
         view.setLinkTextColor(accent)
         view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textPx)
-        if (view.tag !== spanned) {
-            renderer.setParsedMarkdown(view, spanned)
-            view.tag = spanned
+        val document = spanned
+        if (view.tag !== document) {
+            if (document != null) renderer.setParsedMarkdown(view, document) else view.text = ""
+            view.tag = document
         }
     }, modifier = Modifier.fillMaxWidth().wrapContentHeight())
 }
 
 @Composable
-fun DisclaimerScreen(state: LazyListState, padding: PaddingValues, collapse: Float) {
+fun DisclaimerScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Float) {
+    PolicyDocumentScreen("免责声明", DISCLAIMER_URL, state, padding, collapse)
+}
+
+@Composable
+fun PrivacyScreen(user: UserData, state: LazyListState, padding: PaddingValues, collapse: () -> Float) {
+    PolicyDocumentScreen("隐私政策", PRIVACY_URL, state, padding, collapse, user)
+}
+
+@Composable
+private fun PolicyDocumentScreen(title: String, documentUrl: String,
+                                 state: LazyListState, padding: PaddingValues, collapse: () -> Float,
+                                 user: UserData? = null) {
     val context = LocalContext.current
     var retry by remember { mutableIntStateOf(0) }
     var markdown by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
-    LaunchedEffect(retry) {
+    LaunchedEffect(retry, documentUrl) {
         loading = true
         error = ""
         try {
             val result = withContext(Dispatchers.IO) {
-                SafeNet.read(DISCLAIMER_URL, 512 * 1024).toString(Charsets.UTF_8).removePrefix("\uFEFF")
+                SafeNet.read(documentUrl, 512 * 1024).toString(Charsets.UTF_8).removePrefix("\uFEFF")
             }
             require(result.isNotBlank() && !result.trimStart().startsWith("<!DOCTYPE html", true)
                 && !result.trimStart().startsWith("<html", true)) { "服务器未返回有效 Markdown 文档" }
             markdown = result
         } catch (cancel: CancellationException) { throw cancel }
-        catch (e: Exception) { error = "免责声明加载失败：${e.message.orEmpty().take(120)}" }
+        catch (e: Exception) { error = "${title}加载失败：${e.message.orEmpty().take(120)}" }
         finally { loading = false }
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { LargeTitle("免责声明", collapse) }
+        item { LargeTitle(title, collapse) }
         item {
-            Text("来源：奶龙音乐官网", style = IosTypography.footnote, color = LocalGlassColors.current.secondaryContent)
+            Text("来源：奶龙音乐官网", style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
         }
-        if (loading) item { Text("正在获取声明…", style = IosTypography.subheadline) }
+        if (loading) item { Text("正在获取$title…", style = AppTypography.subheadline) }
         if (error.isNotBlank()) item {
-            GlasmioGroupedList {
-                GlasmioListRow(error, subtitle = "请确认官网文档可访问后重试。", showTopSeparator = false)
-                GlasmioListRow("重新加载", onClick = { retry++ })
-                GlasmioListRow("在浏览器打开原文", onClick = { openSafeLink(context, DISCLAIMER_URL) })
+            AppGroupedList {
+                AppListRow(error, subtitle = "请确认官网文档可访问后重试。", showTopSeparator = false)
+                AppListRow("重新加载", onClick = { retry++ })
+                AppListRow("在浏览器打开原文", onClick = { openSafeLink(context, documentUrl) })
             }
         }
         if (markdown.isNotBlank()) item {
-            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) { MarkdownContent(markdown) }
+            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) { MarkdownContent(markdown, documentUrl) }
+        }
+        if (user != null) item {
+            AppGroupedList {
+                AppSwitchPreference(title = { Text("共享使用统计") },
+                    description = "默认开启。仅记录前台页面、访问时段、安装随机标识、设备型号、SoC、系统及应用版本；不采集搜索词、歌曲或账号。服务端可通过网络地址识别国家/地区，不存储精确 IP。可随时关闭并重置安装标识；关闭不代表删除此前上报的数据。",
+                    checked = user.settings.analyticsEnabled, showTopSeparator = false,
+                    onCheckedChange = { user.updateSettings(user.settings.copy(analyticsEnabled = it)) })
+            }
         }
     }
 }
 
 @Composable
-fun LicenseScreen(state: LazyListState, padding: PaddingValues, collapse: Float) {
+fun LicenseScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Float) {
     val context = LocalContext.current
     var retry by remember { mutableIntStateOf(0) }
     var markdown by remember { mutableStateOf("") }
@@ -346,12 +375,12 @@ fun LicenseScreen(state: LazyListState, padding: PaddingValues, collapse: Float)
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { LargeTitle("开源协议", collapse) }
-        if (loading) item { Text("正在获取开源协议…", style = IosTypography.subheadline) }
+        if (loading) item { Text("正在获取开源协议…", style = AppTypography.subheadline) }
         if (error.isNotBlank()) item {
-            GlasmioGroupedList {
-                GlasmioListRow(error, showTopSeparator = false)
-                GlasmioListRow("重新加载", onClick = { retry++ })
-                GlasmioListRow("在浏览器打开原文", onClick = { openSafeLink(context, LICENSE_URL) })
+            AppGroupedList {
+                AppListRow(error, showTopSeparator = false)
+                AppListRow("重新加载", onClick = { retry++ })
+                AppListRow("在浏览器打开原文", onClick = { openSafeLink(context, LICENSE_URL) })
             }
         }
         if (markdown.isNotBlank()) item {

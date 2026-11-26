@@ -15,17 +15,17 @@ checks = {
         'MarkdownContent(repo.content' in A and 'Text("确认")' in A and
         '请阅读以下官方公告' not in A,
     '02 Official announcement entry renamed 公告':
-        'GlasmioListRow("公告"' in S and '查看官方公告' not in S,
+        'AppListRow("公告"' in S and '查看官方公告' not in S,
     '03 Announcement entry subtitle removed':
         '显示最新 Markdown' not in S and
-        re.search(r'GlasmioListRow\("公告",\s*showTopSeparator', S) is not None,
+        re.search(r'AppListRow\("公告",\s*showTopSeparator', S) is not None,
     '04 Full lyrics support all formats and preserve late lines':
         'take(32)' not in L and 'take(20_000)' not in L and
         'fun completeWithBase(' in L and
         all(f'LyricFormat.{x}' in G for x in ['YRC','QRC','KRC','LRCX','MRC']) and
         G.count('LyricsParser.completeWithBase(') >= 4 and
-        'LyricText(line, if (i == active) position.value else 0, i == active' in F and 'maxLines = Int.MAX_VALUE' in F and
-        'complete-v2:' in R,
+        'AppleMusicLyricRow(' in F and 'AppleMusicTimedInk(line, position, active, shape' in F and
+        'complete-v4:' in R,
     '04b Timing tags are not eaten by HTML decoder':
         'LyricsParser.parse(cleanLyricText(raw), format)' in G and
         'Html.fromHtml' not in G[G.index('private fun parsed('):G.index('private fun txCall(')],
@@ -38,10 +38,10 @@ checks = {
         '可将歌词拖动到喜欢的位置；锁定歌词后支持触摸穿透。' in D and
         '支持Android 13+系统悬浮窗' not in D,
     '07 Top-right Done stays outside scroll content':
-        'titleContent = {' in D and 'GlasmioButton(onClick = onClose' in D and
-        D.index('GlasmioButton(onClick = onClose') < D.index('verticalScroll(rememberScrollState())'),
+        'titleContent = {' in D and 'AppButton(onClick = onClose' in D and
+        D.index('AppButton(onClick = onClose') < D.index('verticalScroll(rememberScrollState())'),
     '08 Storage entry has no subtitle':
-        re.search(r'GlasmioListRow\("存储空间管理",\s*onClick\s*=\s*onStorage', S) is not None and
+        re.search(r'AppListRow\("存储空间管理",\s*onClick\s*=\s*onStorage', S) is not None and
         '设备空间占比' not in S,
     '09 Both history clearing paths have confirmation':
         S.count('ConfirmClearSearchHistory(user)') == 2 and
@@ -49,7 +49,7 @@ checks = {
         'role = GlasmioAlertButtonRole.Destructive' in S and
         S.count('user.clearSearches()') == 1,
     '10 No recursively sampled GlassSurface in My toolbar':
-        'GlasmioPinnedPage(' in N and 'Text("听歌统计"' in N and
+        'AppPinnedPage(' in N and 'Text("听歌统计"' in N and
         'GlassSurface(modifier = Modifier.padding(end = 4.dp)' not in N,
     '11 Home grids paginate both charts and featured in pages of 9':
         'charts.items.drop((currentChartPage - 1) * 9).take(9)' in S and
@@ -67,9 +67,9 @@ checks = {
     'Package, minSdk and version unchanged':
         all(x in (root/'app/build.gradle.kts').read_text(encoding='utf8') for x in [
             'applicationId = "com.apple.android.music"','minSdk = 33',
-            'versionName = "1.0"','versionCode = 1']),
+            'versionName = "3.0"','versionCode = 3']),
     'Fixed must-read prompt retained verbatim in README':
-        '请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须以考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）文件中的样式为准，禁止使用其他设计语言！，如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。' in (root/'README.md').read_text(encoding='utf8'),
+        '请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！，如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。' in (root/'README.md').read_text(encoding='utf8'),
 }
 for name, ok in checks.items():
     print(('PASS ' if ok else 'FAIL ') + name)

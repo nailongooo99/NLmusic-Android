@@ -84,7 +84,7 @@ internal fun AnnouncementDialog(repo: AnnouncementRepository) {
     if (!repo.visible) return
     val scope = rememberCoroutineScope()
     var commitError by remember { mutableStateOf("") }
-    GlasmioAlertDialog(
+    AppAlertDialog(
         title = "奶龙音乐公告",
         onDismissRequest = {
             // When the server is unavailable allow a later retry, but do not treat
@@ -94,17 +94,17 @@ internal fun AnnouncementDialog(repo: AnnouncementRepository) {
     ) {
         Column(Modifier.heightIn(max = 500.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (repo.loading) Text("正在获取公告…", style = IosTypography.subheadline)
+            if (repo.loading) Text("正在获取公告…", style = AppTypography.subheadline)
             if (repo.error.isNotBlank()) Text(repo.error,
-                color = LocalGlassColors.current.secondaryContent, style = IosTypography.footnote)
+                color = LocalGlassColors.current.secondaryContent, style = AppTypography.footnote)
             if (repo.content.isNotBlank()) {
                 MarkdownContent(repo.content, ANNOUNCEMENT_URL)
             }
-            if (commitError.isNotBlank()) Text(commitError, style = IosTypography.footnote)
-            if (repo.error.isNotBlank()) GlasmioButton(onClick = {
+            if (commitError.isNotBlank()) Text(commitError, style = AppTypography.footnote)
+            if (repo.error.isNotBlank()) AppButton(onClick = {
                 scope.launch { repo.check(force = true) }
             }, enabled = !repo.loading, modifier = Modifier.fillMaxWidth()) { Text("重新加载公告") }
-            GlasmioButton(modifier = Modifier.fillMaxWidth(),
+            AppButton(modifier = Modifier.fillMaxWidth(),
                 enabled = repo.content.isNotBlank() && !repo.loading,
                 onClick = {
                     runCatching { repo.acknowledge() }.onFailure {
@@ -112,7 +112,7 @@ internal fun AnnouncementDialog(repo: AnnouncementRepository) {
                     }
                 }) { Text("确认") }
             if (repo.content.isBlank() && !repo.loading) {
-                GlasmioButton(onClick = repo::dismiss, modifier = Modifier.fillMaxWidth()) {
+                AppButton(onClick = repo::dismiss, modifier = Modifier.fillMaxWidth()) {
                     Text("稍后再试（仍保持未读）")
                 }
             }

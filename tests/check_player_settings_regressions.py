@@ -27,7 +27,7 @@ checks = {
     "all settings subroutes": all(x in main for x in ("BackupScreen(", "AboutScreen(", "DisclaimerScreen(", "LicenseScreen(")),
     "detail and search share scroll state": "collection != null -> detailState" in main and "searchActive -> searchState" in main and "enabled = !imeVisible" in main,
     "upstream side glass and reflected backdrop": "rememberSidebarBackgroundExtensionBackdrop(" in main and "NavigationGlassMaterial.RegularLarge" in screens,
-    "live original declaration": "https://www.nailong.link/nlmusic/mzsm.md" in settings and "SafeNet.read(DISCLAIMER_URL" in settings,
+    "live original declaration": "https://www.nailong.link/nlmusic/mzsm.md" in settings and "PolicyDocumentScreen(\"免责声明\", DISCLAIMER_URL" in settings and "SafeNet.read(documentUrl," in settings,
     "markdown parser plugins": all(x in settings for x in ("TablePlugin.create", "TaskListPlugin.create", "StrikethroughPlugin.create", "ImagesPlugin.create")),
 }
 for name, ok in checks.items():

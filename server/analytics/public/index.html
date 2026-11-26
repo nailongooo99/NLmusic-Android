@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+<title>奶龙音乐 · 访问分析</title><link rel="stylesheet" href="dashboard.css"><script defer src="dashboard.js"></script></head>
+<body><header><div><small>NAILONG MUSIC / ANALYTICS</small><h1>访问分析</h1><p>匿名安装实例 · 北京时间 · 前台访问区间</p></div><button id="logout" hidden>退出登录</button></header>
+<main>
+<section id="login" class="card narrow" hidden><h2>管理员登录</h2><form id="loginForm"><label>账号<input id="username" autocomplete="username" required></label><label>密码<input id="password" type="password" autocomplete="current-password" required></label><button type="submit">登录</button></form></section>
+<p id="message" role="status" aria-live="polite"></p>
+<div id="dashboard" hidden>
+<section class="filters"><label>开始日期<input type="date" id="start"></label><label>结束日期<input type="date" id="end"></label><button id="refresh">刷新</button><label class="inline"><input type="checkbox" id="auto" checked> 15 秒刷新</label></section>
+<section class="metrics" id="metrics"></section>
+<section class="card"><h2>流量趋势及同期对比</h2><p class="muted">PV 为进入页面的访问次数；UV 为独立安装实例。对比为紧邻的等长前一时段。</p>
+<label>指标<select id="metric"><option value="pv">PV</option><option value="uv">UV</option><option value="sessions">会话</option><option value="seconds">访问秒数</option></select></label>
+<canvas id="trend" width="900" height="280" role="img" aria-label="流量趋势图"></canvas>
+<div class="legend"><span>● 本期</span><span>● 前期</span></div><div id="trendTable" class="tablewrap"></div></section>
+<section class="panels"><article class="card"><h2>热门受访页面</h2><div class="tablewrap" id="pages"></div></article><article class="card"><h2>全球访问来源（国家/地区）</h2><div class="tablewrap" id="countries"></div></article><article class="card"><h2>Android 版本</h2><div class="tablewrap" id="systems"></div></article><article class="card"><h2>活跃统计</h2><div id="activity"></div><h3>实时热门页面</h3><div id="activePages"></div></article></section>
+<section class="card"><h2>实时访问会话</h2><p class="muted">最近 90 秒有心跳且未正常结束的页面。</p><div class="tablewrap" id="live"></div></section>
+<section class="card"><h2>用户列表（安装实例）</h2><div class="tablewrap" id="users"></div><div class="actions"><button id="usersPrev">上一页</button><button id="usersNext">下一页</button></div></section>
+<section id="detail" class="card" hidden><h2>用户详情及访问历史</h2><div id="userInfo"></div><div class="tablewrap" id="history"></div><div class="actions"><button id="historyPrev">上一页</button><button id="historyNext">下一页</button></div></section>
+</div></main><footer>奶龙音乐 2.0 · 仅统计经同意的匿名安装实例 · 不存储精确 IP</footer></body></html>

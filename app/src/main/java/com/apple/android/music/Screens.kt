@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import android.os.SystemClock
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.animateFloatAsState
@@ -24,10 +25,13 @@ import androidx.compose.ui.graphics.StrokeJoin
 import com.kyant.shapes.Capsule
 import io.github.neoruaa.glasmio.glass.*
 import io.github.neoruaa.glasmio.glass.render.Backdrop
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlin.math.roundToInt
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -38,10 +42,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
@@ -75,15 +79,30 @@ import io.github.neoruaa.glasmio.icons.*
 import io.github.neoruaa.glasmio.preference.*
 import io.github.neoruaa.glasmio.scaffold.*
 import io.github.neoruaa.glasmio.ui.*
+import io.github.suqi8.coui.kmp.basic.DropdownEntry
+import io.github.suqi8.coui.kmp.basic.DropdownItem
+import io.github.suqi8.coui.kmp.basic.Card as COUICard
+import io.github.suqi8.coui.kmp.basic.CardDefaults
+import io.github.suqi8.coui.kmp.basic.FloatingNavigationBarDefaults
+import io.github.suqi8.coui.kmp.theme.COUIRoundCorner
+import io.github.suqi8.coui.kmp.blur.LayerBackdrop as CouiLayerBackdrop
+import io.github.suqi8.coui.kmp.basic.IntentSlider
+import io.github.suqi8.coui.kmp.basic.IntentSliderPlaybackState
+import io.github.suqi8.coui.kmp.basic.IntentSliderSize
+import io.github.suqi8.coui.kmp.basic.Icon as COUIIcon
+import io.github.suqi8.coui.kmp.basic.IconButton as COUIIconButton
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Music
+import io.github.suqi8.coui.kmp.icon.extended.Play
+import io.github.suqi8.coui.kmp.icon.extended.Pause
+import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.menu.OverlayIconDropdownMenu
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
 import kotlin.math.abs
 import kotlin.math.exp
-import kotlin.math.roundToInt
 import kotlin.math.tanh
 
 private fun platformAccent(p: Platform): Color = when (p) {
@@ -96,99 +115,93 @@ private fun platformAccent(p: Platform): Color = when (p) {
 
 /** Bounded thumbnail decoding + 24 MiB in-memory cache. No external image/UI library. */
 internal object ArtworkCache {
-    fun clearMemory() { images.evictAll() }
-    private val slots = Semaphore(4) // Image requests cannot monopolize Dispatchers.IO.
-    private val failures = mutableMapOf<String, Long>()
-    val images = object: LruCache<String, Bitmap>(24 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
+    private val slots = Semaphore(4)
+    private val requestLocks = Array(32) { Mutex() }
+    private val failures = LruCache<String, Long>(500)
+    val images = object : LruCache<String, Bitmap>(24 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
-    suspend fun coverFor(song: MusicTrack): String = slots.withPermit {
-        MusicCatalogAdapters.resolveSongCover(song)
+
+    fun clearMemory() {
+        images.evictAll()
+        failures.evictAll()
     }
-    suspend fun load(url: String): Bitmap? = slots.withPermit {
-        if (!url.startsWith("https://") || url.length > 2048) return@withPermit null
-        synchronized(images) { images.get(url)?.let { return@withPermit it } }
-        val context = MusicRuntime.appContext ?: return@withPermit null
-        val disk = withContext(Dispatchers.IO) { MusicResourceCache.read(context, "artworks", url) }
-        if (disk != null) {
-            // Reuse the same bounded decode path as a downloaded cover; a tiny JPEG
-            // may still advertise a 6000x6000 bitmap, especially from external CDNs.
-            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(disk, 0, disk.size, options)
-            var sample = 1
-            while (options.outWidth / sample > 360 || options.outHeight / sample > 360) sample *= 2
-            options.inJustDecodeBounds = false
-            options.inSampleSize = sample
-            val saved = if (options.outWidth > 0 && options.outHeight > 0)
-                BitmapFactory.decodeByteArray(disk, 0, disk.size, options) else null
-            if (saved != null) {
-                synchronized(images) { images.put(url, saved) }
-                return@withPermit saved
-            }
-        }
-        synchronized(failures) {
-            if (System.currentTimeMillis() < (failures[url] ?: 0L)) return@withPermit null
-        }
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 5000; readTimeout = 8000; instanceFollowRedirects = true
-        }
-        try {
-            if (conn.responseCode !in 200..299 ||
-                (conn.contentType?.contains("image", ignoreCase = true) == false)) return@withPermit null
-            val bytes = conn.inputStream.use { it.readNBytes(1500001) }
-            if (bytes.size > 1500000) return@withPermit null
-            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-            if (options.outWidth <= 0 || options.outHeight <= 0) return@withPermit null
-            var sample = 1
-            while (options.outWidth / sample > 360 || options.outHeight / sample > 360) sample *= 2
-            options.inJustDecodeBounds = false
-            options.inSampleSize = sample
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.also {
-                synchronized(images) { images.put(url, it) }
-                MusicResourceCache.write(context, "artworks", url, bytes)
-            }
-        } catch (_: Exception) { null }
-        finally {
-            conn.disconnect()
-            // A source that repeatedly returns HTML / 403 must not retry on every scroll.
-            synchronized(failures) {
-                if (images.get(url) == null) {
-                    if (failures.size > 500) failures.clear()
-                    failures[url] = System.currentTimeMillis() + 5 * 60_000L
+
+    private fun lockFor(key: String) = requestLocks[(key.hashCode() and Int.MAX_VALUE) % requestLocks.size]
+
+    suspend fun coverFor(song: MusicTrack): String = withContext(Dispatchers.IO) {
+        val key = "${song.platform.key}:${song.id}"
+        lockFor(key).withLock { slots.withPermit { MusicCatalogAdapters.resolveSongCover(song) } }
+    }
+
+    suspend fun load(url: String): Bitmap? {
+        if (!url.startsWith("https://") || url.length > 2048) return null
+        images.get(url)?.let { return it }
+        val context = MusicRuntime.appContext ?: return null
+        return withContext(Dispatchers.IO) {
+            lockFor(url).withLock {
+                images.get(url)?.let { return@withLock it }
+                if ((failures.get(url) ?: 0L) > SystemClock.elapsedRealtime()) return@withLock null
+                slots.withPermit {
+                    val disk = MusicResourceCache.read(context, "artworks", url)
+                    val bitmap = disk?.let(::decodeThumbnail) ?: download(context, url)
+                    if (bitmap != null) images.put(url, bitmap)
+                    else failures.put(url, SystemClock.elapsedRealtime() + 5 * 60_000L)
+                    bitmap
                 }
             }
+        }
+    }
+
+    private fun decodeThumbnail(bytes: ByteArray): Bitmap? {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        if (options.outWidth <= 0 || options.outHeight <= 0) return null
+        var sample = 1
+        while (options.outWidth / sample > 360 || options.outHeight / sample > 360) sample *= 2
+        options.inJustDecodeBounds = false
+        options.inSampleSize = sample
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    }
+
+    private fun download(context: Context, url: String): Bitmap? {
+        val conn = runCatching { SafeNet.connect(url, connectTimeoutMs = 5_000, readTimeoutMs = 8_000) }
+            .getOrNull() ?: return null
+        return try {
+            if (conn.responseCode !in 200..299 ||
+                (conn.contentType?.contains("image", ignoreCase = true) == false)) return null
+            val bytes = conn.inputStream.use { InteractionNetworkGate.readLimited(it, 1500000) }
+            if (bytes.size > 1500000) return null
+            decodeThumbnail(bytes)?.also { MusicResourceCache.write(context, "artworks", url, bytes) }
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn.disconnect()
         }
     }
 }
 
 @Composable
 internal fun rememberArtworkBitmap(url: String, track: MusicTrack? = null): Bitmap? {
-    val resolvedUrl by produceState(url, url, track?.id, track?.platform) {
-        value = url
-        value = if (url.isBlank() && track != null) withContext(Dispatchers.IO) {
-            ArtworkCache.coverFor(track)
-        } else url
+    val context = LocalContext.current.applicationContext
+    val localUri = track?.playableUri?.takeIf { it.startsWith("content://") }
+    // Expiring streaming URLs are unrelated to cover identity and should never flash a placeholder.
+    val bitmap = remember(context, url, track?.platform, track?.id, localUri) {
+        mutableStateOf(if (localUri == null) ArtworkCache.images.get(url) else null)
     }
-    val context = LocalContext.current
-    val bitmap by produceState<Bitmap?>(null, resolvedUrl, track?.id, track?.platform, track?.playableUri) {
-        value = null
-        value = withContext(Dispatchers.IO) {
-            when {
-                track?.playableUri?.startsWith("content://") == true ->
-                    LocalArtwork.load(context.applicationContext, track.playableUri)
-                resolvedUrl.isNotBlank() -> ArtworkCache.load(resolvedUrl) ?: track?.let { song ->
-                    // When the platform returned a stale cover, try LX's album metadata
-                    // route once before displaying the original Glasmio fallback.
+    LaunchedEffect(bitmap) {
+        if (bitmap.value != null) return@LaunchedEffect
+        bitmap.value = when {
+            localUri != null -> withContext(Dispatchers.IO) { LocalArtwork.load(context, localUri) }
+            else -> {
+                ArtworkCache.load(url) ?: track?.let { song ->
                     val alternate = ArtworkCache.coverFor(song.copy(cover = ""))
-                    if (alternate.isNotBlank() && alternate != resolvedUrl)
-                        ArtworkCache.load(alternate) else null
+                    if (alternate.isNotBlank() && alternate != url) ArtworkCache.load(alternate) else null
                 }
-                else -> null
             }
         }
     }
-    return bitmap
+    return bitmap.value
 }
 
 @Composable
@@ -196,16 +209,34 @@ internal fun Artwork(
     url: String, platform: Platform, fallback: String,
     modifier: Modifier = Modifier, circular: Boolean = false, track: MusicTrack? = null
 ) {
-    val bitmap = rememberArtworkBitmap(url, track)
+    val artworkUrl = remember(url, track?.extra) {
+        MusicApi.artworkUrl(url).ifBlank {
+            track?.let { song -> runCatching {
+                MusicApi.artworkUrl(org.json.JSONObject(song.extra).optString("img"))
+            }.getOrDefault("") }.orEmpty()
+        }
+    }
+    val bitmap = rememberArtworkBitmap(artworkUrl, track)
     val shape = if (circular) CircleShape else RoundedCornerShape(12.dp)
-    Box(modifier.clip(shape).background(Brush.linearGradient(
-        listOf(platformAccent(platform), platformAccent(platform).copy(alpha = 0.64f), Color(0xFFEBC88B))
-    )), contentAlignment = Alignment.Center) {
-        if (bitmap != null) {
-            Image(bitmap!!.asImageBitmap(), contentDescription = fallback,
+    val colorOs = LocalColorOsFluidStyle.current
+    val colorOsPlaceholder = if (colorOs) COUITheme.colorScheme.container8 else Color.Transparent
+    val ink = if (!colorOs) remember(platform) {
+        val accent = platformAccent(platform)
+        Brush.linearGradient(listOf(accent, accent.copy(alpha = .64f), Color(0xFFEBC88B)))
+    } else null
+    val image = remember(bitmap) { bitmap?.asImageBitmap() }
+    Box(modifier.clip(shape).then(if (image == null) {
+        if (ink != null) Modifier.background(ink) else Modifier.background(colorOsPlaceholder)
+    } else Modifier),
+        contentAlignment = Alignment.Center) {
+        if (image != null) {
+            Image(image, contentDescription = fallback,
                 contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         } else {
-            SfIcon(SfSymbol.MusicNote, null, tint = Color.White, size = if (circular) 20.dp else 34.dp)
+            if (LocalColorOsFluidStyle.current) {
+                COUIIcon(COUIIcons.Music, null, tint = COUITheme.colorScheme.labelSecondary,
+                    modifier = Modifier.size(if (circular) 20.dp else 34.dp))
+            } else AppIcon(SfSymbol.MusicNote, null, tint = Color.White, size = if (circular) 20.dp else 34.dp)
         }
     }
 }
@@ -214,9 +245,18 @@ internal fun Artwork(
 @Composable
 private fun FavoriteButton(song: MusicTrack, user: UserData) {
     val selected = user.isFavorite(song)
+    if (LocalColorOsFluidStyle.current) {
+        AppIconButton(onClick = { user.addFavorite(song) }) {
+            AppIcon(if (selected) "heart.fill" else "heart",
+                if (selected) "取消收藏" else "收藏",
+                tint = if (selected) Color(0xFFEA394B) else LocalGlassColors.current.content,
+                size = 22.dp)
+        }
+        return
+    }
     // CompositionLocal values must be obtained in composition, never inside DrawScope.
     val outlineColor = LocalGlassColors.current.content
-    GlasmioIconButton(onClick = { user.addFavorite(song) }) {
+    AppIconButton(onClick = { user.addFavorite(song) }) {
         Canvas(Modifier.size(22.dp)) {
             val sx = size.width / 24f
             val sy = size.height / 24f
@@ -239,7 +279,7 @@ private fun FavoriteButton(song: MusicTrack, user: UserData) {
 /** One virtualized row = one Glasmio grouped cell; never eagerly compose 300 songs. */
 @Composable
 private fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> Unit,
-                    favorite: Boolean = true, onRemove: (() -> Unit)? = null) {
+                    favorite: Boolean = true, onRemove: (() -> Unit)? = null, showAlbum: Boolean = false) {
     // Match the uploaded Glasmio IosLists grouped row (68dp / 16dp spacing),
     // but render a rich subtitle so the source prefix can really be bold.
     val badge = when {
@@ -251,27 +291,35 @@ private fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> Un
         else -> "咪咕"
     }
     val colors = LocalGlassColors.current
-    Row(Modifier.fillMaxWidth().height(68.dp)
-        .glasmioGroupedListBackground()
+    val rowBackground = if (LocalColorOsFluidStyle.current) {
+        val shape = colorOsSurfaceShape(CardDefaults.CornerRadius, COUIRoundCorner.Normal.Weight)
+        Modifier.clip(shape).background(COUITheme.colorScheme.card, shape)
+    } else appStandaloneRowBackground()
+    Row(Modifier.fillMaxWidth().heightIn(min = if (showAlbum) 84.dp else 68.dp)
+        .then(rowBackground)
         .clickable { onSong(song) }
         .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Artwork(song.cover, song.platform, song.title, Modifier.size(48.dp), track = song)
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
-            Text(song.title, style = IosTypography.body, color = colors.content,
+            Text(song.title, style = AppTypography.body, color = colors.content,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(buildAnnotatedString {
                 withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = colors.content)) {
                     append(badge)
                 }
                 append("  ")
+                if (showAlbum) append("歌手：")
                 append(song.artist.ifBlank { "未知歌手" })
-            }, style = IosTypography.subheadline, color = colors.secondaryContent,
+            }, style = AppTypography.subheadline, color = colors.secondaryContent,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (showAlbum) Text("专辑：${song.albumName.ifBlank { "未知专辑" }}",
+                style = AppTypography.caption1, color = colors.secondaryContent,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (onRemove != null) {
-            GlasmioIconButton(onClick = onRemove, size = 44.dp) {
-                SfIcon("trash", "删除 ${song.title}", tint = colors.secondaryContent, size = 19.dp)
+            AppIconButton(onClick = onRemove, size = 44.dp) {
+                AppIcon("trash", "删除 ${song.title}", tint = colors.secondaryContent, size = 19.dp)
             }
         } else if (favorite) FavoriteButton(song, user)
     }
@@ -279,10 +327,30 @@ private fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> Un
 
 @Composable
 fun PlatformSelector(selected: Platform, onSelect: (Platform) -> Unit) {
+    if (LocalColorOsFluidStyle.current) {
+        val entry = remember(selected, onSelect) {
+            DropdownEntry(
+                items = Platform.entries.map { platform ->
+                    DropdownItem(
+                        text = platform.title,
+                        selected = platform == selected,
+                        onClick = { onSelect(platform) },
+                        icon = { modifier -> Artwork(platform.logoUrl, platform, platform.title,
+                            modifier.size(24.dp), circular = true) },
+                    )
+                },
+                title = "音乐平台",
+            )
+        }
+        OverlayIconDropdownMenu(entry = entry) {
+            Artwork(selected.logoUrl, selected, selected.title, Modifier.size(28.dp), circular = true)
+        }
+        return
+    }
     var menu by remember { mutableStateOf(false) }
     var anchor by remember { mutableStateOf<Rect?>(null) }
     Box {
-        GlasmioIconButton(onClick = { menu = true },
+        AppIconButton(onClick = { menu = true },
             modifier = Modifier.onGloballyPositioned { anchor = it.boundsInWindow() }) {
             Artwork(selected.logoUrl, selected, selected.title, Modifier.size(28.dp), circular = true)
         }
@@ -311,64 +379,75 @@ private fun GlasmioCascadeChoiceRow(
     title: String, value: String, choices: List<String>,
     showTopSeparator: Boolean = true, onSelect: (String) -> Unit,
 ) {
-    var open by remember { mutableStateOf(false) }
-    var anchor by remember { mutableStateOf<Rect?>(null) }
-    GlasmioListRow(title, detail = value, showTopSeparator = showTopSeparator,
-        modifier = Modifier.onGloballyPositioned { anchor = it.boundsInWindow() },
-        onClick = { open = true },
-        trailing = { SfIcon("chevron.up.chevron.down", "展开选项", size = 15.dp,
-            tint = LocalGlassColors.current.secondaryContent) })
-    if (open) {
-        GlasmioCascadingMenu(
-            anchorBounds = anchor,
-            items = choices.map { choice -> GlasmioCascadingMenuItem(
-                title = choice,
-                icon = {
-                    if (choice == value) SfIcon("checkmark", "已选择", size = 17.dp)
-                    else Spacer(Modifier.size(17.dp))
-                },
-                onClick = { onSelect(choice); open = false },
-            ) },
-            title = title,
-            expandedDescription = "选择$title",
-            collapsedDescription = "收起${title}选项",
-            onDismiss = { open = false },
-        )
+    if (LocalColorOsFluidStyle.current) {
+        ColorOsChoice(title, value, choices, onSelect)
+    } else {
+        var open by remember { mutableStateOf(false) }
+        var anchor by remember { mutableStateOf<Rect?>(null) }
+        AppListRow(title, detail = value, showTopSeparator = showTopSeparator,
+            modifier = Modifier.onGloballyPositioned { anchor = it.boundsInWindow() },
+            onClick = { open = true },
+            trailing = { AppIcon("chevron.up.chevron.down", "展开选项", size = 15.dp,
+                tint = LocalGlassColors.current.secondaryContent) })
+        if (open) {
+            GlasmioCascadingMenu(
+                anchorBounds = anchor,
+                items = choices.map { choice -> GlasmioCascadingMenuItem(
+                    title = choice,
+                    icon = {
+                        if (choice == value) AppIcon("checkmark", "已选择", size = 17.dp)
+                        else Spacer(Modifier.size(17.dp))
+                    },
+                    onClick = { onSelect(choice); open = false },
+                ) },
+                title = title,
+                expandedDescription = "选择$title",
+                collapsedDescription = "收起${title}选项",
+                onDismiss = { open = false },
+            )
+        }
     }
 }
 
 /** Literal implementation of the sample's threshold-driven large-title treatment. */
 @Composable
-internal fun LargeTitle(title: String, collapse: Float, onBoundsChanged: ((Rect) -> Unit)? = null) {
-    // Blurring a scrolling title creates an off-screen GPU layer every frame.
-    // The original effect remains available when experimental glass is opted in.
-    val blurEffect = if (LocalGlassAppearance.current.usesRefraction) Modifier.blur(6.dp * collapse)
-        else Modifier
-    var textLayout by remember(title) { mutableStateOf<TextLayoutResult?>(null) }
-    Text(title, style = IosTypography.largeTitle, fontWeight = FontWeight.Bold,
-        onTextLayout = { textLayout = it },
-        modifier = Modifier.fillMaxWidth()
-            .onGloballyPositioned { coordinates ->
-                val layout = textLayout
-                if (onBoundsChanged != null && layout != null && title.isNotEmpty()) {
-                    var left = Float.POSITIVE_INFINITY
-                    var top = Float.POSITIVE_INFINITY
-                    var right = Float.NEGATIVE_INFINITY
-                    var bottom = Float.NEGATIVE_INFINITY
-                    for (index in title.indices) {
-                        val glyph = layout.getBoundingBox(index)
-                        left = minOf(left, glyph.left); top = minOf(top, glyph.top)
-                        right = maxOf(right, glyph.right); bottom = maxOf(bottom, glyph.bottom)
-                    }
-                    onBoundsChanged(Rect(coordinates.localToRoot(Offset(left, top)),
-                        coordinates.localToRoot(Offset(right, bottom))))
+internal fun LargeTitle(title: String, collapse: () -> Float, onBoundsChanged: ((Rect) -> Unit)? = null) {
+    if (LocalColorOsFluidStyle.current) {
+        Spacer(Modifier.fillMaxWidth().height(0.dp))
+        return
+    }
+    val glyphBounds = if (onBoundsChanged != null) remember(title) { arrayOfNulls<Rect>(1) } else null
+    val measureTitle: ((TextLayoutResult) -> Unit)? = glyphBounds?.let { bounds ->
+        { layout: TextLayoutResult ->
+            if (title.isNotEmpty()) {
+                var left = Float.POSITIVE_INFINITY
+                var top = Float.POSITIVE_INFINITY
+                var right = Float.NEGATIVE_INFINITY
+                var bottom = Float.NEGATIVE_INFINITY
+                for (index in title.indices) {
+                    val glyph = layout.getBoundingBox(index)
+                    left = minOf(left, glyph.left); top = minOf(top, glyph.top)
+                    right = maxOf(right, glyph.right); bottom = maxOf(bottom, glyph.bottom)
                 }
+                bounds[0] = Rect(left, top, right, bottom)
             }
+        }
+    }
+    val reportPosition = if (onBoundsChanged != null && glyphBounds != null) Modifier.onGloballyPositioned { coordinates ->
+        glyphBounds[0]?.let { bounds ->
+            onBoundsChanged(Rect(coordinates.localToRoot(bounds.topLeft),
+                coordinates.localToRoot(bounds.bottomRight)))
+        }
+    } else Modifier
+    Text(title, style = AppTypography.largeTitle, fontWeight = FontWeight.Bold,
+        onTextLayout = measureTitle,
+        modifier = Modifier.fillMaxWidth().then(reportPosition)
             .graphicsLayer {
-                alpha = 1f - collapse
-                scaleX = 1f - 0.04f * collapse
+                val progress = collapse().coerceIn(0f, 1f)
+                alpha = 1f - progress
+                scaleX = 1f - 0.04f * progress
                 scaleY = scaleX
-            }.then(blurEffect)
+            }
             .offset(y = (-10).dp)
             .padding(horizontal = 4.dp, vertical = 6.dp))
 }
@@ -376,21 +455,21 @@ internal fun LargeTitle(title: String, collapse: Float, onBoundsChanged: ((Rect)
 @Composable
 private fun SectionHeader(title: String, detail: String = "") {
     Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 2.dp)) {
-        Text(title, style = IosTypography.title2, fontWeight = FontWeight.SemiBold)
-        if (detail.isNotBlank()) Text(detail, style = IosTypography.subheadline,
+        Text(title, style = AppTypography.title2, fontWeight = FontWeight.SemiBold)
+        if (detail.isNotBlank()) Text(detail, style = AppTypography.subheadline,
             color = LocalGlassColors.current.secondaryContent)
     }
 }
 
 @Composable
-private fun InfoNote(message: String) {
+internal fun InfoNote(message: String) {
     if (message.isNotBlank()) {
-        GlasmioCard(Modifier.fillMaxWidth()) {
+        AppCard(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
-                SfIcon(SfSymbol.InfoCircle, null, tint = LocalGlassColors.current.secondaryContent,
+                AppIcon(SfSymbol.InfoCircle, null, tint = LocalGlassColors.current.secondaryContent,
                     size = 20.dp)
                 Spacer(Modifier.width(8.dp))
-                Text(message, style = IosTypography.subheadline,
+                Text(message, style = AppTypography.subheadline,
                     color = LocalGlassColors.current.secondaryContent)
             }
         }
@@ -405,18 +484,27 @@ private fun InfoNote(message: String) {
 @Composable
 internal fun PageSkeleton(
     title: String, cards: Boolean, columns: Int,
-    padding: PaddingValues, collapse: Float, onHomeTitleBounds: ((Rect) -> Unit)? = null,
+    padding: PaddingValues, collapse: () -> Float, onHomeTitleBounds: ((Rect) -> Unit)? = null,
+    hideTitle: Boolean = false, homeTitleAlpha: () -> Float = { 1f },
 ) {
     val colors = LocalGlassColors.current
-    val ink = colors.secondaryContent.copy(alpha = if (colors.isDark) 0.28f else 0.17f)
-    val shape = RoundedCornerShape(9.dp)
+    val colorOs = LocalColorOsFluidStyle.current
+    val ink = if (colorOs) COUITheme.colorScheme.container8
+        else colors.secondaryContent.copy(alpha = if (colors.isDark) 0.28f else 0.17f)
+    val shape = RoundedCornerShape(if (colorOs) 8.dp else 9.dp)
     LazyColumn(
         modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding,
         userScrollEnabled = false,
         verticalArrangement = Arrangement.spacedBy(if (cards) 12.dp else 9.dp),
     ) {
-        item(key = "skeleton-title") { LargeTitle(title, collapse, onBoundsChanged = if (title == "首页") onHomeTitleBounds else null) }
+        if (!colorOs) item(key = "skeleton-title") {
+            Box(Modifier.fillMaxWidth().graphicsLayer {
+                alpha = if (hideTitle) homeTitleAlpha() else 1f
+            }) {
+                LargeTitle(title, collapse, onBoundsChanged = onHomeTitleBounds)
+            }
+        }
         item(key = "skeleton-section") {
             Box(Modifier.padding(top = 10.dp, bottom = 6.dp).width(116.dp).height(22.dp)
                 .clip(shape).background(ink))
@@ -425,7 +513,7 @@ internal fun PageSkeleton(
             items(3, key = { "skeleton-cards-$it" }) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     repeat(columns.coerceIn(2, 4)) {
-                        GlasmioCard(Modifier.weight(1f)) {
+                        AppCard(Modifier.weight(1f)) {
                             Column(Modifier.fillMaxWidth().padding(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape).background(ink))
@@ -438,7 +526,7 @@ internal fun PageSkeleton(
             }
         } else {
             items(6, key = { "skeleton-row-$it" }) {
-                GlasmioCard(Modifier.fillMaxWidth()) {
+                AppCard(Modifier.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth().height(68.dp).padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(48.dp).clip(shape).background(ink))
@@ -457,12 +545,12 @@ internal fun PageSkeleton(
 /** The settings entry and search-page trash icon share one destructive confirmation. */
 @Composable
 private fun ConfirmClearSearchHistory(user: UserData, onDismiss: () -> Unit) {
-    GlasmioAlertDialog(onDismissRequest = onDismiss, title = "清空搜索历史？",
+    AppAlertDialog(onDismissRequest = onDismiss, title = "清空搜索历史？",
         message = "将永久删除 ${user.searches.size} 条搜索历史记录，且无法恢复。") {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GlasmioAlertButton(text = "取消", onClick = onDismiss,
+            AppAlertButton(text = "取消", onClick = onDismiss,
                 role = GlasmioAlertButtonRole.Cancel, modifier = Modifier.weight(1f))
-            GlasmioAlertButton(text = "确认清空", onClick = {
+            AppAlertButton(text = "确认清空", onClick = {
                 user.clearSearches()
                 onDismiss()
             }, role = GlasmioAlertButtonRole.Destructive, modifier = Modifier.weight(1f))
@@ -473,20 +561,20 @@ private fun ConfirmClearSearchHistory(user: UserData, onDismiss: () -> Unit) {
 @Composable
 private fun CollectionCard(card: MusicCollection, onClick: () -> Unit, modifier: Modifier,
                            saved: Boolean, onSave: (MusicCollection) -> Unit) {
-    GlasmioCard(modifier = modifier, onClick = onClick) {
+    AppCard(modifier = modifier, onClick = onClick) {
         Box(Modifier.fillMaxWidth().padding(5.dp)) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Artwork(card.cover, card.platform, card.name, Modifier.fillMaxWidth().aspectRatio(1f))
                 Text(card.name, modifier = Modifier.fillMaxWidth(), maxLines = 2,
-                    overflow = TextOverflow.Ellipsis, minLines = 2, style = IosTypography.caption1)
+                    overflow = TextOverflow.Ellipsis, minLines = 2, style = AppTypography.caption1)
                 if (card.subtitle.isNotBlank()) {
-                    Text(card.subtitle, style = IosTypography.caption2, maxLines = 1,
+                    Text(card.subtitle, style = AppTypography.caption2, maxLines = 1,
                         overflow = TextOverflow.Ellipsis, color = LocalGlassColors.current.secondaryContent)
                 }
             }
-            GlasmioIconButton(onClick = { onSave(card) },
+            AppIconButton(onClick = { onSave(card) },
                 modifier = Modifier.align(Alignment.TopEnd).padding(3.dp), size = 34.dp) {
-                SfIcon(if (saved) "heart.fill" else "heart", "${if (saved) "取消收藏" else "收藏"}${if (card.kind == CollectionKind.BOARD) "排行榜" else "歌单"}",
+                AppIcon(if (saved) "heart.fill" else "heart", "${if (saved) "取消收藏" else "收藏"}${if (card.kind == CollectionKind.BOARD) "排行榜" else "歌单"}",
                     size = 19.dp, tint = if (saved) Color(0xFFEA394B) else LocalGlassColors.current.content)
             }
         }
@@ -514,7 +602,7 @@ private fun LazyListScope.collectionGrid(
 @Composable
 fun HomeScreen(
     charts: ResultPage<MusicCollection>, featured: ResultPage<MusicCollection>, loading: Boolean,
-    state: LazyListState, padding: PaddingValues, collapse: Float, columns: Int,
+    state: LazyListState, padding: PaddingValues, collapse: () -> Float, columns: Int,
     daily: ResultPage<MusicTrack>, dailyLoading: Boolean, currentTrack: MusicTrack?, playing: Boolean,
     onDailyPlay: (List<MusicTrack>, Int) -> Unit, onDailyRetry: () -> Unit,
     onHomeTitleBounds: ((Rect) -> Unit)? = null,
@@ -523,6 +611,8 @@ fun HomeScreen(
     isSaved: (MusicCollection) -> Boolean, onSave: (MusicCollection) -> Unit,
     onOpen: (MusicCollection) -> Unit, onLists: () -> Unit,
     loadingMoreFeatured: Boolean,
+    hideHomeTitle: Boolean = false,
+    homeTitleAlpha: () -> Float = { 1f },
 ) {
     // Only nine cards of each category enter the Glasmio lazy grid on a page.
     // The next featured API batch is fetched when the next nine are not yet cached.
@@ -534,7 +624,14 @@ fun HomeScreen(
     val hasMoreFeatured = featured.items.size > currentFeaturedPage * 9 || featured.hasMore
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item(key = "title") { LargeTitle("首页", collapse, onBoundsChanged = onHomeTitleBounds) }
+        item(key = "title") {
+            Box(Modifier.fillMaxWidth().graphicsLayer {
+                // Crossfade only the last 15% of the launch wordmark's measured flight.
+                alpha = if (hideHomeTitle) homeTitleAlpha() else 1f
+            }) {
+                LargeTitle("Nailong Music", collapse, onBoundsChanged = onHomeTitleBounds)
+            }
+        }
         item(key = "daily-recommendations") {
             DailyRecommendationHero(daily, dailyLoading, currentTrack, playing, onDailyPlay, onDailyRetry)
         }
@@ -544,10 +641,10 @@ fun HomeScreen(
         if (charts.items.isNotEmpty()) item(key = "board-pagination") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
-                GlasmioButton(onClick = { onChartPage(currentChartPage - 1) },
+                AppButton(onClick = { onChartPage(currentChartPage - 1) },
                     enabled = currentChartPage > 1, size = GlasmioButtonSize.Small) { Text("上一页") }
-                Text("第 $currentChartPage / $chartPages 页", style = IosTypography.subheadline)
-                GlasmioButton(onClick = { onChartPage(currentChartPage + 1) },
+                Text("第 $currentChartPage / $chartPages 页", style = AppTypography.subheadline)
+                AppButton(onClick = { onChartPage(currentChartPage + 1) },
                     enabled = currentChartPage < chartPages, size = GlasmioButtonSize.Small) { Text("下一页") }
             }
         }
@@ -555,9 +652,9 @@ fun HomeScreen(
         if (featured.note.isNotBlank()) item(key = "featured-note") { InfoNote(featured.note) }
         if (featured.items.isEmpty()) {
             item(key = "featured-empty") {
-                GlasmioCard(Modifier.fillMaxWidth(), onClick = onLists) {
+                AppCard(Modifier.fillMaxWidth(), onClick = onLists) {
                     Text(if (loading) "正在加载热门歌单…" else "歌单不可用，点击前往歌单页",
-                        Modifier.padding(20.dp), style = IosTypography.subheadline)
+                        Modifier.padding(20.dp), style = AppTypography.subheadline)
                 }
             }
         } else {
@@ -565,11 +662,11 @@ fun HomeScreen(
             item(key = "featured-pagination") {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
-                    GlasmioButton(onClick = onFeaturedPrev,
+                    AppButton(onClick = onFeaturedPrev,
                         enabled = currentFeaturedPage > 1 && !loadingMoreFeatured,
                         size = GlasmioButtonSize.Small) { Text("上一页") }
-                    Text("第 $currentFeaturedPage 页", style = IosTypography.subheadline)
-                    GlasmioButton(onClick = onFeaturedNext,
+                    Text("第 $currentFeaturedPage 页", style = AppTypography.subheadline)
+                    AppButton(onClick = onFeaturedNext,
                         enabled = hasMoreFeatured && !loadingMoreFeatured,
                         size = GlasmioButtonSize.Small) {
                         Text(if (loadingMoreFeatured) "加载中…" else "下一页")
@@ -587,28 +684,30 @@ private fun DailyRecommendationHero(
 ) {
     val tracks = page.items
     var selectedId by remember { mutableStateOf<String?>(null) }
-    val selectedIndex = tracks.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 } ?: 0
+    val selectedIndex = remember(tracks, selectedId) {
+        tracks.indexOfFirst { "${it.platform.key}:${it.id}" == selectedId }.coerceAtLeast(0)
+    }
     val selected = tracks.getOrNull(selectedIndex)
-    LaunchedEffect(selected?.platform, selected?.id) { selectedId = selected?.let { "${it.platform.key}:${it.id}" } }
+    val trackKeys = remember(tracks) { tracks.map { "${it.platform.key}:${it.id}" } }
     val isSelectedPlaying = selected != null && currentTrack?.sameSong(selected) == true && playing
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 3.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("每日推荐", style = IosTypography.title2, fontWeight = FontWeight.SemiBold)
-                Text("网易云新歌 · 可用奶龙音乐音源播放", style = IosTypography.caption1,
+                Text("每日推荐", style = AppTypography.title2, fontWeight = FontWeight.SemiBold)
+                Text("网易云音乐·每日推荐歌单", style = AppTypography.caption1,
                     color = LocalGlassColors.current.secondaryContent)
             }
-            GlasmioButton(onClick = { if (tracks.isNotEmpty()) onPlay(tracks, 0) },
+            AppButton(onClick = { if (tracks.isNotEmpty()) onPlay(tracks, 0) },
                 enabled = tracks.isNotEmpty(), size = GlasmioButtonSize.Small) {
-                SfIcon(SfSymbol.PlayFilled, "播放全部", size = 15.dp)
+                AppIcon(SfSymbol.PlayFilled, "播放全部", size = 15.dp)
                 Spacer(Modifier.width(5.dp))
                 Text("播放全部")
             }
         }
         when {
             tracks.isNotEmpty() -> {
-                key(tracks.map { "${it.platform.key}:${it.id}" }) {
+                key(trackKeys) {
                     RecommendationCoverFlow(tracks, selectedIndex,
                         onSelect = { index -> selectedId = "${tracks[index].platform.key}:${tracks[index].id}" },
                         showRecord = isSelectedPlaying,
@@ -618,23 +717,23 @@ private fun DailyRecommendationHero(
                     Crossfade(song, animationSpec = tween(220), label = "daily recommendation caption") { shown ->
                         Column(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             .padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(shown.title, style = IosTypography.headline, fontWeight = FontWeight.SemiBold,
+                            Text(shown.title, style = AppTypography.headline, fontWeight = FontWeight.SemiBold,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(shown.artist.ifBlank { "未知歌手" }, style = IosTypography.caption1,
+                            Text(shown.artist.ifBlank { "未知歌手" }, style = AppTypography.caption1,
                                 color = LocalGlassColors.current.secondaryContent,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
                 if (page.note.isNotBlank()) Text(page.note, Modifier.fillMaxWidth().padding(top = 5.dp),
-                    style = IosTypography.caption2, color = LocalGlassColors.current.secondaryContent,
+                    style = AppTypography.caption2, color = LocalGlassColors.current.secondaryContent,
                     textAlign = TextAlign.Center)
             }
             loading -> RecommendationLoadingDeck()
-            else -> GlasmioGroupedList {
-                GlasmioListRow("每日推荐暂不可用", subtitle = page.note.ifBlank { "检查网络后重试" },
+            else -> AppGroupedList {
+                AppListRow("每日推荐暂不可用", subtitle = page.note.ifBlank { "检查网络后重试" },
                     showTopSeparator = false, onClick = onRetry,
-                    trailing = { SfIcon("arrow.clockwise", "重新加载", size = 17.dp) })
+                    trailing = { AppIcon("arrow.clockwise", "重新加载", size = 17.dp) })
             }
         }
     }
@@ -655,7 +754,7 @@ private fun RecommendationLoadingDeck() {
                 }
             }
         }
-        Text("正在读取每日推荐…", style = IosTypography.caption1,
+        Text("正在读取每日推荐…", style = AppTypography.caption1,
             color = LocalGlassColors.current.secondaryContent)
     }
 }
@@ -717,7 +816,7 @@ private fun RecommendationCoverFlow(
         val coverSize = (maxWidth / 2.38f).coerceIn(128.dp, 184.dp)
         val gestureDistance = coverSize * .65f
         val stage = Modifier.fillMaxWidth().height(coverSize + 34.dp)
-            .pointerInput(tracks.map { "${it.platform.key}:${it.id}" }, gestureDistance) {
+            .pointerInput(tracks, gestureDistance) {
                 var start = 0f
                 var pulled = 0f
                 var nearest = selected
@@ -779,7 +878,7 @@ private fun RecommendationCoverFlow(
                         .align(Alignment.Center).graphicsLayer {
                             translationX = coverSize.toPx() * .52f * recordReveal
                             rotationZ = rotation.value
-                        })
+                        }.clickable(role = Role.Button, onClickLabel = "播放推荐歌曲", onClick = onPlay))
                     Artwork(tracks[index].cover, tracks[index].platform, tracks[index].title,
                         Modifier.fillMaxSize().clip(RoundedCornerShape(13.dp))
                             .clickable(role = Role.Button,
@@ -817,7 +916,7 @@ private fun RecordArtwork(track: MusicTrack, modifier: Modifier = Modifier) {
 fun PlaylistScreen(
     platform: Platform, page: ResultPage<MusicCollection>, loading: Boolean,
     currentSort: SortType, onSort: (SortType) -> Unit,
-    state: LazyListState, padding: PaddingValues, collapse: Float, columns: Int,
+    state: LazyListState, padding: PaddingValues, collapse: () -> Float, columns: Int,
     isSaved: (MusicCollection) -> Boolean, onSave: (MusicCollection) -> Unit,
     onOpen: (MusicCollection) -> Unit, onLoadMore: () -> Unit, loadingMore: Boolean,
 ) {
@@ -826,50 +925,166 @@ fun PlaylistScreen(
         item(key = "title") { LargeTitle("歌单", collapse) }
         item(key = "sort") {
             // Glasmio's original segmented-control API; it scrolls as one capsule.
-            GlasmioSegmentedControl(items = platform.availableSorts().map { it to it.label },
+            AppSegmentedControl(items = platform.availableSorts().map { it to it.label },
                 selected = currentSort, onSelected = onSort)
         }
         if (page.note.isNotBlank()) item(key = "note") { InfoNote(page.note) }
-        if (loading) item(key = "busy") { Text("正在获取歌单…", style = IosTypography.subheadline) }
+        if (loading) item(key = "busy") { Text("正在获取歌单…", style = AppTypography.subheadline) }
         if (page.items.isEmpty() && !loading && page.note.isBlank())
             item(key = "empty") { InfoNote("此筛选暂无歌单") }
         collectionGrid("playlist-${currentSort.name}-${columns}", page.items, columns, isSaved, onSave, onOpen)
         if (page.hasMore) item(key = "playlist-more") {
-            GlasmioButton(modifier = Modifier.fillMaxWidth(), onClick = onLoadMore) {
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = onLoadMore) {
                 Text(if (loadingMore) "正在加载下一页…" else "加载更多歌单")
             }
         }
     }
 }
 
+/** The cover is the single artwork source for the detail hero and its softened background. */
 @Composable
 fun CollectionScreen(
     title: String, page: ResultPage<MusicTrack>,
-    state: LazyListState, padding: PaddingValues, collapse: Float,
+    state: LazyListState, padding: PaddingValues, collapse: () -> Float,
     onSong: (MusicTrack) -> Unit, user: UserData,
-    saved: Boolean, onSave: (MusicCollection) -> Unit, collection: MusicCollection,
-    onLoadMore: () -> Unit, loadingMore: Boolean,
+    collection: MusicCollection, onLoadMore: () -> Unit, loadingMore: Boolean,
+    onLocalSnapshot: suspend () -> Unit = {}, onLocalChanged: () -> Unit = {},
 ) {
-    LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
-        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        item(key = "detail-title") { LargeTitle(title, collapse) }
-        item(key = "detail-actions") {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                GlasmioIconButton(onClick = { onSave(collection) }, size = 44.dp) {
-                    SfIcon(if (saved) "heart.fill" else "heart",
-                        if (saved) "取消收藏" else "收藏到我的歌单", size = 20.dp,
-                        tint = if (saved) Color(0xFFEA394B) else LocalGlassColors.current.content)
+    val scope = rememberCoroutineScope()
+    var localBusy by remember(collection.id) { mutableStateOf(false) }
+    var localMessage by remember(collection.id) { mutableStateOf("") }
+    var localQuery by remember(collection.id) { mutableStateOf("") }
+    var editMode by remember(collection.id) { mutableStateOf(false) }
+    var selectedKeys by remember(collection.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var destinationDialog by remember(collection.id) { mutableStateOf(false) }
+    fun songKey(song: MusicTrack) = "${song.platform.key}:${song.id}"
+    fun editLocal(songs: List<MusicTrack>) {
+        if (localBusy) return
+        scope.launch {
+            localBusy = true
+            try {
+                user.saveLocalPlaylist(collection, songs)
+                selectedKeys = emptySet()
+                onLocalChanged()
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (e: Exception) { localMessage = "保存失败：${e.message.orEmpty().take(100)}" }
+            finally { localBusy = false }
+        }
+    }
+    val coverUrl = collection.cover.ifBlank { page.items.firstOrNull()?.cover.orEmpty() }
+    val cover = rememberArtworkBitmap(coverUrl)
+    // Same bounded raster blur as FullPlayer; generate it off the UI thread when artwork changes.
+    val blurred by produceState<Bitmap?>(null, cover) {
+        value = cover?.let { withContext(Dispatchers.Default) { blurArtwork(it) } }
+    }
+    val pageColor = LocalGlassColors.current.groupedBackground
+    Box(Modifier.fillMaxSize()) {
+        blurred?.let { background ->
+            Image(background.asImageBitmap(), contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize().graphicsLayer { alpha = .40f })
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
+                pageColor.copy(alpha = .35f), pageColor.copy(alpha = .65f),
+                pageColor.copy(alpha = .88f), pageColor,
+            ))))
+        }
+        LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
+            contentPadding = padding, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            item(key = "detail-title") { LargeTitle(title, collapse) }
+            item(key = "detail-cover") {
+                Column(Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Artwork(coverUrl, collection.platform, collection.name, Modifier.size(156.dp))
+                    if (collection.subtitle.isNotBlank()) Text(collection.subtitle,
+                        style = AppTypography.footnote, maxLines = 2,
+                        textAlign = TextAlign.Center,
+                        color = LocalGlassColors.current.secondaryContent)
+                }
+            }
+            if (localMessage.isNotBlank()) item(key = "local-message") { InfoNote(localMessage) }
+            if (!collection.isLocalPlaylist && page.items.isNotEmpty()) item(key = "local-snapshot") {
+                AppButton(modifier = Modifier.fillMaxWidth(), enabled = !localBusy, onClick = {
+                    scope.launch {
+                        localBusy = true
+                        localMessage = "正在读取完整歌单…"
+                        try { onLocalSnapshot(); localMessage = "已保存为独立本地歌单" }
+                        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                        catch (e: Exception) { localMessage = "保存失败：${e.message.orEmpty().take(100)}" }
+                        finally { localBusy = false }
+                    }
+                }) { Text(if (localBusy) "正在保存…" else "导入为本地歌单（仅歌曲信息）") }
+            }
+            if (collection.isLocalPlaylist) item(key = "local-tools") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppTextField(value = localQuery, onValueChange = { localQuery = it }, placeholder = "在歌单内搜索")
+                    AppButton(modifier = Modifier.fillMaxWidth(), onClick = { editMode = !editMode; selectedKeys = emptySet() }) {
+                        Text(if (editMode) "完成编辑" else "编辑本地歌单")
+                    }
+                    if (editMode) {
+                        AppButton(modifier = Modifier.fillMaxWidth(), enabled = !localBusy, onClick = {
+                            editLocal((page.items + user.favorites).distinctBy(::songKey))
+                        }) { Text("添加我的收藏") }
+                        AppButton(modifier = Modifier.fillMaxWidth(), enabled = !localBusy, onClick = {
+                            selectedKeys = if (selectedKeys.size == page.items.size) emptySet() else page.items.map(::songKey).toSet()
+                        }) { Text("全选 / 取消全选（已选 ${selectedKeys.size}）") }
+                        AppButton(modifier = Modifier.fillMaxWidth(), enabled = !localBusy && selectedKeys.isNotEmpty(),
+                            onClick = { editLocal(page.items.filterNot { songKey(it) in selectedKeys }) }) { Text("删除选中歌曲") }
+                        AppButton(modifier = Modifier.fillMaxWidth(), enabled = !localBusy && selectedKeys.isNotEmpty() &&
+                            user.localPlaylists.any { it.id != collection.id }, onClick = { destinationDialog = true }) { Text("复制选中歌曲到其他本地歌单") }
+                    }
+                }
+            }
+            if (page.note.isNotBlank()) item(key = "detail-message") { InfoNote(page.note) }
+            val visibleSongs = if (collection.isLocalPlaylist && localQuery.isNotBlank()) page.items.filter {
+                it.title.contains(localQuery, true) || it.artist.contains(localQuery, true) || it.albumName.contains(localQuery, true)
+            } else page.items
+            if (page.items.isNotEmpty()) item(key = "detail-header") { SectionHeader("歌曲列表", "${visibleSongs.size} / ${page.items.size} 首") }
+            items(visibleSongs, key = { "${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
+                if (collection.isLocalPlaylist && editMode) {
+                    Column {
+                        SongRow(song, user, { selectedKeys = if (songKey(it) in selectedKeys) selectedKeys - songKey(it) else selectedKeys + songKey(it) }, favorite = false)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AppButton(modifier = Modifier.weight(1f), onClick = {
+                                val key = songKey(song)
+                                selectedKeys = if (key in selectedKeys) selectedKeys - key else selectedKeys + key
+                            }) { Text(if (songKey(song) in selectedKeys) "已选" else "选择") }
+                            AppButton(modifier = Modifier.weight(1f), enabled = !localBusy, onClick = {
+                                val index = page.items.indexOfFirst { it.sameSong(song) }
+                                if (index > 0) editLocal(page.items.toMutableList().apply { add(index - 1, removeAt(index)) })
+                            }) { Text("上移") }
+                            AppButton(modifier = Modifier.weight(1f), enabled = !localBusy, onClick = {
+                                val index = page.items.indexOfFirst { it.sameSong(song) }
+                                if (index >= 0 && index < page.items.lastIndex)
+                                    editLocal(page.items.toMutableList().apply { add(index + 1, removeAt(index)) })
+                            }) { Text("下移") }
+                        }
+                    }
+                } else SongRow(song, user, onSong)
+            }
+            if (page.hasMore) item(key = "detail-more") {
+                AppButton(modifier = Modifier.fillMaxWidth(), onClick = onLoadMore) {
+                    Text(if (loadingMore) "正在加载更多歌曲…" else "加载更多歌曲")
                 }
             }
         }
-        if (page.note.isNotBlank()) item(key = "detail-message") { InfoNote(page.note) }
-        if (page.items.isNotEmpty()) item(key = "detail-header") { SectionHeader("歌曲列表", "${page.items.size} 首") }
-        items(page.items, key = { "${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
-            SongRow(song, user, onSong)
-        }
-        if (page.hasMore) item(key = "detail-more") {
-            GlasmioButton(modifier = Modifier.fillMaxWidth(), onClick = onLoadMore) {
-                Text(if (loadingMore) "正在加载更多歌曲…" else "加载更多歌曲")
+    }
+    if (destinationDialog) AppAlertDialog(onDismissRequest = { destinationDialog = false }, title = "复制到本地歌单") {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            user.localPlaylists.filter { it.id != collection.id }.take(30).forEach { target ->
+                AppButton(modifier = Modifier.fillMaxWidth(), enabled = !localBusy, onClick = {
+                    destinationDialog = false
+                    scope.launch {
+                        localBusy = true
+                        try {
+                            user.saveLocalPlaylist(target, user.localSongs(target) + page.items.filter { songKey(it) in selectedKeys })
+                            selectedKeys = emptySet()
+                            localMessage = "已复制歌曲"
+                        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                        catch (e: Exception) { localMessage = "复制失败：${e.message.orEmpty().take(100)}" }
+                        finally { localBusy = false }
+                    }
+                }) { Text(target.name) }
             }
         }
     }
@@ -878,7 +1093,7 @@ fun CollectionScreen(
 @Composable
 fun MineScreen(
     user: UserData, player: AudioPlayer,
-    state: LazyListState, padding: PaddingValues, collapse: Float,
+    state: LazyListState, padding: PaddingValues, collapse: () -> Float,
     onImport: () -> Unit, onSong: (MusicTrack) -> Unit,
     onOpenPlaylist: (MusicCollection) -> Unit,
     onRefreshPlaylist: (MusicCollection) -> Unit,
@@ -886,30 +1101,47 @@ fun MineScreen(
     var actionsFor by remember { mutableStateOf<MusicCollection?>(null) }
     var renameFor by remember { mutableStateOf<MusicCollection?>(null) }
     var renameValue by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    var localStatus by remember { mutableStateOf("") }
+    var createLocal by remember { mutableStateOf(false) }
+    var localName by remember { mutableStateOf("") }
+    var busyLocal by remember { mutableStateOf(false) }
+    fun deletePlaylist(item: MusicCollection) {
+        if (!item.isLocalPlaylist) { user.deleteImportedPlaylist(item); return }
+        scope.launch {
+            try { user.deleteLocalPlaylist(item) }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (e: Exception) { localStatus = "删除失败：${e.message.orEmpty().take(80)}" }
+        }
+    }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(7.dp)) {
         item(key = "mine-title") { LargeTitle("我的", collapse) }
         item(key = "local-import") {
-            GlasmioButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
-                SfIcon(SfSymbol.Download, "选择本地音频")
+            AppButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
+                AppIcon(SfSymbol.Download, "选择本地音频")
                 Spacer(Modifier.width(9.dp))
                 Text("导入本地音频（MP3 / FLAC 等）")
             }
         }
-        item(key = "imported-heading") { SectionHeader("我的歌单", "${user.importedPlaylists.size} 个") }
-        if (user.importedPlaylists.isEmpty()) item(key = "imported-empty") {
+        item(key = "create-local-playlist") {
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { createLocal = true }) { Text("新建本地歌单") }
+        }
+        if (localStatus.isNotBlank()) item(key = "local-status") { InfoNote(localStatus) }
+        item(key = "imported-heading") { SectionHeader("我的歌单", "${user.importedPlaylists.size + user.localPlaylists.size} 个") }
+        if (user.importedPlaylists.isEmpty() && user.localPlaylists.isEmpty()) item(key = "imported-empty") {
             InfoNote("收藏歌单或排行榜后，会显示在这里")
         }
-        items(user.importedPlaylists, key = { "import:${it.platform.key}:${it.id}" }) { list ->
-            GlasmioListRow(list.name, subtitle = list.subtitle,
-                modifier = Modifier.glasmioGroupedListBackground().combinedClickable(
+        items(user.localPlaylists + user.importedPlaylists, key = { "import:${it.platform.key}:${it.id}:${it.kind}" }) { list ->
+            AppListRow(list.name, subtitle = list.subtitle,
+                modifier = appStandaloneRowBackground().combinedClickable(
                     interactionSource = null, indication = null,
                     onClick = { onOpenPlaylist(list) }, onLongClick = { actionsFor = list }),
                 showTopSeparator = false,
                 leading = { Artwork(list.cover, list.platform, list.name, Modifier.size(48.dp)) },
                 trailing = {
-                    GlasmioIconButton(onClick = { user.deleteImportedPlaylist(list) }, size = 42.dp) {
-                        SfIcon("trash", "移除歌单", size = 20.dp)
+                    AppIconButton(onClick = { deletePlaylist(list) }, size = 42.dp) {
+                        AppIcon("trash", "移除歌单", size = 20.dp)
                     }
                 })
         }
@@ -925,80 +1157,135 @@ fun MineScreen(
         }
     }
     actionsFor?.let { item ->
-        GlasmioAlertDialog(onDismissRequest = { actionsFor = null }, title = item.name,
+        AppAlertDialog(onDismissRequest = { actionsFor = null }, title = item.name,
             message = "长按歌单可以刷新歌曲内容或重命名。") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                GlasmioButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                if (!item.isLocalPlaylist) AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                     actionsFor = null
                     onRefreshPlaylist(item)
                 }) { Text("更新歌单内容") }
-                GlasmioButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                     renameFor = item
                     renameValue = item.name
                     actionsFor = null
                 }) { Text("重命名") }
-                GlasmioButton(modifier = Modifier.fillMaxWidth(), onClick = {
-                    user.deleteImportedPlaylist(item)
+                AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                    deletePlaylist(item)
                     actionsFor = null
                 }) { Text("移除") }
             }
         }
     }
     renameFor?.let { item ->
-        GlasmioAlertDialog(onDismissRequest = { renameFor = null }, title = "重命名歌单") {
+        AppAlertDialog(onDismissRequest = { renameFor = null }, title = "重命名歌单") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlasmioTextField(value = renameValue, onValueChange = { renameValue = it.take(80) },
+                AppTextField(value = renameValue, onValueChange = { renameValue = it.take(80) },
                     placeholder = "输入歌单名称")
-                GlasmioButton(modifier = Modifier.fillMaxWidth(), onClick = {
-                    if (user.renameSavedCollection(item, renameValue)) renameFor = null
+                AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                    if (item.isLocalPlaylist) {
+                        scope.launch {
+                            try { user.saveLocalPlaylist(item.copy(name = renameValue.trim().take(80)), user.localSongs(item)); renameFor = null }
+                            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                            catch (e: Exception) { localStatus = "重命名失败：${e.message.orEmpty().take(80)}" }
+                        }
+                    } else if (user.renameSavedCollection(item, renameValue)) renameFor = null
                 }, enabled = renameValue.isNotBlank()) { Text("保存名称") }
             }
+        }
+    }
+    if (createLocal) AppAlertDialog(onDismissRequest = { if (!busyLocal) createLocal = false }, title = "新建本地歌单") {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppTextField(value = localName, onValueChange = { localName = it.take(80) }, placeholder = "输入名称")
+            AppButton(modifier = Modifier.fillMaxWidth(), enabled = !busyLocal && localName.isNotBlank(), onClick = {
+                scope.launch {
+                    busyLocal = true
+                    try {
+                        val item = user.createLocalPlaylist(localName, emptyList(), Platform.NETEASE)
+                        createLocal = false; localName = ""; onOpenPlaylist(item)
+                    } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                    catch (e: Exception) { localStatus = "创建失败：${e.message.orEmpty().take(80)}" }
+                    finally { busyLocal = false }
+                }
+            }) { Text("创建") }
         }
     }
 }
 
 @Composable
-fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues, collapse: Float,
+fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues, collapse: () -> Float,
                    onAnnouncement: () -> Unit, onBackup: () -> Unit,
-                   onStorage: () -> Unit, onAbout: () -> Unit) {
+                   onStorage: () -> Unit, onAbout: () -> Unit, onNetwork: () -> Unit) {
     var picker by remember { mutableStateOf<String?>(null) }
-    var sourceDialog by remember { mutableStateOf(false) }
-    var inputUrl by remember { mutableStateOf("") }
-    var sourceError by remember { mutableStateOf("") }
     var scaleDraft by remember { mutableFloatStateOf(100f) }
     var bluetoothWarning by remember { mutableStateOf(false) }
     var clearHistoryConfirmation by remember { mutableStateOf(false) }
     var safeRecoveryMessage by remember { mutableStateOf("") }
     val context = LocalContext.current
     val s = user.settings
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { LargeTitle("设置", collapse) }
-        item { GlasmioPreferenceGroupTitle("公告") }
+        item { AppPreferenceGroupTitle("公告") }
         item {
-            GlasmioGroupedList {
-                GlasmioListRow("公告",
+            AppGroupedList {
+                AppListRow("公告",
                     showTopSeparator = false, onClick = onAnnouncement,
-                    leading = { SfIcon("megaphone", "公告") },
-                    trailing = { SfIcon("chevron.right", null, size = 14.dp) })
+                    leading = { AppIcon("megaphone", "公告") },
+                    trailing = { AppIcon("chevron.right", null, size = 14.dp) })
             }
         }
-        item { GlasmioPreferenceGroupTitle("主题设置") }
+        item { AppPreferenceGroupTitle("主题设置") }
         item {
-            GlasmioGroupedList {
+            AppGroupedList {
+                GlasmioCascadeChoiceRow("UI样式选择", s.uiStyle,
+                    listOf("iOS液态玻璃", "ColorOS流体"), showTopSeparator = false) {
+                    user.updateSettings(user.settings.copy(uiStyle = it))
+                }
                 GlasmioCascadeChoiceRow("主题颜色", s.theme, listOf("跟随系统", "亮色", "暗色"),
-                    showTopSeparator = false) { user.updateSettings(user.settings.copy(theme = it)) }
+                    showTopSeparator = true) { user.updateSettings(user.settings.copy(theme = it)) }
+                GlasmioCascadeChoiceRow("悬浮底栏标签显示方式", s.floatingBarLabelMode,
+                    listOf("图标+文本", "仅图标", "仅文本")) {
+                    user.updateSettings(user.settings.copy(floatingBarLabelMode = it))
+                }
                 GlasmioCascadeChoiceRow("歌单／排行榜展示列数", s.columns.toString(), listOf("2", "3", "4")) {
                     user.updateSettings(user.settings.copy(columns = it.toInt()))
                 }
-                GlasmioListRow("全局界面缩放设置", detail = "${s.uiScalePercent}%",
+                AppListRow("全局界面缩放设置", detail = "${s.uiScalePercent}%",
                     onClick = { scaleDraft = s.uiScalePercent.toFloat(); picker = "scale" })
             }
         }
-        item { GlasmioPreferenceGroupTitle("显示与兼容性") }
+        item { AppPreferenceGroupTitle("显示与兼容性") }
         item {
-            GlasmioGroupedList {
-                GlasmioSwitchPreference(title = { Text("液态玻璃折射（实验性）") },
+            AppGroupedList {
+                if (LocalColorOsFluidStyle.current) {
+                    val supported = io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported()
+                    AppSwitchPreference(title = { Text("COUI模糊效果") },
+                        description = when {
+                            !supported -> "当前设备不支持运行时着色器，使用 COUI 不透明材质"
+                            !s.couiBlurEnabled -> "本次关闭；下次启动自动恢复开启"
+                            MusicRuntime.startupCompatibilityFallback -> "首屏安全保护中；解除保护后可恢复自动尝试"
+                            MusicRuntime.couiCompatibilityFallback -> "暂用不透明材质，稳定后自动重试"
+                            !MusicRuntime.couiBlurReady -> "正在等待首屏稳定后开启"
+                            else -> "已开启；下次启动自动恢复开启"
+                        },
+                        checked = s.couiBlurEnabled,
+                        isEnabled = supported,
+                        showTopSeparator = false,
+                        onCheckedChange = { enabled ->
+                            user.updateSettings(user.settings.copy(couiBlurEnabled = enabled))
+                        })
+                    if (MusicRuntime.startupCompatibilityFallback) {
+                        AppListRow("下次启动重新尝试完整视觉效果", onClick = {
+                            val store = AndroidGlassStartupStore(context.getSharedPreferences(
+                                "nailong_music_v1", Context.MODE_PRIVATE))
+                            safeRecoveryMessage = if (AppStartupGuard.allowNextLaunch(store))
+                                "已解除首屏保护锁，请完全退出后重新打开。"
+                            else "无法写入启动偏好。"
+                        })
+                    }
+                } else {
+                AppSwitchPreference(title = { Text("液态玻璃折射（实验性）") },
                     checked = s.liquidGlassEnabled && !MusicRuntime.glassCompatibilityFallback &&
                         !MusicRuntime.startupCompatibilityFallback,
                     isEnabled = !MusicRuntime.startupCompatibilityFallback,
@@ -1007,9 +1294,33 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                         if (!MusicRuntime.startupCompatibilityFallback)
                             user.updateSettings(s.copy(liquidGlassEnabled = it), retryGlass = it)
                     })
+                if (s.liquidGlassEnabled && !MusicRuntime.glassCompatibilityFallback &&
+                    !MusicRuntime.startupCompatibilityFallback) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("液态玻璃通透性", style = AppTypography.body)
+                            Text("${s.glassClarityLevel + 1}/5", style = AppTypography.subheadline,
+                                color = LocalGlassColors.current.secondaryContent)
+                        }
+                        // Glasmio's original liquid slider; only persist one of five detents.
+                        AppSlider(value = s.glassClarityLevel.toFloat(), valueRange = 0f..4f,
+                            onValueChange = { value ->
+                                val level = value.roundToInt().coerceIn(0, 4)
+                                if (level != user.settings.glassClarityLevel)
+                                    user.updateSettings(user.settings.copy(glassClarityLevel = level))
+                            })
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("清晰", style = AppTypography.caption1,
+                                color = LocalGlassColors.current.secondaryContent)
+                            Text("模糊", style = AppTypography.caption1,
+                                color = LocalGlassColors.current.secondaryContent)
+                        }
+                    }
+                }
                 if (MusicRuntime.startupCompatibilityFallback) {
                     InfoNote("上次首屏或开屏动画没有完成，已启用稳定启动模式：关闭自定义开屏动画和玻璃采样。不会自动重试，音乐数据不会被清除。")
-                    GlasmioListRow("下次启动重新尝试完整视觉效果",
+                    AppListRow("下次启动重新尝试完整视觉效果",
                         detail = "确认运行稳定后手动恢复，不会立即启动动画",
                         onClick = {
                             val store = AndroidGlassStartupStore(context.getSharedPreferences(
@@ -1021,24 +1332,25 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                 }
                 if (MusicRuntime.glassCompatibilityFallback && !MusicRuntime.startupCompatibilityFallback && s.liquidGlassEnabled)
                     InfoNote("检测到上次液态玻璃运行可能异常退出，已自动切换 Glasmio 兼容材质，不会自动反复重试。需要时可通过上方开关手动重新开启。")
+                }
                 if (safeRecoveryMessage.isNotBlank()) InfoNote(safeRecoveryMessage)
             }
         }
-        item { GlasmioPreferenceGroupTitle("播放设置") }
+        item { AppPreferenceGroupTitle("播放设置") }
         item {
-            GlasmioGroupedList {
-                GlasmioSwitchPreference(title = { Text("记住播放进度") },
+            AppGroupedList {
+                AppSwitchPreference(title = { Text("记住播放进度") },
                     checked = s.rememberProgress, showTopSeparator = false,
                     onCheckedChange = { user.updateSettings(s.copy(rememberProgress = it)) })
-                GlasmioSwitchPreference(title = { Text("显示歌词翻译") },
+                AppSwitchPreference(title = { Text("显示歌词翻译") },
                     description = "歌曲提供翻译时显示",
                     checked = s.lyricTranslation,
                     onCheckedChange = { user.updateSettings(s.copy(lyricTranslation = it)) })
-                GlasmioSwitchPreference(title = { Text("显示歌词罗马音") },
-                    description = "歌曲提供罗马音时显示（默认启用）",
+                AppSwitchPreference(title = { Text("显示歌词罗马音") },
+                    description = "歌曲提供罗马音时显示",
                     checked = s.lyricRomanization,
                     onCheckedChange = { user.updateSettings(s.copy(lyricRomanization = it)) })
-                GlasmioSwitchPreference(title = { Text("显示蓝牙歌词（完整）") },
+                AppSwitchPreference(title = { Text("显示蓝牙歌词（完整）") },
                     description = "部分蓝牙设备/车机支持滚动歌词元数据；启用前请阅读安全提醒",
                     checked = s.bluetoothFullLyrics,
                     isEnabled = !bluetoothWarning,
@@ -1046,108 +1358,209 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                         if (requested && !s.bluetoothFullLyrics) bluetoothWarning = true
                         else if (!requested) user.updateSettings(user.settings.copy(bluetoothFullLyrics = false))
                     })
-                GlasmioSwitchPreference(title = { Text("与其他应用同时播放") },
+                AppSwitchPreference(title = { Text("与其他应用同时播放") },
                     description = "默认启用；不主动抢占其他应用的音频焦点",
                     checked = s.simultaneousPlayback,
                     onCheckedChange = { user.updateSettings(user.settings.copy(simultaneousPlayback = it)) })
+                AppSwitchPreference(title = { Text("蓝牙耳机断连时自动暂停播放") },
+                    description = "蓝牙音频设备断开后暂停当前歌曲，切换到其他蓝牙设备时继续播放",
+                    checked = s.pauseOnBluetoothDisconnect,
+                    onCheckedChange = { user.updateSettings(user.settings.copy(pauseOnBluetoothDisconnect = it)) })
+                GlasmioCascadeChoiceRow("歌曲衔接", s.transitionMode.label,
+                    SongTransition.entries.map { it.label }) { label ->
+                    val mode = SongTransition.entries.first { it.label == label }
+                    user.updateSettings(user.settings.copy(transitionMode = mode))
+                }
+                AppSwitchPreference(title = { Text("预加载下一首") },
+                    checked = s.preloadNext,
+                    onCheckedChange = { user.updateSettings(user.settings.copy(preloadNext = it)) })
+                if (s.preloadNext) {
+                    AppSwitchPreference(title = { Text("允许计费网络预加载") },
+                        description = "包括移动网络，会额外消耗流量",
+                        checked = s.preloadOnMetered,
+                        onCheckedChange = { user.updateSettings(user.settings.copy(preloadOnMetered = it)) })
+                }
                 GlasmioCascadeChoiceRow("优先播放音质", s.quality, listOf("FLAC", "320K", "128K"),
                     showTopSeparator = true) { user.updateSettings(user.settings.copy(quality = it)) }
             }
         }
-        item { GlasmioPreferenceGroupTitle("启动动画") }
+        item { AppPreferenceGroupTitle("搜索设置") }
         item {
-            GlasmioGroupedList {
-                GlasmioCascadeChoiceRow("开屏动画效果", s.launchAnimation,
-                    listOf("Nailong Music", "系统简洁"), showTopSeparator = false) {
-                    user.updateSettings(user.settings.copy(launchAnimation = it))
-                }
-            }
-        }
-        item { GlasmioPreferenceGroupTitle("搜索设置") }
-        item {
-            GlasmioGroupedList {
-                GlasmioSwitchPreference(title = { Text("显示热门搜索") },
+            AppGroupedList {
+                AppSwitchPreference(title = { Text("显示热门搜索") },
                     checked = s.hotSearch,
                     showTopSeparator = false,
                     onCheckedChange = { user.updateSettings(s.copy(hotSearch = it)) })
-                GlasmioSwitchPreference(title = { Text("显示历史搜索记录") },
+                AppSwitchPreference(title = { Text("显示历史搜索记录") },
                     checked = s.searchHistory,
                     onCheckedChange = { user.updateSettings(s.copy(searchHistory = it)) })
-                GlasmioListRow("清空搜索历史", detail = "${user.searches.size} 条",
+                AppListRow("清空搜索历史", detail = "${user.searches.size} 条",
                     onClick = { clearHistoryConfirmation = true })
             }
         }
-        item { GlasmioPreferenceGroupTitle("数据与软件") }
+        item { AppPreferenceGroupTitle("数据与软件") }
         item {
-            GlasmioGroupedList {
-                GlasmioListRow("备份管理", subtitle = "歌单、收藏与播放历史", showTopSeparator = false,
-                    onClick = onBackup, leading = { SfIcon(SfSymbol.Cloud, null) },
-                    trailing = { SfIcon("chevron.right", null, size = 14.dp) })
-                GlasmioListRow("存储空间管理",
-                    onClick = onStorage, leading = { SfIcon("externaldrive", null) },
-                    trailing = { SfIcon("chevron.right", null, size = 14.dp) })
-                GlasmioListRow("关于软件", detail = "1.0", onClick = onAbout,
-                    leading = { SfIcon(SfSymbol.InfoCircle, null) },
-                    trailing = { SfIcon("chevron.right", null, size = 14.dp) })
+            AppGroupedList {
+                AppListRow("备份管理", subtitle = "歌单、收藏与播放历史", showTopSeparator = false,
+                    onClick = onBackup, leading = { AppIcon(SfSymbol.Cloud, null) },
+                    trailing = { AppIcon("chevron.right", null, size = 14.dp) })
+                AppListRow("存储空间管理",
+                    onClick = onStorage, leading = { AppIcon("externaldrive", null) },
+                    trailing = { AppIcon("chevron.right", null, size = 14.dp) })
+                AppListRow("关于软件", detail = "2.0", onClick = onAbout,
+                    leading = { AppIcon(SfSymbol.InfoCircle, null) },
+                    trailing = { AppIcon("chevron.right", null, size = 14.dp) })
             }
         }
-        item { GlasmioPreferenceGroupTitle("音源管理") }
         item {
-            GlasmioGroupedList {
-                GlasmioListRow("用户自定义音源接口", detail = "${user.customScriptUrls.size} 条",
-                    showTopSeparator = false, onClick = { sourceDialog = true })
+            AppGroupedList {
+                AppListRow("音源与网络", detail = "音源与网络",
+                    showTopSeparator = false, onClick = onNetwork,
+                    leading = { AppIcon("antenna.radiowaves.left.and.right", "音源与网络") },
+                    trailing = { AppIcon("chevron.right", null, size = 14.dp) })
             }
         }
     }
+    } // Settings list
     if (clearHistoryConfirmation) ConfirmClearSearchHistory(user) { clearHistoryConfirmation = false }
     if (bluetoothWarning) {
-        GlasmioAlertDialog(onDismissRequest = { bluetoothWarning = false },
+        AppAlertDialog(onDismissRequest = { bluetoothWarning = false },
             title = "开启完整蓝牙歌词前请确认",
             message = "警惕在驾驶途中观看歌词内容，一定要注意安全，避免出现意外事故！") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlasmioButton(onClick = {
+                AppButton(onClick = {
                     bluetoothWarning = false
                     user.updateSettings(user.settings.copy(bluetoothFullLyrics = true))
                 }, modifier = Modifier.fillMaxWidth()) { Text("我已了解风险，仍要启用") }
-                GlasmioButton(onClick = { bluetoothWarning = false }, modifier = Modifier.fillMaxWidth()) {
+                AppButton(onClick = { bluetoothWarning = false }, modifier = Modifier.fillMaxWidth()) {
                     Text("取消")
                 }
             }
         }
     }
     if (picker == "scale") {
-        GlasmioAlertDialog(onDismissRequest = { picker = null }, title = "全局界面缩放设置",
+        AppAlertDialog(onDismissRequest = { picker = null }, title = "全局界面缩放设置",
             message = "调整 Glasmio 的文本、卡片、按钮和列表尺寸；范围 60%—120%。") {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("${scaleDraft.roundToInt()}%", style = IosTypography.title2)
-                GlasmioSlider(value = ((scaleDraft - 60f) / 60f).coerceIn(0f, 1f),
+                Text("${scaleDraft.roundToInt()}%", style = AppTypography.title2)
+                AppSlider(value = ((scaleDraft - 60f) / 60f).coerceIn(0f, 1f),
                     onValueChange = { scaleDraft = (60f + it * 60f).roundToInt().toFloat() })
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("60%", style = IosTypography.caption1)
-                    Text("120%", style = IosTypography.caption1)
+                    Text("60%", style = AppTypography.caption1)
+                    Text("120%", style = AppTypography.caption1)
                 }
-                GlasmioButton(onClick = {
+                AppButton(onClick = {
                     user.updateSettings(user.settings.copy(uiScalePercent = scaleDraft.roundToInt().coerceIn(60, 120)))
                     picker = null
                 }, modifier = Modifier.fillMaxWidth()) { Text("应用缩放") }
             }
         }
     }
+}
+
+@Composable
+fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues, collapse: () -> Float) {
+    var sourceDialog by remember { mutableStateOf(false) }
+    var inputUrl by remember { mutableStateOf("") }
+    var sourceError by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val settings = user.settings
+    var refreshGeneration by remember { mutableIntStateOf(0) }
+    // Each setting change/refresh owns a new state. A cancelled slow probe must
+    // not publish a result for a previous automatic-selection setting.
+    var route by remember(settings.autoSelectCurrentService, refreshGeneration) {
+        mutableStateOf(CurrentMusicServices.ServiceRoute(
+            CurrentMusicServices.selectedServer(context), null))
+    }
+    var refreshing by remember(settings.autoSelectCurrentService, refreshGeneration) {
+        mutableStateOf(true)
+    }
+    LaunchedEffect(settings.autoSelectCurrentService, refreshGeneration) {
+        try {
+            route = CurrentMusicServices.measureServiceRoute(
+                context.applicationContext, settings.autoSelectCurrentService)
+        } finally { refreshing = false }
+    }
+    LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
+        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item { LargeTitle("音源与网络", collapse) }
+        item { AppPreferenceGroupTitle("音乐音源") }
+        item {
+            AppGroupedList {
+                GlasmioCascadeChoiceRow("音源", settings.musicSource,
+                    listOf("Current平台直连", "Nailong平台直连"), showTopSeparator = false) {
+                    user.updateSettings(user.settings.copy(musicSource = it))
+                }
+                InfoNote(if (settings.musicSource == "Current平台直连")
+                    "优先请求网易云平台直连音源；歌曲不支持或直连失败时，自动尝试奶龙音源清单中的可用音源。"
+                else "使用奶龙服务器下发的音源清单；解析或播放失败时会自动重试其他已配置音源。")
+            }
+        }
+        item { AppPreferenceGroupTitle("歌词来源") }
+        item {
+            AppGroupedList {
+                GlasmioCascadeChoiceRow("歌词来源", settings.lyricSource,
+                    listOf("自动择优·逐字优先", "CurrentMusic歌词"), showTopSeparator = false) {
+                    user.updateSettings(user.settings.copy(lyricSource = it))
+                }
+                InfoNote(if (settings.lyricSource == "自动择优·逐字优先")
+                    "自动比较平台歌词与 CurrentMusic 歌词，优先采用包含真实逐字时间轴的版本。"
+                else "使用 CurrentMusic 服务的歌词；仅当歌曲能匹配网易云编号时可获取。")
+            }
+        }
+        item { AppPreferenceGroupTitle("CurrentMusic 服务") }
+        item {
+            AppGroupedList {
+                AppSwitchPreference(title = { Text("自动选择最优CurrentMusic服务") },
+                    description = "按公开服务接口的连接延迟选择可用线路",
+                    checked = settings.autoSelectCurrentService,
+                    showTopSeparator = false,
+                    onCheckedChange = { enabled ->
+                        user.updateSettings(user.settings.copy(autoSelectCurrentService = enabled))
+                    })
+                AppListRow(if (refreshing) "正在测试 CurrentMusic 服务…" else "当前服务线路",
+                    onClick = { if (!refreshing) refreshGeneration++ },
+                    trailing = { AppIcon("arrow.clockwise", "重新测速", size = 16.dp) })
+                // Zero-width break opportunities keep long unspaced URL segments inside
+                // the preference group without altering the real connection address.
+                val latencyLabel = when {
+                    refreshing -> "测速中…"
+                    route.latencyMs != null -> "${route.latencyMs} ms"
+                    else -> "不可用"
+                }
+                Text(route.server.removeSuffix("/").chunked(16).joinToString("\u200B") + " · " + latencyLabel,
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                    style = AppTypography.footnote,
+                    softWrap = true, overflow = TextOverflow.Clip,
+                    color = LocalGlassColors.current.secondaryContent)
+            }
+        }
+        item { AppPreferenceGroupTitle("自定义音源") }
+        item {
+            AppGroupedList {
+                AppListRow("用户自定义音源接口", detail = "${user.customScriptUrls.size} 条",
+                    showTopSeparator = false, onClick = { sourceDialog = true },
+                    leading = { AppIcon("curlybraces", "用户自定义音源接口") },
+                    trailing = { AppIcon("chevron.right", null, size = 14.dp) })
+            }
+        }
+    }
     if (sourceDialog) {
-        GlasmioAlertDialog(onDismissRequest = { sourceDialog = false },
+        AppAlertDialog(onDismissRequest = { sourceDialog = false },
             title = "用户自定义音源",
             message = "可以添加 HTTPS .js 音源。请只使用可信脚本，它们会在受限运行环境中请求音频地址。") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlasmioTextField(value = inputUrl, onValueChange = { inputUrl = it },
+                AppTextField(value = inputUrl, onValueChange = { inputUrl = it },
                     placeholder = "https://example.com/source.js")
-                GlasmioButton(onClick = {
+                AppButton(onClick = {
                     if (user.addCustomScript(inputUrl.trim())) { inputUrl = ""; sourceError = "" }
                     else sourceError = "地址无效或已存在，仅接受 HTTPS .js 链接"
                 }) { Text("添加") }
                 if (sourceError.isNotBlank()) InfoNote(sourceError)
                 user.customScriptUrls.forEach { url ->
-                    GlasmioListRow(url, onClick = { user.deleteCustomScript(url) },
-                        trailing = { SfIcon("trash", "删除音源") })
+                    AppListRow(url, onClick = { user.deleteCustomScript(url) },
+                        trailing = { AppIcon("trash", "删除音源") })
                 }
             }
         }
@@ -1160,6 +1573,8 @@ fun SearchOverlay(
     query: String,
     platform: Platform, onPlatform: (Platform) -> Unit,
     kind: SearchKind, onKind: (SearchKind) -> Unit,
+    allPlatforms: Boolean = false, onAllPlatforms: (Boolean) -> Unit = {},
+    suggestions: List<String> = emptyList(),
     results: ResultPage<MusicTrack>, playlists: ResultPage<MusicCollection>,
     hotWords: ResultPage<String>, loading: Boolean, loadingMore: Boolean,
     user: UserData, contentPadding: PaddingValues,
@@ -1173,43 +1588,80 @@ fun SearchOverlay(
         item(key = "search-heading") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
-                Text("搜索", style = IosTypography.title2)
+                Text("搜索", style = AppTypography.title2)
                 PlatformSelector(platform, onPlatform)
             }
         }
+        item(key = "search-scope") {
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { onAllPlatforms(!allPlatforms) }) {
+                Text(if (allPlatforms) "搜索范围：全部平台" else "搜索范围：${platform.title}")
+            }
+        }
         item(key = "search-types") {
-            GlasmioSegmentedControl(items = SearchKind.entries.map { it to it.label },
+            AppSegmentedControl(items = SearchKind.entries.map { it to it.label },
                 selected = kind, onSelected = onKind)
         }
         if (query.isBlank()) {
-            if (user.settings.hotSearch) {
-                item(key = "hot-title") { SectionHeader("平台热搜", platform.title) }
-                if (hotWords.note.isNotBlank()) item(key = "hot-note") { InfoNote(hotWords.note) }
-                items(hotWords.items, key = { "hot:$it" }) { word ->
-                    GlasmioListRow(word,
-                        modifier = Modifier.glasmioGroupedListBackground(),
-                        showTopSeparator = false, onClick = { onKeyword(word) })
-                }
-            }
-            if (user.settings.searchHistory && user.searches.isNotEmpty()) {
-                item(key = "history-title") {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("最近搜索", style = IosTypography.headline)
-                        GlasmioIconButton(onClick = { clearHistoryConfirmation = true }) {
-                            SfIcon("trash", "清空搜索历史", size = 18.dp)
+            val showHot = user.settings.hotSearch
+            val showHistory = user.settings.searchHistory
+            val hot = if (showHot) hotWords.items.distinct() else emptyList()
+            val history = if (showHistory) user.searches.toList() else emptyList()
+            if (showHot || showHistory) {
+                // Use the existing theme-dispatched typography, rows and buttons in both
+                // columns. Lazy rows keep long lists cheap and share one scroll position.
+                item(key = "search-overview-header") {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (showHot) Column(Modifier.weight(1f)) {
+                            Text("平台热搜", style = AppTypography.headline)
+                            Text(platform.title, style = AppTypography.caption1,
+                                color = LocalGlassColors.current.secondaryContent)
+                            if (hotWords.note.isNotBlank()) Text(hotWords.note,
+                                style = AppTypography.caption1, color = LocalGlassColors.current.secondaryContent)
+                            else if (hot.isEmpty()) Text("暂无平台热搜",
+                                style = AppTypography.caption1, color = LocalGlassColors.current.secondaryContent)
+                        }
+                        if (showHistory) Column(Modifier.weight(1f)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text("最近搜索", modifier = Modifier.weight(1f), style = AppTypography.headline)
+                                if (history.isNotEmpty()) AppIconButton(
+                                    onClick = { clearHistoryConfirmation = true }, size = 32.dp) {
+                                    AppIcon("trash", "清空搜索历史", size = 18.dp)
+                                }
+                            }
+                            if (history.isEmpty()) Text("暂无最近搜索",
+                                style = AppTypography.caption1, color = LocalGlassColors.current.secondaryContent)
                         }
                     }
                 }
-                items(user.searches, key = { "history:$it" }) { word ->
-                    GlasmioListRow(word,
-                        modifier = Modifier.glasmioGroupedListBackground(),
-                        showTopSeparator = false, onClick = { onKeyword(word) })
+                items(count = maxOf(hot.size, history.size), key = { index -> "search-overview:$index" }) { index ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (showHot) Box(Modifier.weight(1f)) {
+                            hot.getOrNull(index)?.let { word ->
+                                AppListRow(word, modifier = appStandaloneRowBackground(),
+                                    showTopSeparator = false, showDisclosure = false,
+                                    onClick = { onKeyword(word) })
+                            }
+                        }
+                        if (showHistory) Box(Modifier.weight(1f)) {
+                            history.getOrNull(index)?.let { word ->
+                                AppListRow(word, modifier = appStandaloneRowBackground(),
+                                    showTopSeparator = false, showDisclosure = false,
+                                    onClick = { onKeyword(word) })
+                            }
+                        }
+                    }
                 }
             }
         } else {
             val page = if (kind == SearchKind.MUSIC) results else null
             val listPage = if (kind == SearchKind.PLAYLIST) playlists else null
+            if (suggestions.isNotEmpty() && !allPlatforms) {
+                item(key = "search-suggestion-heading") { SectionHeader("搜索联想", "") }
+                items(suggestions, key = { "suggestion:$it" }) { word ->
+                    AppListRow(word, modifier = appStandaloneRowBackground(), showTopSeparator = false,
+                        showDisclosure = false, onClick = { onKeyword(word) })
+                }
+            }
             if (loading) item(key = "search-busy") { InfoNote("正在搜索…") }
             if (page?.note?.isNotBlank() == true) item(key = "search-note") { InfoNote(page.note) }
             if (listPage?.note?.isNotBlank() == true) item(key = "playlist-note") { InfoNote(listPage.note) }
@@ -1217,21 +1669,21 @@ fun SearchOverlay(
                 if (results.items.isNotEmpty()) item(key = "search-result-title") {
                     SectionHeader("歌曲搜索结果", "已加载 ${results.items.size} 首 · 第 ${results.page} 页")
                 }
-                items(results.items, key = { "song:${it.platform.key}:${it.id}" }, contentType = { "song" }) { track ->
-                    SongRow(track, user, onSong)
+                items(results.items.distinctBy { "${it.platform.key}:${it.id}" }, key = { "song:${it.platform.key}:${it.id}" }, contentType = { "song" }) { track ->
+                    SongRow(track, user, onSong, showAlbum = true)
                 }
             } else {
                 if (playlists.items.isNotEmpty()) item(key = "playlist-result-title") {
                     SectionHeader("歌单搜索结果", "已加载 ${playlists.items.size} 个 · 第 ${playlists.page} 页")
                 }
-                items(playlists.items, key = { "playlist:${it.platform.key}:${it.id}" }) { collection ->
-                    GlasmioListRow(collection.name, subtitle = collection.subtitle.ifBlank { collection.platform.title },
-                        modifier = Modifier.glasmioGroupedListBackground(),
+                items(playlists.items.distinctBy { "${it.platform.key}:${it.id}:${it.kind}" }, key = { "playlist:${it.platform.key}:${it.id}:${it.kind}" }) { collection ->
+                    AppListRow(collection.name, subtitle = collection.subtitle.ifBlank { collection.platform.title },
+                        modifier = appStandaloneRowBackground(),
                         showTopSeparator = false,
                         leading = { Artwork(collection.cover, collection.platform, collection.name, Modifier.size(48.dp)) },
                         trailing = {
-                            GlasmioIconButton(onClick = { onSavePlaylist(collection) }, size = 40.dp) {
-                                SfIcon(if (user.isCollectionSaved(collection)) "heart.fill" else "heart",
+                            AppIconButton(onClick = { onSavePlaylist(collection) }, size = 40.dp) {
+                                AppIcon(if (user.isCollectionSaved(collection)) "heart.fill" else "heart",
                                     "收藏歌单", size = 18.dp,
                                     tint = if (user.isCollectionSaved(collection)) Color(0xFFEA394B) else LocalGlassColors.current.content)
                             }
@@ -1245,7 +1697,7 @@ fun SearchOverlay(
                 item(key = "empty-song-results") { InfoNote("没有找到匹配歌曲，请检查关键词或切换平台") }
             val more = if (kind == SearchKind.MUSIC) results.hasMore else playlists.hasMore
             if (more) item(key = "load-more") {
-                GlasmioButton(modifier = Modifier.fillMaxWidth(), onClick = onLoadMore) {
+                AppButton(modifier = Modifier.fillMaxWidth(), onClick = onLoadMore) {
                     Text(if (loadingMore) "正在加载下一页…" else "加载更多结果")
                 }
             }
@@ -1260,7 +1712,14 @@ fun MiniPlayer(player: AudioPlayer, compact: Boolean, onExpand: () -> Unit,
                onPrevious: () -> Unit, onNext: () -> Unit,
                onArtworkBoundsChanged: (Rect?) -> Unit = {}, hideArtwork: Boolean = false,
                modifier: Modifier = Modifier,
-               backdrop: Backdrop = LocalGlassBackdrop.current) {
+               backdrop: Backdrop = LocalGlassBackdrop.current,
+               collapseProgress: Float = if (compact) 1f else 0f,
+               colorOsBackdrop: CouiLayerBackdrop? = null) {
+    if (LocalColorOsFluidStyle.current) {
+        ColorOsMiniPlayer(player, compact, collapseProgress, onExpand, onPrevious, onNext,
+            onArtworkBoundsChanged, hideArtwork, modifier, colorOsBackdrop = colorOsBackdrop)
+        return
+    }
     val song = player.track
     val pointerKey = song?.let { "${it.platform.key}:${it.id}" } ?: "welcome"
     var drag by remember(pointerKey) { mutableFloatStateOf(0f) }
@@ -1299,10 +1758,10 @@ fun MiniPlayer(player: AudioPlayer, compact: Boolean, onExpand: () -> Unit,
         if (song == null) {
             Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 15.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                SfIcon(SfSymbol.MusicNote, "欢迎使用奶龙音乐", size = 18.dp,
+                AppIcon(SfSymbol.MusicNote, "欢迎使用奶龙音乐", size = 18.dp,
                     tint = LocalGlassColors.current.accent)
                 Spacer(Modifier.width(9.dp))
-                Text("欢迎使用奶龙音乐", style = IosTypography.subheadline,
+                Text("欢迎使用奶龙音乐", style = AppTypography.subheadline,
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         } else {
@@ -1317,25 +1776,178 @@ fun MiniPlayer(player: AudioPlayer, compact: Boolean, onExpand: () -> Unit,
                             .graphicsLayer { alpha = if (hideArtwork) 0f else 1f }, track = song)
                     Spacer(Modifier.width(if (compact) 6.dp else 9.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(song.title, style = if (compact) IosTypography.caption1 else IosTypography.subheadline,
+                        Text(song.title, style = if (compact) AppTypography.caption1 else AppTypography.subheadline,
                             fontWeight = FontWeight.SemiBold, maxLines = 1,
                             overflow = TextOverflow.Ellipsis)
-                        Text(song.artist.ifBlank { "未知歌手" }, style = if (compact) IosTypography.caption2 else IosTypography.caption1,
+                        Text(song.artist.ifBlank { "未知歌手" }, style = if (compact) AppTypography.caption2 else AppTypography.caption1,
                             color = LocalGlassColors.current.secondaryContent,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    GlasmioIconButton(onClick = { player.toggle() },
+                    AppIconButton(onClick = { player.toggle() },
                         size = if (compact) 34.dp else 44.dp) {
-                        SfIcon(if (player.playing) SfSymbol.PauseFilled else SfSymbol.PlayFilled,
+                        AppIcon(if (player.playing) SfSymbol.PauseFilled else SfSymbol.PlayFilled,
                             if (player.playing) "暂停" else "播放", size = if (compact) 18.dp else 20.dp)
                     }
                 }
-                val progress = if (player.duration > 0)
-                    (player.position.toFloat() / player.duration).coerceIn(0f, 1f) else 0f
-                Box(Modifier.fillMaxWidth().padding(top = if (compact) 1.dp else 3.dp).height(2.dp)
-                    .clip(Capsule()).background(LocalGlassColors.current.separator)) {
-                    Box(Modifier.fillMaxWidth(progress).fillMaxHeight()
-                        .background(LocalGlassColors.current.accent))
+                val trackColor = LocalGlassColors.current.separator
+                val progressColor = LocalGlassColors.current.accent
+                Canvas(Modifier.fillMaxWidth().padding(top = if (compact) 1.dp else 3.dp)
+                    .height(2.dp).clip(Capsule())) {
+                    val duration = player.duration
+                    val progress = if (duration > 0)
+                        (player.position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+                    drawRect(trackColor)
+                    drawRect(progressColor, size = androidx.compose.ui.geometry.Size(size.width * progress, size.height))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ColorOsMiniPlayer(
+    player: AudioPlayer,
+    compact: Boolean,
+    collapseProgress: Float,
+    onExpand: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onArtworkBoundsChanged: (Rect?) -> Unit,
+    hideArtwork: Boolean,
+    modifier: Modifier,
+    accessoryOnly: Boolean = false,
+    colorOsBackdrop: CouiLayerBackdrop? = null,
+) {
+    val song = player.track
+    val pointerKey = song?.let { "${it.platform.key}:${it.id}" } ?: "welcome"
+    val fraction = collapseProgress.coerceIn(0f, 1f)
+    var drag by remember(pointerKey) { mutableFloatStateOf(0f) }
+    val expandNow by rememberUpdatedState(onExpand)
+    val nextNow by rememberUpdatedState(onNext)
+    val previousNow by rememberUpdatedState(onPrevious)
+    val offset by animateFloatAsState(drag / 6f, animationSpec = spring(), label = "couiPlayerSwipe")
+    val navShape = colorOsSurfaceShape(
+        FloatingNavigationBarDefaults.Height / 2, COUIRoundCorner.CapsuleWeight)
+    val provider = rememberColorOsViewBackdrop(colorOsBackdrop)
+    val spec = FloatingNavigationBarDefaults.backdropSpec(COUITheme.colorScheme.isDark)
+    val blur = remember(provider, spec, navShape) {
+        provider?.materialBackdrop(spec, navShape) ?: Modifier
+    }
+    val surface = FloatingNavigationBarDefaults.color()
+    // FloatingNavigationBarCapsule: shape -> sampled background (or opaque bar color).
+    // Swipe transforms apply to the whole surface, including its edge and artwork.
+    Box(
+        modifier = modifier.graphicsLayer {
+            translationX = if (accessoryOnly) 0f else offset
+            scaleX = if (accessoryOnly) 1f else 1f + (kotlin.math.abs(offset) / 200f).coerceAtMost(.06f)
+        }.pointerInput(pointerKey) {
+            if (song == null) return@pointerInput
+            var dx = 0f
+            var dy = 0f
+            detectDragGestures(onDragStart = { dx = 0f; dy = 0f; drag = 0f },
+                onDrag = { change, amount ->
+                    dx += amount.x
+                    dy += amount.y
+                    drag = if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) dx.coerceIn(-160f, 160f) else 0f
+                    change.consume()
+                }, onDragEnd = {
+                    val threshold = 52.dp.toPx()
+                    if (dy < -threshold && kotlin.math.abs(dy) > kotlin.math.abs(dx)) expandNow()
+                    else if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
+                        if (dx > threshold) previousNow() else if (dx < -threshold) nextNow()
+                    }
+                    drag = 0f
+                }, onDragCancel = { drag = 0f })
+        }.clip(navShape)
+            .then(if (provider != null) blur else Modifier.background(surface, navShape))
+            .clickable(enabled = song != null, onClick = onExpand),
+    ) {
+        if (accessoryOnly) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (song == null) {
+                    COUIIcon(COUIIcons.Music, "暂无播放音乐", tint = COUITheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp))
+                } else {
+                    Artwork(song.cover, song.platform, song.title,
+                        Modifier.size(36.dp)
+                            .onGloballyPositioned { onArtworkBoundsChanged(it.boundsInRoot()) }
+                            .graphicsLayer { alpha = if (hideArtwork) 0f else 1f },
+                        circular = true, track = song)
+                    // A small native COUI play/pause indicator preserves playback state
+                    // without putting two overlapping touch targets into the accessory slot.
+                    Box(Modifier.align(Alignment.BottomEnd).padding(2.dp).size(24.dp)
+                        .clip(CircleShape).background(COUITheme.colorScheme.primary)
+                        .clickable { player.toggle() },
+                        contentAlignment = Alignment.Center) {
+                        COUIIcon(if (player.playing) COUIIcons.Pause else COUIIcons.Play,
+                            if (player.playing) "暂停" else "播放",
+                            tint = COUITheme.colorScheme.onPrimary, modifier = Modifier.size(12.dp))
+                    }
+                }
+            }
+        } else if (song == null) {
+            Row(Modifier.fillMaxSize().padding(horizontal = 15.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                COUIIcon(COUIIcons.Music, "欢迎使用奶龙音乐", tint = COUITheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(9.dp))
+                Text("欢迎使用奶龙音乐", style = COUITheme.textStyles.bodyM,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = COUITheme.colorScheme.labelPrimary)
+            }
+        } else {
+            Column(Modifier.fillMaxSize().padding(
+                horizontal = 12.dp - 4.dp * fraction,
+                vertical = 4.dp - 2.dp * fraction),
+                verticalArrangement = Arrangement.Center) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Artwork(song.cover, song.platform, song.title,
+                        Modifier.size(43.dp - 13.dp * fraction)
+                            .onGloballyPositioned { onArtworkBoundsChanged(it.boundsInRoot()) }
+                            .graphicsLayer { alpha = if (hideArtwork) 0f else 1f }, track = song)
+                    Spacer(Modifier.width(9.dp - 3.dp * fraction))
+                    Column(Modifier.weight(1f)) {
+                        Text(song.title, style = if (compact) COUITheme.textStyles.bodyS else COUITheme.textStyles.bodyM,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, color = COUITheme.colorScheme.labelPrimary)
+                        Text(song.artist.ifBlank { "未知歌手" }, style = COUITheme.textStyles.bodyXS,
+                            color = COUITheme.colorScheme.labelSecondary,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    COUIIconButton(onClick = { player.toggle() },
+                        modifier = Modifier.size(44.dp - 10.dp * fraction),
+                        cornerRadius = (44.dp - 10.dp * fraction) / 2,
+                        material = LocalCouiBlurEnabled.current, minWidth = 34.dp, minHeight = 34.dp) {
+                        COUIIcon(if (player.playing) COUIIcons.Pause else COUIIcons.Play,
+                            if (player.playing) "暂停" else "播放",
+                            tint = COUITheme.colorScheme.labelPrimary,
+                            modifier = Modifier.size(20.dp - 2.dp * fraction))
+                    }
+                }
+                if (!compact) {
+                    val duration = player.duration.coerceAtLeast(0)
+                    IntentSlider(
+                        value = if (duration > 0) (player.position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
+                        onValueChange = {},
+                        modifier = Modifier.fillMaxWidth().height(16.dp),
+                        enabled = false,
+                        showThumb = false,
+                        materialBackdrop = false,
+                        playbackState = if (player.playing) IntentSliderPlaybackState.Playing
+                            else IntentSliderPlaybackState.Paused,
+                        size = IntentSliderSize.Small,
+                        horizontalPadding = 2.dp,
+                    )
+                } else {
+                    val progress = if (player.duration > 0)
+                        (player.position.toFloat() / player.duration).coerceIn(0f, 1f) else 0f
+                    val trackColor = COUITheme.colorScheme.divider
+                    val progressColor = COUITheme.colorScheme.primary
+                    Canvas(Modifier.fillMaxWidth().height(2.dp).clip(CircleShape)) {
+                        drawRect(trackColor)
+                        drawRect(progressColor,
+                            size = androidx.compose.ui.geometry.Size(size.width * progress, size.height))
+                    }
                 }
             }
         }
@@ -1349,6 +1961,7 @@ fun GlasmioLandscapeNavigationRail(
     backdrop: Backdrop,
     onSearchBoundsChanged: (Rect) -> Unit,
     modifier: Modifier = Modifier,
+    labelMode: String = "图标+文本",
 ) {
     val colors = LocalGlassColors.current
     val entries = listOf(
@@ -1380,9 +1993,11 @@ fun GlasmioLandscapeNavigationRail(
                                 .clickable { onSelected(key) },
                                 verticalArrangement = Arrangement.Center,
                                 horizontalAlignment = Alignment.CenterHorizontally) {
-                                SfIcon(symbol, label, tint = if (selected) colors.accent else colors.content,
+                                if (labelMode != "仅文本") AppIcon(symbol, label,
+                                    tint = if (selected) colors.accent else colors.content,
                                     size = if (rowHeight < 44.dp) 19.dp else 22.dp)
-                                if (rowHeight >= 44.dp) Text(label, style = IosTypography.caption2,
+                                if (labelMode == "仅文本" || (labelMode != "仅图标" && rowHeight >= 44.dp))
+                                    Text(label, style = AppTypography.caption2,
                                     color = if (selected) colors.accent else colors.secondaryContent, maxLines = 1)
                             }
                         }
@@ -1394,9 +2009,15 @@ fun GlasmioLandscapeNavigationRail(
             }, backdrop = backdrop, shape = Capsule(), style = GlassSurfaceStyle.Navigation,
                 material = NavigationGlassMaterial.RegularLarge, sampleBackdrop = true,
                 onClick = { onSelected("search") }) {
-                SfIcon(SfSymbol.Search, "搜索", tint = if (selectedKey == "search") colors.accent else colors.content,
+                if (labelMode == "仅文本") Text("搜索", style = AppTypography.caption1,
+                    color = if (selectedKey == "search") colors.accent else colors.content)
+                else AppIcon(SfSymbol.Search, "搜索", tint = if (selectedKey == "search") colors.accent else colors.content,
                     size = 22.dp)
             }
         }
     }
 }
+
+@Composable
+private fun appStandaloneRowBackground(): Modifier =
+    if (LocalColorOsFluidStyle.current) Modifier else Modifier.glasmioGroupedListBackground()

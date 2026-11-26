@@ -804,7 +804,7 @@ internal fun Modifier.navigationGlassBackgroundResolved(
                 if (nativeOptics) {
                     nativeNavigationGlassFilter(
                         geometry, isDark,
-                        blurRadius = if (blurRadius.value.isFinite()) blurRadius.toPx() else geometry.blurRadius * density,
+                        blurRadius = (if (blurRadius.value.isFinite()) blurRadius.toPx() else geometry.blurRadius * density) * appearance.blurMultiplier.coerceIn(1f, 2.4f),
                         refractionEnabled = appearance.usesRefraction,
                         clear = material == NavigationGlassMaterial.Clear,
                         field = nativeField,
@@ -812,7 +812,7 @@ internal fun Modifier.navigationGlassBackgroundResolved(
                         darkFraction = darkFraction,
                     )
                 } else {
-                    val frost = if (blurRadius.value.isFinite()) blurRadius.toPx() else geometry.blurRadius * density
+                    val frost = (if (blurRadius.value.isFinite()) blurRadius.toPx() else geometry.blurRadius * density) * appearance.blurMultiplier.coerceIn(1f, 2.4f)
                     val explicitOptics: io.github.neoruaa.glasmio.glass.render.BackdropEffectScope.() -> Unit = {
                         if (nativeRecipe == null && !preserveBackdropColors) vibrancy()
                         blur(frost)

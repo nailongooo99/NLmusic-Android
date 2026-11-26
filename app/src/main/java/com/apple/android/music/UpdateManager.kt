@@ -32,7 +32,6 @@ sealed interface VersionGate {
 
 data class UpdateChannel(val name: String, val url: String)
 data class UpdateRelease(val message: String, val channels: List<UpdateChannel>, val sha256: String?)
-
 /** Only metadata read/download. Android's own package installer owns every install decision. */
 class UpdateManager(private val context: Context) {
     companion object {
@@ -43,7 +42,8 @@ class UpdateManager(private val context: Context) {
     }
 
     private val prefs = context.getSharedPreferences("nailong_update", Context.MODE_PRIVATE)
-    private val currentVersion: String = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0"
+    private val currentVersion: String = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "2.0"
+    val installedVersion: String get() = currentVersion
 
     var gate by mutableStateOf<VersionGate>(VersionGate.Checking)
         private set
@@ -57,7 +57,6 @@ class UpdateManager(private val context: Context) {
         private set
     var downloaded by mutableStateOf<Uri?>(null)
         private set
-
     suspend fun check() {
         gate = VersionGate.Checking
         val outcome = withContext(Dispatchers.IO) {
@@ -213,6 +212,8 @@ class UpdateManager(private val context: Context) {
                 staging.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
+                        // User input wins over discretionary update downloading.
+                        InteractionNetworkGate.awaitIdleOnWorker()
                         val n = input.read(buffer)
                         if (n < 0) break
                         count += n
@@ -302,21 +303,55 @@ internal object SafeNet {
             !uri.host.orEmpty().contains(":")
     } catch (_: Exception) { false }
 
-    fun connect(url: String): HttpURLConnection {
+    /** LX UserApi v2 allows HTTP audio CDNs. Reject local hosts just like HTTPS URLs,
+     * but never change a signed HTTP URL into HTTPS (that breaks its CDN signature).
+     * This is for music transport only; updates and source scripts remain HTTPS-only. */
+    fun validAudio(value: String): Boolean = validHttps(value) ||
+        (value.startsWith("http://", ignoreCase = true) &&
+            validHttps("https://" + value.substring(7)))
+
+    /** Blocking worker-only preflight; URLConnection may resolve again, so this is not DNS pinning. */
+    internal fun requirePublicHost(value: String) {
+        if (!validAudio(value)) throw IOException("非公网 HTTP/HTTPS 地址")
+        val host = java.net.URI(value).host ?: throw IOException("无效域名")
+        val addresses = java.net.InetAddress.getAllByName(host)
+        if (addresses.isEmpty() || addresses.any { address ->
+                val raw = address.address
+                val first = raw[0].toInt() and 255
+                val second = raw[1].toInt() and 255
+                address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress ||
+                    address.isSiteLocalAddress || address.isMulticastAddress ||
+                    (raw.size == 4 && (first == 0 || first == 100 && second in 64..127 ||
+                        first == 198 && second in 18..19 || first >= 224)) ||
+                    (raw.size == 16 && (first and 0xfe) == 0xfc)
+            }) throw IOException("拒绝非公网 DNS 解析结果")
+    }
+
+    fun connect(url: String, connectTimeoutMs: Int = 12_000, readTimeoutMs: Int = 30_000): HttpURLConnection {
         if (!validHttps(url)) throw IOException("仅支持可信 HTTPS 公网地址")
+        InteractionNetworkGate.awaitIdleOnWorker()
         var target = url
         repeat(5) {
+            requirePublicHost(target)
             val conn = (URL(target).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 12000
-                readTimeout = 30000
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
                 instanceFollowRedirects = false
                 setRequestProperty("User-Agent", "NailongMusic/1.0 (Android)")
             }
-            val code = conn.responseCode
+            val code = try {
+                conn.responseCode
+            } catch (error: IOException) {
+                conn.disconnect()
+                throw error
+            }
             if (code !in 301..303 && code !in 307..308) return conn
-            val location = conn.getHeaderField("Location") ?: throw IOException("缺少跳转地址")
-            target = URL(URL(target), location).toString()
-            conn.disconnect()
+            try {
+                val location = conn.getHeaderField("Location") ?: throw IOException("缺少跳转地址")
+                target = URL(URL(target), location).toString()
+            } finally {
+                conn.disconnect()
+            }
             if (!validHttps(target)) throw IOException("不允许非 HTTPS 重定向")
         }
         throw IOException("重定向次数过多")
@@ -326,7 +361,7 @@ internal object SafeNet {
         val conn = connect(url)
         return try {
             if (conn.responseCode !in 200..299) throw IOException("HTTP ${conn.responseCode}")
-            val bytes = conn.inputStream.use { it.readNBytes(limit + 1) }
+            val bytes = conn.inputStream.use { InteractionNetworkGate.readLimited(it, limit) }
             if (bytes.size > limit) throw IOException("响应文件过大")
             bytes
         } finally { conn.disconnect() }

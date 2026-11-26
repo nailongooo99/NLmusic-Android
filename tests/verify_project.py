@@ -71,10 +71,10 @@ check("All app resources are valid XML", True)
 manifest_src = manifest.read_text()
 gradle_src = (APP/"build.gradle.kts").read_text()
 check("Package ID com.apple.android.music", 'applicationId = "com.apple.android.music"' in gradle_src)
-check("Version 1.0", 'versionName = "1.0"' in gradle_src)
+check("Version 3.0", 'versionName = "3.0"' in gradle_src and 'versionCode = 3' in gradle_src)
 check("minSdk 33", "minSdk = 33" in gradle_src)
 check("Network permission", "android.permission.INTERNET" in manifest_src)
-check("Cleartext traffic disabled", 'usesCleartextTraffic="false"' in manifest_src)
+check("LX UserApi HTTP media transport allowed", 'usesCleartextTraffic="true"' in manifest_src)
 check("Root includes app module", 'include(":app")' in (ROOT/"settings.gradle.kts").read_text())
 check("Both reference codebases retained", (ROOT/"glasmio-ui/src/main").is_dir()
     and (ROOT/"reference/lx-music-mobile/src/utils/musicSdk").is_dir())
@@ -94,8 +94,8 @@ check("All five music providers", all(x in models for x in
     ('QQ("tx"', 'NETEASE("wy"', 'KUGOU("kg"', 'KUWO("kw"', 'MIGU("mg"')))
 check("All requested playlist sorting options", all(x in models for x in
     ('RECOMMEND("推荐")', 'HOT("最热")', 'NEW("最新")', 'COLLECT("热藏")', 'RISE("飙升")')))
-check("Glasmio search and scroll", all(x in main for x in
-    ("GlasmioFloatingSearch", "GlasmioNavigationBarWithTrailingItem", "GlasmioPinnedPage",
+check("Adaptive search/navigation and scroll", all(x in main for x in
+    ("AppFloatingSearch", "GlasmioNavigationBarWithTrailingItem", "AppPinnedPage",
      "rememberGlasmioHeaderCollapse", "rememberGlasmioHeaderScrollEdge")))
 check("Liquid Glass default opt-in with existing GPU recovery guard",
     'val liquidGlassEnabled: Boolean = false' in models
@@ -110,10 +110,10 @@ check("Interrupted glass session triggers persistent compat recovery",
     and 'user.acknowledgeGlassTrial()' not in main)
 check("Opaque Glasmio fallback skips GPU backdrop recording",
     'GlasmioBackdropProvider(emptyBackdrop())' in main
-    and 'if (liquidGlassEnabled)' in main
+    and 'if (liquidGlassEnabled) {' in main
     and 'reduceTransparency = !liquidGlassEnabled' in main)
 check("Background staging never automatically retries locked glass",
-    'user.dataLoaded && updater.gate is VersionGate.Ready' in main
+    'user.dataLoaded && introCompleted && updater.gate is VersionGate.Ready' in main
     and 'MusicRuntime.isForeground' in main
     and 'glassRetryTimedOut' not in main)
 check("Backdrop host uses uniform-fill Glasmio capture",
@@ -121,11 +121,11 @@ check("Backdrop host uses uniform-fill Glasmio capture",
 check("Page sampled separately from glass navigation/search/player",
     'Box(Modifier.fillMaxSize().nestedScroll(navScroll.nestedScrollConnection))' in main
     and 'Modifier.matchParentSize().then(' in main
-    and main.count('Modifier.glassBackdropSource(backdrop)') == 1
-    and main.index('Modifier.glassBackdropSource(backdrop)') < main.index('GlasmioNavigationBarWithTrailingItem(')
+    and main.count('Modifier.glassBackdropSource(backdropLayer)') == 1
+    and main.index('Modifier.glassBackdropSource(backdropLayer)') < main.index('GlasmioNavigationBarWithTrailingItem(')
     < main.index('MiniPlayer(player, compact, onExpand'))
 check("Glass setting is presented in the original Glasmio preferences",
-    'GlasmioSwitchPreference(title = { Text("液态玻璃折射（实验性）") }' in screens
+    'AppSwitchPreference(title = { Text("液态玻璃折射（实验性）") }' in screens
     and 's.copy(liquidGlassEnabled = it)' in screens)
 check("Built-in source index URL", 'https://www.nailong.link/nlmusic/yinyuan.md' in remote)
 check("Cloud JS scripts not displayed in user screens", "yinyuan.md" not in screens
@@ -133,10 +133,10 @@ check("Cloud JS scripts not displayed in user screens", "yinyuan.md" not in scre
 check("LX v2 source JS bridge present and cloud source enabled", 
     (APP/"src/main/assets/lx-user-api-bridge.js").is_file()
     and (PACKAGE/"UserApiEngine.kt").is_file()
-    and "cloud.sourceUrls + user.customScriptUrls" in (PACKAGE/"UserApiEngine.kt").read_text())
+    and "user.customScriptUrls + cloud.sourceUrls" in (PACKAGE/"UserApiEngine.kt").read_text())
 full_player = (PACKAGE/"FullPlayer.kt").read_text()
 check("Full player uses original Glasmio UI", "fun FullPlayerSheet(" in full_player
-    and all(token in full_player for token in ("GlasmioBackdropHost(", "GlasmioSlider(", "GlasmioIconButton(", "GlasmioSegmentedControl(")))
+    and all(token in full_player for token in ("GlasmioBackdropHost(", "AppSlider(", "AppIconButton(", "AppSegmentedControl(")))
 check("No music links opened in external browsers", "ACTION_VIEW" not in main and "onOpenOfficial" not in screens)
 updater = (PACKAGE/"UpdateManager.kt").read_text()
 check("Mandatory version gate and HTTPS server version", "VersionGate.Required" in updater
@@ -151,7 +151,7 @@ check("Source-specific metadata/cryptographic adapters", all((PACKAGE/name).is_f
 check("SHA1 QQ signature OOB handled", "hash.getOrNull(it)" in (PACKAGE/"MusicSignatures.kt").read_text())
 check("Server setup instructions provided", (ROOT/"docs/UPDATE_SERVER_EXAMPLE.md").is_file())
 readme=(ROOT/"README.md").read_text()
-check("README contains original required sentence", "软件的所有ui等设计风格/语言都必须以考我给你上传的Glasmio-main.zip" in readme
+check("README contains updated original required sentence", "软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip" in readme
     and "禁止修改其他任何代码！。" in readme)
 check("Beginner development guide exists", (ROOT/"docs/NAILONG_DEVELOPMENT.md").is_file())
 print(f"\n{tests} offline structural assertions passed.")

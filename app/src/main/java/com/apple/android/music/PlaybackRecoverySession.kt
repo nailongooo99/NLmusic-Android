@@ -28,7 +28,6 @@ internal class PlaybackRecoverySession(
 
     fun adoptAlternative(track: MusicTrack) {
         trackKey = "${track.platform.key}:${track.id}"
-        rejected.clear()
     }
 
     /** Never reopen a known-broken URL or keep retrying indefinitely. */

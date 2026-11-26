@@ -1,0 +1,4 @@
+private/config.php
+private/vendor/
+private/*.mmdb
+private/composer.lock

@@ -97,6 +97,10 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sign
 
+/** App-level presentation choice; native Glasmio glass shape, gesture and hit targets stay intact. */
+enum class NavigationTabDisplayMode { ICON_AND_TEXT, ICON_ONLY, TEXT_ONLY }
+val LocalNavigationTabDisplayMode = staticCompositionLocalOf { NavigationTabDisplayMode.ICON_AND_TEXT }
+
 @androidx.compose.runtime.Immutable
 data class GlasmioTabItem<T>(
     val key: T,
@@ -1189,7 +1193,8 @@ private fun <T> NavigationTabContent(
     onIconBoundsChanged: ((Rect) -> Unit)? = null,
 ) {
     val colors = LocalGlassColors.current
-    SfIcon(
+    val displayMode = LocalNavigationTabDisplayMode.current
+    if (displayMode != NavigationTabDisplayMode.TEXT_ONLY) SfIcon(
         symbol = item.symbol,
         contentDescription = item.contentDescription,
         tint = if (selected) selectedIconTint ?: colors.accent else colors.content,
@@ -1200,7 +1205,8 @@ private fun <T> NavigationTabContent(
         fitGlyphToBounds = false,
         modifier = Modifier
             .then(
-                if (labelAlpha != null) Modifier.navigationTabIconPadding(labelAlpha)
+                if (displayMode == NavigationTabDisplayMode.ICON_ONLY) Modifier
+                else if (labelAlpha != null) Modifier.navigationTabIconPadding(labelAlpha)
                 else Modifier.padding(top = 3.dp),
             )
             .then(
@@ -1222,27 +1228,29 @@ private fun <T> NavigationTabContent(
                 },
             ),
     )
-    Text(
+    if (displayMode != NavigationTabDisplayMode.ICON_ONLY) Text(
         text = item.label,
-        color = colors.content,
-        style = NavigationLabelStyle,
+        color = if (displayMode == NavigationTabDisplayMode.TEXT_ONLY && selected) colors.accent else colors.content,
+        style = if (displayMode == NavigationTabDisplayMode.TEXT_ONLY)
+            IosTypography.subheadline.copy(fontSize = 13.sp) else NavigationLabelStyle,
         fontWeight = if (selectedContentSource) FontWeight.SemiBold else FontWeight.Medium,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier
             .widthIn(max = labelMaxWidth)
             .then(
-                if (labelAlpha != null) {
+                if (labelAlpha != null && displayMode != NavigationTabDisplayMode.TEXT_ONLY) {
                     Modifier.collapseVertically(labelAlpha)
                 } else {
                     Modifier
                 },
             )
-            .padding(top = 1.dp, bottom = 4.dp)
+            .padding(top = if (displayMode == NavigationTabDisplayMode.TEXT_ONLY) 0.dp else 1.dp,
+                bottom = if (displayMode == NavigationTabDisplayMode.TEXT_ONLY) 0.dp else 4.dp)
             .then(
                 if (labelAlpha != null || (selected && selectedColorFilter != null) || rasterizeBeforeScale) {
                     Modifier.graphicsLayer {
-                        if (labelAlpha != null) {
+                        if (labelAlpha != null && displayMode != NavigationTabDisplayMode.TEXT_ONLY) {
                             alpha = labelAlpha().coerceIn(0f, 1f)
                         }
                         if (selected) {

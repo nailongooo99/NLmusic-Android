@@ -211,6 +211,26 @@ class ListeningStatistics(context: Context) : SQLiteOpenHelper(context.applicati
         lastClock = 0L
     }
 
+    /** Local chart identities for the CurrentMusicX-style record wall; no database migration. */
+    fun topListenedTracks(limit: Int = 20): List<MusicTrack> = records()
+        .groupBy { it.key }
+        .values.asSequence()
+        .mapNotNull { rows ->
+            val latest = rows.lastOrNull() ?: return@mapNotNull null
+            val platform = Platform.entries.firstOrNull { it.key == latest.platform }
+                ?: return@mapNotNull null
+            val id = latest.key.substringAfter(':', "").takeIf { it.isNotBlank() }
+                ?: return@mapNotNull null
+            val plays = rows.sumOf { it.plays.toLong() }
+            val listened = rows.sumOf { it.millis }
+            Triple(MusicTrack(id, latest.title, latest.artist, platform), plays, listened)
+        }
+        .sortedWith(compareByDescending<Triple<MusicTrack, Long, Long>> { it.second }
+            .thenByDescending { it.third })
+        .take(limit.coerceIn(1, 30))
+        .map { it.first }
+        .toList()
+
     fun snapshot(): ListeningSnapshot {
         val all = records()
         val today = LocalDate.now()
