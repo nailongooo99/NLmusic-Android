@@ -43,7 +43,7 @@ checks = {
     '7 desktop text-only overlay and provider word highlighting':
        'background = null' in D and 'setShadowLayer(0f' in D and
        'LyricRepository.get(context, track)' in D and 'SpannableStringBuilder' in D and
-       'word.text.codePointCount' in D and 'song?.title' not in D,
+       'TimedLyricSweep(line.words' in D and 'song?.title' not in D,
     '8 consistent red solid and outline favorites':
        'Color(0xFFEA394B)' in S and '"heart.fill" else "heart"' in S and
        'Stroke(width =' in S and 'outlineColor = LocalGlassColors.current.content' in S,
@@ -72,10 +72,10 @@ checks = {
        'MusicResourceCache.audioCache(context)' in P and 'CacheDataSource.Factory()' in P and
        'MusicResourceCache.prefetch(app, song.playableUri, user(app).settings.preloadOnMetered)' in R and
        'setLength(12L * 1024 * 1024)' in C,
-    '16 four individually selectable resource categories; no preferences deletion':
-       'listOf("audio", "artworks", "lyrics", "ui")' in C and
-       'fun clear(context: Context, selected: Set<String>)' in C and
-       all(x in V for x in ('deleteAudio','deleteArtwork','deleteLyrics','deleteUi')) and
+    '16 five categories with individually selectable resources; no preferences deletion':
+       'listOf("audio", "artworks", "lyrics", "catalog", "ui")' in C and
+       'fun clearEntries(context: Context, selected: Set<Entry>)' in C and
+       all(x in V for x in ('items(visible', 'selected = emptySet()', 'MusicResourceCache.clearEntries')) and
        'getSharedPreferences' not in C,
     '17 landscape native Glasmio surface and optical material':
        'fun GlasmioLandscapeNavigationRail' in S and 'NavigationGlassMaterial.RegularLarge' in S and

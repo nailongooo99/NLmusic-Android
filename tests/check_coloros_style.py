@@ -25,16 +25,16 @@ checks = {
         and 'putString("uiStyle", next.uiStyle' in models
         and '"ColorOS流体"' in models,
     "UI style selector precedes theme color":
-        theme_group.index('GlasmioCascadeChoiceRow("UI样式选择"')
+        theme_group.index('GlasmioCascadeChoiceRow("UI样式"')
         < theme_group.index('GlasmioCascadeChoiceRow("主题颜色"')
         and 'ColorOsChoice(title, value, choices, onSelect)' in settings,
     "COUI scaffold, large top bar, and top bar blur are wired":
         all(token in ui for token in (
-            "ColorOsRootScaffold", "TopAppBar(", "COUIScrollBehavior()", "TopAppBarGlow(",
+            "ColorOsRootScaffold", "TopAppBar(", "COUIScrollBehavior()", "ColorOsNeutralTopGlow(",
         )),
     "COUI floating tabs and expandable search are wired":
         all(token in ui for token in (
-            "FloatingNavigationBar(", "FloatingNavigationBarItem(", "expansionVisible = true",
+            "FloatingNavigationBar(", "FloatingNavigationBarItem(", "FloatingNavigationBarAccessory(",
             "SearchBar(", "InputField(", "CancelButton(",
         )),
     "COUI dropdowns cover settings and platform selection":
@@ -60,7 +60,7 @@ checks = {
         and "playerContent(emptyBackdrop())" in player,
     "ColorOS theme branch is selectable from pinned app pages":
         "AppPinnedPage(" in main and "ColorOsPinnedPage(" in ui
-        and "ColorOsFloatingNavigationBar(" in main
+        and "ColorOsBottomChrome(" in main and "ColorOsFloatingNavigationBar(" in ui
         and "ColorOsNavigationRail(" in main,
     "COUI mini player morphs with scroll and uses the COUI progress component":
         "collapseProgress = compactProgress.value" in main
@@ -71,7 +71,7 @@ checks = {
         "BoxWithConstraints(modifier, contentAlignment = Alignment.Center)" in ui
         and "FloatingNavigationBarDefaults.ItemMaxWidth * 4" in ui
         and "horizontalOutSidePadding = 0.dp" in ui
-        and "Modifier.size(FloatingNavigationBarDefaults.Height)" in ui
+        and "Modifier.size(FloatingNavigationBarDefaults.ExpansionSlotSize)" in ui
         and "ColorOsBottomChrome(" in main and "val reserved = (slot + gap) * shrink" in ui,
     "navigation display setting is passed to COUI portrait and landscape bars":
         main.count("labelMode = user.settings.floatingBarLabelMode") >= 4
@@ -87,9 +87,9 @@ checks = {
     "COUI Android dependencies match the uploaded 2.1.0 source":
         all(f'implementation("io.github.suqi8.coui.kmp:{name}-android:2.1.0")' in gradle
             for name in ("coui-ui", "coui-preference", "coui-icons", "coui-blur")),
-    "version and update endpoint are 3.0 and banbenhao.md":
-        'versionName = "3.0"' in gradle and 'versionCode = 3' in gradle
-        and "https://www.nailong.link/nlmusic/banbenhao.md" in updater,
+    "version and update endpoint are 3.1 and aaabanbenhao.md":
+        'versionName = "3.1"' in gradle and 'versionCode = 4' in gradle
+        and "https://www.nailong.link/nlmusic/aaabanbenhao.md" in updater,
     "README includes the exact Glasmio and COUI prompt":
         "软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip"
         in readme and "coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）"

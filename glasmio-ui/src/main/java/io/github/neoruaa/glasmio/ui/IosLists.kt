@@ -5,6 +5,7 @@ import io.github.neoruaa.glasmio.glass.*
 import io.github.neoruaa.glasmio.icons.*
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.LocalContentColor
@@ -183,22 +184,23 @@ fun GlasmioListRow(
             Column(Modifier.weight(1f)) {
                 IosSheetText(
                     title,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE, repeatDelayMillis = 1800, initialDelayMillis = 650),
                     style = IosTypography.body,
                     color = if (titleColor == Color.Unspecified) colors.content else titleColor,
                     useMaterial = titleColor == Color.Unspecified,
                     textAlign = titleAlignment,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Clip,
                 )
                 subtitle?.let {
                     IosSheetText(
                         it,
+                        modifier = Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE, repeatDelayMillis = 1800, initialDelayMillis = 650),
                         style = IosTypography.subheadline,
                         color = colors.secondaryContent,
                         role = IosSheetTextRole.Secondary,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        overflow = TextOverflow.Clip,
                     )
                 }
             }

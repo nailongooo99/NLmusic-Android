@@ -254,6 +254,11 @@ class MediaPlaybackService : Service() {
         this, code, Intent(this, MediaPlaybackService::class.java).setAction(action),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        ActivityAnalytics.endSession()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         handler.removeCallbacks(progressTicker)
         active = null

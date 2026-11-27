@@ -15,7 +15,7 @@ checks = {
     "mini bar and full player share a measured cover flight": all(x in main for x in ("PlayerArtworkFlight(", "miniArtworkBounds", "playerArtworkBounds")) and
         all(x in full for x in ("snapshotFlow {", "translationX = centerX", "translationY = centerY")),
     "immersive cover artwork uses album palette and full-screen blur": all(x in full for x in ("sampledColor(bitmap)", "blurArtwork(bitmap)", "Brush.verticalGradient")),
-    "actual lyric timing": "word.startMs" in full and "word.durationMs" in full,
+    "actual lyric timing": "TimedLyricSweep(line.words" in full and "word.startMs" in read('TimedLyricSweep.kt') and "word.durationMs" in read('TimedLyricSweep.kt'),
     "five provider cases": all(detail.count("Platform."+p+" ->") >= 2 for p in ("QQ", "NETEASE", "KUGOU", "KUWO", "MIGU")),
     "comment sort and pagination": all(x in full for x in ('true to "热门"', 'false to "最新"', "page++", "data.nextCursor")),
     "four playback modes": all(x in models for x in ("ORDER", "REPEAT_ALL", "REPEAT_ONE", "SHUFFLE")),

@@ -8,6 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URI
@@ -15,18 +17,19 @@ import java.net.URL
 import java.util.UUID
 
 /**
- * Foreground usage analytics, enabled by default and user-disableable. Does not read Android ID, IMEI, serial,
+ * Process-lifetime page usage analytics, enabled by default and user-disableable. Does not read Android ID, IMEI, serial,
  * MAC, accounts, location, search terms, track titles or device fingerprints.
  * An installation token survives a reboot/update, not a reinstall or reset.
  */
 internal object ActivityAnalytics {
     // Set to the deployed HTTPS endpoint before building. Empty = no network.
-    private const val ENDPOINT = ""
+    private val ENDPOINT = BuildConfig.ANALYTICS_ENDPOINT
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queue = Channel<Report>(capacity = 32)
     @Volatile private var generation = 0L
     private var session = UUID.randomUUID().toString()
     private var active: Visit? = null
+    private var heartbeatJob: Job? = null
 
     private data class Visit(val context: Context, val installation: String, val session: String,
         val id: String, val page: String, val started: Long)
@@ -45,6 +48,7 @@ internal object ActivityAnalytics {
 
     @Synchronized fun visit(context: Context, page: String): String? {
         if (ENDPOINT.isBlank()) return null
+        active?.takeIf { it.page == page }?.let { publish(false); return it.id }
         leave()
         val app = context.applicationContext
         val prefs = preferences(app)
@@ -53,7 +57,14 @@ internal object ActivityAnalytics {
         }
         active = Visit(app, id, session, UUID.randomUUID().toString(), page, SystemClock.elapsedRealtime())
         publish(false)
-        return active?.id
+        val visitId = active?.id ?: return null
+        heartbeatJob = scope.launch {
+            while (true) {
+                delay(30_000L)
+                heartbeat(visitId)
+            }
+        }
+        return visitId
     }
 
     @Synchronized fun heartbeat(visitId: String) {
@@ -64,15 +75,19 @@ internal object ActivityAnalytics {
         if (visitId != null && active?.id != visitId) return
         publish(true)
         active = null
+        heartbeatJob?.cancel()
+        heartbeatJob = null
     }
 
-    @Synchronized fun foregroundStopped() {
+    @Synchronized fun endSession() {
         leave()
         session = UUID.randomUUID().toString()
     }
 
     @Synchronized fun disable(context: Context) {
         generation++
+        heartbeatJob?.cancel()
+        heartbeatJob = null
         active = null
         session = UUID.randomUUID().toString()
         preferences(context.applicationContext).edit().remove("installation").apply()
@@ -80,7 +95,7 @@ internal object ActivityAnalytics {
 
     private fun publish(closed: Boolean) {
         val visit = active ?: return
-        val elapsed = ((SystemClock.elapsedRealtime() - visit.started) / 1000).coerceIn(0L, 86400L)
+        val elapsed = ((SystemClock.elapsedRealtime() - visit.started) / 1000).coerceIn(0L, Int.MAX_VALUE.toLong())
         queue.trySend(Report(visit, elapsed, closed, generation))
     }
 
@@ -98,7 +113,7 @@ internal object ActivityAnalytics {
             .put("model", Build.MODEL.take(80)).put("brand", Build.MANUFACTURER.take(60))
             .put("soc", Build.SOC_MODEL.take(80)).put("soc_vendor", Build.SOC_MANUFACTURER.take(60))
             .put("os", Build.VERSION.RELEASE.take(30)).put("sdk", Build.VERSION.SDK_INT)
-            .put("app", "2.0")
+            .put("app", runCatching { visit.context.packageManager.getPackageInfo(visit.context.packageName, 0).versionName }.getOrNull() ?: "3.1")
         var connection: HttpURLConnection? = null
         try {
             val c = (URL(ENDPOINT).openConnection() as HttpURLConnection).also { connection = it }

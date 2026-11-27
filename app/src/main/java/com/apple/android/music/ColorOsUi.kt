@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,9 +41,13 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioNavigationScrollState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +57,8 @@ import androidx.compose.ui.graphics.vector.ImageVector.Builder
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.TextLayoutResult
@@ -74,6 +81,15 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import io.github.suqi8.coui.kmp.basic.FloatingNavigationBarDefaults
+import io.github.suqi8.coui.kmp.basic.FloatingNavigationBar
+import io.github.suqi8.coui.kmp.basic.MarqueeText
+import io.github.suqi8.coui.kmp.blur.TopAppBarGlowDefaults
+import io.github.suqi8.coui.kmp.blur.BlurColors
+import io.github.suqi8.coui.kmp.blur.progressiveTextureBlur
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.onSizeChanged
 import io.github.suqi8.coui.kmp.effect.LocalCOUIMaterialEffectEnabled
 import io.github.neoruaa.glasmio.core.GlassColors
 import io.github.neoruaa.glasmio.core.GlassAppearance
@@ -88,7 +104,9 @@ import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 import io.github.neoruaa.glasmio.scaffold.GlasmioSearchTransition
 import io.github.suqi8.coui.kmp.basic.CancelButton
 import io.github.suqi8.coui.kmp.basic.COUIScrollBehavior
-import io.github.suqi8.coui.kmp.basic.FloatingNavigationBar
+import io.github.suqi8.coui.kmp.basic.ToolbarSearchState
+import io.github.suqi8.coui.kmp.basic.ToolbarFloatingSearchBar
+import io.github.suqi8.coui.kmp.basic.toolbarSearchEntry
 import io.github.suqi8.coui.kmp.basic.FloatingNavigationBarAccessory
 import io.github.suqi8.coui.kmp.basic.FloatingNavigationBarItem
 import io.github.suqi8.coui.kmp.basic.Icon
@@ -106,7 +124,6 @@ import io.github.suqi8.coui.kmp.basic.ToolbarTextButton
 import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.blur.MaterialBlendMode
 import io.github.suqi8.coui.kmp.blur.MaterialBlurStyle
-import io.github.suqi8.coui.kmp.blur.TopAppBarGlow
 import io.github.suqi8.coui.kmp.blur.ViewBlurStyle
 import io.github.suqi8.coui.kmp.blur.couiMaterialBlur
 import io.github.suqi8.coui.kmp.blur.couiViewBlur
@@ -295,11 +312,12 @@ internal fun ColorOsPinnedPage(
     actions: @Composable RowScope.() -> Unit = {},
     content: @Composable BoxScope.(PaddingValues) -> Unit,
 ) {
-    val backdrop = rememberLayerBackdrop()
+    val blurEnabled = LocalCouiBlurEnabled.current && isRuntimeShaderSupported()
+    val backdrop = if (blurEnabled) androidx.compose.runtime.key(COUITheme.colorScheme.isDark) { rememberLayerBackdrop() } else null
     val scroll = COUIScrollBehavior()
     val viewBackdrop = rememberColorOsViewBackdrop(backdrop)
     val popupBlur = rememberColorOsPopupBlur(backdrop)
-    val surface = COUITheme.colorScheme.backgroundWithCard
+    val surface = COUITheme.colorScheme.backgroundWithCard.copy(alpha = 1f)
     val configuration = LocalConfiguration.current
     val titlePadding = TopAppBarDefaults.horizontalPadding(
         configuration.screenWidthDp.dp,
@@ -314,8 +332,14 @@ internal fun ColorOsPinnedPage(
         if (coordinates.isAttached) onLargeTitleBoundsChanged?.invoke(Rect(
             coordinates.localToRoot(bounds.topLeft), coordinates.localToRoot(bounds.bottomRight)))
     }
-    val material = LocalCouiBlurEnabled.current
+    val material = blurEnabled && backdrop != null
     val titleColor = COUITheme.colorScheme.labelPrimary
+    val density = LocalDensity.current
+    var navigationWidth by remember { mutableStateOf(0) }
+    var actionsWidth by remember { mutableStateOf(0) }
+    val collapsed = scroll.state.heightOffsetLimit != -Float.MAX_VALUE &&
+        scroll.state.heightOffsetLimit < 0f &&
+        scroll.state.displayedHeightOffset / scroll.state.heightOffsetLimit >= .9999f
     io.github.suqi8.coui.kmp.basic.Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = surface,
@@ -326,31 +350,47 @@ internal fun ColorOsPinnedPage(
                     title = title,
                     modifier = Modifier.fillMaxWidth(),
                     color = if (material) Color.Transparent else surface,
-                    titleColor = titleColor.copy(alpha = titleColor.alpha * largeTitleAlpha().coerceIn(0f, 1f)),
+                    titleColor = if (collapsed) Color.Transparent else titleColor.copy(alpha = titleColor.alpha * largeTitleAlpha().coerceIn(0f, 1f)),
                     largeTitleColor = titleColor.copy(alpha = titleColor.alpha * largeTitleAlpha().coerceIn(0f, 1f)),
                     titlePadding = titlePadding,
                     dividerColor = COUITheme.colorScheme.divider,
                     navigationIcon = {
                         if (onNavigateBack != null) {
-                            IconButton(onClick = onNavigateBack, material = material) {
-                                Icon(COUIIcons.Back, "返回")
+                            Box(Modifier.onSizeChanged { navigationWidth = it.width }) {
+                                IconButton(onClick = onNavigateBack, material = material) {
+                                    Icon(COUIIcons.Back, "返回")
+                                }
                             }
                         }
                     },
-                    actions = actions,
+                    actions = {
+                        Row(Modifier.onSizeChanged { actionsWidth = it.width },
+                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(TopAppBarDefaults.ActionItemSpacing),
+                            verticalAlignment = Alignment.CenterVertically, content = actions)
+                    },
                     scrollBehavior = scroll,
-                    glow = if (material) {{
-                        TopAppBarGlow(
-                            backdrop = backdrop,
-                            scrollOffsetPx = scroll.glowScrollOffsetPx(),
-                            // TopAppBarGlow applies the upstream light 1/.7/0 and dark
-                            // .4/0 alpha stops; use the active COUI surface, never an iOS tint.
-                            isDark = COUITheme.colorScheme.isDark,
-                            baseColor = surface,
-                            enabled = true,
-                        )
+                    glow = if (material && backdrop != null) {{
+                        // Use COUI TopAppBarGlow's neutral, no-blend blur and exact alpha stops.
+                        // Explicitly separate the sampled RGB from the theme tint; avoid dark
+                        // colour transforms and shader dithering on the progressive layer.
+                        ColorOsNeutralTopGlow(backdrop, scroll.glowScrollOffsetPx(), surface,
+                            COUITheme.colorScheme.isDark)
                     }} else null,
                 )
+                if (collapsed) {
+                    val start = titlePadding + if (onNavigateBack != null)
+                        with(density) { navigationWidth.toDp() } + TopAppBarDefaults.NavigationIconGap else 0.dp
+                    val end = titlePadding + if (actionsWidth > 0)
+                        with(density) { actionsWidth.toDp() } + TopAppBarDefaults.ActionIconGap else 0.dp
+                    Box(Modifier.fillMaxWidth().statusBarsPadding()
+                        .height(TopAppBarDefaults.CollapsedHeight).padding(start = start, end = end),
+                        contentAlignment = Alignment.CenterStart) {
+                        MarqueeText(title, modifier = Modifier.fillMaxWidth().clearAndSetSemantics {},
+                            color = titleColor.copy(alpha = titleColor.alpha * largeTitleAlpha().coerceIn(0f, 1f)),
+                            style = COUITheme.textStyles.bodyXL.copy(fontWeight = FontWeight.SemiBold,
+                                fontSize = with(density) { 24.dp.toSp() }), startOffset = 0.dp)
+                    }
+                }
                 if (onLargeTitleBoundsChanged != null) {
                     io.github.suqi8.coui.kmp.basic.Text(
                         text = title,
@@ -392,7 +432,8 @@ internal fun ColorOsPinnedPage(
             Box(
                 Modifier.fillMaxSize()
                     .nestedScroll(scroll.nestedScrollConnection)
-                    .then(if (viewBackdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
+                    .then(if (viewBackdrop != null && backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
+                    .background(surface),
             ) {
                 content(pagePadding)
             }
@@ -462,39 +503,44 @@ internal fun ColorOsFloatingNavigationBar(
     backdrop: LayerBackdrop?,
     modifier: Modifier = Modifier,
     labelMode: String = "图标+文本",
+    searchState: ToolbarSearchState? = null,
+    onSearchBoundsChanged: ((Rect) -> Unit)? = null,
 ) {
     val provider = rememberColorOsViewBackdrop(backdrop)
     val material = LocalCouiBlurEnabled.current && provider != null
     val surfaceColor = FloatingNavigationBarDefaults.color()
     CompositionLocalProvider(LocalMaterialBackdrop provides provider) {
         BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
-            FloatingNavigationBar(
-                modifier = Modifier.width(maxWidth.coerceAtMost(
-                    FloatingNavigationBarDefaults.ItemMaxWidth * 4 +
-                        FloatingNavigationBarDefaults.ItemSpacing * 3 +
-                        FloatingNavigationBarDefaults.HorizontalPadding * 2 +
-                        FloatingNavigationBarDefaults.ExpansionSlotSize +
-                        FloatingNavigationBarDefaults.ExpansionSpacing)),
-                materialEffect = material,
-                color = surfaceColor,
-                defaultWindowInsetsPadding = false,
-                horizontalOutSidePadding = 0.dp,
-                expansionVisible = true,
-                expansion = {
+            // COUI 17 native capsule and accessory use the same TYPE_FRAMEWORK_BOTTOM_BAR
+            // material. Keep the always-visible search slot out of AccessorySlot's alpha layer.
+            Row(Modifier.width(maxWidth.coerceAtMost(
+                FloatingNavigationBarDefaults.ItemMaxWidth * 4 +
+                    FloatingNavigationBarDefaults.ItemSpacing * 3 +
+                    FloatingNavigationBarDefaults.HorizontalPadding * 2 +
+                    FloatingNavigationBarDefaults.ExpansionSlotSize +
+                    FloatingNavigationBarDefaults.ExpansionSpacing)),
+                verticalAlignment = Alignment.CenterVertically) {
+                FloatingNavigationBar(
+                    modifier = Modifier.weight(1f), materialEffect = material,
+                    color = surfaceColor, defaultWindowInsetsPadding = false,
+                    horizontalOutSidePadding = 0.dp,
+                ) {
+                    ColorOsNavigationItem("home", "首页", COUIIcons.Home, selectedKey, onSelected, labelMode)
+                    ColorOsNavigationItem("playlists", "歌单", COUIIcons.Playlist, selectedKey, onSelected, labelMode)
+                    ColorOsNavigationItem("mine", "我的", COUIIcons.Favorites, selectedKey, onSelected, labelMode)
+                    ColorOsNavigationItem("settings", "设置", COUIIcons.Settings, selectedKey, onSelected, labelMode)
+                }
+                Spacer(Modifier.width(FloatingNavigationBarDefaults.ExpansionSpacing))
+                Box(Modifier.size(FloatingNavigationBarDefaults.ExpansionSlotSize)
+                    .onGloballyPositioned { onSearchBoundsChanged?.invoke(it.boundsInRoot()) }) {
+                    // ToolbarSearchState's anchor is internal. The upstream entry modifier is
+                    // attached to an empty measured sibling, never the material/icon itself.
+                    if (searchState != null) Box(Modifier.matchParentSize().toolbarSearchEntry(searchState))
                     FloatingNavigationBarAccessory(
-                        onClick = onSearch,
-                        icon = COUIIcons.Basic.Search,
-                        contentDescription = "搜索",
-                        modifier = Modifier.size(FloatingNavigationBarDefaults.Height),
-                        materialEffect = material,
-                        color = surfaceColor,
+                        onClick = onSearch, icon = COUIIcons.Basic.Search,
+                        contentDescription = "搜索", materialEffect = material, color = surfaceColor,
                     )
-                },
-            ) {
-                ColorOsNavigationItem("home", "首页", COUIIcons.Home, selectedKey, onSelected, labelMode)
-                ColorOsNavigationItem("playlists", "歌单", COUIIcons.Playlist, selectedKey, onSelected, labelMode)
-                ColorOsNavigationItem("mine", "我的", COUIIcons.Favorites, selectedKey, onSelected, labelMode)
-                ColorOsNavigationItem("settings", "设置", COUIIcons.Settings, selectedKey, onSelected, labelMode)
+                }
             }
         }
     }
@@ -577,6 +623,8 @@ internal fun ColorOsBottomChrome(
     backdrop: LayerBackdrop?, player: AudioPlayer, collapseProgress: Float,
     labelMode: String, onExpand: () -> Unit, onNext: () -> Unit, onPrevious: () -> Unit,
     onArtworkBoundsChanged: (Rect?) -> Unit, hideArtwork: Boolean, modifier: Modifier = Modifier,
+    searchState: ToolbarSearchState? = null,
+    onSearchBoundsChanged: ((Rect) -> Unit)? = null,
 ) {
     BoxWithConstraints(modifier.height(168.dp), contentAlignment = Alignment.BottomCenter) {
         val width = maxWidth.coerceAtMost(396.dp)
@@ -597,6 +645,7 @@ internal fun ColorOsBottomChrome(
         ColorOsFloatingNavigationBar(
             selectedKey = selectedKey, onSelected = onSelected, onSearch = onSearch,
             backdrop = backdrop, labelMode = labelMode,
+            searchState = searchState, onSearchBoundsChanged = onSearchBoundsChanged,
             modifier = Modifier.width(navWidth).offset(x = reserved / 2),
         )
         ColorOsMiniPlayer(
@@ -618,6 +667,8 @@ internal fun ColorOsNavigationRail(
     onSearch: () -> Unit,
     modifier: Modifier = Modifier,
     labelMode: String = "图标+文本",
+    searchState: ToolbarSearchState? = null,
+    onSearchBoundsChanged: ((Rect) -> Unit)? = null,
 ) {
     NavigationRail(
         modifier = modifier,
@@ -625,7 +676,9 @@ internal fun ColorOsNavigationRail(
         mode = if (labelMode == "仅文本") NavigationRailDisplayMode.TextOnly
             else NavigationRailDisplayMode.IconAndText,
         header = {
-            IconButton(onClick = onSearch, material = LocalCouiBlurEnabled.current) {
+            IconButton(onClick = onSearch, material = LocalCouiBlurEnabled.current,
+                modifier = Modifier.then(if (searchState != null) Modifier.toolbarSearchEntry(searchState) else Modifier)
+                    .onGloballyPositioned { onSearchBoundsChanged?.invoke(it.boundsInRoot()) }) {
                 Icon(COUIIcons.Basic.Search, "搜索")
             }
         },
@@ -693,45 +746,77 @@ internal fun ColorOsSearchHost(
     placeholder: String,
     cancelLabel: String,
     backdrop: LayerBackdrop?,
+    searchState: ToolbarSearchState,
+    progress: State<Float>,
+    sourceBoundsInRoot: Rect?,
+    extraBottomSpacing: Dp,
     content: @Composable BoxScope.() -> Unit,
     results: @Composable BoxScope.(PaddingValues) -> Unit,
 ) {
-    if (!active) {
-        Box(Modifier.fillMaxSize(), content = content)
-        return
-    }
-    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val density = LocalDensity.current
+    val imeBottom = WindowInsets.ime.getBottom(density)
+    val navBottom = WindowInsets.navigationBars.getBottom(density)
+    val imeVisible = imeBottom > 0
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val dismissSearch = {
+        focus.clearFocus()
+        keyboard?.hide()
         onQueryChange("")
         onDismiss()
     }
-    androidx.activity.compose.BackHandler(enabled = !imeVisible, onBack = dismissSearch)
+    LaunchedEffect(active, searchState) {
+        if (active) searchState.expand() else searchState.collapse()
+    }
+    androidx.activity.compose.BackHandler(enabled = active && !imeVisible, onBack = dismissSearch)
     val viewBackdrop = rememberColorOsViewBackdrop(backdrop)
-    Box(Modifier.fillMaxSize().background(COUITheme.colorScheme.backgroundWithCard)) {
-        CompositionLocalProvider(LocalMaterialBackdrop provides viewBackdrop) {
-            Box(Modifier.fillMaxSize()) {
-                SearchBar(
-                    inputField = {
-                        InputField(
-                            query = query,
-                            onQueryChange = onQueryChange,
-                            onSearch = onSearch,
-                            expanded = true,
-                            onExpandedChange = { if (!it) dismissSearch() },
-                            label = placeholder,
-                        )
-                    },
-                    onExpandedChange = { if (!it) dismissSearch() },
-                    modifier = Modifier.fillMaxSize().statusBarsPadding(),
-                    expanded = true,
-                    outsideEndAction = { CancelButton(onClick = dismissSearch, text = cancelLabel) },
+    // COUI ToolbarSearch.kt supplies the horizontal circle-to-capsule spring,
+    // metaball/cancel animation, and non-material fallback. The bottom-entry
+    // variant only adds a measured vertical translation using COUI's same spring.
+    var hostTop by remember { mutableStateOf(0f) }
+    val statusTop = WindowInsets.statusBars.getTop(density)
+    val sourceCenter = sourceBoundsInRoot?.center
+    val endCenterY = hostTop + statusTop + with(density) { 28.dp.toPx() }
+    Box(Modifier.fillMaxSize().onGloballyPositioned { hostTop = it.positionInRoot().y }) {
+        Box(Modifier.fillMaxSize().then(if (active) Modifier.clearAndSetSemantics {} else Modifier), content = content)
+        if (active || progress.value > .001f) {
+            val p = progress.value.coerceIn(0f, 1f)
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = p }
+                .background(COUITheme.colorScheme.backgroundWithCard))
+            CompositionLocalProvider(LocalMaterialBackdrop provides viewBackdrop) {
+                ToolbarFloatingSearchBar(
+                    state = searchState,
+                    modifier = Modifier.fillMaxSize()
+                        .graphicsLayer {
+                            translationY = ((sourceCenter?.y ?: endCenterY) - endCenterY) *
+                                (1f - progress.value.coerceIn(0f, 1f))
+                        },
                 ) {
-                    CompositionLocalProvider(LocalMaterialBackdrop provides null) {
-                        Box(Modifier.fillMaxSize()
-                            .then(if (viewBackdrop != null && backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
-                            .background(COUITheme.colorScheme.backgroundWithCard)
-                            .padding(bottom = if (imeVisible) 0.dp else 80.dp)) {
-                            results(PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 20.dp))
+                    SearchBar(
+                        inputField = {
+                            InputField(
+                                query = query,
+                                onQueryChange = onQueryChange,
+                                onSearch = { focus.clearFocus(); keyboard?.hide(); onSearch(it) },
+                                expanded = active,
+                                onExpandedChange = { if (!it) dismissSearch() },
+                                label = placeholder,
+                            )
+                        },
+                        onExpandedChange = { if (!it) dismissSearch() },
+                        modifier = Modifier.fillMaxSize().statusBarsPadding(),
+                        expanded = active,
+                        outsideEndAction = { CancelButton(onClick = dismissSearch, text = cancelLabel) },
+                    ) {
+                        CompositionLocalProvider(LocalMaterialBackdrop provides null) {
+                            Box(Modifier.fillMaxSize()
+                                .then(if (viewBackdrop != null && backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
+                                .background(COUITheme.colorScheme.backgroundWithCard)) {
+                                // The search result recording never contains player/navigation overlays.
+                                val bottom = with(density) { maxOf(imeBottom, navBottom).toDp() } +
+                                    extraBottomSpacing + 88.dp
+                                results(PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = bottom))
+                            }
                         }
                     }
                 }
@@ -755,6 +840,9 @@ internal fun AppFloatingSearch(
     sourceBoundsInWindow: androidx.compose.ui.geometry.Rect?,
     backdrop: Backdrop,
     colorOsBackdrop: LayerBackdrop?,
+    colorOsSearchState: ToolbarSearchState?,
+    colorOsSearchProgress: State<Float>,
+    colorOsSourceBounds: Rect?,
     results: @Composable BoxScope.(PaddingValues) -> Unit,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -768,6 +856,10 @@ internal fun AppFloatingSearch(
             placeholder = placeholder,
             cancelLabel = cancelLabel,
             backdrop = colorOsBackdrop,
+            searchState = checkNotNull(colorOsSearchState),
+            progress = colorOsSearchProgress,
+            sourceBoundsInRoot = colorOsSourceBounds,
+            extraBottomSpacing = extraBottomSpacing,
             content = content,
             results = results,
         )
@@ -781,6 +873,7 @@ internal fun AppFloatingSearch(
             placeholder = placeholder,
             cancelLabel = cancelLabel,
             extraBottomSpacing = extraBottomSpacing,
+            resultsBottomSpacing = 132.dp,
             handleBack = handleBack,
             transition = transition,
             sourceBoundsInWindow = sourceBoundsInWindow,
@@ -814,12 +907,17 @@ internal fun ColorOsStatusBanner(
     resolving: Boolean,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    backdrop: LayerBackdrop? = null,
 ) {
+    val provider = rememberColorOsViewBackdrop(backdrop)
+    val shape = colorOsSurfaceShape(24.dp, COUIRoundCorner.Normal.Weight)
+    val spec = FloatingNavigationBarDefaults.backdropSpec(COUITheme.colorScheme.isDark)
+    val blur = remember(provider, spec, shape) { provider?.materialBackdrop(spec, shape) ?: Modifier }
     COUICard(
-        modifier = modifier.border(1.dp, COUITheme.colorScheme.divider, RoundedCornerShape(24.dp)),
+        modifier = modifier.clip(shape).then(blur).border(1.dp, COUITheme.colorScheme.divider, shape),
         cornerRadius = 24.dp,
         insideMargin = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-        colors = CardDefaults.defaultColors(color = COUITheme.colorScheme.card),
+        colors = CardDefaults.defaultColors(color = if (provider != null) Color.Transparent else COUITheme.colorScheme.card),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(22.dp).clip(CircleShape)
@@ -835,11 +933,29 @@ internal fun ColorOsStatusBanner(
                 color = COUITheme.colorScheme.labelPrimary)
             Spacer(Modifier.width(6.dp))
             IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)
-                .border(1.dp, COUITheme.colorScheme.divider, CircleShape), material = LocalCouiBlurEnabled.current,
+                .border(1.dp, COUITheme.colorScheme.divider, CircleShape), material = false,
                 minWidth = 32.dp, minHeight = 32.dp) {
                 Icon(COUIIcons.Basic.Close, "关闭提示", tint = COUITheme.colorScheme.labelSecondary,
                     modifier = Modifier.size(16.dp))
             }
         }
     }
+}
+
+/** COUI TopAppBarGlow.kt: 30 raw px, cubic ramp, neutral colour controls and native alpha stops. */
+@Composable
+private fun BoxScope.ColorOsNeutralTopGlow(backdrop: LayerBackdrop, offset: Float, surface: Color, dark: Boolean) {
+    val density = LocalDensity.current
+    val alpha = (offset / with(density) { TopAppBarGlowDefaults.AlphaScrollThreshold.toPx() }).coerceIn(0f, 1f)
+    if (alpha <= 0f) return
+    val gradient = remember(surface, dark) {
+        if (dark) Brush.verticalGradient(0f to surface.copy(alpha = .4f), 1f to surface.copy(alpha = 0f))
+        else Brush.verticalGradient(0f to surface, .6f to surface.copy(alpha = .7f), 1f to surface.copy(alpha = 0f))
+    }
+    Box(Modifier.matchParentSize().graphicsLayer { this.alpha = alpha }
+        .progressiveTextureBlur(backdrop, RectangleShape,
+            blurRadius = TopAppBarGlowDefaults.BlurRadiusPx / density.density,
+            gradient = TopAppBarGlowDefaults.Gradient, noiseCoefficient = 0f,
+            colors = BlurColors(brightness = 0f, contrast = 1f, saturation = 1f))
+        .drawBehind { drawRect(gradient) })
 }

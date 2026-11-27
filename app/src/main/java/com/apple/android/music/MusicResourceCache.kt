@@ -11,6 +11,8 @@ import android.os.storage.StorageManager
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.cache.ContentMetadata
+import org.json.JSONObject
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
@@ -32,12 +34,15 @@ internal object MusicResourceCache {
     private const val ARTWORK_BUDGET = 240L * 1024 * 1024
     private const val LYRICS_BUDGET = 16L * 1024 * 1024
     private const val UI_BUDGET = 16L * 1024 * 1024
-    private const val AUDIO_BUDGET = MAX_BYTES - ARTWORK_BUDGET - LYRICS_BUDGET - UI_BUDGET
-    val categories = listOf("audio", "artworks", "lyrics", "ui")
+    private const val CATALOG_BUDGET = 128L * 1024 * 1024
+    private const val INDEX_BUDGET = 16L * 1024 * 1024
+    private const val AUDIO_BUDGET = MAX_BYTES - ARTWORK_BUDGET - LYRICS_BUDGET - UI_BUDGET - CATALOG_BUDGET - INDEX_BUDGET
+    val categories = listOf("audio", "artworks", "lyrics", "catalog", "ui")
     private var audio: SimpleCache? = null
     private val metadataLock = Any()
     private val metadataSizes = mutableMapOf<String, Long>()
-    private val metadataBudgets = mapOf("artworks" to ARTWORK_BUDGET, "lyrics" to LYRICS_BUDGET, "ui" to UI_BUDGET)
+    private val indexSizes = mutableMapOf<String, Long>()
+    private val metadataBudgets = mapOf("artworks" to ARTWORK_BUDGET, "lyrics" to LYRICS_BUDGET, "catalog" to CATALOG_BUDGET, "ui" to UI_BUDGET)
 
     @Synchronized fun audioCache(context: Context): SimpleCache {
         audio?.let { return it }
@@ -55,7 +60,7 @@ internal object MusicResourceCache {
     private fun folder(context: Context, category: String) =
         File(context.applicationContext.cacheDir, "nailong_resources/$category").apply { mkdirs() }
 
-    private fun file(context: Context, category: String, key: String): File {
+    private fun digest(key: String): String {
         val hash = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
         val hex = "0123456789abcdef"
         val name = buildString(hash.size * 2) {
@@ -65,8 +70,10 @@ internal object MusicResourceCache {
                 append(hex[value and 0x0f])
             }
         }
-        return File(folder(context, category), name)
+        return name
     }
+
+    private fun file(context: Context, category: String, key: String) = File(folder(context, category), digest(key))
 
     fun read(context: Context, category: String, key: String): ByteArray? = synchronized(metadataLock) {
         if (category !in metadataBudgets) return@synchronized null
@@ -81,7 +88,7 @@ internal object MusicResourceCache {
         }.getOrNull()
     }
 
-    fun write(context: Context, category: String, key: String, value: ByteArray) {
+    fun write(context: Context, category: String, key: String, value: ByteArray, label: String = "") {
         val budget = metadataBudgets[category] ?: return
         val limit = if (category == "artworks") 1_500_000 else 2_000_000
         if (value.size !in 1..limit) return
@@ -99,6 +106,8 @@ internal object MusicResourceCache {
                 }
                 val estimated = (used - previousSize).coerceAtLeast(0L) + value.size
                 metadataSizes[category] = if (estimated > budget) trim(directory, budget) else estimated
+                if (label.isNotBlank() && entry.isFile)
+                    saveIndex(context, category, key, JSONObject().put("label", label.take(300)).put("key", key))
             } catch (_: Exception) {
                 metadataSizes.remove(category)
                 temp.delete()
@@ -123,8 +132,7 @@ internal object MusicResourceCache {
         else dir.listFiles()?.sumOf { byteSize(it) } ?: 0L
 
     fun size(context: Context): Long {
-        val others = byteSize(folder(context, "artworks")) + byteSize(folder(context, "lyrics")) +
-            byteSize(folder(context, "ui"))
+        val others = metadataBudgets.keys.sumOf { byteSize(folder(context, it)) } + byteSize(folder(context, "index"))
         return others + runCatching { audioCache(context).cacheSpace }.getOrDefault(0L)
     }
 
@@ -141,6 +149,9 @@ internal object MusicResourceCache {
                 folder(context, category).listFiles()?.forEach { if (it.isFile) it.delete() }
                 metadataSizes.remove(category)
             }
+            selected.forEach { category -> indexDirectory(context, category).listFiles()?.forEach { it.delete() } }
+            if ("audio" in selected) indexDirectory(context, "lookup").listFiles()?.forEach { it.delete() }
+            indexSizes.clear()
         }
         if ("artworks" in selected) ArtworkCache.clearMemory()
         if ("lyrics" in selected) LyricRepository.clearMemory()
@@ -150,8 +161,150 @@ internal object MusicResourceCache {
         "audio" to runCatching { audioCache(context).cacheSpace }.getOrDefault(0L),
         "artworks" to byteSize(folder(context, "artworks")),
         "lyrics" to byteSize(folder(context, "lyrics")),
+        "catalog" to byteSize(folder(context, "catalog")),
         "ui" to byteSize(folder(context, "ui")),
     )
+
+    // CurrentMusicX AudioCache uses one process owner + track metadata index; keep
+    // existing URL keys rather than mixing bytes from different CDN encodings.
+    data class Entry(val category: String, val id: String, val label: String, val bytes: Long)
+
+    private fun indexDirectory(context: Context, category: String) =
+        File(folder(context, "index"), category).apply { mkdirs() }
+
+    private fun indexFile(context: Context, category: String, hash: String) =
+        File(indexDirectory(context, category), hash)
+
+    private fun readIndex(context: Context, category: String, hash: String): JSONObject? =
+        runCatching {
+            val entry = indexFile(context, category, hash)
+            if (!entry.isFile || entry.length() !in 1L..64_000L) null
+            else JSONObject(entry.readText())
+        }.getOrNull()
+
+    private fun saveIndex(context: Context, category: String, key: String, data: JSONObject) {
+        val dir = indexDirectory(context, category)
+        val target = File(dir, digest(key))
+        val temp = File(dir, "${target.name}.tmp")
+        val bytes = data.toString().toByteArray(Charsets.UTF_8)
+        if (bytes.size !in 1..64_000) return
+        try {
+            if (target.isFile && target.length() == bytes.size.toLong() &&
+                target.readBytes().contentEquals(bytes)) {
+                target.setLastModified(System.currentTimeMillis())
+                return
+            }
+            val previous = target.length()
+            val used = indexSizes.getOrPut(category) { byteSize(dir) }
+            temp.writeBytes(bytes)
+            if (!temp.renameTo(target)) { temp.delete(); return }
+            val estimated = (used - previous).coerceAtLeast(0L) + bytes.size
+            indexSizes[category] = if (estimated > INDEX_BUDGET / 7)
+                trim(dir, INDEX_BUDGET / 7) else estimated
+        } catch (_: Exception) { temp.delete(); indexSizes.remove(category) }
+    }
+
+    fun label(context: Context, category: String, key: String, label: String) {
+        if (category !in metadataBudgets || label.isBlank()) return
+        synchronized(metadataLock) {
+            if (file(context, category, key).isFile)
+                saveIndex(context, category, key, JSONObject().put("label", label.take(300)).put("key", key))
+        }
+    }
+
+    private fun lookupKey(track: MusicTrack, quality: String, source: String) =
+        "${track.platform.key}:${track.id}:$quality:$source"
+
+    fun registerAudio(context: Context, track: MusicTrack, quality: String, source: String) {
+        val url = track.playableUri
+        if (!SafeNet.validAudio(url) || url.substringBefore('?').endsWith(".m3u8", true)) return
+        synchronized(metadataLock) {
+            val label = "${track.title} · ${track.artist} · ${track.platform.title}"
+            val descriptor = JSONObject().put("key", url).put("label", label.take(300))
+            saveIndex(context, "audio", url, descriptor)
+            saveIndex(context, "lookup", lookupKey(track, quality, source),
+                JSONObject().put("track", track.toJson()).put("url", url))
+        }
+    }
+
+    /** Reuse an old CDN URL ONLY when the entire resource is already cached. A
+     * partial/expired stream still goes through the original LX resolver. */
+    fun cachedTrack(context: Context, track: MusicTrack, quality: String, source: String): MusicTrack? {
+        val stored = synchronized(metadataLock) {
+            readIndex(context, "lookup", digest(lookupKey(track, quality, source)))
+        } ?: return null
+        return runCatching {
+            val cached = MusicTrack.fromJson(stored.getJSONObject("track"))
+            val url = cached.playableUri
+            if (cached.platform != track.platform || cached.id != track.id ||
+                !SafeNet.validAudio(url) || url.substringBefore('?').endsWith(".m3u8", true)) return@runCatching null
+            val cache = audioCache(context)
+            val length = ContentMetadata.getContentLength(cache.getContentMetadata(url))
+            if (length > 0 && cache.isCached(url, 0, length)) cached else null
+        }.getOrNull()
+    }
+
+    fun entries(context: Context): List<Entry> {
+        val cache = audioCache(context)
+        val audioEntries = cache.keys.mapNotNull { key ->
+            val bytes = cache.getCachedSpans(key).sumOf { it.length }
+            if (bytes <= 0) null else {
+                val label = synchronized(metadataLock) { readIndex(context, "audio", digest(key))?.optString("label") }
+                Entry("audio", key, label?.takeIf { it.isNotBlank() } ?: "旧音频片段 · ${digest(key).take(10)}", bytes)
+            }
+        }
+        val metadata = synchronized(metadataLock) {
+            metadataBudgets.keys.flatMap { category ->
+                folder(context, category).listFiles().orEmpty().filter {
+                    it.isFile && it.name.matches(Regex("[0-9a-f]{64}"))
+                }.map { entry ->
+                    val label = readIndex(context, category, entry.name)?.optString("label")
+                    Entry(category, entry.name, label?.takeIf { it.isNotBlank() }
+                        ?: "旧缓存 · ${entry.name.take(10)}", entry.length())
+                }
+            }
+        }
+        return (audioEntries + metadata).sortedWith(compareBy<Entry> { categories.indexOf(it.category) }.thenBy { it.label })
+    }
+
+    /** Only exact IDs chosen from the snapshot are deleted. Never use a path from the UI. */
+    fun clearEntries(context: Context, selected: Set<Entry>) {
+        val cache = audioCache(context)
+        selected.filter { it.category == "audio" }.forEach { item ->
+            if (item.id in cache.keys) cache.removeResource(item.id)
+            synchronized(metadataLock) { indexFile(context, "audio", digest(item.id)).delete() }
+        }
+        synchronized(metadataLock) {
+            val removedUrls = selected.filter { it.category == "audio" }.map { it.id }.toSet()
+            if (removedUrls.isNotEmpty()) {
+                indexDirectory(context, "lookup").listFiles().orEmpty().forEach { entry ->
+                    if (readIndex(context, "lookup", entry.name)?.optString("url") in removedUrls) entry.delete()
+                }
+            }
+            indexSizes.clear()
+            selected.filter { it.category in metadataBudgets }.forEach { item ->
+                require(item.id.matches(Regex("[0-9a-f]{64}")))
+                val entry = File(folder(context, item.category), item.id)
+                if (entry.exists() && !entry.delete()) error("无法清除选中的缓存")
+                indexFile(context, item.category, item.id).delete()
+                metadataSizes.remove(item.category)
+            }
+        }
+        // Memory is a derivative cache; disk entries not selected remain untouched.
+        if (selected.any { it.category == "artworks" }) ArtworkCache.clearMemory()
+        if (selected.any { it.category == "lyrics" }) LyricRepository.clearMemory()
+    }
+
+    /** Explicit playlist refresh invalidates its pages together, preventing mixed revisions. */
+    fun invalidateCatalog(context: Context, prefix: String) = synchronized(metadataLock) {
+        for (page in 1..100) {
+            val key = "$prefix$page"
+            file(context, "catalog", key).delete()
+            indexFile(context, "catalog", digest(key)).delete()
+        }
+        metadataSizes.remove("catalog")
+        indexSizes.remove("catalog")
+    }
 
     /** Background Wi-Fi prefetch uses the EXACT same Media3 SimpleCache as playback.
      * Bound data length, single request, and respect cancellation/storage/network limitations.

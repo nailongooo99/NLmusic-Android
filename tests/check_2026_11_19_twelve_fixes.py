@@ -67,7 +67,7 @@ checks = {
     'Package, minSdk and version unchanged':
         all(x in (root/'app/build.gradle.kts').read_text(encoding='utf8') for x in [
             'applicationId = "com.apple.android.music"','minSdk = 33',
-            'versionName = "3.0"','versionCode = 3']),
+            'versionName = "3.1"','versionCode = 4']),
     'Fixed must-read prompt retained verbatim in README':
         '请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！，如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。' in (root/'README.md').read_text(encoding='utf8'),
 }

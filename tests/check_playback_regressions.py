@@ -37,8 +37,8 @@ checks = {
     'LX loading timeout triggers URL refresh once': '25_000L' in player and 'armBufferingTimeout()' in player and 'recoveryNotified = true' in player,
     'loading watchdog cancelled on pause and release': 'onPlayWhenReadyChanged' in player and 'clearBufferingTimeout()' in player,
     'LX recovery limits and preserves position': 'PlaybackRecoverySession(' in runtime and 'session.resumePositionMs' in runtime,
-    'compact media bar matches Glasmio 48dp endpoint': '72.dp - 24.dp * fraction' in main and '88.dp - 73.dp * fraction' in main,
-    'compact player fits between edge controls': 'maxWidth - 172.dp' in main and 'compactWidth - expandedWidth' in main,
+    'compact media bar matches Glasmio 48dp endpoint': '72.dp - 24.dp * fraction' in main and '88.dp - 73.dp * ((fraction - .72f) / .28f).coerceIn(0f, 1f)' in main,
+    'compact player fits between edge controls': 'maxWidth - 166.dp' in main and 'compact - expanded' in main and 'val x = (total - child.width) / 2' in main,
     'landscape rail samples native Glasmio material': 'material = NavigationGlassMaterial.RegularLarge' in screens and 'sampleBackdrop = true' in screens,
     'glass preference cannot auto-reactivate after a failed glass session': 'glass_safety_v2_migrated' in models and 'MusicRuntime.glassCompatibilityFallback' in main,
 

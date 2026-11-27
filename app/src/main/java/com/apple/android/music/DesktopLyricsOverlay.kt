@@ -3,6 +3,11 @@ package com.apple.android.music
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Shader
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.PixelFormat
 import android.os.Handler
 import android.os.Looper
@@ -11,6 +16,7 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
+import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -22,41 +28,49 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
-import kotlin.math.floor
 
 /** Android TYPE_APPLICATION_OVERLAY equivalent of LX desktopLyric; never asks for a broad file permission. */
 class DesktopLyricsOverlay(private val context: Context) {
     private val window = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var view: TextView? = null
+    private var view: DesktopTimedLyricView? = null
     private var lp: WindowManager.LayoutParams? = null
     private var song: MusicTrack? = null
     private var lyricJob: Job? = null
     private var lines: List<LyricLine> = emptyList()
     private var rendered = ""
     private var lastIndex = -2
-    private var lastHighlight = -2
     private var prefs = DesktopLyricPreferences()
     private var lastWindowWidth = -1
     private var lastWindowHeight = -1
 
-    private val ticker = object : Runnable {
-        override fun run() {
-            if (view == null) return
-            // Multi-window resizing, display rotation and foldable posture changes
-            // may happen while the player is backgrounded. Clamp the overlay to
-            // its current display instead of keeping obsolete LayoutParams.
+    private var lastWindowCheck = 0L
+    private val frameTicker = Choreographer.FrameCallback { tick() }
+    private val idleTicker = Runnable { tick() }
+
+    private fun stopTicker() {
+        Choreographer.getInstance().removeFrameCallback(frameTicker)
+        main.removeCallbacks(idleTicker)
+    }
+
+    private fun tick() {
+        if (view == null) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        // Window metrics are not a frame-rate operation; geometry and cue timing are independent.
+        if (now - lastWindowCheck >= 320L) {
+            lastWindowCheck = now
             val bounds = window.currentWindowMetrics.bounds
-            if (bounds.width() != lastWindowWidth || bounds.height() != lastWindowHeight) {
-                applySettings(prefs)
-            }
-            val player = MusicRuntime.player(context)
-            if (player.track != song) onTrackChanged(player.track)
-            // Read the live engine clock locally; never publish global Compose state.
-            render(player.positionForLyrics())
-            main.postDelayed(this, 320L)
+            if (bounds.width() != lastWindowWidth || bounds.height() != lastWindowHeight) applySettings(prefs)
         }
+        val player = MusicRuntime.player(context)
+        if (player.track != song) onTrackChanged(player.track)
+        val position = player.positionForLyrics()
+        render(position)
+        if (view == null) return
+        if (player.playing && lines.getOrNull(lastIndex)?.hasTimedWords == true) {
+            Choreographer.getInstance().postFrameCallback(frameTicker)
+        } else main.postDelayed(idleTicker, 90L)
     }
 
     fun onTrackChanged(track: MusicTrack?) {
@@ -66,7 +80,6 @@ class DesktopLyricsOverlay(private val context: Context) {
         lines = emptyList()
         rendered = ""
         lastIndex = -2
-        lastHighlight = -2
         lyricJob?.cancel()
         lyricJob = if (track != null && prefs.enabled) scope.launch {
             // If the source temporarily fails, do not freeze the overlay on a song
@@ -127,16 +140,15 @@ class DesktopLyricsOverlay(private val context: Context) {
             (8 * density).toInt(), (10 * density).toInt())
         runCatching { window.updateViewLayout(widget, params) }
         lastIndex = -2
-        lastHighlight = -2
         if (song == null || (lines.isEmpty() && lyricJob?.isActive != true))
             onTrackChanged(MusicRuntime.player(context).track)
-        render(MusicRuntime.player(context).position)
+        render(MusicRuntime.player(context).positionForLyrics())
     }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun attach() {
         val density = context.resources.displayMetrics.density
-        val widget = TextView(context).apply {
+        val widget = DesktopTimedLyricView(context).apply {
             // Transparent text-only TYPE_APPLICATION_OVERLAY: no blur, border,
             // filled background, drop-shadow or recursive glass sampling.
             background = null
@@ -187,8 +199,8 @@ class DesktopLyricsOverlay(private val context: Context) {
             window.addView(widget, params)
             view = widget
             lp = params
-            main.removeCallbacks(ticker)
-            main.post(ticker)
+            stopTicker()
+            main.post(idleTicker)
         } catch (error: Exception) {
             android.util.Log.w("NailongDesktopLyrics", "Overlay permission or OEM restriction", error)
             view = null; lp = null
@@ -198,6 +210,10 @@ class DesktopLyricsOverlay(private val context: Context) {
     private fun render(position: Int) {
         val widget = view ?: return
         val index = LyricsParser.activeIndex(lines, position.toLong())
+        if (index == lastIndex && rendered.isNotEmpty()) {
+            widget.updateClock(position.toLong())
+            return
+        }
         val line = lines.getOrNull(index) ?: lines.firstOrNull()
         // Never fall back to the track title. If the endpoint has no genuine timed
         // lyric, show an honest status rather than pretending the title is karaoke.
@@ -208,58 +224,144 @@ class DesktopLyricsOverlay(private val context: Context) {
             lines.getOrNull(index + offset)?.text?.takeIf { it.isNotBlank() }
         } else emptyList()
         val text = (listOf(primary) + following).joinToString("\n")
-        val timed = line?.words?.takeIf { line.hasTimedWords }
-        var highlighted = 0
-        if (timed != null && index >= 0) {
-            for (word in timed) {
-                val fraction = when {
-                    position.toLong() < word.startMs -> 0f
-                    word.durationMs <= 0 -> 1f
-                    else -> ((position.toLong() - word.startMs).toFloat() / word.durationMs).coerceIn(0f, 1f)
-                }
-                val codepoints = word.text.codePointCount(0, word.text.length)
-                highlighted += word.text.offsetByCodePoints(0, floor(codepoints * fraction).toInt())
-                if (fraction < 1f) break
+        val timed = line?.takeIf { it.hasTimedWords && index >= 0 }
+        val changedLine = index != lastIndex || text != rendered
+        val color = runCatching { Color.parseColor(prefs.color) }.getOrDefault(Color.rgb(7, 197, 86))
+        if (changedLine) {
+            val previous = lastIndex
+            lastIndex = index
+            rendered = text
+            val string = SpannableStringBuilder(text)
+            if (timed == null) string.setSpan(ForegroundColorSpan(color), 0, primary.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            widget.animate().cancel()
+            widget.alpha = prefs.opacityPercent.coerceIn(10, 100) / 100f
+            // Commit the new line immediately, then animate its opacity. No delayed end action
+            // can replace a newer line or be repeatedly cancelled by karaoke progress.
+            widget.setCue(string, timed, color)
+            if (prefs.animate && previous >= 0 && previous != index) {
+                widget.alpha *= .45f
+                widget.animate().alpha(prefs.opacityPercent.coerceIn(10, 100) / 100f).setDuration(200L).start()
             }
         }
-        if (text == rendered && index == lastIndex && highlighted == lastHighlight) return
-        val changedLine = index != lastIndex
-        lastIndex = index
-        lastHighlight = highlighted
-        rendered = text
-        val color = runCatching { Color.parseColor(prefs.color) }.getOrDefault(Color.rgb(7, 197, 86))
-        val string = SpannableStringBuilder(text)
-        if (timed == null) {
-            string.setSpan(ForegroundColorSpan(color), 0, primary.length,
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        } else {
-            string.setSpan(ForegroundColorSpan(Color.WHITE), 0, primary.length,
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            if (highlighted > 0) string.setSpan(ForegroundColorSpan(color), 0,
-                highlighted.coerceAtMost(primary.length), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-        if (following.isNotEmpty()) string.setSpan(ForegroundColorSpan(Color.WHITE), primary.length,
-            string.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        if (prefs.animate && changedLine && widget.text.isNotEmpty()) {
-            widget.animate().cancel()
-            widget.animate().alpha(0.45f).setDuration(75L).withEndAction {
-                widget.text = string
-                widget.animate().alpha(prefs.opacityPercent / 100f).setDuration(125L).start()
-            }.start()
-        } else {
-            widget.animate().cancel()
-            widget.text = string
-        }
+        widget.updateClock(position.toLong())
     }
 
     private fun dismiss() {
         lyricJob?.cancel()
-        main.removeCallbacks(ticker)
+        stopTicker()
         view?.let { runCatching { window.removeViewImmediate(it) } }
         view = null
         lp = null
         lastWindowWidth = -1
         lastWindowHeight = -1
         rendered = ""
+    }
+}
+
+/** Native counterpart of the CurrentMusicX continuous half-em sweep. Keep the actual TextView
+ * paragraph, bidi runs, and window sizing; only the draw shader changes on a display frame. */
+private class DesktopTimedLyricView(context: Context) : TextView(context) {
+    private data class Run(val word: Int, val bounds: RectF, val rtl: Boolean, val before: Float)
+    private var cue: LyricLine? = null
+    private var ink = Color.WHITE
+    private var clock = 0L
+    private var cachedLayout: android.text.Layout? = null
+    private var cachedTextSize = 0f
+    private var sweep: TimedLyricSweep? = null
+    private var runs = emptyList<Run>()
+    private val lit = Path()
+
+    fun setCue(textValue: CharSequence, line: LyricLine?, color: Int) {
+        cue = line
+        ink = color
+        cachedLayout = null
+        text = textValue
+    }
+
+    fun updateClock(now: Long) {
+        if (clock != now) {
+            clock = now
+            if (cue != null) postInvalidateOnAnimation()
+        }
+    }
+
+    private fun prepare(paragraph: android.text.Layout, line: LyricLine) {
+        val widths = FloatArray(line.words.size)
+        val result = mutableListOf<Run>()
+        var offset = 0
+        for ((index, word) in line.words.withIndex()) {
+            val end = (offset + word.text.length).coerceAtMost(paragraph.text.length)
+            var cursor = offset
+            while (cursor < end) {
+                val row = paragraph.getLineForOffset(cursor)
+                if (row >= maxLines) break
+                val rowEnd = minOf(end, paragraph.getLineVisibleEnd(row))
+                if (cursor >= rowEnd) { cursor++; continue }
+                val rtl = paragraph.isRtlCharAt(cursor)
+                var next = cursor + 1
+                while (next < rowEnd && paragraph.isRtlCharAt(next) == rtl) next++
+                val selection = Path()
+                paragraph.getSelectionPath(cursor, next, selection)
+                val bounds = RectF()
+                selection.computeBounds(bounds, true)
+                if (bounds.width() > 0f && bounds.height() > 0f) {
+                    result += Run(index, bounds, rtl, widths[index])
+                    widths[index] += bounds.width()
+                }
+                cursor = next
+            }
+            offset = end
+        }
+        runs = result
+        sweep = TimedLyricSweep(line.words, widths, (textSize * .5f).coerceAtLeast(1f))
+        cachedLayout = paragraph
+        cachedTextSize = textSize
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val line = cue ?: return
+        val paragraph = layout ?: return
+        if (cachedLayout !== paragraph || cachedTextSize != textSize) prepare(paragraph, line)
+        val sweep = sweep ?: return
+        val edge = sweep.lineEdge(clock)
+        val paint = paragraph.paint
+        val originalColor = paint.color
+        val originalShader = paint.shader
+        val save = canvas.save()
+        canvas.clipRect(compoundPaddingLeft.toFloat(), extendedPaddingTop.toFloat(),
+            (width - compoundPaddingRight).toFloat(), (height - extendedPaddingBottom).toFloat())
+        canvas.translate(totalPaddingLeft.toFloat(), totalPaddingTop.toFloat())
+        try {
+            paint.color = Color.WHITE
+            lit.reset()
+            var hasLit = false
+            for (run in runs) {
+                val front = sweep.edgeForWord(clock, edge, run.word) - run.before
+                if (front >= run.bounds.width()) {
+                    lit.addRect(run.bounds, Path.Direction.CW)
+                    hasLit = true
+                } else if (front + sweep.feather > 0f) {
+                    val x = if (run.rtl) run.bounds.right - front else run.bounds.left + front
+                    val end = if (run.rtl) x - sweep.feather else x + sweep.feather
+                    val layer = canvas.save()
+                    canvas.clipRect(run.bounds)
+                    paint.shader = LinearGradient(x, 0f, end, 0f, ink, ink and 0x00ffffff, Shader.TileMode.CLAMP)
+                    paragraph.draw(canvas)
+                    canvas.restoreToCount(layer)
+                }
+            }
+            if (hasLit) {
+                paint.shader = null
+                paint.color = ink
+                canvas.clipPath(lit)
+                paragraph.draw(canvas)
+            }
+        } finally {
+            paint.color = originalColor
+            paint.shader = originalShader
+            canvas.restoreToCount(save)
+        }
     }
 }

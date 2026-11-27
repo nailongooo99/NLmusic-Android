@@ -14,7 +14,7 @@ ET.parse(manifest)  # Explicitly catches invalid comments inside an XML start ta
 checks = {
     'AndroidManifest.xml parses and permits LX HTTP media': 'usesCleartextTraffic="true"' in manifest.read_text(),
     'LX standard inited event accepted without status field': '!info.has("status") || info.optBoolean("status", true)' in engine,
-    'LX sources validated by advertised action and quality': 'actions.optString(it) == "musicUrl"' in engine and 'quality.lowercase() !in availableQualities' in engine,
+    'LX sources validated by advertised action and quality': 'actions.optString(it) == "musicUrl"' in engine and 'requested.lowercase() !in availableQualities' in engine,
     'actual HTTP(S) music URL is not rewritten': 'return mediaUrl.replace' not in js and 'url: mediaUrl' in js,
     'private/local music hosts rejected': 'fun validAudio' in safenet and 'localhost' in safenet and '.endsWith(".local"' in safenet,
     'user-supplied JS evaluated before optional cloud candidates': 'user.customScriptUrls + cloud.sourceUrls' in engine,

@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
@@ -536,7 +537,64 @@ private fun PlayerFullLyrics(player: AudioPlayer, lines: List<LyricLine>,
     FullLyrics(lines, position, translated, roman, message, retry, seek)
 }
 
-private data class KaraokeSlice(val bounds: Rect, val rtl: Boolean)
+private data class KaraokeSlice(val word: Int, val bounds: Rect, val rtl: Boolean, val before: Float)
+
+/** CurrentMusicX-style continuous feather across the cached shaped paragraph. A gap pauses the
+ * sweep, overlapping cues use separate edges, and only the moving edge needs a gradient draw. */
+private fun Modifier.timedLyricInk(line: LyricLine, position: State<Int>,
+                                   textLayout: () -> TextLayoutResult?, ink: Color): Modifier = drawWithCache {
+    val layout = textLayout() ?: return@drawWithCache onDrawWithContent { drawContent() }
+    val widths = FloatArray(line.words.size)
+    val runs = mutableListOf<KaraokeSlice>()
+    var offset = 0
+    for ((wordIndex, word) in line.words.withIndex()) {
+        val start = offset.coerceAtMost(layout.layoutInput.text.length)
+        offset += word.text.length
+        val end = offset.coerceAtMost(layout.layoutInput.text.length)
+        var cursor = start
+        while (cursor < end) {
+            val row = layout.getLineForOffset(cursor)
+            val rowEnd = layout.getLineEnd(row, visibleEnd = true)
+            if (cursor >= rowEnd) { cursor++; continue }
+            val rtl = layout.getBidiRunDirection(cursor) == ResolvedTextDirection.Rtl
+            var next = cursor + 1
+            while (next < end && next < rowEnd && layout.getLineForOffset(next) == row &&
+                (layout.getBidiRunDirection(next) == ResolvedTextDirection.Rtl) == rtl) next++
+            val bounds = layout.getPathForRange(cursor, next).getBounds()
+            if (bounds.width > 0f && bounds.height > 0f) {
+                runs += KaraokeSlice(wordIndex, bounds, rtl, widths[wordIndex])
+                widths[wordIndex] += bounds.width
+            }
+            cursor = next
+        }
+    }
+    val feather = (layout.layoutInput.style.fontSize.toPx() * .5f).coerceAtLeast(1f)
+    val sweep = TimedLyricSweep(line.words, widths, feather)
+    val lit = Path()
+    onDrawWithContent {
+        drawContent()
+        val now = position.value.toLong()
+        val edge = sweep.lineEdge(now)
+        lit.reset()
+        var hasLit = false
+        for (run in runs) {
+            val front = sweep.edgeForWord(now, edge, run.word) - run.before
+            if (front >= run.bounds.width) {
+                lit.addRect(run.bounds)
+                hasLit = true
+            } else if (front + feather > 0f) {
+                val x = if (run.rtl) run.bounds.right - front else run.bounds.left + front
+                val endX = if (run.rtl) x - feather else x + feather
+                val brush = Brush.linearGradient(listOf(ink, ink.copy(alpha = 0f)),
+                    start = Offset(x, 0f), end = Offset(endX, 0f))
+                clipRect(run.bounds.left, run.bounds.top, run.bounds.right, run.bounds.bottom) {
+                    drawText(layout, brush = brush)
+                }
+            }
+        }
+        if (hasLit) clipPath(lit) { drawText(layout, color = ink) }
+    }
+}
 
 @Composable
 private fun LyricText(line: LyricLine, position: State<Int>?, active: Boolean,
@@ -547,75 +605,14 @@ private fun LyricText(line: LyricLine, position: State<Int>?, active: Boolean,
     val timed = active && position != null && line.hasTimedWords
     val lyricInk = playerTextColor()
     var textLayout by remember(line, maxLines) { mutableStateOf<TextLayoutResult?>(null) }
-    val karaoke = if (timed && position != null) Modifier.drawWithCache {
-        val layout = textLayout ?: return@drawWithCache onDrawWithContent { drawContent() }
-        // Cache the geometry from the real text layout, including wrapping and ellipsis.
-        // Time updates only change the clipping of the already-laid-out glyphs.
-        var offset = 0
-        val geometry = line.words.map { word ->
-            val start = offset.coerceAtMost(layout.layoutInput.text.length)
-            offset += word.text.length
-            val end = offset.coerceAtMost(layout.layoutInput.text.length)
-            if (start >= end) return@map emptyList<KaraokeSlice>()
-            val firstLine = layout.getLineForOffset(start)
-            val lastLine = layout.getLineForOffset(end - 1)
-            (firstLine..lastLine).mapNotNull { row ->
-                val from = maxOf(start, layout.getLineStart(row))
-                val to = minOf(end, layout.getLineEnd(row, visibleEnd = true))
-                if (to <= from) null else {
-                    val bounds = layout.getPathForRange(from, to).getBounds()
-                    KaraokeSlice(bounds, layout.getBidiRunDirection(from) == ResolvedTextDirection.Rtl)
-                }
-            }
-        }
-        var previousCompleted = -1
-        var completedPath = Path()
-        onDrawWithContent {
-            // The base paragraph is already laid out and rasterized once. Do NOT
-            // draw the entire text again for every partial word (old worst case).
-            drawContent()
-            val now = position.value.toLong()
-            var completed = 0
-            while (completed < line.words.size) {
-                val word = line.words[completed]
-                if (now < word.startMs || now - word.startMs < word.durationMs) break
-                completed++
-            }
-            if (completed != previousCompleted) {
-                completedPath = Path()
-                for (index in 0 until completed)
-                    geometry[index].forEach { completedPath.addRect(it.bounds) }
-                previousCompleted = completed
-            }
-            // CurrentMusicX retains shaped glyphs and changes only the vocal ink.
-            // One composite clip and one drawText call per frame avoids O(words)
-            // paragraph redraws, including wrapped and mixed-direction lyrics.
-            val lit = Path().apply { addPath(completedPath) }
-            var hasLit = completed > 0
-            for (index in completed until line.words.size) {
-                val word = line.words[index]
-                if (now < word.startMs) continue
-                val fraction = if (word.durationMs <= 0L) 1f
-                    else ((now - word.startMs).toFloat() / word.durationMs).coerceIn(0f, 1f)
-                var remaining = geometry[index].sumOf { it.bounds.width.toDouble() }.toFloat() * fraction
-                for ((bounds, rtl) in geometry[index]) {
-                    val width = minOf(remaining, bounds.width)
-                    if (width <= 0f) break
-                    val left = if (rtl) bounds.right - width else bounds.left
-                    lit.addRect(Rect(left, bounds.top, left + width, bounds.bottom))
-                    hasLit = true
-                    remaining -= width
-                }
-            }
-            if (hasLit) clipPath(lit) { drawText(layout, color = lyricInk) }
-        }
-    } else Modifier
+    val karaoke = if (timed && position != null)
+        Modifier.timedLyricInk(line, position, { textLayout }, lyricInk) else Modifier
     Text(line.text, modifier = modifier.graphicsLayer {
         scaleX = focusScale
         scaleY = focusScale
         transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
     }.then(karaoke), fontSize = size,
-        color = when { timed -> playerTextColor(.52f); active -> playerTextColor()
+        color = when { timed -> playerTextColor(.4f); active -> playerTextColor()
             else -> playerTextColor(.38f) },
         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
         textAlign = align, lineHeight = (size.value * 1.3f).sp,
@@ -743,9 +740,11 @@ private fun FullLyrics(lines: List<LyricLine>, position: State<Int>, translated:
         }
         // CurrentMusicX uses an interlude cue for long instrumental breaks.
         val nextStart = lines.getOrNull(active + 1)?.startMs
-        val instrumental = !browsing && active >= 0 && nextStart != null &&
-            nextStart - lines[active].startMs >= 7_000L &&
-            position.value.toLong() in (lines[active].startMs + 1_000L)..(nextStart - 1_000L)
+        val instrumental by remember(lines, position, active, nextStart, browsing) { derivedStateOf {
+            !browsing && active >= 0 && nextStart != null &&
+                nextStart - lines[active].startMs >= 7_000L &&
+                position.value.toLong() in (lines[active].startMs + 1_000L)..(nextStart - 1_000L)
+        } }
         if (instrumental) Text("•••", modifier = Modifier.align(Alignment.CenterEnd).padding(end = 22.dp),
             color = playerTextColor(.55f), style = AppTypography.headline)
     }
@@ -809,49 +808,10 @@ private fun AppleMusicTimedInk(line: LyricLine, position: State<Int>?, active: B
     val timed = active && position != null && line.hasTimedWords
     val lyricInk = playerTextColor()
     var textLayout by remember(line) { mutableStateOf<TextLayoutResult?>(null) }
-    val karaoke = if (timed && position != null) Modifier.drawWithCache {
-        val layout = textLayout ?: return@drawWithCache onDrawWithContent { drawContent() }
-        // Follow CurrentMusicX: word time changes clip geometry, never paragraph shaping.
-        // Unlike a per-character Text, this preserves wrapping and bidi direction.
-        var offset = 0
-        val words = line.words.map { word ->
-            val start = offset.coerceAtMost(layout.layoutInput.text.length)
-            offset += word.text.length
-            val end = offset.coerceAtMost(layout.layoutInput.text.length)
-            if (start >= end) emptyList<KaraokeSlice>() else {
-                (layout.getLineForOffset(start)..layout.getLineForOffset(end - 1)).mapNotNull { row ->
-                    val from = maxOf(start, layout.getLineStart(row))
-                    val to = minOf(end, layout.getLineEnd(row, visibleEnd = true))
-                    if (from >= to) null else KaraokeSlice(layout.getPathForRange(from, to).getBounds(),
-                        layout.getBidiRunDirection(from) == ResolvedTextDirection.Rtl)
-                }
-            }
-        }
-        onDrawWithContent {
-            drawContent()
-            val now = position.value.toLong()
-            val lit = Path()
-            var any = false
-            line.words.forEachIndexed { index, word ->
-                if (now >= word.startMs) {
-                    val fraction = if (word.durationMs <= 0L) 1f else
-                        ((now - word.startMs).toFloat() / word.durationMs).coerceIn(0f, 1f)
-                    var remain = words[index].sumOf { it.bounds.width.toDouble() }.toFloat() * fraction
-                    for ((bounds, rtl) in words[index]) {
-                        val width = minOf(remain, bounds.width)
-                        if (width <= 0f) break
-                        val left = if (rtl) bounds.right - width else bounds.left
-                        lit.addRect(Rect(left, bounds.top, left + width, bounds.bottom))
-                        any = true
-                        remain -= width
-                    }
-                }
-            }
-            if (any) clipPath(lit) { drawText(layout, color = lyricInk) }
-        }
-    } else Modifier
+    val karaoke = if (timed && position != null)
+        Modifier.timedLyricInk(line, position, { textLayout }, lyricInk) else Modifier
     Text(line.text, modifier = modifier.then(karaoke), style = shape.copy(
-        color = if (timed) playerTextColor(.45f) else playerTextColor()),
+        color = if (timed) playerTextColor(.4f) else playerTextColor()),
         onTextLayout = if (timed) ({ textLayout = it }) else null)
 }
 

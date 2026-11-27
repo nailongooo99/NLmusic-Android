@@ -2,6 +2,10 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+// Fixed deployment endpoint; the existing analytics preference still controls reporting.
+val analyticsEndpoint = "https://www.nailong.link/nlmusic/nailong-analytics/public/api.php?action=ingest"
+val analyticsEndpointLiteral = "\"" + analyticsEndpoint.replace("\\", "\\\\").replace("\"", "\\\"")
+    .replace("\n", "\\n").replace("\r", "\\r") + "\""
 android {
     namespace = "com.apple.android.music"
     compileSdk = 37
@@ -9,11 +13,12 @@ android {
         applicationId = "com.apple.android.music"
         minSdk = 33
         targetSdk = 37
-        versionCode = 3
-        versionName = "3.0"
+        versionCode = 4
+        versionName = "3.1"
+        buildConfigField("String", "ANALYTICS_ENDPOINT", analyticsEndpointLiteral)
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
@@ -52,5 +57,7 @@ dependencies {
     implementation("io.github.suqi8.coui.kmp:coui-preference-android:2.1.0")
     implementation("io.github.suqi8.coui.kmp:coui-icons-android:2.1.0")
     implementation("io.github.suqi8.coui.kmp:coui-blur-android:2.1.0")
+    // Android-native tag writer, aligned with CurrentMusicX (LGPL-3.0 option).
+    implementation("net.jthink:jaudiotagger:3.0.1")
     testImplementation("junit:junit:4.13.2")
 }

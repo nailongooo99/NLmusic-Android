@@ -10,6 +10,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
 import android.provider.MediaStore
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,6 +20,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -26,6 +29,13 @@ import androidx.compose.ui.unit.sp
 import io.github.neoruaa.glasmio.core.*
 import io.github.neoruaa.glasmio.ui.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
@@ -33,20 +43,34 @@ import kotlin.coroutines.coroutineContext
 /** CurrentMusicX ListeningWallTemplates / ListeningWallRenderer's 1125px grid layout. */
 internal enum class ListeningWallKind { POSTER, WALLPAPER }
 
+/** Only successfully decoded covers enter either wall; failed or missing images never create tiles. */
+internal suspend fun loadListeningWallCovers(tracks: List<MusicTrack>): List<Bitmap> = coroutineScope {
+    val slots = Semaphore(2)
+    tracks.take(20).map { track -> async(Dispatchers.IO) {
+        slots.withPermit { withTimeoutOrNull(15_000L) {
+            try {
+                val known = track.cover.takeIf { it.startsWith("https://") }
+                val cached = known?.let { ArtworkCache.load(it) }
+                cached ?: ArtworkCache.coverFor(track).takeIf { it.startsWith("https://") }
+                    ?.let { ArtworkCache.load(it) }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        } }
+    } }.awaitAll().filterNotNull().take(15)
+}
+
 @Composable
-internal fun ListeningRecordWall(tracks: List<MusicTrack>, songCount: Int,
-                                 exporting: Boolean, onExport: (ListeningWallKind) -> Unit) {
+internal fun ListeningRecordWall(covers: List<Bitmap>, songCount: Int,
+                                 exporting: Boolean, loading: Boolean, onExport: (ListeningWallKind) -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))) {
+        if (covers.isNotEmpty()) Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))) {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 repeat(3) { row ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         repeat(3) { column ->
-                            val track = tracks.getOrNull((row * 3 + column) % tracks.size.coerceAtLeast(1))
-                            if (track != null) Artwork(track.cover, track.platform, track.title,
-                                modifier = Modifier.weight(1f).aspectRatio(1f), track = track)
-                            else Box(Modifier.weight(1f).aspectRatio(1f)
-                                .background(LocalGlassColors.current.separator.copy(alpha = .30f)))
+                            val cover = covers[(row * 3 + column) % covers.size]
+                            Image(cover.asImageBitmap(), contentDescription = "专辑封面",
+                                modifier = Modifier.weight(1f).aspectRatio(1f), contentScale = ContentScale.Crop)
                         }
                     }
                 }
@@ -66,15 +90,15 @@ internal fun ListeningRecordWall(tracks: List<MusicTrack>, songCount: Int,
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             AppButton(onClick = { onExport(ListeningWallKind.POSTER) },
-                enabled = tracks.isNotEmpty() && !exporting, modifier = Modifier.weight(1f)) {
+                enabled = covers.isNotEmpty() && !exporting && !loading, modifier = Modifier.weight(1f)) {
                 Text(if (exporting) "生成中…" else "生成海报")
             }
             AppButton(onClick = { onExport(ListeningWallKind.WALLPAPER) },
-                enabled = tracks.isNotEmpty() && !exporting, modifier = Modifier.weight(1f)) {
+                enabled = covers.isNotEmpty() && !exporting && !loading, modifier = Modifier.weight(1f)) {
                 Text(if (exporting) "生成中…" else "生成壁纸")
             }
         }
-        if (tracks.isEmpty()) Text("听歌记录积累后，就能用真实专辑封面生成唱片墙。",
+        if (covers.isEmpty()) Text(if (loading) "正在查找可用专辑封面…" else "暂未找到可用专辑封面，听歌记录积累后即可生成唱片墙。",
             style = IosTypography.footnote, color = LocalGlassColors.current.secondaryContent)
     }
 }
@@ -85,22 +109,15 @@ internal object ListeningWallExporter {
     private const val POSTER_HEIGHT = 2106
     private const val WALLPAPER_HEIGHT = 2436
 
-    suspend fun save(context: Context, tracks: List<MusicTrack>, kind: ListeningWallKind,
+    suspend fun save(context: Context, covers: List<Bitmap>, kind: ListeningWallKind,
                      totalSongs: Int): Uri = withContext(Dispatchers.IO) {
-        require(tracks.isNotEmpty()) { "暂无可生成的唱片封面" }
+        require(covers.isNotEmpty()) { "暂无可生成的唱片封面" }
         val height = if (kind == ListeningWallKind.POSTER) POSTER_HEIGHT else WALLPAPER_HEIGHT
-        // Only one PNG is held at once, and bounded 360px covers use existing LRU/disk cache.
-        val covers = tracks.take(20).mapNotNull { track ->
-            coroutineContext.ensureActive()
-            val url = track.cover.takeIf { it.startsWith("https://") }
-                ?: runCatching { ArtworkCache.coverFor(track) }.getOrNull()
-            url?.let { ArtworkCache.load(it) }
-        }
         coroutineContext.ensureActive()
         val bitmap = Bitmap.createBitmap(OUTPUT_WIDTH, height, Bitmap.Config.ARGB_8888)
         try {
             val canvas = Canvas(bitmap)
-            drawWall(canvas, covers, tracks, height, kind, totalSongs)
+            drawWall(canvas, covers, height, kind, totalSongs)
             canvas.setBitmap(null)
             coroutineContext.ensureActive()
             val now = System.currentTimeMillis()
@@ -128,7 +145,7 @@ internal object ListeningWallExporter {
         } finally { bitmap.recycle() }
     }
 
-    private fun drawWall(canvas: Canvas, covers: List<Bitmap>, tracks: List<MusicTrack>,
+    private fun drawWall(canvas: Canvas, covers: List<Bitmap>,
                          height: Int, kind: ListeningWallKind, totalSongs: Int) {
         // Grid and paper typography follow CurrentMusicX's 1125x2106/2436 structure,
         // while the softened ink/ivory colors follow this project's Glasmio look.
@@ -166,7 +183,7 @@ internal object ListeningWallExporter {
             val square = RectF(x, y, x + tile, y + tile)
             paint.color = android.graphics.Color.rgb(205, 218, 211)
             canvas.drawRoundRect(square, 14f, 14f, paint)
-            if (covers.isNotEmpty()) {
+            run {
                 val source = covers[index % covers.size]
                 val side = minOf(source.width, source.height)
                 val src = Rect((source.width - side) / 2, (source.height - side) / 2,
@@ -178,10 +195,6 @@ internal object ListeningWallExporter {
                 paint.color = android.graphics.Color.WHITE
                 canvas.drawBitmap(source, src, square, paint)
                 canvas.restore()
-            } else {
-                val item = tracks[index % tracks.size]
-                info.textSize = 27f
-                canvas.drawText(item.title.take(12), x + 15f, y + tile / 2, info)
             }
         }
         val footer = Paint(Paint.ANTI_ALIAS_FLAG).apply {

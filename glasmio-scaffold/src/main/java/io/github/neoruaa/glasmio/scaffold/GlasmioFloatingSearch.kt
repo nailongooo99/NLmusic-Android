@@ -412,6 +412,7 @@ fun <T> GlasmioNavigationBarWithTrailingItem(
                             alpha = if (detachTrailingItem) 1f else compactProgress.value.coerceIn(0f, 1f)
                         },
                         itemSelected = trailingItem.key == selectedKey,
+                        surfaceFill = if (LocalGlassColors.current.isDark) Color(0xFF39393D) else Color.White,
                         itemActive = auxiliaryActive.value,
                         itemContentDescription = trailingItem.contentDescription,
                         onBoundsChanged = { bounds -> onItemBoundsChanged?.invoke(trailingItem.key, bounds) },
@@ -496,6 +497,7 @@ private fun FloatingNavigationControl(
     backdrop: Backdrop,
     compactSize: Dp = CompactBottomControlSize,
     itemSelected: Boolean? = null,
+    surfaceFill: Color? = null,
     itemActive: Boolean = true,
     itemContentDescription: String? = null,
     onBoundsChanged: ((Rect) -> Unit)? = null,
@@ -521,6 +523,8 @@ private fun FloatingNavigationControl(
             enabled = itemActive,
             backdrop = backdrop,
             style = GlassSurfaceStyle.Navigation,
+            navigationSurfaceColor = surfaceFill,
+            navigationSurfaceAlphaMultiplier = if (surfaceFill != null) 1.85f else 1.25f,
             nativeNavigationFlex = true,
             modifier = Modifier.size(controlSize)
                 .onGloballyPositioned { coordinates ->

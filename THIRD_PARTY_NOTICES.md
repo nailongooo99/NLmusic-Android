@@ -59,3 +59,8 @@ Apple Inc. retains copyright in these images, separately from Glasmio's code.
 | `glasmio_listening_anc.png` | `Noise Cancellation` | `29e3ef950298e0599d217b57d164b1452aaa3cc271ee076f815ce384c2e3d7c0` |
 
 Source catalog SHA-256: `cfa5d2d79c5e6c16c3f96c1b997a91a51c16f79d624f26436059f3a31cce8b10`.\n\n## Markwon\n\nNative Markdown rendering: Markwon 4.6.2, Copyright its contributors. Apache License 2.0.\nSource: https://github.com/noties/Markwon\nLicense: https://github.com/noties/Markwon/blob/master/LICENSE\n
+
+## Download module
+
+- Pride-lee/lx-music-mobile (Apache-2.0): download workflow, quality IDs, filename and AWLRC conventions; native Kotlin adaptation. See `licenses/Apache-2.0.txt`.
+- JThink / Paul Taylor, Raphael Slinckx and contributors: Jaudiotagger 3.0.1 (`net.jthink:jaudiotagger`), LGPL-2.1-or-later (LGPL-3.0 option), license in `licenses/LGPL-3.0.txt`. Unmodified library source: https://repo.maven.apache.org/maven2/net/jthink/jaudiotagger/3.0.1/jaudiotagger-3.0.1-sources.jar. Review LGPL obligations for distributing built APKs, including relinking/replacement of the library.

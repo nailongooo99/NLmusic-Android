@@ -82,7 +82,7 @@ checks = {
     'comment emoji codes and photo URLs are rendered':
         'neteaseEmojis' in details and 'qqEmojis' in details and 'comment.images.forEach' in full_player,
     'active lyric and word progress use animation':
-        'label = "lyric-focus-scale"' in full_player and 'layout.getPathForRange' in full_player and 'lit.addRect(Rect(left, bounds.top' in full_player and 'clipPath(lit)' in full_player,
+        'label = "lyric-focus-scale"' in full_player and 'layout.getPathForRange' in full_player and 'lit.addRect(run.bounds' in full_player and 'clipPath(lit)' in full_player,
     'player closes on downward gesture and blocks page underneath':
         'detectVerticalDragGestures' in full_player and '.zIndex(50f)' in full_player and 'onDismiss' in full_player,
     'favorite and recent entries can be removed':

@@ -48,14 +48,16 @@ object MusicRuntime {
             delay(1000) // Skip short notifications/activity transitions.
             if (isForeground) return@launch
             val app = context.applicationContext
-            val connection = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            val power = app.getSystemService(Context.POWER_SERVICE) as PowerManager
+            // Backgrounding a failed or incomplete startup must not construct Media3
+            // or start a second copy of the initialization path.
+            val music = audio ?: return@launch
+            val connection = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return@launch
+            val power = app.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return@launch
             val unmetered = runCatching { !connection.isActiveNetworkMetered }.getOrDefault(false)
             if (!unmetered || power.isPowerSaveMode) return@launch
             // Cloud source index and adjacent cover assets are not fetched on the visible UI thread.
             remote(app).refresh()
             if (isForeground) return@launch
-            val music = player(app)
             val candidates = (listOfNotNull(music.track) + music.upcoming().take(1))
                 .distinctBy { "${it.platform.key}:${it.id}" }
             for (song in candidates) {
@@ -81,7 +83,6 @@ object MusicRuntime {
     var glassStartupReady by mutableStateOf(false)
     var couiBlurReady by mutableStateOf(false)
     var couiCompatibilityFallback by mutableStateOf(false)
-    var couiRecoveryDelayMillis = 30_000L
     // Startup animation/first-screen faults are independent of the glass render guard.
     var startupCompatibilityFallback by mutableStateOf(false)
     var startupEmergencyMode by mutableStateOf(false)
@@ -239,6 +240,12 @@ object MusicRuntime {
         request = scope.launch {
             try {
                 withTimeout(120_000L) {
+                val settings = user(app).settings
+                val cached = withContext(Dispatchers.IO) {
+                    MusicResourceCache.cachedTrack(app, song, settings.quality, settings.musicSource)
+                }
+                if (cached != null && cached.playableUri !in session.rejectedUrls &&
+                    music.play(cached, session.resumePositionMs.takeIf { it > 0 }, queueOrigin = origin)) return@withTimeout
                 val remote = remote(app)
                 var failure = remote.lastRefreshIssue.ifBlank { "音源没有返回有效的播放链接" }
                 var sourceIndexChecked = remote.sourceUrls.isNotEmpty()

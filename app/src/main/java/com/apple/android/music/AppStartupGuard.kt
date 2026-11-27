@@ -15,6 +15,25 @@ internal object AppStartupGuard {
     const val PENDING = "app_startup_incomplete_v2"
     const val SAFE_MODE_LOCK = "app_startup_safe_mode_v2"
     const val EMERGENCY_LOCK = "app_startup_emergency_v2"
+    const val DOWNLOAD_ICU_REPAIR = "app_startup_download_icu_repair_v1"
+
+    /**
+     * This update fixes a reproducible startup initializer exception. Allow one
+     * automatic *opaque* retry for devices stuck at the old emergency screen.
+     * Persist the one-time marker before permitting the retry; subsequent
+     * interrupted safe boots still escalate normally.
+     */
+    fun prepareDownloadIcuRepair(store: GlassStartupGuard.Store): Boolean = try {
+        if (store.getBoolean(DOWNLOAD_ICU_REPAIR, false)) false
+        else if (store.getBoolean(EMERGENCY_LOCK, false)) {
+            store.commit(mapOf(DOWNLOAD_ICU_REPAIR to true, SAFE_MODE_LOCK to true,
+                EMERGENCY_LOCK to null))
+        } else {
+            store.commit(mapOf(DOWNLOAD_ICU_REPAIR to true))
+            false
+        }
+    } catch (_: Exception) { false }
+
 
     fun recoverOnLaunch(store: GlassStartupGuard.Store): Boolean = try {
         val locked = store.getBoolean(SAFE_MODE_LOCK, false)

@@ -23,6 +23,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -284,8 +285,12 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                 if (preloadKey != identity || track?.sameSong(current) != true ||
                     upcoming().firstOrNull()?.sameSong(candidate) != true) return@launch
                 preloadedTrack = resolved
-                if (settings.preloadNext && SafeNet.validHttps(resolved.playableUri))
+                if (settings.preloadNext && SafeNet.validHttps(resolved.playableUri)) {
+                    withContext(Dispatchers.IO) {
+                        MusicResourceCache.registerAudio(context, resolved, settings.quality, settings.musicSource)
+                    }
                     MusicResourceCache.prefetch(context, resolved.playableUri, settings.preloadOnMetered)
+                }
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { /* Preloading must never interrupt the active audio. */ }
         }
@@ -681,6 +686,11 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     private fun mediaItem(song: MusicTrack): MediaItem {
+        if (SafeNet.validAudio(song.playableUri)) {
+            val quality = library.settings.quality
+            val source = library.settings.musicSource
+            nextScope.launch(Dispatchers.IO) { MusicResourceCache.registerAudio(context, song, quality, source) }
+        }
         return MediaItem.Builder().setUri(Uri.parse(song.playableUri)).apply {
                 if (!song.playableUri.startsWith("content://") && Uri.parse(song.playableUri).path.orEmpty().endsWith(".m3u8", ignoreCase = true))
                     setMimeType(MimeTypes.APPLICATION_M3U8)

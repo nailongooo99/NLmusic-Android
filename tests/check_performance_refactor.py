@@ -67,9 +67,9 @@ checks = {
         'line.hasTimedWords' in full and
         'val hasTimedWords: Boolean by lazy' in lyrics and
         'LyricText(next, null, false' in full and
-        'Modifier.drawWithCache' in full and 'drawText(layout, color = lyricInk)' in full,
+        'drawWithCache' in full and 'drawText(layout, color = ink)' in full,
     'desktop overlay reads clock without mutating player state':
-        'render(player.positionForLyrics())' in overlay and
+        'val position = player.positionForLyrics()' in overlay and 'render(position)' in overlay and 'postFrameCallback(frameTicker)' in overlay and
         'fun positionForLyrics(): Int' in player,
     'metadata and notification updates coalesce without removing Bluetooth':
         'if (metadataIdentity != metadataKey)' in service and

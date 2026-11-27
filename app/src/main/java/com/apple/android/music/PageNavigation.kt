@@ -37,6 +37,7 @@ internal fun musicDestination(
     secondary != null -> MusicPageDestination("secondary:$secondary", tab, when (secondary) {
         "backup" -> "备份管理"
         "storage" -> "存储空间管理"
+        "downloads" -> "下载设置"
         "stats" -> "听歌统计"
         "about" -> "关于软件"
         "disclaimer" -> "免责声明"

@@ -53,6 +53,23 @@ fun main() {
     verify("manual unlock clears emergency and safety locks", AppStartupGuard.allowNextLaunch(recurring) &&
         !AppStartupGuard.recoverOnLaunch(recurring) && !AppStartupGuard.isEmergency(recurring))
 
+    val repair = MemoryBootStore().apply {
+        values[AppStartupGuard.EMERGENCY_LOCK] = true
+        values[AppStartupGuard.SAFE_MODE_LOCK] = true
+    }
+    verify("ICU repair permits one safe retry", AppStartupGuard.prepareDownloadIcuRepair(repair) &&
+        !AppStartupGuard.isEmergency(repair) && AppStartupGuard.recoverOnLaunch(repair))
+    AppStartupGuard.begin(repair)
+    verify("a new interrupted repair boot still escalates", AppStartupGuard.recoverOnLaunch(repair) &&
+        AppStartupGuard.isEmergency(repair))
+    verify("repair marker never retries twice", !AppStartupGuard.prepareDownloadIcuRepair(repair))
+    val failedRepair = MemoryBootStore().apply {
+        values[AppStartupGuard.EMERGENCY_LOCK] = true
+        failWrite = true
+    }
+    verify("failed repair marker write keeps emergency mode", !AppStartupGuard.prepareDownloadIcuRepair(failedRepair) &&
+        AppStartupGuard.isEmergency(failedRepair))
+
     val failed = MemoryBootStore().apply { failWrite = true }
     verify("without durable protection the first boot is not armed", !AppStartupGuard.begin(failed))
     val unsafeCommit = MemoryBootStore().apply {

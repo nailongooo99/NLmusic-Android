@@ -16,7 +16,7 @@ player, details, api = map(src,['AudioPlayer.kt','SettingsDetail.kt','MusicRunti
 checks = {
     '1 JSON and LRC filters with word/line animation':
         'jsonFragment' in parser and 'lrcTime' in parser and 'lyric-focus-scale' in full and
-        'layout.getPathForRange' in full and 'word.startMs' in full and 'word.durationMs' in full,
+        'layout.getPathForRange' in full and 'TimedLyricSweep(line.words' in full and 'word.startMs' in src('TimedLyricSweep.kt') and 'word.durationMs' in src('TimedLyricSweep.kt'),
     '1 cross-source multi-format lyric parsing':
         all(f'LyricFormat.{kind}' in detail for kind in ['YRC','QRC','KRC','LRCX','MRC']),
     '2 four action buttons with lyric settings':
@@ -54,8 +54,8 @@ checks = {
     '7 storage chart and cache cleanup warning':
         'StorageStatsManager' in cache and 'StatFs' in cache and
         'appFrac' in statsui and 'otherFrac' in statsui and
-        'deleteAudio' in statsui and 'deleteArtwork' in statsui and 'deleteLyrics' in statsui and
-        'deleteUi' in statsui and 'MusicResourceCache.clear(context, buildSet' in statsui,
+        'items(visible' in statsui and 'selected = emptySet()' in statsui and
+        'MusicResourceCache.clearEntries(context, targets)' in statsui,
     '8 close affordance on status popup':
         'dismissedBubble = statusMessage' in main and 'SfSymbol.Close' in main,
     '9 new vector dragon icon and proper package':
@@ -67,7 +67,7 @@ checks = {
         'value.label' in full and 'value.symbol' in full,
     '12 stats route on My left of playlist-import':
         'Text("听歌统计"' in main and 'secondary = "stats"' in main and
-        main.index('Text("听歌统计"') < main.index('SfSymbol.MusicNoteSquareStackFilled') and
+        main.index('Text("听歌统计"') < main.index('AppIcon("square.and.arrow.down", "导入在线歌单")') and
         main.index('secondary == "stats" -> ListeningStatisticsScreen') < main.index('tab == "mine" -> MineScreen'),
     '12 stats history, streak, calendar/trends/ranks/dayparts':
         all(k in stats for k in ['SystemClock.elapsedRealtime', 'SQLiteOpenHelper',

@@ -45,6 +45,20 @@ class AppStartupGuardTest {
         assertFalse(AppStartupGuard.isEmergency(store))
     }
 
+    @Test fun repairedDownloadInitializerAllowsOnlyOneCompatibleRetry() {
+        val store = Store().apply {
+            values[AppStartupGuard.EMERGENCY_LOCK] = true
+            values[AppStartupGuard.SAFE_MODE_LOCK] = true
+        }
+        assertTrue(AppStartupGuard.prepareDownloadIcuRepair(store))
+        assertFalse(AppStartupGuard.isEmergency(store))
+        assertTrue(AppStartupGuard.recoverOnLaunch(store))
+        AppStartupGuard.begin(store)
+        assertTrue(AppStartupGuard.recoverOnLaunch(store))
+        assertTrue(AppStartupGuard.isEmergency(store))
+        assertFalse(AppStartupGuard.prepareDownloadIcuRepair(store))
+    }
+
     @Test fun zeroSizedIntroNeverCreatesShader() {
         assertNull(LaunchAnimationMath.gradientRadius(0, 1080))
         assertNull(LaunchAnimationMath.gradientRadius(1080, 0))

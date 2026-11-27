@@ -87,13 +87,15 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
     private val failureCooldown = mutableMapOf<String, Long>()
     private var activeScript = ""
     private var supported = emptyMap<String, Set<String>>()
+    private var explicitlyDeclared = emptySet<String>()
     private val preferred = mutableMapOf<Platform, String>()
     private var closed = false
     // A cancelled request must finish disposing its JS WebView before another starts.
     private val resolveMutex = Mutex()
 
     /** Try user-configured scripts first, then cached cloud scripts; cloud URLs remain hidden in UI. */
-    suspend fun resolve(track: MusicTrack, quality: String, rejectedUrls: Set<String> = emptySet()): MusicTrack? = resolveMutex.withLock {
+    suspend fun resolve(track: MusicTrack, quality: String, rejectedUrls: Set<String> = emptySet(),
+                        downloadOnly: Boolean = false): MusicTrack? = resolveMutex.withLock {
         withContext(Dispatchers.Main.immediate) {
         if (closed) return@withContext null
         // A user-configured source must not sit behind dozens of stale cloud URLs.
@@ -108,13 +110,21 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
         val ordered = (priority + links).distinct().sortedBy { if (failureCooldown.containsKey(it)) 1 else 0 }
         // A failing script cannot monopolize a quality request. The runtime also enforces an
         // overall deadline across quality and platform fallback attempts.
-        for (link in ordered.take(12)) {
+        // Download is an independent action: do not retry another provider or degrade quality.
+        val candidates = if (downloadOnly) listOfNotNull(
+            activeScript.takeIf { it in ordered } ?: priority.firstOrNull() ?: ordered.firstOrNull()
+        ) else ordered.take(12)
+        for (link in candidates) {
             currentCoroutineContext().ensureActive()
             try {
                 // Bound both script download and JS init, not only the inited event.
                 if (activeScript != link || web == null) withTimeout(18_000) { initialize(link) }
                 val availableQualities = supported[track.platform.key]
-                if (availableQualities == null || quality.lowercase() !in availableQualities) {
+                val requested = if (downloadOnly && quality == "flac24bit" &&
+                    availableQualities?.contains("flac24bit") != true && availableQualities?.contains("hires") == true)
+                    "hires" else quality
+                if (availableQualities == null || requested.lowercase() !in availableQualities ||
+                    (downloadOnly && track.platform.key !in explicitlyDeclared)) {
                     lastFailure = "音源不支持${track.platform.title}的 $quality 音质"
                     continue
                 }
@@ -123,8 +133,8 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                 pending[id] = deferred
                 try {
                     val payload = JSONObject().put("key", id).put("source", track.platform.key)
-                        .put("info", track.toLxInfo()).put("quality", quality)
-                    evaluate("__nailongMusicUrl(${JSONObject.quote(id)}, ${JSONObject.quote(track.platform.key)}, ${payload.getJSONObject("info")}, ${JSONObject.quote(quality)});")
+                        .put("info", track.toLxInfo()).put("quality", requested)
+                    evaluate("__nailongMusicUrl(${JSONObject.quote(id)}, ${JSONObject.quote(track.platform.key)}, ${payload.getJSONObject("info")}, ${JSONObject.quote(requested)});")
                     val uri = withTimeout(18_000) { deferred.await() }
                     if (!SafeNet.validAudio(uri)) throw IOException("音源返回了无效或非公网 HTTP/HTTPS 播放地址")
                     runInterruptible(Dispatchers.IO) { SafeNet.requirePublicHost(uri) }
@@ -165,6 +175,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
         activeScript = link
         initialization = CompletableDeferred()
         supported = emptyMap()
+        explicitlyDeclared = emptySet()
         w.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = false
@@ -230,6 +241,9 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                         // LX Mobile v2 sends { sources: { kw: {type,actions,qualitys}, ... } }.
                         // The standard event has NO 'status' field; rejecting its absence
                         // made every standards-compliant source fail before URL resolution.
+                        explicitlyDeclared = Platform.entries.filter {
+                            sources.optJSONObject(it.key)?.optJSONArray("qualitys") != null
+                        }.map { it.key }.toSet()
                         val enabled = Platform.entries.mapNotNull { platform ->
                             val desc = sources.optJSONObject(platform.key) ?: return@mapNotNull null
                             if (desc.optString("type") != "music") return@mapNotNull null
@@ -242,7 +256,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                             val offered = if (qualitys == null)
                                 setOf("128k", "320k", "flac", "flac24bit")
                             else (0 until qualitys.length()).map { qualitys.optString(it).lowercase() }
-                                .filter { it in setOf("128k", "320k", "flac", "flac24bit") }.toSet()
+                                .filter { it in setOf("128k", "320k", "flac", "flac24bit", "hires", "atmos", "atmos_plus", "master") }.toSet()
                             if (offered.isEmpty()) null else platform.key to offered
                         }.toMap()
                         if (!info.has("status") || info.optBoolean("status", true))

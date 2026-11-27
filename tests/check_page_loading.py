@@ -37,7 +37,7 @@ checks = {
             'screen.tab == "playlists" -> !pageGate.contentReady || listsBusy',
         )),
     "search network waits for Glasmio morph and data readiness":
-        'snapshotFlow { searchTransition.progressState.value }.first { it >= .999f }' in main and
+        'snapshotFlow { searchProgress.value }.first { it >= .999f }' in main and
         'searchGate.ready && MusicRuntime.isForeground' in main and
         '!searchRequestGate.contentReady' in main,
     "full page iOS ordered transition within fixed backdrop":
@@ -58,7 +58,7 @@ checks = {
     "requested build metadata remains":
         all(x in (root / 'app/build.gradle.kts').read_text() for x in (
             'applicationId = "com.apple.android.music"',
-            'minSdk = 33', 'versionName = "3.0"', 'versionCode = 3')),
+            'minSdk = 33', 'versionName = "3.1"', 'versionCode = 4')),
     "fixed README prompt remains unchanged":
         '请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip' in
         (root / 'README.md').read_text(encoding='utf8'),

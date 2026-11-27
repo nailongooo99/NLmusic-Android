@@ -4,6 +4,27 @@
 
 请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！，如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
 
+## 3.1 专项修复：双主题界面、搜索、隐私政策和逐字歌词（ChatGPT 辅助开发）
+
+本次以用户提供的 `NailongMusic-3.1.zip` 为基线；软件代码由 ChatGPT 辅助生成及维护。保留应用名称、包名、最低系统版本、版本号及原有服务配置。参照上传的 COUI、Glasmio、CurrentMusicX 与 LX Music Mobile 源码，修复搜索页底栏、COUI 搜索材质与深色顶部渐变、状态提示、隐私政策显示时机、长文字及歌词逐字时间轴。
+
+本次新增的逐字时间轴为 CurrentMusicX 连续渐变高亮思路的兼容适配，并非其完整字形网格/光效渲染器的移植。离线测试通过，Android 构建因 Gradle 下载 DNS 失败而未完成，不能据此宣称真机效果完全一致。改动清单、测试范围及设备验收步骤见 [本次专项修复报告](docs/3.1-ui-lyrics-fix.md)。
+
+Git 提交描述：`fix: 修复双主题搜索底栏、COUI模糊与长文本展示，优化隐私阅读门槛及逐字歌词动画`
+
+## 3.1 搜索交互、缓存与统计优化（ChatGPT 辅助开发）
+
+基于用户上传的 `NailongMusic-3.0-Technical-Upgrade.zip` 修改，保留包名 `com.apple.android.music`、最低 Android 13（API 33），版本 3.1（versionCode 4）。参考用户提供的 LX Music Mobile、CurrentMusicX、Glasmio 和 COUI 源码，沿用原工程的主题、播放、搜索、存储与服务结构。
+
+- 搜索页面保留迷你播放器，默认全平台搜索，移除搜索联想；沿用 Glasmio 搜索同元素过渡和 COUI 原生浮动材质、工具栏搜索组件，区分深浅色顶部渐变。
+- 持久化已访问歌单和榜单详情、已缓冲的音乐及资源索引；按曲目、资源类型和平台选择清理内容，默认不选中。
+- 更新检测地址为 `https://www.nailong.link/nlmusic/aaabanbenhao.md`；开发者显示为 `酷安@nailongooo`。
+- 页面统计在后台继续累计切换前的页面时长，恢复或切换页面时按原页面结算；不绕过 Android 后台限制。本次将上报地址固定为 `https://www.nailong.link/nlmusic/nailong-analytics/public/api.php?action=ingest`，保留原有活动统计开关；关闭时不发送上报。
+
+完整改动范围、测试结果和真实设备验收步骤见 [3.1_TEST_REPORT.md](3.1_TEST_REPORT.md)。离线源码回归检查通过；当前环境缺少 Android SDK，Gradle Wrapper 下载因 DNS 解析失败，尚未完成 APK 编译、运行和真机视觉验收。两套 UI 模块均保留在工程中，按主题选择运行时 UI 分支，并非删除非当前主题的所有二进制资源。
+
+Git 提交描述：`feat: 发布奶龙音乐 3.1，优化双主题搜索交互、精细缓存管理与后台页面统计`
+
 ## 3.0 技术补充升级（ChatGPT 辅助开发）
 
 本次在五平台歌单域名兼容版基础上，接入歌单分型与大型歌单补全、可重试分页、聚合搜索及联想、有限换源与请求取消、队列身份和进度持久化、本地 SQLite 歌单及 v4 备份。继续使用 Glasmio / COUI 双主题，保留原版本及更新配置。
@@ -448,3 +469,23 @@ Windows 将 `./gradlew` 改为 `gradlew.bat`。
 - LX Music Mobile: https://github.com/lyswhut/lx-music-mobile （`reference/lx-music-mobile/LICENSE`、`reference/lx-music-mobile/README.md`）
 - 设计必须以**用户上传**的 Glasmio ZIP 为实际版本基准；这里列出的仓库链接只作出处标注，不能擅自用新版本替换。
 
+
+
+## 本次 3.1 定向修复：导航、唱片墙、下载与活动上报
+
+- 保留 `com.apple.android.music`、Android 13（minSdk 33）、3.1 版本及 Glasmio / COUI 双 UI。
+- “我的”导入歌单使用导入方向图标；听歌统计的刷新进入顶栏；唱片墙只采用解码成功的真实封面，封面少时复用已有封面填满网格，完全没有封面时不显示空网格、不允许导出。
+- iOS 液态玻璃紧凑播放器居中，搜索独立按钮加强材质填充，亮暗主题分别处理。
+- 下载设置与歌曲列表按钮参考 Pride-lee/lx-music-mobile `src/core/music/downloadInfo.ts`、`downloader.ts`、`src/utils/download.ts`、`lrcTools.ts`；不更换 UI 框架，不跨平台或自动降音质。Android 13+ 通过 MediaStore 写入 Download 及其子目录，默认 `/storage/emulated/0/Download/NLmusic`；同名文件不覆盖，失败/取消清理临时文件。使用 CurrentMusicX 选用的 Android Jaudiotagger 3.0.1 处理歌曲标签、封面及歌词，标签失败保留音频并显示警告。
+- 下载不代表拥有版权授权；只使用具有下载授权的音源。七档音质是否可用由当前音源声明决定，Hi-Res 的实际标识为 `flac24bit` 或 `hires`，不是 21 bit 的技术保证；服务器可能不提供相应音质，或不能从 URL 验证音质。
+- 下载任务在应用进程内运行，跨页面/旋转保留；进程被系统回收或强制停止后不保证续传。本次未引入广泛文件访问权限。
+- 活动记录默认编译到指定 HTTPS 地址 `https://www.nailong.link/nlmusic/nailong-analytics/public/api.php?action=ingest`，保留原有统计开关及隐私说明；禁用上报后停止提交。
+- Git 提交说明：`feat(android): 优化液态玻璃底栏与唱片墙，新增七档音质下载设置及任务链路并配置活动上报地址`
+
+
+
+## 3.1 启动闪退专项修复
+
+修复下载文件命名模板在 Android ICU 正则引擎下的静态初始化异常；下载设置延迟初始化，旧连续闪退设备允许一次兼容启动，保留音乐数据与双主题。首屏稳定后延迟启用玻璃效果，异常 COUI 模糊不自动重试；下载列表减少额外背景采样，唱片墙可视时限并发加载。完整定位、实际 ICU 测试和未完成的真机验证见 `docs/NAILONG_3_1_STARTUP_ICU_REPAIR_REPORT.md`。
+
+Git：`fix(android): 修复下载模板 ICU 初始化闪退并降低首屏及玻璃渲染负荷`

@@ -53,6 +53,7 @@ internal object LyricRepository {
                         }.takeIf { it.isNotEmpty() }
                     }.getOrNull()
                 }
+                if (disk != null) MusicResourceCache.label(context, "lyrics", cacheKey, "${song.title} · ${song.artist} · ${song.platform.title}")
                 val lines = disk ?: fetchBest(context.applicationContext, song, source).also { result ->
                     if (result.isNotEmpty()) {
                         val json = JSONArray().apply { result.forEach { line ->
@@ -63,7 +64,7 @@ internal object LyricRepository {
                                         .put("duration", w.durationMs))
                                 } }))
                         } }
-                        MusicResourceCache.write(context, "lyrics", cacheKey, JSONObject().put("loadedAt", System.currentTimeMillis()).put("lines", json).toString().toByteArray())
+                        MusicResourceCache.write(context, "lyrics", cacheKey, JSONObject().put("loadedAt", System.currentTimeMillis()).put("lines", json).toString().toByteArray(), "${song.title} · ${song.artist} · ${song.platform.title}")
                     }
                 }
                 synchronized(this@LyricRepository) {

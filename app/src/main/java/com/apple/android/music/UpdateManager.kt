@@ -35,14 +35,14 @@ data class UpdateRelease(val message: String, val channels: List<UpdateChannel>,
 /** Only metadata read/download. Android's own package installer owns every install decision. */
 class UpdateManager(private val context: Context) {
     companion object {
-        const val VERSION_URL = "https://www.nailong.link/nlmusic/banbenhao.md"
+        const val VERSION_URL = "https://www.nailong.link/nlmusic/aaabanbenhao.md"
         const val RELEASE_URL = "https://www.nailong.link/nlmusic/gengxindizhi.json"
         val FOLDER = "${Environment.DIRECTORY_DOWNLOADS}/"
         private const val MAX_APK_BYTES = 500L * 1024 * 1024
     }
 
     private val prefs = context.getSharedPreferences("nailong_update", Context.MODE_PRIVATE)
-    private val currentVersion: String = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "2.0"
+    private val currentVersion: String = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "3.1"
     val installedVersion: String get() = currentVersion
 
     var gate by mutableStateOf<VersionGate>(VersionGate.Checking)

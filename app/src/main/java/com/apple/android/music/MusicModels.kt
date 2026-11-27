@@ -169,6 +169,38 @@ class UserData(context: Context) {
     val statistics = ListeningStatistics(appContext)
     private val prefs = context.applicationContext.getSharedPreferences("nailong_music_v1", Context.MODE_PRIVATE)
     private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // Download settings are unrelated to the first screen. Delay filename validation
+    // and the entire DownloadRules object until the download page/button actually needs it.
+    private val downloadSettingsState by lazy {
+        mutableStateOf(DownloadPreferences(
+            path = DownloadRules.normalizedPath(stringPreference("download.path", DownloadRules.DEFAULT_PATH)) ?: DownloadRules.DEFAULT_PATH,
+            quality = DownloadQuality.fromId(stringPreference("download.quality", "320k")),
+            template = stringPreference("download.template", "歌名-歌手").takeIf(DownloadRules::validTemplate) ?: "歌名-歌手",
+            writeTags = boolPreference("download.tags", true),
+            embedPicture = boolPreference("download.picture", true),
+            embedLyrics = boolPreference("download.lyrics", true),
+            embedTranslation = boolPreference("download.translation", true),
+            embedRomanization = boolPreference("download.romanization", true),
+            embedEnhanced = boolPreference("download.enhanced", true),
+        ))
+    }
+    internal val downloadSettings: DownloadPreferences get() = downloadSettingsState.value
+
+    internal fun updateDownloadSettings(next: DownloadPreferences) {
+        val path = requireNotNull(DownloadRules.normalizedPath(next.path))
+        require(DownloadRules.validTemplate(next.template))
+        val saved = next.copy(path = path)
+        prefs.edit().putString("download.path", saved.path)
+            .putString("download.quality", saved.quality.id)
+            .putString("download.template", saved.template)
+            .putBoolean("download.tags", saved.writeTags)
+            .putBoolean("download.picture", saved.embedPicture)
+            .putBoolean("download.lyrics", saved.embedLyrics)
+            .putBoolean("download.translation", saved.embedTranslation)
+            .putBoolean("download.romanization", saved.embedRomanization)
+            .putBoolean("download.enhanced", saved.embedEnhanced).apply()
+        downloadSettingsState.value = saved
+    }
     private val localStore = LocalPlaylistStore(appContext)
     val localPlaylists = mutableStateListOf<MusicCollection>()
     var dataLoaded by mutableStateOf(false)
@@ -299,7 +331,7 @@ class UserData(context: Context) {
         prefs.edit().putBoolean("couiBlurEnabled", true).apply()
     }
 
-    fun updateSettings(next: Preferences, retryGlass: Boolean = false) {
+    fun updateSettings(next: Preferences, retryGlass: Boolean = false, retryCoui: Boolean = false) {
         val previous = settings
         val editor = prefs.edit()
             .putString("theme", next.theme)
@@ -364,6 +396,10 @@ class UserData(context: Context) {
         if (!next.couiBlurEnabled) {
             MusicRuntime.couiBlurReady = false
             GlassStartupGuard.finishNormalSession(couiGuardStore(appContext))
+        } else if (retryCoui && !MusicRuntime.startupCompatibilityFallback) {
+            // The effect is still disabled until MainActivity commits a new
+            // guard after a stable, idle first screen.
+            MusicRuntime.couiCompatibilityFallback = false
         }
         if (previous.analyticsEnabled != next.analyticsEnabled && !next.analyticsEnabled)
             ActivityAnalytics.disable(appContext)

@@ -71,7 +71,7 @@ check("All app resources are valid XML", True)
 manifest_src = manifest.read_text()
 gradle_src = (APP/"build.gradle.kts").read_text()
 check("Package ID com.apple.android.music", 'applicationId = "com.apple.android.music"' in gradle_src)
-check("Version 3.0", 'versionName = "3.0"' in gradle_src and 'versionCode = 3' in gradle_src)
+check("Version 3.1", 'versionName = "3.1"' in gradle_src and 'versionCode = 4' in gradle_src)
 check("minSdk 33", "minSdk = 33" in gradle_src)
 check("Network permission", "android.permission.INTERNET" in manifest_src)
 check("LX UserApi HTTP media transport allowed", 'usesCleartextTraffic="true"' in manifest_src)
@@ -140,7 +140,7 @@ check("Full player uses original Glasmio UI", "fun FullPlayerSheet(" in full_pla
 check("No music links opened in external browsers", "ACTION_VIEW" not in main and "onOpenOfficial" not in screens)
 updater = (PACKAGE/"UpdateManager.kt").read_text()
 check("Mandatory version gate and HTTPS server version", "VersionGate.Required" in updater
-    and "https://www.nailong.link/nlmusic/banbenhao.md" in updater)
+    and "https://www.nailong.link/nlmusic/aaabanbenhao.md" in updater)
 check("Release JSON parse, multiple channels and SHA256", all(x in updater for x in
     ('gengxindizhi.json', 'channels', 'sha256', 'isValidReleaseApk')))
 check("APK save to Android13+ scoped Downloads", "MediaStore.Downloads.RELATIVE_PATH" in updater

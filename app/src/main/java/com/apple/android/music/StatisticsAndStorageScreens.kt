@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -40,16 +41,25 @@ internal fun formatDuration(ms: Long): String {
 
 @Composable
 fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
-                             padding: PaddingValues, collapse: () -> Float) {
+                             padding: PaddingValues, collapse: () -> Float, refresh: Int) {
     var snapshot by remember { mutableStateOf<ListeningSnapshot?>(null) }
-    var refresh by remember { mutableIntStateOf(0) }
     var selected by remember { mutableIntStateOf(13) }
-    var wallTracks by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
+    var wallCovers by remember(refresh) { mutableStateOf<List<android.graphics.Bitmap>>(emptyList()) }
+    var loadingCovers by remember(refresh) { mutableStateOf(true) }
+    var wallCandidates by remember(refresh) { mutableStateOf<List<MusicTrack>?>(null) }
+    var wallLoaded by remember(refresh) { mutableStateOf(false) }
+    val wallVisible by remember(state) { derivedStateOf {
+        state.layoutInfo.visibleItemsInfo.any { it.key == "wall-heading" || it.key == "wall-content" }
+    } }
     var exportInProgress by remember { mutableStateOf(false) }
     var exportMessage by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     LaunchedEffect(user, refresh) {
+        wallCandidates = null
+        loadingCovers = true
+        wallCovers = emptyList()
+        wallLoaded = false
         val report = withContext(Dispatchers.IO) {
             user.statistics.snapshot() to user.statistics.topListenedTracks()
         }
@@ -57,22 +67,24 @@ fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
         // The statistics table intentionally stores no artwork URLs. Resolve matching
         // private collection covers first; otherwise use the existing LX cover adapter.
         val known = (user.recent + user.favorites).associateBy { "${it.platform.key}:${it.id}" }
-        wallTracks = report.second.map { track ->
+        wallCandidates = report.second.map { track ->
             known["${track.platform.key}:${track.id}"]?.takeIf { it.cover.isNotBlank() } ?: track
         }
+    }
+    LaunchedEffect(refresh, wallCandidates, wallVisible) {
+        val candidates = wallCandidates ?: return@LaunchedEffect
+        if (wallLoaded || !wallVisible) return@LaunchedEffect
+        wallCovers = loadListeningWallCovers(candidates)
+        loadingCovers = false
+        wallLoaded = true
     }
     val stats = snapshot
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { LargeTitle("听歌统计", collapse) }
         item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("每一首，都留下聆听的痕迹", style = AppTypography.subheadline,
-                    modifier = Modifier.weight(1f), color = LocalGlassColors.current.secondaryContent)
-                AppIconButton(onClick = { refresh++ }, size = 42.dp) {
-                    AppIcon(SfSymbol.ArrowClockwise, "刷新统计", size = 19.dp)
-                }
-            }
+            Text("每一首，都留下聆听的痕迹", style = AppTypography.subheadline,
+                color = LocalGlassColors.current.secondaryContent)
         }
         if (stats == null) {
             item { Text("正在读取本地听歌记录…", style = AppTypography.subheadline) }
@@ -168,17 +180,18 @@ fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
                     }
                 }
             }
-            item { AppPreferenceGroupTitle("唱片墙") }
-            item {
-                ListeningRecordWall(wallTracks, stats.uniqueSongs, exportInProgress,
+            item(key = "wall-heading") { AppPreferenceGroupTitle("唱片墙") }
+            item(key = "wall-content") {
+                ListeningRecordWall(wallCovers, stats.uniqueSongs, exportInProgress, loadingCovers,
                     onExport = { kind ->
-                        if (!exportInProgress && wallTracks.isNotEmpty()) {
+                        if (!exportInProgress && wallCovers.isNotEmpty()) {
                             exportInProgress = true
                             exportMessage = "正在生成${if (kind == ListeningWallKind.POSTER) "海报" else "壁纸"}…"
+                            val exportCovers = wallCovers
                             scope.launch {
                                 try {
                                     val result = ListeningWallExporter.save(context.applicationContext,
-                                        wallTracks, kind, stats.uniqueSongs)
+                                        exportCovers, kind, stats.uniqueSongs)
                                     exportMessage = "已保存到相册：${result.lastPathSegment.orEmpty()}"
                                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                     throw cancelled
@@ -270,14 +283,28 @@ fun StorageManagerScreen(state: LazyListState, padding: PaddingValues, collapse:
     var stats by remember { mutableStateOf<MusicResourceCache.StorageSnapshot?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     var confirm by remember { mutableStateOf(false) }
-    var deleteAudio by remember { mutableStateOf(true) }
-    var deleteArtwork by remember { mutableStateOf(true) }
-    var deleteLyrics by remember { mutableStateOf(true) }
-    var deleteUi by remember { mutableStateOf(false) }
+    var entries by remember { mutableStateOf<List<MusicResourceCache.Entry>>(emptyList()) }
+    var selected by remember { mutableStateOf<Set<MusicResourceCache.Entry>>(emptySet()) }
+    var filter by remember { mutableStateOf("audio") }
+    var listing by remember { mutableStateOf(false) }
+    val categories = mapOf("audio" to "音频片段", "artworks" to "封面",
+        "lyrics" to "歌词", "catalog" to "歌单详情", "ui" to "UI 素材")
     var clearing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     LaunchedEffect(refresh) {
-        stats = withContext(Dispatchers.IO) { MusicResourceCache.storage(context) }
+        listing = true
+        try {
+            val snapshot = withContext(Dispatchers.IO) {
+                MusicResourceCache.storage(context) to MusicResourceCache.entries(context)
+            }
+            stats = snapshot.first
+            entries = snapshot.second
+            // Preserve selected identities only if they still exist; never add selections automatically.
+            val ids = selected.map { it.category to it.id }.toSet()
+            selected = entries.filter { (it.category to it.id) in ids }.toSet()
+        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (error: Exception) { message = "缓存统计失败：${error.message.orEmpty().take(100)}" }
+        finally { listing = false }
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(15.dp)) {
@@ -317,69 +344,102 @@ fun StorageManagerScreen(state: LazyListState, padding: PaddingValues, collapse:
         item { AppPreferenceGroupTitle("资源缓存") }
         item {
             AppGroupedList {
-                AppListRow("歌曲、图片及歌词缓存", detail = formatBytes(stats?.resources ?: 0L),
+                AppListRow("音乐、歌单及素材缓存", detail = formatBytes(stats?.resources ?: 0L),
                     showTopSeparator = false)
                 AppListRow("已播放及预取音频片段", detail = formatBytes(stats?.resourceCategories?.get("audio") ?: 0L))
                 AppListRow("音乐封面", detail = formatBytes(stats?.resourceCategories?.get("artworks") ?: 0L))
                 AppListRow("歌词文件", detail = formatBytes(stats?.resourceCategories?.get("lyrics") ?: 0L))
+                AppListRow("已访问歌单详情", detail = formatBytes(stats?.resourceCategories?.get("catalog") ?: 0L))
                 AppListRow("临时 UI 素材", detail = formatBytes(stats?.resourceCategories?.get("ui") ?: 0L))
                 AppListRow("缓存容量上限", detail = "20 GB")
                 AppListRow("刷新使用量", onClick = { refresh++ },
                     leading = { AppIcon(SfSymbol.ArrowClockwise, null) })
-                AppListRow("清理缓存资源", subtitle = "只清除自动缓存，不删除本地音频或听歌记录",
+                AppListRow("清理缓存资源", subtitle = "已选 ${selected.size} 项 · ${formatBytes(selected.sumOf { it.bytes })}",
                     onClick = {
-                        if (MusicRuntime.player(context).playing || MusicRuntime.player(context).buffering)
+                        if (selected.isEmpty()) message = "请在下方选择需要清理的缓存"
+                        else if (selected.any { it.category == "audio" } &&
+                            (MusicRuntime.player(context).playing || MusicRuntime.player(context).buffering))
                             message = "请先暂停音乐，等待音频缓冲停止后再清理"
-                        else confirm = true
+                        else if (!clearing && !listing) confirm = true
                     }, leading = { AppIcon("trash", null) })
             }
         }
+        item { AppPreferenceGroupTitle("按资源选择") }
         item {
-            Text("已缓存的网络歌曲和图片按最近使用时间自动淘汰旧资源。缓存文件可能被 Android 系统清理。用户通过系统文件选择器导入的歌曲不在清理范围内。",
+            AppGroupedList {
+                categories.forEach { (key, label) ->
+                    AppListRow(label, detail = "${entries.count { it.category == key }} 项",
+                        showTopSeparator = key != categories.keys.first(),
+                        onClick = { filter = key })
+                }
+            }
+        }
+        val visible = entries.filter { it.category == filter }
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppButton(modifier = Modifier.weight(1f), enabled = visible.isNotEmpty() && !clearing && !listing,
+                    onClick = { selected = selected + visible }) { Text("全选${categories[filter]}") }
+                AppButton(modifier = Modifier.weight(1f), enabled = selected.isNotEmpty() && !clearing,
+                    onClick = { selected = emptySet() }) { Text("取消全部选择") }
+            }
+        }
+        item {
+            Text(if (listing) "正在读取缓存明细…" else "${categories[filter]} · ${visible.size} 项 · 已选 ${selected.size} 项",
+                style = AppTypography.subheadline)
+        }
+        items(visible, key = { "${it.category}:${it.id}" }) { entry ->
+            AppGroupedList {
+                AppSwitchPreference(title = { Text(entry.label) },
+                    description = formatBytes(entry.bytes), checked = entry in selected,
+                    showTopSeparator = false, onCheckedChange = { checked ->
+                        if (!clearing && !listing)
+                            selected = if (checked) selected + entry else selected - entry
+                    })
+            }
+        }
+        item {
+            Text("已缓存的网络歌曲、歌单、封面与歌词按最近使用情况自动淘汰。只删除所选资源；旧版本未记录曲名的缓存以短标识展示。Android 系统可能主动回收缓存。本地导入、收藏、备份及听歌记录不受影响。",
                 style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
         }
         if (clearing || message.isNotEmpty()) item {
             Text(if (clearing) "正在清理缓存…" else message, style = AppTypography.subheadline)
         }
+        item {
+            AppButton(modifier = Modifier.fillMaxWidth(), enabled = selected.isNotEmpty() && !clearing && !listing,
+                onClick = {
+                    if (selected.any { it.category == "audio" } &&
+                        (MusicRuntime.player(context).playing || MusicRuntime.player(context).buffering))
+                        message = "请先暂停音乐，等待音频缓冲停止后再清理"
+                    else confirm = true
+                }) { Text("清理所选 ${selected.size} 项") }
+        }
     }
     if (confirm) {
-        AppAlertDialog(onDismissRequest = { confirm = false }, title = "选择要清理的缓存",
-            message = "只会清理选中的临时缓存，不会清除备份、听歌统计、音源优选记录、设置或通过文件选择器导入的音频。清理后相关数据需重新加载。") {
+        AppAlertDialog(onDismissRequest = { confirm = false }, title = "确认清理所选缓存",
+            message = "将清理 ${selected.size} 项（${formatBytes(selected.sumOf { it.bytes })}），未选中的磁盘资源及用户数据不会被删除。清理后相关内容需重新加载。") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                AppGroupedList {
-                    AppSwitchPreference(title = { Text("音频片段") }, checked = deleteAudio,
-                        showTopSeparator = false, onCheckedChange = { deleteAudio = it })
-                    AppSwitchPreference(title = { Text("音乐封面") }, checked = deleteArtwork,
-                        onCheckedChange = { deleteArtwork = it })
-                    AppSwitchPreference(title = { Text("歌词文件") }, checked = deleteLyrics,
-                        onCheckedChange = { deleteLyrics = it })
-                    AppSwitchPreference(title = { Text("临时 UI 素材") }, checked = deleteUi,
-                        onCheckedChange = { deleteUi = it })
-                }
-                AppButton(modifier = Modifier.fillMaxWidth(),
-                    enabled = deleteAudio || deleteArtwork || deleteLyrics || deleteUi, onClick = {
+                AppButton(modifier = Modifier.fillMaxWidth(), enabled = selected.isNotEmpty(), onClick = {
                     confirm = false
-                    if (MusicRuntime.player(context).playing || MusicRuntime.player(context).buffering) {
+                    val targets = selected.toSet()
+                    if (targets.any { it.category == "audio" } &&
+                        (MusicRuntime.player(context).playing || MusicRuntime.player(context).buffering)) {
                         message = "播放或缓冲已恢复，请暂停后重新清理"
                         return@AppButton
                     }
                     scope.launch {
                         clearing = true
                         try {
-                            withContext(Dispatchers.IO) {
-                                MusicResourceCache.clear(context, buildSet {
-                                    if (deleteAudio) add("audio")
-                                    if (deleteArtwork) add("artworks")
-                                    if (deleteLyrics) add("lyrics")
-                                    if (deleteUi) add("ui")
-                                })
-                            }
-                            message = "缓存已清理。首次重开歌曲或封面时可能需要重新下载。"
+                            withContext(Dispatchers.IO) { MusicResourceCache.clearEntries(context, targets) }
+                            selected = emptySet()
+                            message = "已清理所选缓存。未选中的磁盘资源已保留。"
                             refresh++
-                        } catch (error: Exception) { message = "清理失败：${error.message.orEmpty().take(100)}" }
-                        finally { clearing = false }
+                        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                        catch (error: Exception) {
+                            message = "清理未全部完成：${error.message.orEmpty().take(100)}"
+                            refresh++
+                        } finally { clearing = false }
                     }
-                }) { Text("仍要清理") }
+                }) { Text("确认清理") }
                 AppButton(modifier = Modifier.fillMaxWidth(), onClick = { confirm = false }) {
                     Text("保留缓存")
                 }

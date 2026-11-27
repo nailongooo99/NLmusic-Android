@@ -197,7 +197,7 @@ internal fun AppIconButton(
         enabled = enabled,
         modifier = modifier.size(diameter),
         cornerRadius = diameter / 2,
-        material = LocalCouiBlurEnabled.current,
+        material = LocalCouiBlurEnabled.current && sampleBackdrop,
         minWidth = diameter,
         minHeight = diameter,
         content = { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center, content = content) },
@@ -388,12 +388,12 @@ internal fun AppListRow(
     val content: @Composable ColumnScope.() -> Unit = {
         Column(Modifier.fillMaxWidth()) {
             ProvideTextStyle(COUITheme.textStyles.headlineXS) {
-                Text(title, modifier = Modifier.fillMaxWidth(), color = titleColor.takeIf { it != Color.Unspecified }
-                    ?: COUITheme.colorScheme.labelPrimary, textAlign = titleAlignment, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
+                Text(title, modifier = Modifier.fillMaxWidth().appTextMarquee(), color = titleColor.takeIf { it != Color.Unspecified }
+                    ?: COUITheme.colorScheme.labelPrimary, textAlign = titleAlignment, maxLines = 1, softWrap = false,
+                    overflow = TextOverflow.Clip)
             }
-            subtitle?.let { Text(it, style = COUITheme.textStyles.bodyS,
-                color = COUITheme.colorScheme.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            subtitle?.let { Text(it, modifier = Modifier.fillMaxWidth().appTextMarquee(), style = COUITheme.textStyles.bodyS,
+                color = COUITheme.colorScheme.labelSecondary, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip) }
         }
     }
     val startAction: (@Composable () -> Unit)? = leading ?: systemName?.let {

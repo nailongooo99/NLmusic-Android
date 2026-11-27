@@ -26,7 +26,7 @@ sourceAdapters = source('MusicCatalogAdapters.kt')
 readme = (ROOT / 'README.md').read_text(encoding='utf-8')
 checks = {
     'package and Android 13 minimum preserved': 'applicationId = "com.apple.android.music"' in (ROOT / 'app/build.gradle.kts').read_text() and 'minSdk = 33' in (ROOT / 'app/build.gradle.kts').read_text(),
-    'v3.0 version configured': 'versionName = "3.0"' in (ROOT / 'app/build.gradle.kts').read_text(),
+    'v3.1 version configured': 'versionName = "3.1"' in (ROOT / 'app/build.gradle.kts').read_text(),
     'manual update row removed': 'GlasmioListRow("检查更新"' not in settings and 'manualCheck' not in update,
     'announcement title short': 'AppListRow("公告"' in settings and '公告与更新' not in settings,
     'mandatory on-start version gate kept': 'suspend fun check()' in update,
@@ -53,8 +53,8 @@ checks = {
     'suspend media cache prefetch while touching': 'InteractionNetworkGate.awaitIdle()' in cache,
     'preserve uninterrupted primary streaming': 'The active Media3 stream is deliberately' in net,
     'vsync karaoke timeline': 'withFrameNanos' in lyrics and 'player.positionForLyrics()' in lyrics,
-    'single cached karaoke text overlay per frame': 'clipPath(lit) { drawText(layout, color = lyricInk) }' in lyrics and 'clipRect(left, bounds.top' not in lyrics,
-    'word layout geometry cached in draw phase': 'Modifier.drawWithCache' in lyrics and 'layout.getPathForRange' in lyrics,
+    'cached karaoke glyph layout and continuous sweep': 'clipPath(lit) { drawText(layout, color = ink) }' in lyrics and 'drawText(layout, brush = brush)' in lyrics,
+    'word layout geometry cached in draw phase': 'drawWithCache' in lyrics and 'layout.getPathForRange' in lyrics,
     'five liquid clarity levels persisted': 'glassClarityLevel: Int = 0' in models and 'putInt("glassClarityLevel"' in models and 'valueRange = 0f..4f' in settings,
     'liquid clarity conditionally visible': 'if (s.liquidGlassEnabled && !MusicRuntime.glassCompatibilityFallback' in settings,
     'Glasmio shader uses original blur at default': 'blurMultiplier: Float = 1f' in (ROOT/'glasmio-core/src/main/java/io/github/neoruaa/glasmio/core/GlassTokens.kt').read_text() and 'appearance.blurMultiplier.coerceIn(1f, 2.4f)' in (ROOT/'glasmio-glass/src/main/java/io/github/neoruaa/glasmio/glass/GlassSurface.kt').read_text(),

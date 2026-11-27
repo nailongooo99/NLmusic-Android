@@ -56,7 +56,7 @@ function validate_visit(array $v): array {
     $pages = ['home','playlists','mine','settings','player','search','collection','detail',
         'stats','backup','storage','about','privacy','network','license','disclaimer'];
     if (!in_array($v['page'] ?? '', $pages, true) ||
-        !is_int($v['elapsed'] ?? null) || $v['elapsed'] < 0 || $v['elapsed'] > 86400 ||
+        !is_int($v['elapsed'] ?? null) || $v['elapsed'] < 0 || $v['elapsed'] > 2147483647 ||
         !is_bool($v['closed'] ?? null) || !is_int($v['sdk'] ?? null) || $v['sdk'] < 33 || $v['sdk'] > 100)
         throw new InvalidArgumentException('Invalid visit');
     return [

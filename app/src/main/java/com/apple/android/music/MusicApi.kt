@@ -344,8 +344,21 @@ object MusicApi {
         return if (url.startsWith("https://") && url.length <= 2048) url else ""
     }
 
+    // LX resource/meta cache + CurrentMusicX SessionReadCache: one in-flight read
+    // per key; persist only successful public playlist pages, not account data.
+    private val catalogLocks = Array(32) { Mutex() }
+    private const val CATALOG_TTL = 24L * 60 * 60 * 1000
+
+    private fun decodeCatalog(bytes: ByteArray): Pair<Long, ResultPage<MusicTrack>>? = runCatching {
+        val json = JSONObject(bytes.toString(Charsets.UTF_8))
+        val tracks = json.getJSONArray("items")
+        val items = (0 until tracks.length()).map { MusicTrack.fromJson(tracks.getJSONObject(it)) }
+        json.getLong("savedAt") to ResultPage(items, json.optString("note"), true,
+            json.getInt("page"), json.optBoolean("hasMore"), json.optInt("total"))
+    }.getOrNull()
+
     /** Playlist and chart detail from LX-compatible provider metadata adapters. */
-    suspend fun tracks(collection: MusicCollection, page: Int = 1): ResultPage<MusicTrack> {
+    suspend fun tracks(collection: MusicCollection, page: Int = 1, force: Boolean = false): ResultPage<MusicTrack> {
         if (collection.isLocalPlaylist) {
             val app = MusicRuntime.appContext ?: return ResultPage(emptyList(), "本地歌单尚未初始化", false, failed = true)
             val songs = try { MusicRuntime.user(app).localSongs(collection) }
@@ -354,6 +367,31 @@ object MusicApi {
             return ResultPage(if (page == 1) songs else emptyList(), page = page,
                 hasMore = false, total = songs.size)
         }
-        return MusicCatalogAdapters.tracks(collection, page.coerceIn(1, 100))
+        val requested = page.coerceIn(1, 100)
+        val context = MusicRuntime.appContext ?: return MusicCatalogAdapters.tracks(collection, requested)
+        val prefix = "playlist-v1:${collection.platform.key}:${collection.kind}:${collection.id}:"
+        val key = "$prefix$requested"
+        return withContext(Dispatchers.IO) {
+            catalogLocks[(prefix.hashCode() and Int.MAX_VALUE) % catalogLocks.size].withLock {
+                val cached = MusicResourceCache.read(context, "catalog", key)?.let(::decodeCatalog)
+                if (!force && cached != null && System.currentTimeMillis() - cached.first in 0..CATALOG_TTL)
+                    return@withLock cached.second
+                val result = MusicCatalogAdapters.tracks(collection, requested)
+                if (result.isLive && !result.failed && result.items.isNotEmpty()) {
+                    if (force) MusicResourceCache.invalidateCatalog(context, prefix)
+                    val json = JSONObject().put("savedAt", System.currentTimeMillis())
+                        .put("note", result.note).put("page", result.page)
+                        .put("hasMore", result.hasMore).put("total", result.total)
+                        .put("items", JSONArray().apply {
+                            result.items.forEach { put(it.copy(playableUri = "").toJson()) }
+                        })
+                    MusicResourceCache.write(context, "catalog", key, json.toString().toByteArray(Charsets.UTF_8),
+                        "${collection.name} · ${collection.platform.title} · 第 $requested 页")
+                    result
+                } else if (cached != null && (result.failed || !result.isLive)) {
+                    cached.second.copy(note = "网络更新失败，显示上次缓存的歌单")
+                } else result
+            }
+        }
     }
 }

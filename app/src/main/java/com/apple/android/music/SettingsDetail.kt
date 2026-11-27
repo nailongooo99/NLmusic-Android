@@ -41,6 +41,7 @@ import io.noties.markwon.linkify.LinkifyPlugin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.net.URL
 
@@ -168,7 +169,7 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
                 onDisclaimer: () -> Unit, onLicense: () -> Unit, onPrivacy: () -> Unit) {
     val context = LocalContext.current
     val version = remember(context) {
-        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "2.0"
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "3.1"
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -190,7 +191,7 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
                 AppListRow("软件名称", detail = "奶龙音乐", showTopSeparator = false)
                 AppListRow("软件版本", detail = version)
                 AppListRow("系统要求", detail = "Android 13 及以上")
-                AppListRow("开发者", detail = "@奶龙")
+                AppListRow("开发者", detail = "酷安@nailongooo")
                 AppListRow("联系方式", subtitle = "nailong1229@icloud.com",
                     onClick = { openSafeLink(context, "mailto:nailong1229@icloud.com") },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
@@ -208,7 +209,7 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
             }
         }
         item {
-            Text("本软件由 @奶龙 开发，ChatGPT 辅助生成代码。非官方音乐客户端；请尊重音乐平台及版权所有者的合法权益。",
+            Text("本软件由 酷安@nailongooo 开发，ChatGPT 辅助生成代码。非官方音乐客户端；请尊重音乐平台及版权所有者的合法权益。",
                 style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
         }
     }
@@ -219,7 +220,8 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
  * All links and remote image URLs are checked; file/content/data image access is disabled.
  */
 @Composable
-internal fun MarkdownContent(markdown: String, baseUrl: String = DISCLAIMER_URL) {
+internal fun MarkdownContent(markdown: String, baseUrl: String = DISCLAIMER_URL,
+                             onDocumentReady: ((Boolean) -> Unit)? = null) {
     val context = LocalContext.current
     val colors = LocalGlassColors.current
     val density = LocalDensity.current
@@ -273,6 +275,7 @@ internal fun MarkdownContent(markdown: String, baseUrl: String = DISCLAIMER_URL)
                 .getOrElse { android.text.SpannableString(markdown) }
         }
     }
+    LaunchedEffect(spanned) { onDocumentReady?.invoke(spanned != null) }
     AndroidView(factory = { c -> TextView(c).apply {
         setTextIsSelectable(true)
         setLineSpacing(4f, 1.15f)
@@ -310,9 +313,28 @@ private fun PolicyDocumentScreen(title: String, documentUrl: String,
     var markdown by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
+    var statisticsVisible by remember(documentUrl, retry) { mutableStateOf(false) }
+    var renderedDocument by remember(documentUrl, retry) { mutableStateOf(false) }
+    val foreground = MusicRuntime.isForeground
+    val documentReady = !loading && error.isBlank() && markdown.isNotBlank() && renderedDocument
+    val reachedEnd by remember(state, documentReady) { derivedStateOf {
+        val info = state.layoutInfo
+        val end = info.visibleItemsInfo.firstOrNull { it.key == "policy-reading-end" }
+        documentReady && end != null && end.offset + end.size <= info.viewportEndOffset &&
+            end.offset >= info.viewportStartOffset && !state.isScrollInProgress && !state.canScrollForward
+    } }
+    LaunchedEffect(documentUrl, retry, documentReady, reachedEnd, foreground) {
+        if (user != null && documentReady && reachedEnd && !statisticsVisible &&
+            foreground) {
+            delay(5000L)
+            statisticsVisible = true
+        }
+    }
     LaunchedEffect(retry, documentUrl) {
         loading = true
+        markdown = ""
         error = ""
+        if (user != null) state.scrollToItem(0)
         try {
             val result = withContext(Dispatchers.IO) {
                 SafeNet.read(documentUrl, 512 * 1024).toString(Charsets.UTF_8).removePrefix("\uFEFF")
@@ -339,12 +361,17 @@ private fun PolicyDocumentScreen(title: String, documentUrl: String,
             }
         }
         if (markdown.isNotBlank()) item {
-            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) { MarkdownContent(markdown, documentUrl) }
+            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                MarkdownContent(markdown, documentUrl, onDocumentReady = { renderedDocument = it })
+            }
         }
-        if (user != null) item {
+        if (user != null && documentReady) item(key = "policy-reading-end") {
+            Spacer(Modifier.height(1.dp))
+        }
+        if (user != null && documentReady && statisticsVisible) item(key = "policy-statistics") {
             AppGroupedList {
                 AppSwitchPreference(title = { Text("共享使用统计") },
-                    description = "默认开启。仅记录前台页面、访问时段、安装随机标识、设备型号、SoC、系统及应用版本；不采集搜索词、歌曲或账号。服务端可通过网络地址识别国家/地区，不存储精确 IP。可随时关闭并重置安装标识；关闭不代表删除此前上报的数据。",
+                    description = "默认开启。记录前台页面及切入后台后进程存活期间的访问时段、安装随机标识、设备型号、SoC、系统及应用版本；不采集搜索词、歌曲或账号。服务端可通过网络地址识别国家/地区，不存储精确 IP。可随时关闭并重置安装标识；关闭不代表删除此前上报的数据。",
                     checked = user.settings.analyticsEnabled, showTopSeparator = false,
                     onCheckedChange = { user.updateSettings(user.settings.copy(analyticsEnabled = it)) })
             }
