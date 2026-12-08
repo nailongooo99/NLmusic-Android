@@ -9,6 +9,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,6 +21,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.activity.ComponentActivity
+import androidx.activity.viewModels
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.view.WindowCompat
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -31,6 +34,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.clickable
@@ -46,6 +52,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
@@ -66,23 +73,29 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.isSystemInDarkTheme
-import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import io.github.suqi8.coui.kmp.basic.rememberToolbarSearchState
 import com.kyant.shapes.Capsule
 import io.github.neoruaa.glasmio.core.*
 import io.github.neoruaa.glasmio.glass.*
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop as recordGlassBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberSidebarBackgroundExtensionBackdrop
 import io.github.neoruaa.glasmio.icons.*
 import io.github.neoruaa.glasmio.scaffold.*
 import io.github.neoruaa.glasmio.ui.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 
 class MainActivity : ComponentActivity() {
+    private val rootViewModel by viewModels<NailongRootViewModel>()
     private val glassStore by lazy(LazyThreadSafetyMode.NONE) {
         AndroidGlassStartupStore(getSharedPreferences("nailong_music_v1", Context.MODE_PRIVATE))
     }
@@ -107,6 +120,16 @@ class MainActivity : ComponentActivity() {
             MusicRuntime.couiCompatibilityFallback = true
         }
         MusicRuntime.syncExistingPlayerVolume()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        DesktopLyricBackdrop.foreground(window)
+    }
+
+    override fun onPause() {
+        DesktopLyricBackdrop.background(window)
+        super.onPause()
     }
 
     override fun onStop() {
@@ -135,8 +158,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // A fresh launch restores COUI's opt-in; background/resume and rotation do not.
-        MusicRuntime.restoreCouiBlurForLaunch(applicationContext, freshActivity = savedInstanceState == null)
+        // Respect the saved COUI preference, including service-retained UserData.
         // Independent boot marker: catches interrupted intro/first-screen composition,
         // including cases that never reached the original glass guard.
         MusicRuntime.startupCompatibilityFallback = AppStartupGuard.recoverOnLaunch(glassStore)
@@ -160,7 +182,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
         )
         setContent {
-            NailongApplication(onFirstScreenStable = {
+            NailongApplication(rootViewModel, onFirstScreenStable = {
                 if (bootPending && AppStartupGuard.finish(glassStore)) bootPending = false
             })
         }
@@ -168,7 +190,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun NailongApplication(onFirstScreenStable: () -> Unit) {
+private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScreenStable: () -> Unit) {
     val earlyContext = LocalContext.current
     val earlyTheme = remember(earlyContext.applicationContext) {
         runCatching {
@@ -257,8 +279,11 @@ private fun NailongApplication(onFirstScreenStable: () -> Unit) {
         }
         return
     }
-    val updater = remember(context.applicationContext) { UpdateManager(context.applicationContext) }
-    val announcement = remember(context.applicationContext) { AnnouncementRepository(context.applicationContext) }
+    val entry = remember(rootViewModel, user) { rootViewModel.initialize(context, user) }
+    val updater = entry.updater
+    val announcement = entry.announcement
+    // Keep the state holder (not a captured value) in the movable Compose subtree.
+    val entryUiState = entry.uiState.collectAsStateWithLifecycle()
     val announcementScope = rememberCoroutineScope()
     var introCompleted by remember { mutableStateOf(false) }
     val completeBoot by rememberUpdatedState(onFirstScreenStable)
@@ -301,10 +326,14 @@ private fun NailongApplication(onFirstScreenStable: () -> Unit) {
 
     // MediaPlaybackService is the sole progress publisher, including in the background.
     // Activity recomposition must never launch an independent media polling loop.
-    LaunchedEffect(player, user, user.dataLoaded) {
+    LaunchedEffect(player, user, user.dataLoaded, introCompleted) {
         // Avoid reading an empty list before UserData has restored previous sessions.
-        if (user.dataLoaded) runCatching { player.restoreLastTrack(user.recent.firstOrNull()) }
+        if (user.dataLoaded && introCompleted) {
+            delay(180L)
+            InteractionNetworkGate.awaitIdle()
+            runCatching { player.restoreLastTrack(user.recent.firstOrNull()) }
             .onFailure { android.util.Log.e("NailongMusic", "Track restore failed", it) }
+        }
     }
     LaunchedEffect(user, user.settings.desktop, introCompleted) {
         // A disabled overlay does not need its own window/handler at cold startup.
@@ -403,7 +432,10 @@ private fun NailongApplication(onFirstScreenStable: () -> Unit) {
     }
     // Observe on the Initial pass so child scrolls/sliders still receive their gestures.
     // No pointer is consumed here; streaming audio and local UI never wait on network.
-    val touchGate = Modifier.fillMaxSize().pointerInput(Unit) {
+    val refreshPreference = user.settings.refreshRateHz
+    val refreshStatus = rememberAppRefreshRate(refreshPreference)
+    val requestedRate by remember(refreshStatus) { derivedStateOf { refreshStatus.value.requested } }
+    val touchGate = Modifier.fillMaxSize().appFrameRate(requestedRate).pointerInput(Unit) {
         try {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -417,17 +449,22 @@ private fun NailongApplication(onFirstScreenStable: () -> Unit) {
             }
         } finally { InteractionNetworkGate.finishTouch() }
     }
-    CompositionLocalProvider(LocalDensity provides scaledDensity) {
+    CompositionLocalProvider(LocalDensity provides scaledDensity, LocalTapHaptics provides user.settings.tapHaptics,
+        LocalDisplayRefreshStatus provides refreshStatus,
+        LocalAppRefreshPreference provides refreshPreference,
+        LocalAppFrameRate provides requestedRate,
+        LocalGlasmioPopupFrameRate provides requestedRate) {
+        ApplySystemTapFeedbackSetting(user.settings.tapHaptics)
         // Move the same Compose subtree between compatible/glass hosts. Switching
         // material must not recreate the player, page or startup animation state.
-        val appContent = remember(user, player, updater, announcement, announcementScope) {
+        val appContent = remember(user, player, updater, announcement, announcementScope, entryUiState) {
             movableContentOf {
-                when (val gate = updater.gate) {
+                when (val gate = entryUiState.value.gate.let { if (it == updater.gate) it else updater.gate }) {
                     is VersionGate.Checking -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text("正在检测奶龙音乐版本…", style = AppTypography.subheadline)
                     }
                     is VersionGate.Required -> UpdateRequiredScreen(updater, gate.version)
-                    VersionGate.Ready -> if (user.dataLoaded) MusicRoot(user, player, updater,
+                    VersionGate.Ready -> if (entryUiState.value.dataLoaded) MusicRoot(user, player, updater,
                         onFirstScreenReady = { introCompleted = true }, onAnnouncement = {
                             announcement.openManual()
                             announcementScope.launch { announcement.check(force = true) }
@@ -438,17 +475,22 @@ private fun NailongApplication(onFirstScreenStable: () -> Unit) {
                 }
                 // A malformed announcement/Markdown renderer must not reopen the crash
                 // loop in recovery mode; the announcement is still accessible in Settings.
-                if (updater.gate == VersionGate.Ready && !MusicRuntime.startupCompatibilityFallback)
+                if (entryUiState.value.gate == VersionGate.Ready && updater.gate == VersionGate.Ready && !MusicRuntime.startupCompatibilityFallback)
                     AnnouncementDialog(announcement)
             }
         }
         if (colorOsStyle) {
-            ColorOsFluidTheme(user.settings.theme, couiBlurEnabled) {
+            ColorOsFluidTheme(user.settings, couiBlurEnabled) {
                 ColorOsRootScaffold(modifier = touchGate) { appContent() }
             }
         } else {
+            val palette = ThemeColors.iosColors(user.settings, isDark)
             GlasmioTheme(
                 isDark = isDark,
+                colors = palette,
+                colorScheme = io.github.neoruaa.glasmio.core.glasmioColorScheme(isDark, palette.accent).copy(
+                    background = palette.groupedBackground, surface = palette.elevatedBackground,
+                    onBackground = palette.content, onSurface = palette.content),
                 appearance = GlassAppearance(
                     liquidGlassEnabled = liquidGlassEnabled,
                     reduceTransparency = !liquidGlassEnabled,
@@ -458,8 +500,16 @@ private fun NailongApplication(onFirstScreenStable: () -> Unit) {
             ) {
                 val canvasColor = LocalGlassColors.current.groupedBackground
                 if (liquidGlassEnabled) {
-                    GlasmioBackdropHost(sampledColor = canvasColor, modifier = touchGate,
-                        overlayContent = { appContent() })
+                    // The outer source is just a uniform theme fill. Use Glasmio's built-in
+                    // coordinate-independent canvas source instead of recording a screen-sized
+                    // layer of a single color. MusicRoot still captures actual page content
+                    // for the floating navigation and search when the page is settled.
+                    val drawCanvas: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit =
+                        remember(canvasColor) { { drawRect(canvasColor) } }
+                    val canvasBackdrop = io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop(drawCanvas)
+                    GlasmioBackdropProvider(canvasBackdrop) {
+                        Box(touchGate.background(canvasColor)) { appContent() }
+                    }
                 } else {
                     // Compatibility fallback is kept inside the iOS-style branch only.
                     GlasmioBackdropProvider(emptyBackdrop()) {
@@ -485,17 +535,32 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                       onFirstScreenReady: () -> Unit,
                       onAnnouncement: () -> Unit) {
     val context = LocalContext.current
+    LaunchedEffect(context.applicationContext) { SongDownloads.restore(context.applicationContext) }
     val colorOsStyle = LocalColorOsFluidStyle.current
+    val accountVault = remember(context.applicationContext) { MusicAccountVault(context.applicationContext) }
+    val accountSummaries = accountVault.accounts()
+    val qqAccountCookie = accountSummaries.firstOrNull {
+        it.provider == MusicAccountProvider.QQ && it.enabled && it.neteaseProfile != null
+    }?.let { accountVault.sessionCookie(MusicAccountProvider.QQ) }
+    val additionalAccountKeys = accountSummaries.filter {
+        it.provider == MusicAccountProvider.QQ && it.enabled && it.neteaseProfile != null
+    }.map { "${it.provider.id}:${it.neteaseProfile?.id}" }
+    val qishuiAccountCookie = accountSummaries.firstOrNull {
+        it.provider == MusicAccountProvider.QISHUI && it.enabled && it.neteaseProfile != null
+    }?.let { accountVault.sessionCookie(MusicAccountProvider.QISHUI) }
+    val neteaseAccountCookie = accountSummaries.firstOrNull {
+        it.provider == MusicAccountProvider.NETEASE && it.enabled && it.hasSession
+    }?.let { accountVault.sessionCookie(MusicAccountProvider.NETEASE) }
     // Retained Activity handles orientation updates, so portrait/landscape navigation
     // can animate instead of jumping between two newly-created Compose trees.
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var tab by rememberSaveable { mutableStateOf("home") }
+    LaunchedEffect(tab) { if (tab !in setOf("home", "brush", "mine", "settings")) tab = "home" }
     var platform by remember { mutableStateOf(Platform.NETEASE) }
     var collection by remember { mutableStateOf<MusicCollection?>(null) }
     var collectionRefreshGeneration by remember { mutableIntStateOf(0) }
     var forceCollectionRefresh by remember { mutableStateOf<MusicCollection?>(null) }
     // Each platform starts on its first REAL LX category, not an unsupported 推荐.
-    var sort by remember(platform) { mutableStateOf(platform.availableSorts().first()) }
     var chartPage by remember(platform) { mutableIntStateOf(1) }
     var featuredPage by remember(platform) { mutableIntStateOf(1) }
     var importDialog by remember { mutableStateOf(false) }
@@ -506,14 +571,49 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     var searchActive by remember { mutableStateOf(false) }
     val searchReturns = remember { mutableStateListOf<SearchPlaylistReturn>() }
     var playerExpanded by rememberSaveable { mutableStateOf(false) }
+    val fullPlayerVisibility = remember { MutableTransitionState(false) }
     var secondary by rememberSaveable { mutableStateOf<String?>(null) }
+    val brushFullPage = tab == "brush" && collection == null && secondary == null && !searchActive
+    var artistAnchor by remember { mutableStateOf<MusicTrack?>(null) }
     val playScope = rememberCoroutineScope()
+    val libraryStatus = remember { mutableStateOf("") }
+    var libraryScanJob by remember { mutableStateOf<Job?>(null) }
+    var duplicateReview by remember { mutableStateOf<LibraryScan?>(null) }
+    var mergingLibrary by remember { mutableStateOf(false) }
+    var confirmLibraryRefresh by remember { mutableStateOf(false) }
+    var folderScanning by remember { mutableStateOf(false) }
+    fun refreshLibrary() {
+        if (libraryScanJob != null || duplicateReview != null || folderScanning) return
+        val previousPreferred = user.preferredSources.toMap()
+        libraryScanJob = playScope.launch {
+            libraryStatus.value = "正在读取收藏、试听和歌单…"
+            try {
+                val scan = LibraryRefresh.scan(context.applicationContext, user) { libraryStatus.value = it }
+                user.applyLibraryChecks(scan.checks, previousPreferred)
+                val switched = scan.checks.count { it.playable?.sameSong(it.song) == false }
+                val unverified = scan.checks.count { it.playable == null }
+                val covers = scan.checks.count { it.cover.isNotBlank() && it.cover != it.song.cover }
+                val borrowedLyrics = scan.checks.count { it.lyrics.alternate != null }
+                libraryStatus.value = if (scan.checks.isEmpty() && scan.incompletePlaylists == 0) "没有可检查的歌曲" else
+                    "已检查 ${scan.checks.size} 首 · 换源 $switched 首 · 封面已补齐 $covers 首 · 跨平台歌词 $borrowedLyrics 首 · 暂未验证 $unverified 首" +
+                        if (scan.incompletePlaylists > 0) " · ${scan.incompletePlaylists} 个在线歌单未读完整" else ""
+                duplicateReview = scan.takeIf { it.duplicates.isNotEmpty() }
+            } catch (cancel: CancellationException) {
+                libraryStatus.value = "已停止检查"
+                throw cancel
+            } catch (_: Exception) {
+                libraryStatus.value = "刷新未完成，请稍后重试"
+            } finally {
+                libraryScanJob = null
+            }
+        }
+    }
     val onSong: (MusicTrack) -> Unit = { song ->
         MusicRuntime.playOrResolve(context.applicationContext, song)
     }
     var searchQuery by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     var searchKind by remember { mutableStateOf(SearchKind.MUSIC) }
-    var searchAllPlatforms by rememberSaveable { mutableStateOf(true) }
+    var searchAllPlatforms by rememberSaveable { mutableStateOf(user.settings.defaultSearchAllPlatforms) }
     var searchBounds by remember { mutableStateOf<Rect?>(null) }
     var searchEntryBounds by remember { mutableStateOf<Rect?>(null) }
     var couiSearchBounds by remember { mutableStateOf<Rect?>(null) }
@@ -545,7 +645,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         searchActive -> "search"
         collection != null -> "collection"
         secondary != null -> when (secondary) {
-            "stats", "backup", "storage", "about", "privacy", "network", "license", "disclaimer" -> secondary!!
+            "stats", "backup", "storage", "about", "privacy", "network", "license", "disclaimer", "accounts", "artist" -> secondary!!
             else -> "detail"
         }
         else -> tab
@@ -553,25 +653,67 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     // Keep the last foreground page attributed while the Activity is stopped.
     // The process-owned reporter survives Compose recomposition and configuration changes.
     LaunchedEffect(user.settings.analyticsEnabled, MusicRuntime.isForeground, analyticsPage, launchOverlayVisible) {
-        if (user.settings.analyticsEnabled && MusicRuntime.isForeground && !launchOverlayVisible)
-            ActivityAnalytics.visit(context.applicationContext, analyticsPage)
+        if (user.settings.analyticsEnabled && MusicRuntime.isForeground && !launchOverlayVisible) {
+            delay(180L)
+            InteractionNetworkGate.awaitIdle()
+            withContext(Dispatchers.IO) { ActivityAnalytics.visit(context.applicationContext, analyticsPage) }
+        }
     }
 
     val homeState = rememberLazyListState()
-    val playlistState = rememberLazyListState()
+    val brushState = rememberLazyListState()
+    var brushPagerMoving by remember { mutableStateOf(false) }
     val mineState = rememberLazyListState()
     val settingsState = rememberLazyListState()
     val detailState = rememberLazyListState()
     val backupState = rememberLazyListState()
     val storageState = rememberLazyListState()
+    val networkUsageState = rememberLazyListState()
     val statsState = rememberLazyListState()
     var statsRefresh by remember { mutableIntStateOf(0) }
+    val neteaseProfileId = accountSummaries.firstOrNull { it.provider == MusicAccountProvider.NETEASE }
+        ?.neteaseProfile?.id
+    LaunchedEffect(additionalAccountKeys, tab, secondary, MusicRuntime.isForeground, statsRefresh) {
+        if (additionalAccountKeys.isEmpty() || !MusicRuntime.isForeground ||
+            (tab != "mine" && secondary != "accounts" && secondary != "stats")) return@LaunchedEffect
+        while (true) {
+            try { accountVault.syncAdditionalLibrary(MusicAccountProvider.QQ) }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { }
+            delay(60_000)
+        }
+    }
+    val qishuiProfileId = accountSummaries.firstOrNull { it.provider == MusicAccountProvider.QISHUI }
+        ?.neteaseProfile?.id
+    LaunchedEffect(qishuiAccountCookie != null, qishuiProfileId, tab, secondary, MusicRuntime.isForeground, statsRefresh) {
+        if (qishuiAccountCookie == null || !MusicRuntime.isForeground ||
+            (tab != "mine" && secondary != "accounts" && secondary != "stats")) return@LaunchedEffect
+        while (true) {
+            try { accountVault.syncQishuiLibrary() }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { }
+            delay(60_000)
+        }
+    }
+    LaunchedEffect(neteaseAccountCookie != null, neteaseProfileId, tab, secondary,
+        MusicRuntime.isForeground, statsRefresh) {
+        if (neteaseAccountCookie == null || !MusicRuntime.isForeground ||
+            (tab != "mine" && secondary != "accounts" && secondary != "stats")) return@LaunchedEffect
+        while (true) {
+            try { accountVault.syncNeteaseLibrary() }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { /* Preserve the last successful provider snapshot. */ }
+            delay(60_000)
+        }
+    }
     val downloadState = rememberLazyListState()
     val aboutState = rememberLazyListState()
     val disclaimerState = rememberLazyListState()
     val licenseState = rememberLazyListState()
     val privacyState = rememberLazyListState()
     val networkState = rememberLazyListState()
+    val accountState = rememberLazyListState()
+    val artistState = rememberLazyListState()
     val searchState = rememberLazyListState()
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val showSearchNav = searchActive && !imeVisible
@@ -580,6 +722,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         collection != null -> detailState
         secondary == "backup" -> backupState
         secondary == "storage" -> storageState
+        secondary == "networkUsage" -> networkUsageState
         secondary == "stats" -> statsState
         secondary == "downloads" -> downloadState
         secondary == "about" -> aboutState
@@ -587,10 +730,16 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         secondary == "license" -> licenseState
         secondary == "privacy" -> privacyState
         secondary == "network" -> networkState
+        secondary == "accounts" -> accountState
+        secondary == "artist" -> artistState
         tab == "home" -> homeState
-        tab == "playlists" -> playlistState
+        tab == "brush" -> brushState
         tab == "mine" -> mineState
         else -> settingsState
+    }
+    LaunchedEffect(activeState) {
+        try { snapshotFlow { activeState.isScrollInProgress }.collect { InteractionNetworkGate.setPageScrolling(it) } }
+        finally { InteractionNetworkGate.setPageScrolling(false) }
     }
     val navScroll = rememberAppNavigationScrollState(activeState,
         enabled = !imeVisible, colorOsStyle = colorOsStyle)
@@ -613,32 +762,42 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         snapshotFlow { searchProgress.value }.first { it >= .999f }
         withFrameNanos { }
         withFrameNanos { }
+        InteractionNetworkGate.awaitIdle()
         searchGate.ready = true
     }
 
-    var charts by remember { mutableStateOf(ResultPage(MusicApi.baselineCharts(Platform.NETEASE), "正在更新封面…", false)) }
-    var daily by remember { mutableStateOf(ResultPage<MusicTrack>(emptyList(), "正在读取每日推荐…", false)) }
+    var charts by remember(platform) { mutableStateOf(ResultPage(MusicApi.baselineCharts(platform), "正在更新封面…", false)) }
+    var dailyPlatform by rememberSaveable { mutableStateOf(Platform.NETEASE) }
+    var daily by remember(dailyPlatform) { mutableStateOf(ResultPage<MusicTrack>(emptyList(), "正在读取每日推荐…", false)) }
     var dailyBusy by remember { mutableStateOf(true) }
     var dailyLoaded by remember { mutableStateOf(false) }
+    var dailyLoadedAccountKey by remember { mutableStateOf("") }
     var dailyRefreshGeneration by remember { mutableIntStateOf(0) }
-    var playlists by remember { mutableStateOf(ResultPage<MusicCollection>(emptyList(), "正在加载…", false)) }
-    var recentPlaylists by remember { mutableStateOf(ResultPage<MusicCollection>(emptyList(), "正在加载…", false)) }
-    var detailTracks by remember { mutableStateOf(ResultPage<MusicTrack>(emptyList(), "正在加载…", false)) }
+    val dailyCookie = when (dailyPlatform) {
+        Platform.NETEASE -> neteaseAccountCookie
+        Platform.QISHUI -> qishuiAccountCookie
+        Platform.QQ -> qqAccountCookie
+        else -> null
+    }
+    val dailyAccountKey = "${dailyPlatform.key}:${dailyCookie?.hashCode() ?: 0}"
+    var recentPlaylists by remember(platform) { mutableStateOf(ResultPage<MusicCollection>(emptyList(), "正在加载…", false)) }
+    var detailTracks by remember(collection, collectionRefreshGeneration) { mutableStateOf(ResultPage<MusicTrack>(emptyList(), "正在加载…", false)) }
     var searchResults by remember { mutableStateOf(ResultPage<MusicTrack>(emptyList())) }
     var searchPlaylists by remember { mutableStateOf(ResultPage<MusicCollection>(emptyList())) }
     var hotWords by remember { mutableStateOf(ResultPage<String>(emptyList())) }
     var loadingMore by remember { mutableStateOf(false) }
     var searchGeneration by remember { mutableIntStateOf(0) }
-    var loadingMorePlaylists by remember { mutableStateOf(false) }
-    var loadingMoreFeatured by remember { mutableStateOf(false) }
-    var loadingMoreTracks by remember { mutableStateOf(false) }
+    var loadingMoreFeatured by remember(platform) { mutableStateOf(false) }
+    var loadingMoreTracks by remember(collection, collectionRefreshGeneration) { mutableStateOf(false) }
     var chartBusy by remember { mutableStateOf(true) }
-    var listsBusy by remember { mutableStateOf(true) }
     var searchBusy by remember { mutableStateOf(false) }
-    var detailBusy by remember { mutableStateOf(false) }
 
     val destination = musicDestination(tab, secondary, collection)
     val pageTransition = updateTransition(targetState = destination, label = "ios-page-navigation")
+    LaunchedEffect(pageTransition, launchOverlayVisible) {
+        try { snapshotFlow { pageTransition.isRunning || launchOverlayVisible }.collect { InteractionNetworkGate.setPageAnimating(it) } }
+        finally { InteractionNetworkGate.setPageAnimating(false) }
+    }
     val detailRequestKey = collection?.let {
         "${it.platform.key}:${it.kind}:${it.id}:$collectionRefreshGeneration"
     }.orEmpty()
@@ -646,7 +805,6 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         collection != null -> "detail:$detailRequestKey"
         secondary != null -> "secondary:$secondary"
         tab == "home" -> "tab:home:${platform.key}"
-        tab == "playlists" -> "tab:playlists:${platform.key}:${sort.name}"
         else -> "tab:$tab"
     }
     val pageGate = remember(pageRequestKey) { PageLoadGate() }
@@ -662,29 +820,36 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         withFrameNanos { }
         withFrameNanos { }
         if (!pageTransition.isRunning && pageTransition.currentState.key == destination.key &&
-            pageTransition.targetState.key == destination.key) pageGate.ready = true
+            pageTransition.targetState.key == destination.key) {
+            InteractionNetworkGate.awaitIdle()
+            if (!pageTransition.isRunning) pageGate.ready = true
+        }
     }
 
-    LaunchedEffect(platform, tab, collection, secondary, searchActive,
-        MusicRuntime.isForeground, pageGate.ready) {
-        if (!pageGate.ready || !MusicRuntime.isForeground || tab != "home" ||
+    LaunchedEffect(platform, tab, collection, secondary, searchActive, MusicRuntime.isForeground, pageGate) {
+        if (!MusicRuntime.isForeground || tab != "home" ||
             collection != null || secondary != null || searchActive) return@LaunchedEffect
-        chartBusy = true
-        charts = ResultPage(MusicApi.baselineCharts(platform), "正在更新榜单封面…", false)
+        val cached = MusicApi.cachedCharts(platform)
+        if (cached != null) charts = cached
+        pageGate.contentReady = cached != null || charts.isLive
+        chartBusy = !pageGate.contentReady
         try {
+            snapshotFlow { pageGate.ready }.first { it }
             charts = MusicApi.charts(platform)
             pageGate.contentReady = true
         } finally { chartBusy = false }
     }
     LaunchedEffect(tab, collection, secondary, searchActive, MusicRuntime.isForeground,
-        pageGate.ready, dailyRefreshGeneration) {
+        pageGate.ready, dailyRefreshGeneration, dailyAccountKey) {
         if (!pageGate.ready || !MusicRuntime.isForeground || tab != "home" ||
             collection != null || secondary != null || searchActive ||
-            (dailyLoaded && dailyRefreshGeneration == 0)) return@LaunchedEffect
+            (dailyLoaded && dailyLoadedAccountKey == dailyAccountKey && dailyRefreshGeneration == 0)) return@LaunchedEffect
         dailyBusy = true
         try {
-            daily = MusicApi.dailyRecommendations(force = dailyRefreshGeneration > 0)
+            daily = MusicApi.dailyRecommendations(dailyPlatform, force = dailyRefreshGeneration > 0,
+                accountCookie = dailyCookie)
             dailyLoaded = true
+            dailyLoadedAccountKey = dailyAccountKey
         } finally { dailyBusy = false }
     }
     // The home page displays charts first; never fetch the offscreen featured section
@@ -695,43 +860,38 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                 item.key.toString().startsWith("featured-")
         }
     } }
-    var featuredLoadedKey by remember { mutableStateOf("") }
-    LaunchedEffect(platform) {
-        recentPlaylists = ResultPage(emptyList(), "正在加载…", false)
-        featuredLoadedKey = ""
-    }
+    val featuredSort = if (SortType.RECOMMEND in platform.availableSorts()) SortType.RECOMMEND else SortType.HOT
     LaunchedEffect(platform, tab, collection, secondary, searchActive, MusicRuntime.isForeground,
-        featuredVisible, pageGate.ready) {
-        if (!pageGate.ready || !MusicRuntime.isForeground || tab != "home" ||
-            collection != null || secondary != null || searchActive ||
-            !featuredVisible || featuredLoadedKey == platform.key) return@LaunchedEffect
-        val featuredSort = if (SortType.RECOMMEND in platform.availableSorts()) SortType.RECOMMEND
-            else SortType.HOT
-        recentPlaylists = MusicApi.playlists(platform, featuredSort, 1)
-        featuredLoadedKey = platform.key
+        featuredVisible, pageGate) {
+        if (!MusicRuntime.isForeground || tab != "home" || collection != null || secondary != null ||
+            searchActive || !featuredVisible || recentPlaylists.items.isNotEmpty()) return@LaunchedEffect
+        MusicApi.cachedPlaylists(platform, featuredSort)?.let { recentPlaylists = it }
+        val previous = recentPlaylists
+        snapshotFlow { pageGate.ready }.first { it }
+        val fresh = MusicApi.playlists(platform, featuredSort, 1)
+        if (recentPlaylists === previous) recentPlaylists = fresh
     }
-    LaunchedEffect(platform, sort, tab, collection, secondary, searchActive,
-        MusicRuntime.isForeground, pageGate.ready) {
-        if (!pageGate.ready || !MusicRuntime.isForeground || tab != "playlists" ||
-            collection != null || secondary != null || searchActive) return@LaunchedEffect
-        listsBusy = true
-        playlists = ResultPage(emptyList(), "正在加载…", false)
-        try {
-            playlists = MusicApi.playlists(platform, sort, 1)
-            pageGate.contentReady = true
-        } finally { listsBusy = false }
+    LaunchedEffect(platform, featuredPage, recentPlaylists, pageGate, MusicRuntime.isForeground, featuredVisible, searchActive) {
+        val visible = recentPlaylists
+        if (!MusicRuntime.isForeground || tab != "home" || collection != null || secondary != null ||
+            searchActive || !featuredVisible || !visible.hasMore || visible.failed ||
+            (featuredPage + 1) * 9 < visible.items.size) return@LaunchedEffect
+        snapshotFlow { pageGate.ready }.first { it }
+        MusicApi.playlists(platform, featuredSort, visible.page + 1)
     }
-    LaunchedEffect(collection, collectionRefreshGeneration, MusicRuntime.isForeground,
-        searchActive, pageGate.ready) {
+    LaunchedEffect(collection, collectionRefreshGeneration, MusicRuntime.isForeground, searchActive, pageGate) {
         val selected = collection ?: return@LaunchedEffect
-        if (!pageGate.ready || !MusicRuntime.isForeground || searchActive) return@LaunchedEffect
-        detailBusy = true
-        detailTracks = ResultPage(emptyList(), "正在加载歌曲…", false)
-        try {
-            detailTracks = MusicApi.tracks(selected, force = forceCollectionRefresh == selected)
-            if (forceCollectionRefresh == selected) forceCollectionRefresh = null
-            pageGate.contentReady = true
-        } finally { detailBusy = false }
+        if (!MusicRuntime.isForeground || searchActive) return@LaunchedEffect
+        val priority = selected.isLocalPlaylist || user.isCollectionSaved(selected)
+        val cached = if (detailTracks.items.isEmpty()) MusicApi.cachedTracks(selected, priority) else detailTracks
+        if (cached != null) detailTracks = cached
+        pageGate.contentReady = cached != null
+        val force = forceCollectionRefresh == selected
+        if (cached != null && !force) return@LaunchedEffect
+        if (!selected.isLocalPlaylist) snapshotFlow { pageGate.ready }.first { it }
+        detailTracks = MusicApi.tracks(selected, force = force, priority = priority)
+        if (forceCollectionRefresh == selected) forceCollectionRefresh = null
+        pageGate.contentReady = true
     }
     LaunchedEffect(searchActive, searchQuery.text, searchKind, platform, searchAllPlatforms,
         MusicRuntime.isForeground, searchGate.ready) {
@@ -786,22 +946,6 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             }
         }
     }
-    val onPlaylistMore: () -> Unit = {
-        if (!loadingMorePlaylists && !listsBusy && playlists.hasMore) {
-            val expectedPlatform = platform
-            val expectedSort = sort
-            val previous = playlists
-            loadingMorePlaylists = true
-            playScope.launch {
-                try {
-                    val next = MusicApi.playlists(expectedPlatform, expectedSort, previous.page + 1)
-                    if (platform == expectedPlatform && sort == expectedSort && playlists === previous) {
-                        playlists = previous.appendPage(next) { "${it.platform.key}:${it.id}:${it.kind}" }
-                    }
-                } finally { loadingMorePlaylists = false }
-            }
-        }
-    }
     val onFeaturedNext: () -> Unit = {
         val requested = featuredPage + 1
         val requiredCount = requested * 9
@@ -811,7 +955,6 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                 featuredPage = requested
             } else if (recentPlaylists.hasMore) {
                 val expectedPlatform = platform
-                val featuredSort = platform.availableSorts().first()
                 val previous = recentPlaylists
                 loadingMoreFeatured = true
                 playScope.launch {
@@ -830,13 +973,15 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     val onDetailMore: () -> Unit = {
         val selected = collection
         val previous = detailTracks
-        if (selected != null && previous.hasMore && !loadingMoreTracks) {
+        if (selected != null && forceCollectionRefresh != selected && previous.hasMore && !loadingMoreTracks) {
+            val generation = collectionRefreshGeneration
+            val priority = user.isCollectionSaved(selected)
             loadingMoreTracks = true
             playScope.launch {
                 try {
-                    val next = MusicApi.tracks(selected, previous.page + 1)
-                    if (collection == selected && detailTracks === previous) {
-                        detailTracks = previous.appendPage(next) { "${it.platform.key}:${it.id}" }
+                    val next = MusicApi.tracks(selected, previous.page + 1, priority = priority)
+                    if (collection == selected && collectionRefreshGeneration == generation && detailTracks === previous) {
+                        detailTracks = previous.appendPage(next, requireComplete = true) { "${it.platform.key}:${it.id}" }
                     }
                 } finally { loadingMoreTracks = false }
             }
@@ -852,6 +997,31 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         collectionRefreshGeneration++
     }
 
+    val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null && !folderScanning) {
+            folderScanning = true
+            playScope.launch {
+                try {
+                    context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    val songs = scanLocalFolder(context.applicationContext, uri)
+                    if (songs.isEmpty()) libraryStatus.value = "所选文件夹没有可导入的音频"
+                    else {
+                        val localId = "local-00000000-0000-4000-8000-000000000001"
+                        val existing = user.localPlaylists.firstOrNull { it.id == localId }
+                        val target = existing ?: MusicCollection(localId, "本地音乐", Platform.QQ,
+                            CollectionKind.PLAYLIST, subtitle = "本地文件夹 · 离线音频")
+                        val previous = existing?.let { user.localSongs(it) }.orEmpty()
+                        val merged = (previous + songs).distinctBy { it.playableUri }
+                        require(merged.size <= 10_000) { "本地音乐歌单最多保存 10000 首，请先整理列表" }
+                        user.saveLocalPlaylist(target, merged)
+                        libraryStatus.value = "扫描完成 · 新增 ${merged.size - previous.size} 首 · 共 ${merged.size} 首"
+                    }
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (e: Exception) { libraryStatus.value = "导入失败：${e.message.orEmpty().take(100).ifBlank { "请重新选择并授权" }}" }
+                finally { folderScanning = false }
+            }
+        }
+    }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching {
@@ -865,15 +1035,21 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                     if (cursor.moveToFirst()) name = cursor.getString(0) ?: name
                 }
             }
-            val localSong = MusicTrack(uri.toString(), name.substringBeforeLast("."),
-                "本地音乐", Platform.QQ, playableUri = uri.toString())
-            player.setQueue(listOf(localSong))
-            player.play(localSong)
-            tab = "mine"
-            collection = null
-            secondary = null
-            searchReturns.clear()
-            searchActive = false
+            val displayName = name
+            playScope.launch {
+                val localSong = withContext(Dispatchers.IO) {
+                    runCatching { LocalAudioMetadata.readTrack(context, uri, displayName) }
+                        .getOrElse { MusicTrack(uri.toString(), displayName.substringBeforeLast("."),
+                            "本地音乐", Platform.QQ, playableUri = uri.toString()) }
+                }
+                player.setQueue(listOf(localSong))
+                player.play(localSong)
+                tab = "mine"
+                collection = null
+                secondary = null
+                searchReturns.clear()
+                searchActive = false
+            }
         }
     }
     val backPage: () -> Unit = {
@@ -908,22 +1084,50 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         else backPage()
     }
 
+    // Reuse the existing idle gate for expensive live glass capture as well as optional
+    // animations. Preserve navigation motion and restore the configured optics once idle.
+    val motionAllowed by rememberPageMotionAllowed(activeState) {
+        val search = searchProgress.value
+        val compact = navScroll.compactProgress.value
+        !MusicRuntime.isForeground || playerExpanded || launchOverlayVisible ||
+            pageTransition.isRunning || search in .001f..0.999f || compact in .001f..0.999f ||
+            (tab == "brush" && secondary == null && collection == null && !searchActive && brushPagerMoving)
+    }
+    // Preserve visibility and startup protection; user/theme and GPU safety gates
+    // remain in the configured appearance and LocalCouiBlurEnabled.
+    val materialAllowed = MusicRuntime.isForeground && !playerExpanded && !launchOverlayVisible
+    val configuredAppearance = LocalGlassAppearance.current
+    val glassCaptureAllowed = GlassRenderPolicy.liveCapture(
+        materialAllowed, configuredAppearance.usesRefraction, motionAllowed)
+    val pageAppearance = remember(configuredAppearance, glassCaptureAllowed) {
+        if (glassCaptureAllowed) configuredAppearance else configuredAppearance.copy(
+            liquidGlassEnabled = false, reduceTransparency = true)
+    }
+    val pageCouiBlur = LocalCouiBlurEnabled.current && materialAllowed
     // Only the page itself is recorded. The navigation bar, mini-player and floating search
     // must be sibling overlays, NEVER descendants of their own backdrop source.
     // COUI uses its own blur capture; Glasmio layers exist only for Glasmio mode.
-    val backdropLayer = if (colorOsStyle) null else rememberLayerBackdrop()
-    val searchBackdropLayer = if (colorOsStyle) null else rememberLayerBackdrop()
-    val backdrop: Backdrop = backdropLayer ?: emptyBackdrop()
-    val searchBackdrop: Backdrop = searchBackdropLayer ?: emptyBackdrop()
-    val couiBackdrop = if (colorOsStyle && LocalCouiBlurEnabled.current)
+    val backdropLayer = if (!colorOsStyle && configuredAppearance.usesBackdrop) rememberLayerBackdrop() else null
+    val searchBackdropLayer = if (!colorOsStyle && configuredAppearance.usesBackdrop) rememberLayerBackdrop() else null
+    val backdrop: Backdrop = backdropLayer?.takeIf { glassCaptureAllowed && !searchActive } ?: emptyBackdrop()
+    val searchBackdrop: Backdrop = searchBackdropLayer?.takeIf { glassCaptureAllowed && searchActive } ?: emptyBackdrop()
+    // Glasmio's sample shares a half-resolution raster between bottom lenses.
+    // Retain shared raster objects and their visible consumers across scroll and motion.
+    val sharedBottom = if (backdropLayer != null) rememberSharedGlassBackdrop(backdropLayer, backdropLayer) else null
+    val sharedSearchBottom = if (searchBackdropLayer != null) rememberSharedGlassBackdrop(searchBackdropLayer, searchBackdropLayer) else null
+    val bottomBackdrop = if (glassCaptureAllowed && !searchActive) sharedBottom ?: backdrop else backdrop
+    val searchBottomBackdrop = if (glassCaptureAllowed && searchActive) sharedSearchBottom ?: searchBackdrop else searchBackdrop
+    val couiLayer = if (colorOsStyle && LocalCouiBlurEnabled.current)
         io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop() else null
-    val couiSearchBackdrop = if (colorOsStyle && searchActive && LocalCouiBlurEnabled.current)
+    val couiSearchLayer = if (colorOsStyle && LocalCouiBlurEnabled.current)
         io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop() else null
+    val couiBackdrop = couiLayer?.takeIf { pageCouiBlur && !searchActive }
+    val couiSearchBackdrop = couiSearchLayer?.takeIf { pageCouiBlur && searchActive }
     var pageBounds by remember { mutableStateOf(Rect.Zero) }
     var railBounds by remember { mutableStateOf(Rect.Zero) }
     val reservePx = with(LocalDensity.current) { 86.dp.toPx() }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val railBackdrop = if (landscape && LocalGlassAppearance.current.usesBackdrop && backdropLayer != null) {
+    val railBackdrop = if (landscape && glassCaptureAllowed && !searchActive && backdropLayer != null) {
         rememberSidebarBackgroundExtensionBackdrop(
             source = rememberRasterizedBackdrop(backdropLayer),
             contentBoundsInWindow = { pageBounds },
@@ -933,14 +1137,16 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     } else emptyBackdrop()
     val tabs = if (colorOsStyle) emptyList() else listOf(
         GlasmioTabItem("home", "首页", SfSymbol.House),
-        GlasmioTabItem("playlists", "歌单", SfSymbol.MusicNoteList),
-        GlasmioTabItem("mine", "我的", SfSymbol.Heart),
+        GlasmioTabItem("brush", "刷歌", SfSymbol.MusicNote),
+        GlasmioTabItem("mine", "我的", SfSymbol.PersonFilled),
         GlasmioTabItem("settings", "设置", SfSymbol.Gearshape),
     )
+    val navigationFeedback = rememberTapFeedback()
     val selectTab: (String) -> Unit = { key ->
+        navigationFeedback()
         if (key == "search") {
             if (!searchActive) {
-                searchAllPlatforms = true
+                searchAllPlatforms = user.settings.defaultSearchAllPlatforms
                 searchEntryBounds = searchBounds
                 couiSearchEntryBounds = couiSearchBounds
                 navScroll.expand()
@@ -956,6 +1162,18 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             navScroll.expand()
         }
     }
+    CompositionLocalProvider(
+        LocalGlassAppearance provides pageAppearance,
+        LocalCouiBlurEnabled provides pageCouiBlur,
+        io.github.suqi8.coui.kmp.effect.LocalCOUIMaterialEffectEnabled provides pageCouiBlur,
+    ) {
+    // Keep the page composed and measured for back navigation/shared artwork. Once
+    // the opaque player has completed its entrance, omit underlying display-list replay.
+    Box(Modifier.fillMaxSize().drawWithContent {
+        val covered = playerExpanded && fullPlayerVisibility.currentState &&
+            fullPlayerVisibility.targetState && fullPlayerVisibility.isIdle
+        if (!covered) drawContent()
+    }) {
     AppFloatingSearch(
         active = searchActive,
         query = searchQuery,
@@ -974,12 +1192,14 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         sourceBoundsInWindow = searchEntryBounds ?: searchBounds,
         extraBottomSpacing = if (showSearchNav && !landscape) 80.dp else 0.dp,
         results = { padding ->
+            MusicPageRenderScope(active = MusicRuntime.isForeground && searchActive && !playerExpanded,
+                motionAllowed = motionAllowed) {
             Box(Modifier.fillMaxSize()
                 .nestedScroll(navScroll.nestedScrollConnection)
-                .then(if (LocalGlassAppearance.current.usesBackdrop && searchBackdropLayer != null)
-                    Modifier.glassBackdropSource(searchBackdropLayer).trackBackdropPosition(searchBackdropLayer)
+                .then(if (LocalGlassAppearance.current.usesBackdrop && searchActive && searchBackdropLayer != null)
+                    Modifier.recordGlassBackdrop(searchBackdropLayer, reuseContent = true).trackBackdropPosition(searchBackdropLayer)
                     else Modifier)
-                .padding(end = if (landscape && showSearchNav) 86.dp else 0.dp)) {
+                .padding(bottom = if (landscape && showSearchNav) 76.dp else 0.dp)) {
             if (!searchGate.ready || (searchQuery.text.isNotBlank() &&
                 !searchRequestGate.contentReady)) {
                 PageSkeleton("搜索", cards = false, columns = user.settings.columns,
@@ -1016,6 +1236,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                 onLoadMore = onSearchMore
             )
             }
+            }
         },
     ) {
         Box(Modifier.fillMaxSize().nestedScroll(navScroll.nestedScrollConnection)) {
@@ -1023,12 +1244,10 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             // The outgoing page remains composed until its push/pop has completed.
             Box(
                 Modifier.matchParentSize().then(
-                    if (LocalGlassAppearance.current.usesBackdrop && backdropLayer != null) {
-                        Modifier.glassBackdropSource(backdropLayer).trackBackdropPosition(backdropLayer)
+                    if (LocalGlassAppearance.current.usesBackdrop && !searchActive && backdropLayer != null) {
+                        Modifier.recordGlassBackdrop(backdropLayer, reuseContent = true).trackBackdropPosition(backdropLayer)
                     } else Modifier
-                ).then(if (colorOsStyle && couiBackdrop != null)
-                    Modifier.layerBackdrop(couiBackdrop) else Modifier
-                ).then(if (landscape && LocalGlassAppearance.current.usesBackdrop && backdropLayer != null) Modifier.onGloballyPositioned {
+                ).then(if (landscape && LocalGlassAppearance.current.usesBackdrop && !searchActive && backdropLayer != null) Modifier.onGloballyPositioned {
                     val bounds = it.boundsInWindow()
                     pageBounds = if (landscape && bounds.width > reservePx)
                         Rect(if (rtl) bounds.left + reservePx else bounds.left, bounds.top,
@@ -1037,25 +1256,59 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                 } else Modifier),
             ) {
                 pageTransition.AnimatedContent(
-                    modifier = Modifier.matchParentSize(),
+                    modifier = Modifier.matchParentSize().appFrameRate(LocalAppFrameRate.current)
+                        .then(if (secondary == null && collection == null && !searchActive && !playerExpanded)
+                            Modifier.pointerInput(tab) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = true)
+                                    // Only the central content region, not system edges or controls.
+                                    if (down.position.y < size.height * .22f || down.position.y > size.height * .78f ||
+                                        down.position.x < size.width * .08f || down.position.x > size.width * .92f)
+                                        return@awaitEachGesture
+                                    var distance = 0f
+                                    val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                                        distance = over
+                                        change.consume()
+                                    } ?: return@awaitEachGesture
+                                    val completed = horizontalDrag(drag.id) { change ->
+                                        distance += change.positionChange().x
+                                        change.consume()
+                                    }
+                                    if (completed && kotlin.math.abs(distance) >= 64.dp.toPx()) {
+                                        val tabsInOrder = listOf("home", "brush", "mine", "settings")
+                                        val index = tabsInOrder.indexOf(tab)
+                                        val next = index + if (distance < 0) 1 else -1
+                                        tabsInOrder.getOrNull(next)?.let(selectTab)
+                                    }
+                                }
+                            } else Modifier),
                     contentKey = { it.key },
                     transitionSpec = {
                         val forward = targetState.order >= initialState.order
-                        if (colorOsStyle) {
-                            // COUI content transition: avoid translating a backdrop capture with an iOS push.
+                        val tabSwitch = targetState.secondary == null && initialState.secondary == null &&
+                            targetState.collection == null && initialState.collection == null
+                        if (colorOsStyle && !tabSwitch) {
+                            // COUI detail transitions remain unchanged; tab switches use Glasmio motion.
                             fadeIn(tween(200)) togetherWith fadeOut(tween(150))
                         } else (slideInHorizontally(tween(370, easing = FastOutSlowInEasing)) {
                             if (forward) it else -it
                         } + fadeIn(tween(160))) togetherWith
                             (slideOutHorizontally(tween(370, easing = FastOutSlowInEasing)) {
-                                if (forward) -it / 3 else it / 3
+                                if (tabSwitch) { if (forward) -it else it }
+                                else if (forward) -it / 3 else it / 3
                             } + fadeOut(tween(210)))
                     },
                 ) { screen ->
+                    val active = screen.key == destination.key
+                    val screenTracks = if (screen.collection != null) {
+                        val outgoingTracks = remember(screen.key) { mutableStateOf(detailTracks) }
+                        if (active) detailTracks.also { SideEffect { outgoingTracks.value = it } } else outgoingTracks.value
+                    } else null
                     val screenState = when {
                         screen.collection != null -> detailState
                         screen.secondary == "backup" -> backupState
                         screen.secondary == "storage" -> storageState
+                        screen.secondary == "networkUsage" -> networkUsageState
                         screen.secondary == "stats" -> statsState
                             screen.secondary == "downloads" -> downloadState
                         screen.secondary == "about" -> aboutState
@@ -1063,8 +1316,10 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                         screen.secondary == "license" -> licenseState
                         screen.secondary == "privacy" -> privacyState
                         screen.secondary == "network" -> networkState
+                        screen.secondary == "accounts" -> accountState
+                        screen.secondary == "artist" -> artistState
                         screen.tab == "home" -> homeState
-                        screen.tab == "playlists" -> playlistState
+                        screen.tab == "brush" -> brushState
                         screen.tab == "mine" -> mineState
                         else -> settingsState
                     }
@@ -1072,12 +1327,19 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                     val edgeState = if (colorOsStyle) null else rememberGlasmioHeaderScrollEdgeState(screenState)
                     val collapse = remember(collapseState) { { collapseState?.value ?: 0f } }
                     val edge = remember(edgeState) { { edgeState?.value ?: 0f } }
+                    MusicPageRenderScope(
+                        active = active && !searchActive && !playerExpanded && MusicRuntime.isForeground,
+                        transitioning = pageTransition.isRunning && !searchActive && !playerExpanded && MusicRuntime.isForeground,
+                        motionAllowed = motionAllowed,
+                    ) {
                     AppPinnedPage(
                         title = screen.title,
-                        modifier = Modifier.padding(end = if (landscape) 86.dp else 0.dp),
-                        bottomPadding = if (landscape) {
-                            100.dp
-                        } else 172.dp,
+                        sharedCouiBackdrop = couiBackdrop,
+                        captureCouiBackdrop = screen.key == destination.key && showMainNavigation && couiBackdrop != null,
+                        modifier = Modifier,
+                        bottomPadding = if (landscape) 100.dp
+                            else if (screen.tab == "brush" && screen.collection == null && screen.secondary == null) 88.dp
+                            else 172.dp,
                         topBarBlurProgressProvider = edge,
                         collapseProgressProvider = collapse,
                         onLargeTitleBoundsChanged = if (colorOsStyle && screen.key == destination.key &&
@@ -1093,6 +1355,13 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                             if (screen.key == destination.key && screen.collection != null) {
                                 val chosen = screen.collection
                                 val isSaved = user.isCollectionSaved(chosen)
+                                if (!chosen.isLocalPlaylist) {
+                                    AppToolbarIconButton(onClick = {
+                                        if (forceCollectionRefresh != chosen) refreshCollection(chosen)
+                                    }) {
+                                        AppIcon(SfSymbol.ArrowClockwise, "刷新歌单", size = 20.dp)
+                                    }
+                                }
                                 AppToolbarIconButton(onClick = { saveCollection(chosen) }) {
                                     AppIcon(if (isSaved) "heart.fill" else "heart",
                                         if (isSaved) "取消收藏" else "收藏到我的歌单",
@@ -1105,7 +1374,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                     AppIcon(SfSymbol.ArrowClockwise, "刷新统计", size = 20.dp)
                                 }
                             } else if (screen.key == destination.key && screen.collection == null &&
-                                screen.secondary == null && screen.tab in setOf("home", "playlists")) {
+                                screen.secondary == null && screen.tab == "home") {
+                                CollectionDisplayMenu(user)
                                 PlatformSelector(platform) {
                                     platform = it
                                 }
@@ -1127,38 +1397,41 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 AppToolbarIconButton(onClick = {
                                     importPlatform = platform; importLink = ""; importError = ""; importDialog = true
                                 }) {
-                                    AppIcon("square.and.arrow.down", "导入在线歌单")
+                                    AppIcon("text.badge.plus", "导入在线歌单")
+                                }
+                                AppToolbarIconButton(onClick = {
+                                    if (libraryScanJob == null && duplicateReview == null && !folderScanning) confirmLibraryRefresh = true
+                                }) {
+                                    AppIcon(SfSymbol.ArrowClockwise, "刷新", size = 20.dp)
                                 }
                             }
                         },
                     ) { padding ->
-                        val showSkeleton = screen.key == destination.key && (
-                            !pageGate.ready || when {
-                                screen.collection != null -> !pageGate.contentReady || detailBusy
-                                screen.secondary != null -> false
-                                screen.tab == "home" -> !pageGate.contentReady || chartBusy
-                                screen.tab == "playlists" -> !pageGate.contentReady || listsBusy
-                                else -> false
-                            }
-                        )
+                        val showSkeleton = active && when {
+                            screen.collection != null || screen.secondary == null &&
+                                screen.tab == "home" -> !pageGate.contentReady
+                            else -> false
+                        }
                         if (showSkeleton) {
                             PageSkeleton(if (screen.tab == "home" && screen.secondary == null) "Nailong Music" else screen.title,
                                 cards = screen.collection == null && screen.secondary == null &&
-                                    screen.tab in setOf("home", "playlists"),
+                                    screen.tab == "home",
                                 columns = user.settings.columns, padding = padding, collapse = collapse,
                                 onHomeTitleBounds = if (screen.tab == "home" && screen.collection == null && screen.secondary == null)
                                     measureLaunchTitle else null,
                                 hideTitle = screen.tab == "home" && screen.secondary == null && launchOverlayVisible,
                                 homeTitleAlpha = { launchHandoff.floatValue })
                         } else when {
-                            screen.collection != null -> CollectionScreen(screen.title, detailTracks, detailState, padding, collapse,
+                            screen.collection != null -> CollectionScreen(screen.title, requireNotNull(screenTracks), detailState, padding, collapse,
                                 onSong = { song ->
-                                    player.setQueue(detailTracks.items)
+                                    player.setQueue(requireNotNull(screenTracks).items)
                                     onSong(song)
-                                    MusicRuntime.completePlaylistQueue(context.applicationContext, screen.collection, detailTracks)
+                                    MusicRuntime.completePlaylistQueue(context.applicationContext, screen.collection, screenTracks)
                                 }, user = user,
                                 collection = screen.collection,
-                                onLoadMore = onDetailMore, loadingMore = loadingMoreTracks,
+                                onLoadMore = onDetailMore,
+                                loadingMore = loadingMoreTracks || forceCollectionRefresh == screen.collection,
+                                pageActive = active && pageGate.ready,
                                 onLocalChanged = { collectionRefreshGeneration++ },
                                 onLocalSnapshot = {
                                     val selected = screen.collection
@@ -1167,7 +1440,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                         val next = MusicApi.tracks(selected, current.page + 1)
                                         if (next.failed || (!next.isLive && next.note.isNotBlank()))
                                             error(next.note.ifBlank { "歌单读取不完整，请重试" })
-                                        val merged = current.appendPage(next) { "${it.platform.key}:${it.id}" }
+                                        val merged = current.appendPage(next, requireComplete = true) { "${it.platform.key}:${it.id}" }
+                                        if (merged.failed) error(merged.note)
                                         if (next.hasMore && merged.items.size <= current.items.size)
                                             error("平台重复返回相同歌曲，未保存不完整歌单")
                                         current = merged
@@ -1177,7 +1451,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 })
                             screen.secondary == "backup" -> BackupScreen(user, backupState, padding, collapse)
                             screen.secondary == "storage" -> StorageManagerScreen(storageState, padding, collapse)
-                            screen.secondary == "stats" -> ListeningStatisticsScreen(user, statsState, padding, collapse, statsRefresh)
+                            screen.secondary == "networkUsage" -> NetworkUsageScreen(networkUsageState, padding, collapse)
+                            screen.secondary == "stats" -> ListeningStatisticsScreen(user, statsState, padding, collapse, statsRefresh, accountVault.combinedLibrary)
                             screen.secondary == "downloads" -> DownloadSettingsScreen(user, downloadState, padding, collapse)
                             screen.secondary == "about" -> AboutScreen(aboutState, padding, collapse,
                                 onDisclaimer = { secondary = "disclaimer"; navScroll.expand() },
@@ -1187,9 +1462,14 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                             screen.secondary == "license" -> LicenseScreen(licenseState, padding, collapse)
                             screen.secondary == "privacy" -> PrivacyScreen(user, privacyState, padding, collapse)
                             screen.secondary == "network" -> NetworkSettingsScreen(user, networkState, padding, collapse)
+                            screen.secondary == "accounts" -> AccountSettingsScreen(accountVault, accountState, padding, collapse)
+                            screen.secondary == "artist" -> artistAnchor?.let {
+                                ArtistScreen(it, artistState, padding, collapse, player, onSong)
+                            } ?: AppGroupedList { AppListRow("歌手信息不可用", subtitle = "请从播放页重新打开歌手主页", showTopSeparator = false) }
                             screen.tab == "home" -> HomeScreen(charts, recentPlaylists, chartBusy, homeState,
-                                padding, collapse, user.settings.columns,
+                                padding, collapse, user.settings.columns, user.settings.homeGrid,
                                 daily = daily, dailyLoading = dailyBusy, currentTrack = player.track,
+                                dailyPlatform = dailyPlatform, onDailyPlatform = { dailyPlatform = it },
                                 playing = player.playing,
                                 onDailyPlay = { tracks, index ->
                                     tracks.getOrNull(index)?.let { song ->
@@ -1204,41 +1484,55 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 onFeaturedPrev = { if (featuredPage > 1) featuredPage-- },
                                 onFeaturedNext = onFeaturedNext, isSaved = user::isCollectionSaved,
                                 onSave = saveCollection, onOpen = { collection = it },
-                                onLists = { tab = "playlists" }, loadingMoreFeatured = loadingMoreFeatured,
+                                loadingMoreFeatured = loadingMoreFeatured,
                                 hideHomeTitle = launchOverlayVisible,
                                 homeTitleAlpha = { launchHandoff.floatValue })
-                            screen.tab == "playlists" -> PlaylistScreen(platform, playlists, listsBusy, sort, { sort = it },
-                                playlistState, padding, collapse, user.settings.columns,
-                                isSaved = user::isCollectionSaved, onSave = saveCollection,
-                                onOpen = { collection = it }, onLoadMore = onPlaylistMore,
-                                loadingMore = loadingMorePlaylists)
+                            screen.tab == "brush" -> BrushScreen(accountVault, user, player, brushState,
+                                padding, collapse, onSong, onOpenPlaylist = { collection = it },
+                                onOpenAccountSettings = { secondary = "accounts"; navScroll.expand() }, pageActive = active,
+                                 onPagerMoving = { brushPagerMoving = it })
                             screen.tab == "mine" -> MineScreen(user, player, mineState, padding, collapse,
                                 onImport = { launcher.launch(arrayOf("audio/*")) },
+                                onImportFolder = {
+                                    if (libraryScanJob == null && duplicateReview == null) folderLauncher.launch(null)
+                                }, folderScanning = folderScanning,
                                 onSong = { song ->
                                     player.setQueue((user.recent + user.favorites)
                                         .distinctBy { "${it.platform.key}:${it.id}" })
                                     onSong(song)
-                                }, onOpenPlaylist = { collection = it }, onRefreshPlaylist = refreshCollection)
+                                }, onOpenPlaylist = { collection = it }, onRefreshPlaylist = refreshCollection,
+                                libraryStatus = libraryStatus, refreshingLibrary = !mergingLibrary && libraryScanJob?.isActive == true,
+                                onStopLibraryRefresh = { libraryScanJob?.cancel() },
+                                remoteLibrary = accountVault.combinedLibrary)
                             else -> SettingsScreen(user, settingsState, padding, collapse,
                                 onAnnouncement = onAnnouncement,
                                 onBackup = { secondary = "backup"; navScroll.expand() },
                                 onStorage = { secondary = "storage"; navScroll.expand() },
+                                onNetworkUsage = { secondary = "networkUsage"; navScroll.expand() },
                                 onDownloads = { secondary = "downloads"; navScroll.expand() },
                                 onAbout = { secondary = "about"; navScroll.expand() },
-                                onNetwork = { secondary = "network"; navScroll.expand() })
+                                onNetwork = { secondary = "network"; navScroll.expand() },
+                                onAccounts = { secondary = "accounts"; navScroll.expand() })
                         }
+                    }
                     }
                 }
             }
 
             val selected = when(tab) {
-                "home" -> "home"; "playlists" -> "playlists"; "mine" -> "mine"; else -> "settings"
+                "home" -> "home"; "brush" -> "brush"; "mine" -> "mine"; else -> "settings"
             }
-            if (colorOsStyle && !landscape && !showSearchNavigation) {
+            if (colorOsStyle && !landscape && !showSearchNavigation && brushFullPage) {
+                ColorOsFloatingNavigationBar(selected, selectTab, { selectTab("search") }, couiBackdrop,
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+                    labelMode = user.settings.floatingBarLabelMode, searchState = colorOsSearchState,
+                    onSearchBoundsChanged = { couiSearchBounds = it })
+            } else if (colorOsStyle && !landscape && !showSearchNavigation) {
                 ColorOsBottomChrome(
                     selectedKey = selected, onSelected = selectTab,
                     onSearch = { selectTab("search") }, backdrop = couiBackdrop,
-                    player = player, collapseProgress = navScroll.compactProgress.value,
+                    player = player, collapseProgress = navScroll.compactProgress,
                     labelMode = user.settings.floatingBarLabelMode,
                     onExpand = { playerExpanded = true },
                     onNext = { player.skip(1) }, onPrevious = { player.skip(-1) },
@@ -1273,7 +1567,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                         compactProgress = navScroll.compactProgress,
                         detachTrailingItem = true,
                         onItemBoundsChanged = { key, bounds -> if (key == "search") searchBounds = bounds },
-                        backdrop = backdrop,
+                        backdrop = bottomBackdrop,
                         modifier = Modifier.fillMaxWidth()
                             .glasmioNavigationScrollHint(navScroll.scrollHintProgress).graphicsLayer {
                             val searchMorph = searchProgress.value.coerceIn(0f, 1f)
@@ -1284,33 +1578,29 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                     )
                 }
             }
-            AnimatedVisibility(
-                visible = landscape && showMainNavigation,
-                modifier = Modifier.align(Alignment.CenterEnd)
-                    .zIndex(1f)
-                    .safeDrawingPadding()
-                    .padding(end = 8.dp),
-                enter = fadeIn(tween(270)) + slideInHorizontally(tween(340)) { it },
-                exit = fadeOut(tween(180)) + slideOutHorizontally(tween(260)) { it },
-            ) {
-                if (colorOsStyle) ColorOsNavigationRail(
-                    selectedKey = selected,
-                    onSelected = selectTab,
-                    onSearch = { selectTab("search") },
-                    modifier = Modifier,
-                    labelMode = user.settings.floatingBarLabelMode,
-                    searchState = colorOsSearchState,
-                    onSearchBoundsChanged = { if (!searchActive) couiSearchBounds = it },
-                ) else GlasmioLandscapeNavigationRail(
-                    selectedKey = selected,
-                    onSelected = selectTab,
-                    backdrop = railBackdrop,
-                    onSearchBoundsChanged = { searchBounds = it },
-                    modifier = Modifier.onGloballyPositioned { railBounds = it.boundsInWindow() },
-                    labelMode = user.settings.floatingBarLabelMode,
-                )
+            if (landscape && showMainNavigation && !searchActive) {
+                Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().zIndex(1f)
+                    .safeDrawingPadding().padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (colorOsStyle) ColorOsFloatingNavigationBar(selected, selectTab, { selectTab("search") },
+                        couiBackdrop, modifier = Modifier.weight(1.15f), labelMode = user.settings.floatingBarLabelMode,
+                        searchState = colorOsSearchState, onSearchBoundsChanged = { couiSearchBounds = it })
+                    else CompositionLocalProvider(LocalNavigationTabDisplayMode provides NavigationTabDisplayMode.ICON_ONLY) {
+                        GlasmioNavigationBarWithTrailingItem(items = tabs,
+                            trailingItem = GlasmioTabItem("search", "搜索", SfSymbol.Search),
+                            selectedKey = selected, onSelected = selectTab, onExpand = navScroll::expand,
+                            compactProgress = remember { mutableFloatStateOf(0f) }, detachTrailingItem = true,
+                            onItemBoundsChanged = { key, bounds -> if (key == "search") searchBounds = bounds },
+                            backdrop = bottomBackdrop, modifier = Modifier.weight(1.15f))
+                    }
+                    MiniPlayer(player, compact = false, onExpand = { playerExpanded = true },
+                        onPrevious = { player.skip(-1) }, onNext = { player.skip(1) },
+                        onArtworkBoundsChanged = { miniArtworkBounds.value = it }, hideArtwork = sharedArtworkFlightActive,
+                        modifier = Modifier.weight(1f).then(if (colorOsStyle) Modifier.height(64.dp) else Modifier),
+                        backdrop = bottomBackdrop, colorOsBackdrop = couiBackdrop)
+                }
             }
-            if (!searchActive && (!colorOsStyle || landscape)) {
+            if (!searchActive && !colorOsStyle && !landscape && !brushFullPage) {
                 val compactProgress = navScroll.compactProgress
                 val compact by remember(landscape, compactProgress) {
                     derivedStateOf(structuralEqualityPolicy()) {
@@ -1322,9 +1612,9 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                     onNext = { player.skip(1) }, onPrevious = { player.skip(-1) },
                     onArtworkBoundsChanged = { bounds -> miniArtworkBounds.value = bounds },
                     hideArtwork = sharedArtworkFlightActive,
-                    backdrop = backdrop,
+                    backdrop = bottomBackdrop,
                     colorOsBackdrop = couiBackdrop,
-                    collapseProgress = compactProgress.value,
+                    collapseProgress = if (compact) 1f else 0f,
                     modifier = Modifier.align(Alignment.BottomCenter)
                         .offset {
                             val fraction = compactProgress.value.coerceIn(0f, 1f)
@@ -1346,12 +1636,33 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             val navBottom = WindowInsets.navigationBars.getBottom(density)
             val inset = with(density) { maxOf(keyboardBottom, navBottom).toDp() }
             val compactProgress = navScroll.compactProgress
-            val compact = showSearchNav && !landscape && compactProgress.value >= .55f
-            if (colorOsStyle && showSearchNav && !landscape) {
+            val compact by remember(showSearchNav, landscape, compactProgress) {
+                derivedStateOf { showSearchNav && !landscape && compactProgress.value >= .55f }
+            }
+            if (landscape && showSearchNav) {
+                Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .offset(y = -inset).padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (colorOsStyle) ColorOsFloatingNavigationBar("search", selectTab, { selectTab("search") },
+                        couiSearchBackdrop, modifier = Modifier.weight(1.15f), labelMode = user.settings.floatingBarLabelMode)
+                    else CompositionLocalProvider(LocalNavigationTabDisplayMode provides NavigationTabDisplayMode.ICON_ONLY) {
+                        GlasmioNavigationBarWithTrailingItem(items = tabs,
+                            trailingItem = GlasmioTabItem("search", "搜索", SfSymbol.Search),
+                            selectedKey = "search", onSelected = selectTab, onExpand = navScroll::expand,
+                            compactProgress = remember { mutableFloatStateOf(0f) }, detachTrailingItem = true,
+                            backdrop = searchBottomBackdrop, modifier = Modifier.weight(1.15f))
+                    }
+                    MiniPlayer(player, compact = false, onExpand = { playerExpanded = true },
+                        onPrevious = { player.skip(-1) }, onNext = { player.skip(1) },
+                        onArtworkBoundsChanged = { miniArtworkBounds.value = it }, hideArtwork = sharedArtworkFlightActive,
+                        modifier = Modifier.weight(1f).then(if (colorOsStyle) Modifier.height(64.dp) else Modifier),
+                        backdrop = searchBottomBackdrop, colorOsBackdrop = couiSearchBackdrop)
+                }
+            } else if (colorOsStyle && showSearchNav && !landscape) {
                 ColorOsBottomChrome(
                     selectedKey = "search", onSelected = selectTab,
                     onSearch = { selectTab("search") }, backdrop = couiSearchBackdrop,
-                    player = player, collapseProgress = compactProgress.value,
+                    player = player, collapseProgress = compactProgress,
                     labelMode = user.settings.floatingBarLabelMode,
                     onExpand = { playerExpanded = true }, onNext = { player.skip(1) },
                     onPrevious = { player.skip(-1) },
@@ -1361,15 +1672,15 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                         .navigationBarsPadding().padding(horizontal = 16.dp),
                 )
             } else {
-                val controls = if (colorOsStyle) 8.dp else 68.dp
+                val controls = 8.dp
                 MiniPlayer(
                     player = player, compact = compact,
                     onExpand = { playerExpanded = true }, onNext = { player.skip(1) },
                     onPrevious = { player.skip(-1) },
                     onArtworkBoundsChanged = { miniArtworkBounds.value = it },
                     hideArtwork = sharedArtworkFlightActive,
-                    backdrop = searchBackdrop, colorOsBackdrop = couiSearchBackdrop,
-                    collapseProgress = if (compact) compactProgress.value else 0f,
+                    backdrop = searchBottomBackdrop, colorOsBackdrop = couiSearchBackdrop,
+                    collapseProgress = if (compact) 1f else 0f,
                     modifier = Modifier.align(Alignment.BottomCenter)
                         .padding(end = if (landscape && showSearchNav) 86.dp else 0.dp)
                         .then(if (showSearchNav && !landscape) Modifier.offset {
@@ -1381,15 +1692,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                             .fillMaxWidth().padding(horizontal = 20.dp).height(72.dp)),
                 )
             }
-            if (showSearchNav && landscape) {
-                if (colorOsStyle) ColorOsNavigationRail("search", selectTab,
-                    onSearch = { selectTab("search") },
-                    modifier = Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(end = 8.dp),
-                    labelMode = user.settings.floatingBarLabelMode)
-                else GlasmioLandscapeNavigationRail("search", selectTab, searchBackdrop, {},
-                    Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(end = 8.dp),
-                    labelMode = user.settings.floatingBarLabelMode)
-            } else if (showSearchNav && !colorOsStyle) {
+            if (showSearchNav && !landscape && !colorOsStyle) {
                 CompositionLocalProvider(LocalNavigationTabDisplayMode provides when (user.settings.floatingBarLabelMode) {
                     "仅图标" -> NavigationTabDisplayMode.ICON_ONLY
                     "仅文本" -> NavigationTabDisplayMode.TEXT_ONLY
@@ -1400,7 +1703,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                         trailingItem = GlasmioTabItem("search", "搜索", SfSymbol.Search),
                         selectedKey = "search", onSelected = selectTab,
                         onExpand = navScroll::expand, compactProgress = navScroll.compactProgress,
-                        detachTrailingItem = true, backdrop = searchBackdrop,
+                        detachTrailingItem = true, backdrop = searchBottomBackdrop,
                         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                             .padding(horizontal = 20.dp, vertical = 8.dp)
                             .glasmioNavigationScrollHint(navScroll.scrollHintProgress).navigationBarsPadding(),
@@ -1410,33 +1713,47 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         }
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        val statusMessage = when {
-            MusicRuntime.resolving -> "正在解析音乐音源…"
-            player.message.isNotBlank() -> player.message
-            MusicRuntime.startupCompatibilityFallback -> "检测到上次启动未完成，已关闭开屏特效和液态玻璃；可在设置中手动解除安全保护"
-            !colorOsStyle && MusicRuntime.glassCompatibilityFallback && user.settings.liquidGlassEnabled ->
-                "检测到液态玻璃可能导致异常退出，已自动切换兼容材质；可在设置中重新尝试"
-            else -> ""
+        // LX status notifications are independent events, not replacements for a visible banner.
+        val notices = remember { mutableStateListOf<Triple<Long, String, Boolean>>() }
+        var noticeSerial by remember { mutableStateOf(0L) }
+        fun enqueueNotice(text: String, resolving: Boolean = false) {
+            if (text.isNotBlank()) notices.add(Triple(++noticeSerial, text, resolving))
         }
-        var dismissedBubble by remember { mutableStateOf<String?>(null) }
-        LaunchedEffect(statusMessage) { dismissedBubble = null }
-        LaunchedEffect(statusMessage, playerExpanded) {
-            if (statusMessage.isNotBlank() && !playerExpanded) {
+        LaunchedEffect(MusicRuntime.resolving) {
+            if (MusicRuntime.resolving) enqueueNotice("正在解析音乐音源…", true)
+        }
+        LaunchedEffect(player) { player.statusMessages.collect { enqueueNotice(it) } }
+        LaunchedEffect(MusicRuntime.startupCompatibilityFallback) {
+            if (MusicRuntime.startupCompatibilityFallback)
+                enqueueNotice("检测到上次启动未完成，已关闭开屏特效和液态玻璃；可在设置中手动解除安全保护")
+        }
+        val glassFallback = !colorOsStyle && MusicRuntime.glassCompatibilityFallback && user.settings.liquidGlassEnabled
+        LaunchedEffect(glassFallback) {
+            if (glassFallback) enqueueNotice("检测到液态玻璃可能导致异常退出，已自动切换兼容材质；可在设置中重新尝试")
+        }
+        val currentNotice = notices.firstOrNull()
+        val statusMessage = currentNotice?.second.orEmpty()
+        val resolvingNotice = currentNotice?.third == true
+        val dismissNotice: () -> Unit = {
+            if (notices.firstOrNull()?.first == currentNotice?.first && notices.isNotEmpty()) notices.removeAt(0)
+        }
+        LaunchedEffect(currentNotice?.first, playerExpanded) {
+            if (currentNotice != null && !playerExpanded) {
                 delay(3500L)
-                dismissedBubble = statusMessage
+                dismissNotice()
             }
         }
         AnimatedVisibility(
-            visible = statusMessage.isNotBlank() && statusMessage != dismissedBubble && !playerExpanded,
+            visible = currentNotice != null && !playerExpanded,
             modifier = Modifier.statusBarsPadding()
                 .padding(top = 12.dp, start = 20.dp, end = 20.dp),
             enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it / 3 },
             exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { -it / 3 },
         ) {
             if (colorOsStyle) {
-                ColorOsStatusBanner(statusMessage, MusicRuntime.resolving,
+                ColorOsStatusBanner(statusMessage, resolvingNotice && MusicRuntime.resolving,
                     backdrop = if (searchActive) couiSearchBackdrop else couiBackdrop,
-                    onDismiss = { dismissedBubble = statusMessage },
+                    onDismiss = dismissNotice,
                     modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth())
             } else {
                 GlassSurface(modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(),
@@ -1444,13 +1761,13 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                     backdrop = if (searchActive) searchBackdrop else backdrop, onClick = { }) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        AppIcon(if (MusicRuntime.resolving) "waveform" else "info.circle", null,
+                        AppIcon(if (resolvingNotice) "waveform" else "info.circle", null,
                             tint = LocalGlassColors.current.accent, size = 18.dp)
                         Spacer(Modifier.width(9.dp))
                         Text(statusMessage, modifier = Modifier.weight(1f), style = AppTypography.caption1,
                             maxLines = 2, overflow = TextOverflow.Ellipsis,
                             color = LocalGlassColors.current.content)
-                        Box(Modifier.size(30.dp).clickable { dismissedBubble = statusMessage },
+                        Box(Modifier.size(30.dp).clickable(onClick = dismissNotice),
                             contentAlignment = Alignment.Center) {
                             AppIcon(SfSymbol.Close, "关闭提示", size = 15.dp,
                                 tint = LocalGlassColors.current.secondaryContent)
@@ -1460,11 +1777,49 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             }
         }
     }
+    } // Retained page draw boundary
+    } // Page material policy must not leak into the independent full player or dialogs.
     FullPlayerSheet(player, user, playerExpanded, onDismiss = { playerExpanded = false },
+        onArtistClick = { song ->
+            artistAnchor = song
+            playerExpanded = false
+            collection = null
+            secondary = "artist"
+            searchReturns.clear()
+            searchActive = false
+            navScroll.expand()
+        },
+        visibilityState = fullPlayerVisibility,
         artworkTransitionActive = sharedArtworkFlightActive,
         onArtworkBoundsChanged = { bounds -> playerArtworkBounds.value = bounds })
     PlayerArtworkFlight(player.track, playerExpanded, miniArtworkBounds, playerArtworkBounds,
         onActiveChanged = { sharedArtworkFlightActive = it })
+    if (tab == "mine" && collection == null && secondary == null && !searchActive && !playerExpanded && !importDialog) {
+        duplicateReview?.let { scan ->
+            LibraryDuplicateDialog(scan.duplicates, onDismiss = { duplicateReview = null }, onConfirm = {
+                duplicateReview = null
+                mergingLibrary = true
+                libraryScanJob = playScope.launch {
+                    try {
+                        val skipped = user.mergeLibraryDuplicates(scan)
+                        libraryStatus.value = if (skipped == 0) "已合并 ${scan.duplicates.size} 组重复来源"
+                            else "已处理重复来源 · $skipped 个列表已变化，保留当前内容"
+                    } catch (cancel: CancellationException) { throw cancel }
+                    catch (_: Exception) { libraryStatus.value = "合并未完成，请重新刷新后重试" }
+                    finally { mergingLibrary = false; libraryScanJob = null }
+                }
+            })
+        }
+    }
+    if (confirmLibraryRefresh) {
+        AppAlertDialog(onDismissRequest = { confirmLibraryRefresh = false }, title = "检查并补齐音乐库",
+            message = "此功能检测收藏、试听以及本地和在线歌单中的歌曲音源是否有效。失效音源将寻找其他平台的同一录音；缺少封面或歌词时保留有效原音源并补齐资料。发现跨平台重复歌曲时会先询问是否合并。检查可能需要较长时间及网络流量，可随时停止。") {
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                confirmLibraryRefresh = false
+                refreshLibrary()
+            }) { Text("开始检查") }
+        }
+    }
     if (importDialog) {
         AppAlertDialog(onDismissRequest = { if (!importBusy) importDialog = false },
             title = "导入在线歌单",
@@ -1492,6 +1847,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                         "已识别 QQ 音乐歌单 ID：${imported.id}。$reason"
                                     else reason
                                 } else {
+                                    MusicApi.cacheImportedTracks(verified, result)
                                     user.saveImportedPlaylist(verified)
                                     importDialog = false
                                     collection = null

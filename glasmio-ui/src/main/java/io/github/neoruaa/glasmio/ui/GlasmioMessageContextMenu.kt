@@ -147,7 +147,7 @@ fun GlasmioMessageContextMenu(
         )) {
             val dimmingLayer = rememberLayerBackdrop()
             val materialBackdrop = rememberSharedGlassBackdrop(popupBackdrop, dimmingLayer)
-            Box(Modifier.fillMaxSize().onGloballyPositioned { popupOrigin = it.localToScreen(Offset.Zero) }) {
+            Box(Modifier.fillMaxSize().glasmioPopupFrameRate().onGloballyPositioned { popupOrigin = it.localToScreen(Offset.Zero) }) {
                 Box(Modifier.matchParentSize().testTag("messageContextScrim")
                     .layerBackdrop(dimmingLayer)
                     .drawWithContent {

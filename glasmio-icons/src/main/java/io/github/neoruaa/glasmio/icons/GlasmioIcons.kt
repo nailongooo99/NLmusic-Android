@@ -8,6 +8,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
@@ -36,6 +37,66 @@ val LocalGlasmioIconTint = staticCompositionLocalOf<@Composable () -> Color> {
 /** An Apache-2.0 Material icon fallback for the controls included in Glasmio. */
 object MaterialGlasmioIconResolver : GlasmioIconResolver {
     override fun resolve(systemName: String): ImageVector = when {
+        // App-specific semantic audit. Use Glasmio's existing Apache-2.0 icon backend;
+        // exact SF names preserve meaning when no licensed host symbol font is present.
+        systemName == "heart" -> Icons.Outlined.FavoriteBorder
+        systemName == "heart.fill" -> Icons.Default.Favorite
+        systemName == "heart.slash" -> Icons.Outlined.HeartBroken
+        systemName == "star" -> Icons.Outlined.StarBorder
+        systemName == "star.fill" -> Icons.Default.Star
+        systemName == "house" -> Icons.Outlined.Home
+        systemName == "house.fill" -> Icons.Default.Home
+        systemName == "person" -> Icons.Outlined.Person
+        systemName == "person.fill" -> Icons.Default.Person
+        systemName == "gearshape" || systemName == "gear" -> Icons.Outlined.Settings
+        systemName == "magnifyingglass" -> Icons.Outlined.Search
+        systemName == "arrow.down.circle" -> Icons.Outlined.ArrowCircleDown
+        systemName == "arrow.down.circle.fill" -> Icons.Default.ArrowCircleDown
+        systemName == "arrow.up.circle" -> Icons.Outlined.ArrowCircleUp
+        systemName == "square.and.arrow.down" -> Icons.Outlined.MoveToInbox
+        systemName == "square.and.arrow.up" -> Icons.Outlined.IosShare
+        systemName == "text.badge.plus" -> Icons.Outlined.PlaylistAdd
+        systemName == "music.note.list" -> Icons.Outlined.QueueMusic
+        systemName == "music.note.square.stack.fill" -> Icons.Default.LibraryMusic
+        systemName == "music.note" -> Icons.Outlined.MusicNote
+        systemName == "waveform" -> Icons.Outlined.GraphicEq
+        systemName == "list.bullet" -> Icons.Outlined.FormatListBulleted
+        systemName == "list.number" -> Icons.Outlined.FormatListNumbered
+        systemName == "square.grid.2x2" -> Icons.Outlined.GridView
+        systemName == "chart.bar.xaxis" -> Icons.Outlined.BarChart
+        systemName == "square.3.layers.3d" -> Icons.Outlined.Layers
+        systemName == "shuffle" -> Icons.Outlined.Shuffle
+        systemName == "repeat" -> Icons.Outlined.Repeat
+        systemName == "repeat.1" -> Icons.Outlined.RepeatOne
+        systemName == "backward.end.fill" || systemName == "backward.fill" -> Icons.Default.SkipPrevious
+        systemName == "forward.end.fill" || systemName == "forward.fill" -> Icons.Default.SkipNext
+        systemName == "speaker.fill" -> Icons.Default.VolumeMute
+        systemName == "speaker.wave.2.fill" -> Icons.Default.VolumeUp
+        systemName == "speaker.slash.fill" -> Icons.Default.VolumeOff
+        systemName == "airplay.audio" -> Icons.Outlined.SpeakerGroup
+        systemName == "desktopcomputer" -> Icons.Outlined.DesktopWindows
+        systemName == "text.alignleft" -> Icons.Outlined.FormatAlignLeft
+        systemName == "text.bubble" || systemName == "bubble.left" -> Icons.Outlined.ChatBubbleOutline
+        systemName == "quote.bubble" -> Icons.Outlined.Forum
+        systemName == "megaphone" -> Icons.Outlined.Campaign
+        systemName == "externaldrive" -> Icons.Outlined.Storage
+        systemName == "curlybraces" -> Icons.Outlined.Code
+        systemName == "antenna.radiowaves.left.and.right" -> Icons.Outlined.WifiTethering
+        systemName == "dot.radiowaves.left.and.right" || systemName == "radio.fill" -> Icons.Outlined.Radio
+        systemName == "icloud" -> Icons.Outlined.CloudQueue
+        systemName == "icloud.fill" -> Icons.Default.Cloud
+        systemName == "clock" -> Icons.Outlined.Schedule
+        systemName == "clock.fill" -> Icons.Default.AccessTimeFilled
+        systemName == "info.circle" -> Icons.Outlined.Info
+        systemName == "trash" -> Icons.Outlined.DeleteOutline
+        systemName == "chevron.up.chevron.down" -> Icons.Outlined.UnfoldMore
+        systemName == "xmark.circle" -> Icons.Outlined.Cancel
+        systemName == "xmark.circle.fill" -> Icons.Default.Cancel
+        systemName == "arrow.clockwise" -> Icons.Outlined.Refresh
+        systemName == "arrow.up.arrow.down" -> Icons.Outlined.SwapVert
+        systemName == "link" -> Icons.Outlined.Link
+        systemName == "face.smiling" -> Icons.Outlined.SentimentSatisfiedAlt
+        systemName == "sidebar.left" -> Icons.Outlined.ViewSidebar
         systemName == "xmark" || systemName.startsWith("xmark.circle") -> Icons.Default.Close
         systemName.startsWith("checkmark") -> Icons.Default.Check
         systemName.startsWith("plus.square.on.square") -> Icons.Default.AddToPhotos

@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.core.*
@@ -38,7 +39,8 @@ fun DesktopLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
         user.updateSettings(user.settings.copy(desktop = block(user.settings.desktop)))
     }
     val s = user.settings.desktop
-    AppAlertDialog(onDismissRequest = onClose, title = "桌面歌词设置",
+    var customColorTarget by remember { mutableStateOf<String?>(null) }
+    if (customColorTarget == null) AppAlertDialog(onDismissRequest = onClose, title = "桌面歌词设置",
         message = "可将歌词拖动到喜欢的位置；锁定歌词后支持触摸穿透。",
         // The Glasmio dialog title stays fixed while the settings below scroll.
         titleContent = {
@@ -90,6 +92,19 @@ fun DesktopLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
             }
             Text("当前颜色：${s.color}", style = AppTypography.caption2,
                 color = LocalGlassColors.current.secondaryContent)
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { customColorTarget = "played" }) {
+                Text("自定义已播放歌词颜色")
+            }
+            Text("未播放的歌词的颜色", style = AppTypography.subheadline)
+            AppSegmentedControl(
+                items = listOf("auto" to "自动反色", "#000000" to "黑色", "#FFFFFF" to "白色") +
+                    if (s.unplayedColor !in setOf("auto", "#000000", "#FFFFFF"))
+                        listOf(s.unplayedColor to "自定义") else emptyList(),
+                selected = s.unplayedColor, onSelected = { value -> update { it.copy(unplayedColor = value) } },
+                modifier = Modifier.fillMaxWidth())
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { customColorTarget = "unplayed" }) {
+                Text("自定义未播放歌词颜色" + if (s.unplayedColor.startsWith("#")) " · ${s.unplayedColor}" else "")
+            }
             DesktopSlider("歌词字体大小", "${s.fontSize}", s.fontSize, 70, 240) {
                 update { d -> d.copy(fontSize = it) }
             }
@@ -129,6 +144,33 @@ fun DesktopLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
             }
         }
     }
+    customColorTarget?.let { target ->
+        val selected = if (target == "played") s.color else s.unplayedColor
+        val initial = Color(android.graphics.Color.parseColor(
+            LyricDisplayPolicy.normalizeColor(selected).takeUnless { it == "auto" } ?: "#FFFFFF"))
+        val title = if (target == "played") "已播放歌词颜色" else "未播放歌词颜色"
+        var draft by remember(target) { mutableStateOf(initial) }
+        var changed by remember(target) { mutableStateOf(false) }
+        fun select(color: Color) {
+            val hex = String.format(java.util.Locale.ROOT, "#%06X", color.toArgb() and 0xFFFFFF)
+            update { if (target == "played") it.copy(color = hex) else it.copy(unplayedColor = hex) }
+        }
+        if (LocalColorOsFluidStyle.current) {
+            AppAlertDialog(onDismissRequest = { customColorTarget = null }, title = title) {
+                io.github.suqi8.coui.kmp.basic.ColorPicker(color = draft, onColorChanged = { draft = it })
+                AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                    select(draft); customColorTarget = null
+                }) { Text("确定") }
+            }
+        } else {
+            val rate = LocalAppFrameRate.current
+            GlasmioColorPicker(visible = true, selectedColor = initial, onColorSelected = { draft = it; changed = true },
+                onDismiss = { if (changed) select(draft); customColorTarget = null }, title = title,
+                labels = GlasmioColorPickerLabels("网格", "色谱", "滑块", "透明度"),
+                modifier = Modifier.appFrameRate(rate), showOpacity = false,
+                windowContent = { ApplyDialogRefreshRate() })
+        }
+    }
 }
 
 @Composable
@@ -143,5 +185,103 @@ private fun DesktopSlider(label: String, suffix: String, value: Int, min: Int, m
         AppSlider(value = (value - min).toFloat() / (max - min),
             onValueChange = { ratio -> onValue((min + ratio * (max - min)).roundToInt().coerceIn(min, max)) },
             modifier = Modifier.fillMaxWidth())
+    }
+}
+
+
+/** Preserve the theme's ink for automatic colors, just as the desktop picker does. */
+internal fun lyricColor(value: String, fallback: Color): Color {
+    val normalized = LyricDisplayPolicy.normalizeColor(value)
+    return if (normalized == "auto") fallback else Color(android.graphics.Color.parseColor(normalized))
+}
+
+/** LX player-setting popup pattern, using the existing Glasmio and COUI dialog/picker controls.
+ * Draft settings are committed together; dismissal never changes the user's saved preferences. */
+@Composable
+internal fun PlayerLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
+    var draft by remember { mutableStateOf(user.settings.playerLyrics.normalized()) }
+    var fontText by remember { mutableStateOf(draft.fontSize.toString()) }
+    var colorTarget by remember { mutableStateOf<String?>(null) }
+    val size = fontText.toIntOrNull()?.takeIf { it in 1..200 }
+    if (colorTarget == null) AppAlertDialog(onDismissRequest = onClose, title = "歌词设置") {
+        Column(Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            DesktopSlider("歌词字体大小", "${size ?: draft.fontSize} sp", size ?: draft.fontSize, 1, 200) {
+                draft = draft.copy(fontSize = it)
+                fontText = it.toString()
+            }
+            AppTextField(fontText, { value ->
+                fontText = value.filter { it in '0'..'9' }.take(3)
+                fontText.toIntOrNull()?.takeIf { it in 1..200 }?.let { draft = draft.copy(fontSize = it) }
+            }, Modifier.fillMaxWidth(), placeholder = "输入 1–200",
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
+            if (size == null) Text("请输入 1–200 之间的整数", color = LocalGlassColors.current.destructive,
+                style = AppTypography.caption1)
+            Text("歌词模糊虚化设置", style = AppTypography.title2)
+            Text("未播放歌词虚化", style = AppTypography.subheadline)
+            AppSegmentedControl(items = listOf(false to "持续虚化", true to "滑动时不虚化"),
+                selected = draft.clearBlurWhileBrowsing,
+                onSelected = { draft = draft.copy(clearBlurWhileBrowsing = it) })
+            val autoInk = if (LocalColorOsFluidStyle.current)
+                io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.labelPrimary else Color.White
+            listOf("played" to "已播放歌词颜色", "unplayed" to "未播放歌词颜色").forEach { (target, title) ->
+                val value = if (target == "played") draft.playedColor else draft.unplayedColor
+                Text(title, style = AppTypography.subheadline)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.size(26.dp).clip(RoundedCornerShape(13.dp))
+                        .background(lyricColor(value, autoInk)))
+                    Text(if (value == "auto") "跟随主题" else value, style = AppTypography.caption1,
+                        modifier = Modifier.weight(1f))
+                    AppButton(onClick = {
+                        draft = if (target == "played") draft.copy(playedColor = "auto")
+                            else draft.copy(unplayedColor = "auto")
+                    }, size = GlasmioButtonSize.Small, sampleBackdrop = false) { Text("自动") }
+                }
+                AppButton(modifier = Modifier.fillMaxWidth(), onClick = { colorTarget = target }) {
+                    Text("自定义$title")
+                }
+            }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                draft = PlayerLyricPreferences()
+                fontText = draft.fontSize.toString()
+            }, sampleBackdrop = false) { Text("恢复默认") }
+            AppButton(modifier = Modifier.fillMaxWidth(), enabled = size != null, onClick = {
+                val valid = fontText.toIntOrNull()?.takeIf { it in 1..200 }
+                if (valid != null) {
+                    user.updateSettings(user.settings.copy(playerLyrics = draft.copy(fontSize = valid).normalized()))
+                    onClose()
+                }
+            }) { Text("保存") }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text("取消") }
+        }
+    }
+    colorTarget?.let { target ->
+        val title = if (target == "played") "已播放歌词颜色" else "未播放歌词颜色"
+        val value = if (target == "played") draft.playedColor else draft.unplayedColor
+        val initial = lyricColor(value, if (LocalColorOsFluidStyle.current)
+            io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.labelPrimary else Color.White)
+        var selected by remember(target) { mutableStateOf(initial) }
+        var changed by remember(target) { mutableStateOf(false) }
+        fun select(color: Color) {
+            val hex = String.format(java.util.Locale.ROOT, "#%06X", color.toArgb() and 0xFFFFFF)
+            draft = if (target == "played") draft.copy(playedColor = hex) else draft.copy(unplayedColor = hex)
+        }
+        if (LocalColorOsFluidStyle.current) {
+            AppAlertDialog(onDismissRequest = { colorTarget = null }, title = title) {
+                io.github.suqi8.coui.kmp.basic.ColorPicker(color = selected, onColorChanged = { selected = it })
+                AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                    select(selected); colorTarget = null
+                }) { Text("确定") }
+            }
+        } else {
+            GlasmioColorPicker(visible = true, selectedColor = initial,
+                onColorSelected = { selected = it; changed = true },
+                onDismiss = { if (changed) select(selected); colorTarget = null }, title = title,
+                labels = GlasmioColorPickerLabels("网格", "色谱", "滑块", "透明度"),
+                modifier = Modifier.appFrameRate(LocalAppFrameRate.current), showOpacity = false,
+                windowContent = { ApplyDialogRefreshRate() })
+        }
     }
 }

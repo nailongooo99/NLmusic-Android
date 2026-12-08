@@ -1,5 +1,6 @@
 package com.apple.android.music
 
+import android.content.Context
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -25,14 +26,11 @@ data class ResultPage<T>(
 /** Metadata requests follow LX source adapters. Unofficial upstream endpoints may change without notice. */
 object MusicApi {
     private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
-    private val cachedLists = object : LinkedHashMap<String, Pair<Long, ResultPage<MusicCollection>>>(32, .75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, ResultPage<MusicCollection>>>?) =
-            size > 48
-    }
-    private const val CACHE_MS = 3 * 60 * 1000L
+    private const val LIST_TTL = 3 * 60 * 1000L
     private const val DAILY_CACHE_MS = 10 * 60 * 1000L
     private val dailyMutex = Mutex()
-    @Volatile private var cachedDaily: Pair<Long, ResultPage<MusicTrack>>? = null
+    private data class DailyCache(val savedAt: Long, val accountKey: Int, val page: ResultPage<MusicTrack>)
+    @Volatile private var cachedDaily: DailyCache? = null
     @Volatile private var dailyGeneration = 0L
 
 
@@ -46,23 +44,29 @@ object MusicApi {
      * The network adapter and JSON mapping run off the UI thread; a failed refresh can still
      * render the most recently decoded songs instead of blanking the home section.
      */
-    suspend fun dailyRecommendations(force: Boolean = false): ResultPage<MusicTrack> = withContext(Dispatchers.IO) {
+    suspend fun dailyRecommendations(force: Boolean = false, accountCookie: String? = null): ResultPage<MusicTrack> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
+        // Only a one-way hash identifies the in-memory cache bucket; the session cookie
+        // is never stored in catalog cache files or included in a cache label.
+        val accountKey = accountCookie?.hashCode() ?: 0
         val generationAtStart = dailyGeneration
-        cachedDaily?.takeIf { !force && now - it.first < DAILY_CACHE_MS }?.let { return@withContext it.second }
+        cachedDaily?.takeIf { !force && it.accountKey == accountKey && now - it.savedAt < DAILY_CACHE_MS }
+            ?.let { return@withContext it.page }
         dailyMutex.withLock {
             val refreshedAt = System.currentTimeMillis()
             // A refresh that completed while this caller waited already satisfies it,
             // including callers that independently requested a forced refresh.
-            if (dailyGeneration != generationAtStart) cachedDaily?.let { return@withLock it.second }
-            cachedDaily?.takeIf { !force && refreshedAt - it.first < DAILY_CACHE_MS }?.let { return@withLock it.second }
-            val stale = cachedDaily?.second
+            if (dailyGeneration != generationAtStart)
+                cachedDaily?.takeIf { it.accountKey == accountKey }?.let { return@withLock it.page }
+            cachedDaily?.takeIf { !force && it.accountKey == accountKey && refreshedAt - it.savedAt < DAILY_CACHE_MS }
+                ?.let { return@withLock it.page }
+            val stale = cachedDaily?.takeIf { it.accountKey == accountKey }?.page
             try {
                 // The capped metadata response is small; keep its blocking HTTPS read on
                 // IO and decode/map it away from Compose's main thread.
-                val tracks = withTimeout(15_000L) { MusicCatalogAdapters.neteaseDailyRecommendations() }
+                val tracks = withTimeout(15_000L) { MusicCatalogAdapters.neteaseDailyRecommendations(accountCookie) }
                 val result = ResultPage(tracks, isLive = true)
-                cachedDaily = System.currentTimeMillis() to result
+                cachedDaily = DailyCache(System.currentTimeMillis(), accountKey, result)
                 dailyGeneration++
                 result
             } catch (cancel: kotlinx.coroutines.CancellationException) {
@@ -75,6 +79,25 @@ object MusicApi {
                 }
             }
         }
+    }
+
+    /** Public new-song charts are explicitly distinguished from private daily recommendations. */
+    suspend fun dailyRecommendations(platform: Platform, force: Boolean = false,
+                                     accountCookie: String? = null): ResultPage<MusicTrack> {
+        if (platform == Platform.NETEASE) return dailyRecommendations(force, accountCookie)
+        if (platform == Platform.QISHUI) return withContext(Dispatchers.IO) { QishuiProvider.daily(accountCookie) }
+        if (platform == Platform.QQ && !accountCookie.isNullOrBlank()) {
+            val tracks = try { withContext(Dispatchers.IO) { QQAccountData.daily(accountCookie) } }
+                catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { emptyList() }
+            if (tracks.isNotEmpty()) return ResultPage(tracks, "QQ音乐 · 账号每日推荐", true)
+        }
+        val chart = baselineCharts(platform).firstOrNull { it.name.contains("新歌") }
+            ?: baselineCharts(platform).firstOrNull()
+            ?: return ResultPage(emptyList(), "该平台暂无推荐接口", false)
+        val result = tracks(chart, force = force)
+        return result.copy(note = listOf("${platform.title} · ${chart.name}（公开榜单，非账号个性化推荐）",
+            result.note).filter { it.isNotBlank() }.joinToString("；"))
     }
 
     private fun JSONObject.obj(k: String) = optJSONObject(k) ?: JSONObject()
@@ -102,6 +125,7 @@ object MusicApi {
             Platform.KUWO -> listOf("93" to "飙升榜", "17" to "新歌榜",
                 "16" to "热歌榜", "158" to "抖音热歌榜",
                 "145" to "会员榜", "26" to "怀旧榜")
+            Platform.QISHUI -> return QishuiProvider.baselineCharts()
             Platform.MIGU -> listOf("27553319" to "新歌榜", "27186466" to "热歌榜",
                 "27553408" to "原创榜", "75959118" to "音乐风向榜",
                 "76557036" to "彩铃分贝榜", "76557745" to "会员臻爱榜")
@@ -109,19 +133,28 @@ object MusicApi {
         return data.map { (id, name) -> MusicCollection(id, name, p, CollectionKind.BOARD) }
     }
 
-    suspend fun charts(p: Platform): ResultPage<MusicCollection> = withContext(Dispatchers.IO) {
-        val key = "boards:${p.key}"
-        synchronized(cachedLists) { cachedLists[key] }
-            ?.takeIf { System.currentTimeMillis() - it.first < CACHE_MS }
-            ?.let { return@withContext it.second }
+    private fun chartKey(p: Platform) = "boards:${p.key}"
+    private fun playlistKey(p: Platform, sort: SortType, page: Int) =
+        "lists:${p.key}:${sort.name}:$page"
+
+    internal suspend fun cachedCharts(p: Platform) = cachedCollections(chartKey(p))
+    internal suspend fun cachedPlaylists(p: Platform, sort: SortType) =
+        if (sort in p.availableSorts()) cachedCollections(playlistKey(p, sort, 1)) else null
+
+    suspend fun charts(p: Platform): ResultPage<MusicCollection> =
+        collectionPage(chartKey(p), "${p.title} · 排行榜") { fetchCharts(p) }
+
+    private fun fetchCharts(p: Platform): ResultPage<MusicCollection> {
         val baseline = baselineCharts(p)
-        try {
+        if (p == Platform.QISHUI) return ResultPage(baseline, "汽水公开榜单", true)
+        return try {
             val (url, itemsPath) = when (p) {
                 Platform.QQ -> "https://c.y.qq.com/v8/fcg-bin/fcg_myqq_toplist.fcg?g_tk=1928093487&inCharset=utf-8&outCharset=utf-8&notice=0&format=json&uin=0&needNewCode=1&platform=h5" to "qq"
                 Platform.NETEASE -> "https://music.163.com/api/toplist/detail" to "wy"
                 Platform.KUGOU -> "https://m.kugou.com/rank/list?json=true" to "kg"
                 Platform.KUWO -> "https://qukudata.kuwo.cn/q.k?op=query&cont=tree&node=2&pn=0&rn=1000&fmt=json&level=2" to "kw"
                 Platform.MIGU -> "https://app.c.nf.migu.cn/pc/bmw/rank/rank-index/v1.0" to "mg"
+                Platform.QISHUI -> error("汽水榜单使用独立适配器")
             }
             val root = get(url)
             val records: List<JSONObject> = when (itemsPath) {
@@ -142,11 +175,9 @@ object MusicApi {
             }.distinctBy { it.id }
             val known = liveCharts.mapTo(mutableSetOf()) { it.id }
             val updated = (liveCharts + baseline.filterNot { it.id in known }).distinctBy { it.id }
-            val page = ResultPage(updated,
+            ResultPage(updated,
                 if (updated.any { it.cover.isNotBlank() }) "" else "榜单名称已加载，平台暂未提供有效封面",
-                updated.any { it.cover.isNotBlank() })
-            synchronized(cachedLists) { cachedLists[key] = System.currentTimeMillis() to page }
-            page
+                liveCharts.isNotEmpty())
         } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
         catch (e: Exception) {
             ResultPage(baseline, "在线榜单封面更新失败，已显示 LX 榜单名称（${e.message?.take(64) ?: "网络错误"}）", false)
@@ -154,26 +185,25 @@ object MusicApi {
     }
 
     /** It is preferable to show an honest unsupported-filter state than to relabel unrelated playlists. */
-    suspend fun playlists(p: Platform, sort: SortType, page: Int = 1): ResultPage<MusicCollection> = withContext(Dispatchers.IO) {
-        val requestedPage = page.coerceIn(1, 100)
-        if (sort !in p.availableSorts()) return@withContext unsupported(p, sort)
-        val key = "lists:${p.key}:${sort.name}:$requestedPage"
-        synchronized(cachedLists) { cachedLists[key] }
-            ?.takeIf { System.currentTimeMillis() - it.first < CACHE_MS }
-            ?.let { return@withContext it.second }
-        try {
-            val page = when (p) {
-                Platform.QQ -> qqPlaylists(sort, requestedPage)
-                Platform.NETEASE -> neteasePlaylists(sort, requestedPage)
-                Platform.KUGOU -> kugouPlaylists(sort, requestedPage)
-                Platform.KUWO -> kuwoPlaylists(sort, requestedPage)
-                Platform.MIGU -> miguPlaylists(sort, requestedPage)
+    suspend fun playlists(p: Platform, sort: SortType, page: Int = 1): ResultPage<MusicCollection> {
+        val requested = page.coerceIn(1, 100)
+        if (sort !in p.availableSorts()) return unsupported(p, sort)
+        return collectionPage(playlistKey(p, sort, requested), "${p.title} · ${sort.label} · 第 $requested 页",
+            preferCached = requested > 1) {
+            try {
+                when (p) {
+                    Platform.QQ -> qqPlaylists(sort, requested)
+                    Platform.NETEASE -> neteasePlaylists(sort, requested)
+                    Platform.KUGOU -> kugouPlaylists(sort, requested)
+                    Platform.KUWO -> kuwoPlaylists(sort, requested)
+                    Platform.MIGU -> miguPlaylists(sort, requested)
+                    Platform.QISHUI -> QishuiProvider.recommendedPlaylists(requested)
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (e: Exception) {
+                ResultPage(emptyList(), "${p.title} 歌单暂不可用：${e.message?.take(100) ?: "请求失败"}",
+                    false, requested, failed = true)
             }
-            if (page.items.isNotEmpty()) synchronized(cachedLists) { cachedLists[key] = System.currentTimeMillis() to page }
-            page
-        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-        catch (e: Exception) {
-            ResultPage(emptyList(), "${p.title} 歌单暂不可用：${e.message?.take(100) ?: "请求失败"}", false, requestedPage, failed = true)
         }
     }
 
@@ -344,54 +374,147 @@ object MusicApi {
         return if (url.startsWith("https://") && url.length <= 2048) url else ""
     }
 
-    // LX resource/meta cache + CurrentMusicX SessionReadCache: one in-flight read
-    // per key; persist only successful public playlist pages, not account data.
+    // CurrentMusicX SessionReadCache per-key request coalescing and LX metadata-only persistence.
     private val catalogLocks = Array(32) { Mutex() }
-    private const val CATALOG_TTL = 24L * 60 * 60 * 1000
 
-    private fun decodeCatalog(bytes: ByteArray): Pair<Long, ResultPage<MusicTrack>>? = runCatching {
+    private fun catalogLock(key: String) = catalogLocks[(key.hashCode() and Int.MAX_VALUE) % catalogLocks.size]
+    private fun trackPrefix(collection: MusicCollection) =
+        "playlist-v2:${collection.platform.key}:${collection.kind}:${collection.id}:"
+
+    private fun <T> readPage(context: Context, key: String, decode: (JSONObject) -> T):
+        Pair<Long, ResultPage<T>>? = runCatching {
+        val bytes = MusicResourceCache.read(context, "catalog", key) ?: return null
         val json = JSONObject(bytes.toString(Charsets.UTF_8))
-        val tracks = json.getJSONArray("items")
-        val items = (0 until tracks.length()).map { MusicTrack.fromJson(tracks.getJSONObject(it)) }
+        val array = json.getJSONArray("items")
+        val items = array.objects().map(decode)
+        if (items.size != array.length()) return null
         json.getLong("savedAt") to ResultPage(items, json.optString("note"), true,
             json.getInt("page"), json.optBoolean("hasMore"), json.optInt("total"))
     }.getOrNull()
 
+    private fun writePage(context: Context, key: String, label: String, page: ResultPage<*>, items: JSONArray): Boolean {
+        val json = JSONObject().put("savedAt", System.currentTimeMillis())
+            .put("note", page.note).put("page", page.page)
+            .put("hasMore", page.hasMore).put("total", page.total).put("items", items)
+        return MusicResourceCache.write(context, "catalog", key, json.toString().toByteArray(Charsets.UTF_8), label)
+    }
+
+    private fun decodeCollection(json: JSONObject): MusicCollection = MusicCollection(
+        json.getString("id"), json.getString("name"), Platform.entries.first { it.key == json.getString("platform") },
+        CollectionKind.valueOf(json.getString("kind")), json.optString("cover"), json.optString("subtitle")
+    )
+
+    private suspend fun cachedCollections(key: String): ResultPage<MusicCollection>? = withContext(Dispatchers.IO) {
+        val context = MusicRuntime.appContext ?: return@withContext null
+        readPage(context, key, ::decodeCollection)?.second?.also {
+            ArtworkCache.warm(it.items.asSequence().map(MusicCollection::cover))
+        }
+    }
+
+    private suspend fun collectionPage(key: String, label: String, preferCached: Boolean = false, fetch: () -> ResultPage<MusicCollection>):
+        ResultPage<MusicCollection> = withContext(Dispatchers.IO) {
+        val context = MusicRuntime.appContext
+        if (context == null) return@withContext kotlinx.coroutines.runInterruptible { fetch() }
+        catalogLock(key).withLock {
+            val cached = readPage(context, key, ::decodeCollection)
+            val result = if (cached != null && (preferCached || isFresh(cached.first, LIST_TTL))) cached.second
+            else {
+                val fresh = kotlinx.coroutines.runInterruptible { fetch() }
+                if (fresh.isLive && !fresh.failed && fresh.items.isNotEmpty()) {
+                    writePage(context, key, label, fresh, BackupCodec.collectionsJson(fresh.items))
+                    fresh
+                } else cached?.second?.copy(note = "在线更新失败，显示上次缓存的列表") ?: fresh
+            }
+            ArtworkCache.warm(result.items.asSequence().map(MusicCollection::cover))
+            result
+        }
+    }
+
+    private fun warmTracks(collection: MusicCollection, page: ResultPage<MusicTrack>, priority: Boolean) {
+        ArtworkCache.warm(sequenceOf(collection.cover) + page.items.asSequence().map(MusicTrack::cover), priority)
+    }
+
+    internal suspend fun cachedTracks(collection: MusicCollection, priority: Boolean): ResultPage<MusicTrack>? {
+        val context = MusicRuntime.appContext ?: return null
+        return withContext(Dispatchers.IO) {
+            val page = if (collection.isLocalPlaylist) localTracks(context, collection, 1)
+                else readTrackPage(context, trackPrefix(collection) + "1")
+            page?.also { warmTracks(collection, it, priority) }
+        }
+    }
+
+    private suspend fun localTracks(context: Context, collection: MusicCollection, page: Int): ResultPage<MusicTrack> {
+        val songs = try { MusicRuntime.user(context).localSongs(collection) }
+        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (e: Exception) {
+            return ResultPage(emptyList(), "本地歌单读取失败：${e.message.orEmpty().take(80)}", false, page, failed = true)
+        }
+        return ResultPage(if (page == 1) songs else emptyList(), page = page, total = songs.size)
+    }
+
+    /** Reuse the already verified first page when importing, including the canonical provider ID. */
+    internal suspend fun cacheImportedTracks(collection: MusicCollection, result: ResultPage<MusicTrack>) {
+        val context = MusicRuntime.appContext ?: return
+        if (!result.isLive || result.failed || result.page != 1 || result.items.isEmpty()) return
+        val prefix = trackPrefix(collection)
+        withContext(Dispatchers.IO) {
+            catalogLock(prefix).withLock {
+                if (writeTracks(context, collection, prefix + "1", result)) {
+                    MusicResourceCache.invalidateCatalog(context, prefix, keepPage = 1)
+                }
+            }
+            warmTracks(collection, result, priority = true)
+        }
+    }
+
+    private fun writeTracks(context: Context, collection: MusicCollection, key: String, result: ResultPage<MusicTrack>): Boolean =
+        writePage(context, key, "${collection.name} · ${collection.platform.title} · 第 ${result.page} 页",
+            result, JSONArray().apply { result.items.forEach { put(it.copy(playableUri = "").toJson()) } })
+
+    private fun readTrackPage(context: Context, key: String): ResultPage<MusicTrack>? =
+        readPage(context, key) { MusicTrack.fromJson(it).copy(playableUri = "") }?.second
+
     /** Playlist and chart detail from LX-compatible provider metadata adapters. */
-    suspend fun tracks(collection: MusicCollection, page: Int = 1, force: Boolean = false): ResultPage<MusicTrack> {
+    suspend fun tracks(collection: MusicCollection, page: Int = 1, force: Boolean = false,
+                       priority: Boolean = false): ResultPage<MusicTrack> {
+        val context = MusicRuntime.appContext
         if (collection.isLocalPlaylist) {
-            val app = MusicRuntime.appContext ?: return ResultPage(emptyList(), "本地歌单尚未初始化", false, failed = true)
-            val songs = try { MusicRuntime.user(app).localSongs(collection) }
-            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-            catch (e: Exception) { return ResultPage(emptyList(), "本地歌单读取失败：${e.message.orEmpty().take(80)}", false, failed = true) }
-            return ResultPage(if (page == 1) songs else emptyList(), page = page,
-                hasMore = false, total = songs.size)
+            if (context == null) return ResultPage(emptyList(), "本地歌单尚未初始化", false, failed = true)
+            return localTracks(context, collection, page).also { warmTracks(collection, it, priority = true) }
         }
         val requested = page.coerceIn(1, 100)
-        val context = MusicRuntime.appContext ?: return MusicCatalogAdapters.tracks(collection, requested)
-        val prefix = "playlist-v1:${collection.platform.key}:${collection.kind}:${collection.id}:"
+        // Legacy private bookmarks must never fall through to public catalog requests.
+        if (collection.platform == Platform.KUGOU && collection.id.startsWith("kg-account-"))
+            return ResultPage(emptyList(), "旧酷狗账号歌单已停止同步；普通酷狗歌单仍可使用", false, requested, failed = true)
+        if (collection.platform == Platform.QISHUI) return withContext(Dispatchers.IO) {
+            QishuiProvider.tracks(collection, requested, MusicAccountVault.qishuiSession())
+        }
+        if (context == null) return MusicCatalogAdapters.tracks(collection, requested)
+        val prefix = trackPrefix(collection)
         val key = "$prefix$requested"
         return withContext(Dispatchers.IO) {
-            catalogLocks[(prefix.hashCode() and Int.MAX_VALUE) % catalogLocks.size].withLock {
-                val cached = MusicResourceCache.read(context, "catalog", key)?.let(::decodeCatalog)
-                if (!force && cached != null && System.currentTimeMillis() - cached.first in 0..CATALOG_TTL)
-                    return@withLock cached.second
+            catalogLock(prefix).withLock {
+                val cached = readTrackPage(context, key)
+                if (!force && cached != null) {
+                    warmTracks(collection, cached, priority)
+                    return@withLock cached
+                }
                 val result = MusicCatalogAdapters.tracks(collection, requested)
                 if (result.isLive && !result.failed && result.items.isNotEmpty()) {
-                    if (force) MusicResourceCache.invalidateCatalog(context, prefix)
-                    val json = JSONObject().put("savedAt", System.currentTimeMillis())
-                        .put("note", result.note).put("page", result.page)
-                        .put("hasMore", result.hasMore).put("total", result.total)
-                        .put("items", JSONArray().apply {
-                            result.items.forEach { put(it.copy(playableUri = "").toJson()) }
-                        })
-                    MusicResourceCache.write(context, "catalog", key, json.toString().toByteArray(Charsets.UTF_8),
-                        "${collection.name} · ${collection.platform.title} · 第 $requested 页")
+                    // A successful explicit refresh replaces the old page sequence.
+                    val stored = writeTracks(context, collection, key, result)
+                    if (requested == 1 && force) {
+                        if (stored) MusicResourceCache.invalidateCatalog(context, prefix, keepPage = 1)
+                        else if (cached != null) return@withLock cached.copy(note = "未能保存更新，显示上次缓存的歌曲")
+                    }
+                    warmTracks(collection, result, priority)
                     result
                 } else if (cached != null && (result.failed || !result.isLive)) {
-                    cached.second.copy(note = "网络更新失败，显示上次缓存的歌单")
+                    cached.copy(note = "在线更新失败，显示上次缓存的歌曲")
                 } else result
             }
         }
     }
+
+    private fun isFresh(savedAt: Long, ttl: Long) = System.currentTimeMillis() - savedAt in 0..ttl
 }

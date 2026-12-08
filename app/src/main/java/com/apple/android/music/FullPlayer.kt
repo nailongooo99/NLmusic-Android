@@ -1,11 +1,14 @@
 package com.apple.android.music
 
+import androidx.compose.ui.platform.LocalView
+
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import java.io.ByteArrayOutputStream
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -19,6 +22,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -39,6 +43,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Path
@@ -46,6 +51,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
@@ -161,31 +167,47 @@ private fun sampledColor(bitmap: Bitmap?): Color {
  */
 @Composable
 fun FullPlayerSheet(player: AudioPlayer, user: UserData, visible: Boolean, onDismiss: () -> Unit,
+                    onArtistClick: (MusicTrack) -> Unit = {},
                     artworkTransitionActive: Boolean = false,
-                    onArtworkBoundsChanged: (Rect?) -> Unit = {}) {
-    val song = player.track
+                    onArtworkBoundsChanged: (Rect?) -> Unit = {},
+                    visibilityState: MutableTransitionState<Boolean> = remember { MutableTransitionState(false) }) {
+    val song = player.track?.let(user::withLibraryCover)
+    val view = LocalView.current
+    DisposableEffect(view, visible, song != null, user.settings.keepPlayerScreenOn, MusicRuntime.isForeground) {
+        val keep = visible && song != null && user.settings.keepPlayerScreenOn && MusicRuntime.isForeground
+        val previous = view.keepScreenOn
+        if (keep) view.keepScreenOn = true
+        onDispose { if (keep) view.keepScreenOn = previous }
+    }
     val clickBlocker = remember { MutableInteractionSource() }
-    AnimatedVisibility(visible = visible && song != null,
-        modifier = Modifier.fillMaxSize().zIndex(50f)
+    visibilityState.targetState = visible && song != null
+    AnimatedVisibility(visibleState = visibilityState,
+        modifier = Modifier.fillMaxSize().appFrameRate(LocalAppFrameRate.current).zIndex(50f)
             .clickable(interactionSource = clickBlocker, indication = null) { },
         enter = slideInVertically(tween(340)) { it } + fadeIn(tween(180)),
         exit = slideOutVertically(tween(270)) { it } + fadeOut(tween(220))) {
-        if (song != null) FullPlayerContent(player, user, song, onDismiss,
-            artworkTransitionActive, onArtworkBoundsChanged)
+        MusicPageRenderScope(active = visible && MusicRuntime.isForeground, transitioning = !visible && MusicRuntime.isForeground) {
+            if (song != null) FullPlayerContent(player, user, song, onDismiss, onArtistClick,
+                artworkTransitionActive, onArtworkBoundsChanged)
+        }
     }
 }
 
 @Composable
 private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTrack, onDismiss: () -> Unit,
+                              onArtistClick: (MusicTrack) -> Unit,
                               artworkTransitionActive: Boolean,
                               onArtworkBoundsChanged: (Rect?) -> Unit) {
     var pane by remember(song.platform, song.id) { mutableStateOf(PlayerPane.COVER) }
     var desktopDialog by remember { mutableStateOf(false) }
+    var sleepDialog by remember { mutableStateOf(false) }
+    var lyricSettingsDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val colorOsStyle = LocalColorOsFluidStyle.current
     val lightSystemBars = colorOsStyle && !COUITheme.colorScheme.isDark
     val dismissNow by rememberUpdatedState(onDismiss)
-    BackHandler { if (desktopDialog) desktopDialog = false
+    BackHandler { if (sleepDialog) sleepDialog = false
+        else if (desktopDialog) desktopDialog = false
         else if (pane != PlayerPane.COVER) pane = PlayerPane.COVER else dismissNow() }
     DisposableEffect(context, lightSystemBars) {
         val activity = context as? ComponentActivity
@@ -205,7 +227,8 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     var lyricRetry by remember(song.id, song.platform) { mutableIntStateOf(0) }
     var lines by remember(song.id, song.platform) { mutableStateOf<List<LyricLine>>(emptyList()) }
     var lyricMessage by remember(song.id, song.platform) { mutableStateOf("正在获取歌词…") }
-    LaunchedEffect(song.id, song.platform, user.settings.lyricSource, lyricRetry) {
+    val lyricAlternate = user.libraryLyricSource(song)
+    LaunchedEffect(song.id, song.platform, user.settings.lyricSource, lyricAlternate, lyricRetry) {
         lines = emptyList()
         lyricMessage = "正在获取歌词…"
         try {
@@ -217,7 +240,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     val bitmap = rememberArtworkBitmap(song.cover, song)
     val blurred by produceState<Bitmap?>(null, bitmap, song.id, song.platform, song.cover, colorOsStyle) {
         value = null
-        if (bitmap != null && !colorOsStyle) value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        if (bitmap != null) value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             val key = "${song.platform.key}:${song.id}:${song.cover}"
             val cached = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 MusicResourceCache.read(context, "ui", key)
@@ -232,8 +255,19 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
             }
         }
     }
-    val base = if (!colorOsStyle) remember(bitmap) { sampledColor(bitmap) } else Color.Transparent
+    val base = remember(bitmap) { sampledColor(bitmap) }
     val appearance = LocalGlassAppearance.current
+    // A moving artwork layer would continuously invalidate every sampled glass lens.
+    // Keep the artwork and color field static while real-time refraction is enabled.
+    val fluidRunning = player.playing && MusicRuntime.isForeground && LocalPageMotionAllowed.current &&
+        (colorOsStyle || !appearance.usesRefraction)
+    val fluidPhase = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(fluidRunning) {
+        if (fluidRunning) while (true) {
+            delay(100)
+            fluidPhase.floatValue = (fluidPhase.floatValue + .014f) % (2f * kotlin.math.PI.toFloat())
+        }
+    }
     val playerContent: @Composable (Backdrop) -> Unit = { backdrop ->
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 22.dp)) {
             // Capture the BoxWithConstraints receiver before entering Row/Column/Box scopes.
@@ -249,11 +283,14 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                         PlayerHandle(onDismiss)
                         PlayerHeader(song, user, bitmap, expanded = false, coverSize = minOf(82.dp, availableHeight / 3),
                             backdrop = backdrop, onDismiss = onDismiss, modifier = Modifier.fillMaxWidth(),
-                            onArtworkBoundsChanged = {}, hideArtwork = artworkTransitionActive)
+                            onArtistClick = onArtistClick,
+                            onArtworkBoundsChanged = {}, hideArtwork = artworkTransitionActive,
+                            onLyricSettings = if (pane == PlayerPane.LYRICS) ({ lyricSettingsDialog = true }) else null)
                         Spacer(Modifier.weight(1f))
                         PlayerControls(player, backdrop, compact = true)
                         Spacer(Modifier.height(6.dp))
-                        PlayerPaneButtons(pane, { pane = it }, { desktopDialog = true }, backdrop, compact = true)
+                        PlayerPaneButtons(pane, { pane = it }, { desktopDialog = true }, { sleepDialog = true },
+                            player.sleepDeadline > 0L, backdrop, compact = true)
                     }
                     Column(Modifier.weight(1.08f).fillMaxHeight().padding(vertical = 8.dp)) {
                         if (pane == PlayerPane.COVER) {
@@ -276,36 +313,62 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                     PlayerHeader(song, user, bitmap, expanded = pane == PlayerPane.COVER,
                         coverSize = coverSize, backdrop = backdrop, onDismiss = onDismiss,
                         modifier = Modifier.fillMaxWidth(), onArtworkBoundsChanged = onArtworkBoundsChanged,
-                        hideArtwork = artworkTransitionActive)
+                        onArtistClick = onArtistClick,
+                        hideArtwork = artworkTransitionActive,
+                        onLyricSettings = if (pane == PlayerPane.LYRICS) ({ lyricSettingsDialog = true }) else null)
                     PlayerPaneBody(pane, player, user, song, lines, lyricMessage,
                         { lyricRetry++ }, backdrop, Modifier.weight(1f).fillMaxWidth())
                     PlayerControls(player, backdrop, compact = small)
-                    PlayerPaneButtons(pane, { pane = it }, { desktopDialog = true }, backdrop, compact = small)
+                    PlayerPaneButtons(pane, { pane = it }, { desktopDialog = true }, { sleepDialog = true },
+                            player.sleepDeadline > 0L, backdrop, compact = small)
                     Spacer(Modifier.height(if (small) 8.dp else 20.dp))
                 }
             }
         }
     }
     if (colorOsStyle) {
-        Box(Modifier.fillMaxSize().background(COUITheme.colorScheme.backgroundWithCard)) {
+        val surface = COUITheme.colorScheme.backgroundWithCard
+        val dark = COUITheme.colorScheme.isDark
+        Box(Modifier.fillMaxSize().background(surface)) {
+            FluidArtworkBackground(blurred, base, fluidPhase, surface, if (dark) .70f else .82f)
             playerContent(emptyBackdrop())
         }
         if (desktopDialog) DesktopLyricsSettingsDialog(user) { desktopDialog = false }
+        else if (lyricSettingsDialog) PlayerLyricsSettingsDialog(user) { lyricSettingsDialog = false }
+        else if (sleepDialog) SleepTimerDialog(player) { sleepDialog = false }
     } else GlasmioTheme(isDark = true, colors = defaultGlassColors(true, Color.White), appearance = appearance) {
         GlasmioBackdropHost(
             modifier = Modifier.fillMaxSize(),
             captureEnabled = appearance.usesBackdrop,
             sampledContent = {
-                Box(Modifier.fillMaxSize().background(base)) {
-                    if (blurred != null) Image(blurred!!.asImageBitmap(), null,
-                        modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    Box(Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(listOf(base.copy(alpha = .72f), Color(0xAA202127), Color(0xDD17181D)))))
-                }
+                FluidArtworkBackground(blurred, base, fluidPhase, Color(0xFF111116), .50f)
             },
             overlayContent = { layerBackdrop -> playerContent(layerBackdrop) },
         )
         if (desktopDialog) DesktopLyricsSettingsDialog(user) { desktopDialog = false }
+        else if (lyricSettingsDialog) PlayerLyricsSettingsDialog(user) { lyricSettingsDialog = false }
+        else if (sleepDialog) SleepTimerDialog(player) { sleepDialog = false }
+    }
+}
+
+/** Coda's slow moving artwork field, adapted to the existing bounded Android bitmap cache.
+ *  Rendering is paused with playback/backgrounding; the color veil preserves text contrast. */
+@Composable
+private fun FluidArtworkBackground(bitmap: Bitmap?, base: Color, phase: State<Float>,
+                                   surface: Color, veil: Float) {
+    Box(Modifier.fillMaxSize().background(base)) {
+        val image = remember(bitmap) { bitmap?.asImageBitmap() }
+        if (image != null) Image(image, contentDescription = null,
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                val t = phase.value
+                scaleX = 1.18f; scaleY = 1.18f
+                translationX = size.width * .045f * kotlin.math.sin(t)
+                translationY = size.height * .045f * kotlin.math.cos(t)
+                rotationZ = 2f * kotlin.math.sin(t * 2f)
+            }, contentScale = ContentScale.Crop)
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
+            surface.copy(alpha = veil * .7f), surface.copy(alpha = veil),
+            surface.copy(alpha = (veil + .16f).coerceAtMost(.96f))))))
     }
 }
 
@@ -436,7 +499,9 @@ internal fun PlayerArtworkFlight(
 private fun PlayerHeader(song: MusicTrack, user: UserData, bitmap: Bitmap?, expanded: Boolean,
                          coverSize: Dp, backdrop: Backdrop, onDismiss: () -> Unit,
                          modifier: Modifier = Modifier,
-                         onArtworkBoundsChanged: (Rect?) -> Unit = {}, hideArtwork: Boolean = false) {
+                         onArtworkBoundsChanged: (Rect?) -> Unit = {}, hideArtwork: Boolean = false,
+                         onArtistClick: (MusicTrack) -> Unit = {},
+                         onLyricSettings: (() -> Unit)? = null) {
     val dismissNow by rememberUpdatedState(onDismiss)
     BoxWithConstraints(modifier.pointerInput(expanded) {
         var drag = 0f
@@ -449,7 +514,7 @@ private fun PlayerHeader(song: MusicTrack, user: UserData, bitmap: Bitmap?, expa
         val left by animateDpAsState(if (expanded) (maxWidth - coverSize) / 2 else 0.dp, spring(), label = "cover-x")
         val textLeft by animateDpAsState(if (expanded) 0.dp else 64.dp, spring(), label = "title-x")
         val textTop by animateDpAsState(if (expanded) coverSize + 11.dp else 4.dp, spring(), label = "title-y")
-        val textWidth by animateDpAsState(if (expanded) maxWidth else (maxWidth - 118.dp).coerceAtLeast(30.dp),
+        val textWidth by animateDpAsState(if (expanded) maxWidth else (maxWidth - (if (onLyricSettings != null) 162.dp else 118.dp)).coerceAtLeast(1.dp),
             spring(), label = "title-width")
         val height by animateDpAsState(if (expanded) coverSize + 75.dp else 68.dp, spring(), label = "header-height")
         val album = song.albumName
@@ -466,14 +531,22 @@ private fun PlayerHeader(song: MusicTrack, user: UserData, bitmap: Bitmap?, expa
                 Text(listOf(song.artist.ifBlank { "未知歌手" }, album).filter(String::isNotBlank).joinToString(" · "),
                     style = AppTypography.subheadline, color = playerTextColor(.68f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    textAlign = if (expanded) TextAlign.Center else TextAlign.Start)
+                    textAlign = if (expanded) TextAlign.Center else TextAlign.Start,
+                    modifier = Modifier.clickable(enabled = song.artist.isNotBlank()) { onArtistClick(song) })
             }
             androidx.compose.animation.AnimatedVisibility(!expanded,
                 modifier = Modifier.align(Alignment.TopEnd)) {
-                AppIconButton(onClick = { user.addFavorite(song) }, size = 44.dp, backdrop = backdrop) {
-                    AppIcon(if (user.isFavorite(song)) "heart.fill" else "heart",
-                        if (user.isFavorite(song)) "取消收藏" else "收藏",
-                        tint = if (user.isFavorite(song)) Color(0xFFFF4245) else playerTextColor())
+                Row {
+                    AppIconButton(onClick = { user.addFavorite(song) }, size = 44.dp, backdrop = backdrop) {
+                        AppIcon(if (user.isFavorite(song)) "heart.fill" else "heart",
+                            if (user.isFavorite(song)) "取消收藏" else "收藏",
+                            tint = if (user.isFavorite(song)) Color(0xFFFF4245) else playerTextColor())
+                    }
+                    onLyricSettings?.let { open ->
+                        AppIconButton(onClick = open, size = 44.dp, backdrop = backdrop) {
+                            AppIcon("gearshape", "歌词设置", tint = playerTextColor())
+                        }
+                    }
                 }
             }
         }
@@ -490,7 +563,7 @@ private fun PlayerPaneBody(pane: PlayerPane, player: AudioPlayer, user: UserData
                 user.settings.lyricRomanization, message, retry,
                 Modifier.fillMaxWidth())
             PlayerPane.LYRICS -> PlayerFullLyrics(player, lines, user.settings.lyricTranslation,
-                user.settings.lyricRomanization, message, retry, player::seekTo)
+                user.settings.lyricRomanization, message, retry, player::seekTo, user.settings.playerLyrics)
             PlayerPane.COMMENTS -> CommentPane(song, backdrop)
             PlayerPane.QUEUE -> QueuePane(player, backdrop)
         }
@@ -500,22 +573,33 @@ private fun PlayerPaneBody(pane: PlayerPane, player: AudioPlayer, user: UserData
 /** The visible lyrics read the player clock without writing global playback state. */
 @Composable
 private fun rememberLyricPosition(player: AudioPlayer, lines: List<LyricLine>): State<Int> {
-    val advancing = player.playing && MusicRuntime.isForeground && lines.isNotEmpty()
+    val visible = LocalPageRenderActive.current && MusicRuntime.isForeground
+    val advancing = visible && player.playing && lines.isNotEmpty()
     val song = player.track
     val position = remember(player, song?.platform, song?.id) { mutableIntStateOf(player.position) }
     val frameAccurate = remember(lines) { lines.any { it.hasTimedWords } }
-    LaunchedEffect(player, song?.platform, song?.id, advancing, frameAccurate) {
+    LaunchedEffect(player, song?.platform, song?.id, visible, advancing, frameAccurate) {
+        if (!visible) return@LaunchedEffect
+        var sampledAt = android.os.SystemClock.elapsedRealtime()
+        var sample = player.lyricClockAnchor(sampledAt)
+        val clock = PlaybackUiClock(sample)
+        position.intValue = clock.position(sampledAt)
         if (advancing) {
-            // As in CurrentMusicX's playback-clock path, sample the REAL Media3 clock
-            // on the display vsync. A fixed 50-ms delay would jump three 60-Hz frames
-            // (and six 120-Hz frames) between consecutive word highlights.
             while (true) {
                 if (frameAccurate) withFrameNanos { } else delay(90L)
-                val sample = player.positionForLyrics()
-                if (position.intValue != sample) position.intValue = sample
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - sampledAt >= 200L || sample.revision != player.lyricClockRevision) {
+                    sample = player.lyricClockAnchor(now)
+                    clock.synchronize(sample)
+                    sampledAt = now
+                }
+                val value = clock.position(now)
+                if (position.intValue != value) position.intValue = value
             }
         } else {
-            snapshotFlow { player.position }.collect { position.intValue = it }
+            snapshotFlow { player.position to player.lyricClockRevision }.collect {
+                position.intValue = player.positionForLyrics()
+            }
         }
     }
     return position
@@ -532,9 +616,9 @@ private fun PlayerLyricsPreview(player: AudioPlayer, lines: List<LyricLine>,
 @Composable
 private fun PlayerFullLyrics(player: AudioPlayer, lines: List<LyricLine>,
                              translated: Boolean, roman: Boolean, message: String,
-                             retry: () -> Unit, seek: (Int) -> Unit) {
+                             retry: () -> Unit, seek: (Int) -> Unit, appearance: PlayerLyricPreferences) {
     val position = rememberLyricPosition(player, lines)
-    FullLyrics(lines, position, translated, roman, message, retry, seek)
+    FullLyrics(lines, position, translated, roman, message, retry, seek, appearance)
 }
 
 private data class KaraokeSlice(val word: Int, val bounds: Rect, val rtl: Boolean, val before: Float)
@@ -542,7 +626,8 @@ private data class KaraokeSlice(val word: Int, val bounds: Rect, val rtl: Boolea
 /** CurrentMusicX-style continuous feather across the cached shaped paragraph. A gap pauses the
  * sweep, overlapping cues use separate edges, and only the moving edge needs a gradient draw. */
 private fun Modifier.timedLyricInk(line: LyricLine, position: State<Int>,
-                                   textLayout: () -> TextLayoutResult?, ink: Color): Modifier = drawWithCache {
+                                   textLayout: () -> TextLayoutResult?, ink: Color, motion: Boolean = false,
+                                   baseInk: Color = ink.copy(alpha = .4f)): Modifier = drawWithCache {
     val layout = textLayout() ?: return@drawWithCache onDrawWithContent { drawContent() }
     val widths = FloatArray(line.words.size)
     val runs = mutableListOf<KaraokeSlice>()
@@ -568,31 +653,55 @@ private fun Modifier.timedLyricInk(line: LyricLine, position: State<Int>,
             cursor = next
         }
     }
-    val feather = (layout.layoutInput.style.fontSize.toPx() * .5f).coerceAtLeast(1f)
+    val em = layout.layoutInput.style.fontSize.toPx()
+    val feather = (em * .5f).coerceAtLeast(1f)
     val sweep = TimedLyricSweep(line.words, widths, feather)
     val lit = Path()
+    val moving = Path()
+    val envelopes = FloatArray(line.words.size)
+    val emphasis = FloatArray(line.words.size) { TimedWordMotion.emphasis(line.words[it]) }
+    val gradient = listOf(ink, ink.copy(alpha = 0f))
+    val base = baseInk
     onDrawWithContent {
-        drawContent()
         val now = position.value.toLong()
         val edge = sweep.lineEdge(now)
+        moving.reset()
+        if (motion) {
+            for (i in envelopes.indices) envelopes[i] = TimedWordMotion.envelope(now, line.words[i])
+            for (run in runs) if (envelopes[run.word] > .001f) moving.addRect(run.bounds)
+        }
+        if (moving.isEmpty) drawContent()
+        else clipPath(moving, ClipOp.Difference) { this@onDrawWithContent.drawContent() }
         lit.reset()
-        var hasLit = false
         for (run in runs) {
             val front = sweep.edgeForWord(now, edge, run.word) - run.before
-            if (front >= run.bounds.width) {
-                lit.addRect(run.bounds)
-                hasLit = true
-            } else if (front + feather > 0f) {
-                val x = if (run.rtl) run.bounds.right - front else run.bounds.left + front
+            val bounds = run.bounds
+            val lift = envelopes[run.word]
+            fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFeather() {
+                val x = if (run.rtl) bounds.right - front else bounds.left + front
                 val endX = if (run.rtl) x - feather else x + feather
-                val brush = Brush.linearGradient(listOf(ink, ink.copy(alpha = 0f)),
-                    start = Offset(x, 0f), end = Offset(endX, 0f))
-                clipRect(run.bounds.left, run.bounds.top, run.bounds.right, run.bounds.bottom) {
-                    drawText(layout, brush = brush)
+                drawText(layout, brush = Brush.linearGradient(gradient, start = Offset(x, 0f), end = Offset(endX, 0f)))
+            }
+            if (lift > .001f) {
+                // Shape and wrap the entire paragraph once. Each moving run retains its original
+                // bidi direction, word timing and reading position inside that paragraph.
+                val stretch = 1f + lift * emphasis[run.word]
+                withTransform({
+                    translate(top = -em * .045f * lift)
+                    scale(stretch, stretch, bounds.center)
+                }) {
+                    clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
+                        drawText(layout, color = if (front >= bounds.width) ink else base)
+                        if (front < bounds.width && front + feather > 0f) drawFeather()
+                    }
                 }
+            } else if (front >= bounds.width) {
+                lit.addRect(bounds)
+            } else if (front + feather > 0f) {
+                clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) { drawFeather() }
             }
         }
-        if (hasLit) clipPath(lit) { drawText(layout, color = ink) }
+        if (!lit.isEmpty) clipPath(lit) { drawText(layout, color = ink) }
     }
 }
 
@@ -666,7 +775,6 @@ private fun LyricsPreview(lines: List<LyricLine>, position: State<Int>, translat
  * sampled from Media3, never scaled by lyric animation speed.
  */
 private object AppleLyricsPreset {
-    const val fontSize = 30f
     const val lineSpacing = .65f
     const val lineHeight = 1.20f
     const val animationSpeed = 1f
@@ -678,16 +786,34 @@ private object AppleLyricsPreset {
 
 @Composable
 private fun FullLyrics(lines: List<LyricLine>, position: State<Int>, translated: Boolean,
-                       roman: Boolean, message: String, retry: () -> Unit, seek: (Int) -> Unit) {
+                       roman: Boolean, message: String, retry: () -> Unit, seek: (Int) -> Unit,
+                       appearance: PlayerLyricPreferences) {
     if (lines.isEmpty()) {
         LyricsPreview(lines, position, translated, roman, message, retry)
         return
     }
     val list = rememberLazyListState()
-    val scope = rememberCoroutineScope()
     val dragged by list.interactionSource.collectIsDraggedAsState()
     var browsing by remember(lines) { mutableStateOf(false) }
-    LaunchedEffect(dragged) { if (dragged) browsing = true }
+    var touchScroll by remember(lines) { mutableStateOf(false) }
+    LaunchedEffect(list, lines) {
+        list.interactionSource.interactions.collect {
+            if (it is DragInteraction.Start) {
+                browsing = true
+                touchScroll = true
+            }
+        }
+    }
+    val scrolling = list.isScrollInProgress
+    LaunchedEffect(dragged, scrolling, touchScroll) {
+        if (touchScroll && !dragged && !scrolling) {
+            withFrameNanos { }
+            if (!list.isScrollInProgress) touchScroll = false
+        }
+    }
+    // Keep the existing manual-scroll motion throttle, not a material/style switch.
+    // Playback-driven scrolling does not inherit touch browsing after the gesture ends.
+    val pauseLyricMotion = LyricDisplayPolicy.pauseLyricMotion(dragged, scrolling, touchScroll)
     // The first voice in a shared-timestamp group is the rail target; avoid
     // jittering back and forth between simultaneous vocal lines.
     val active by remember(lines, position) {
@@ -702,15 +828,32 @@ private fun FullLyrics(lines: List<LyricLine>, position: State<Int>, translated:
             first
         }
     }
-    LaunchedEffect(readingTarget, browsing, lines) {
-        if (!browsing) list.animateScrollToItem(readingTarget)
+    LaunchedEffect(readingTarget, browsing, dragged, lines) {
+        if (!browsing && !dragged) {
+            if (kotlin.math.abs(readingTarget - list.firstVisibleItemIndex) > 6) list.scrollToItem(readingTarget)
+            else list.animateScrollToItem(readingTarget)
+        }
+    }
+    val density = LocalDensity.current
+    // Quantize only the blur radius during the short transition to reuse RenderEffects.
+    val blurEffects = remember(density) {
+        (1..16).map { step ->
+            val radius = with(density) { (step * .5f).dp.toPx() }
+            BlurEffect(radius, radius, TileMode.Decal)
+        }
+    }
+    val halo = remember(density) {
+        val radius = with(density) { (12f * AppleLyricsPreset.glowIntensity).dp.toPx() }
+        BlurEffect(radius, radius, TileMode.Decal)
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // The rail is vertically anchored by actual list layout, including wrapped rows.
         // Recalculating insets on orientation/density changes does not change media time.
-        val centerInset = (maxHeight / 2 - 28.dp).coerceAtLeast(16.dp)
+        val fontSize = appearance.fontSize
+        val centerOffset = maxOf(28.dp, with(density) { (fontSize * .9f).sp.toDp() })
+        val centerInset = (maxHeight / 2 - centerOffset).coerceAtLeast(16.dp)
         val rowInset = with(LocalDensity.current) {
-            (AppleLyricsPreset.fontSize * AppleLyricsPreset.lineSpacing / 2f).sp.toDp()
+            (fontSize * AppleLyricsPreset.lineSpacing / 2f).sp.toDp()
         }
         LazyColumn(state = list, modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(vertical = centerInset)) {
@@ -719,11 +862,14 @@ private fun FullLyrics(lines: List<LyricLine>, position: State<Int>, translated:
                 val groupActive = active >= 0 && line.startMs == lines[active].startMs
                 val distance = kotlin.math.abs(i - readingTarget)
                 AppleMusicLyricRow(
-                    line = line, position = if (i == active) position else null,
-                    active = groupActive, distance = distance,
-                    translated = translated, roman = roman,
+                    line = line, position = if (groupActive) position else null,
+                    active = groupActive, distance = distance, pauseLyricMotion = pauseLyricMotion,
+                    browsing = browsing || pauseLyricMotion,
+                    translated = translated, roman = roman, blurEffects = blurEffects, halo = halo,
+                    appearance = appearance, past = active >= 0 && line.startMs < lines[active].startMs,
                     modifier = Modifier.fillMaxWidth()
                         .clickable {
+                            touchScroll = false
                             browsing = false
                             seek(line.startMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
                         }
@@ -733,8 +879,9 @@ private fun FullLyrics(lines: List<LyricLine>, position: State<Int>, translated:
         }
         if (browsing) {
             AppButton(onClick = {
+                // The following effect owns the scroll back to the current lyric.
+                touchScroll = false
                 browsing = false
-                scope.launch { list.animateScrollToItem(readingTarget) }
             }, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
                 size = GlasmioButtonSize.Small) { Text("回到当前歌词") }
         }
@@ -753,7 +900,9 @@ private fun FullLyrics(lines: List<LyricLine>, position: State<Int>, translated:
 /** One stable text layout per lyric; only the active line reads the playback clock. */
 @Composable
 private fun AppleMusicLyricRow(line: LyricLine, position: State<Int>?, active: Boolean,
-                                distance: Int, translated: Boolean, roman: Boolean,
+                                distance: Int, pauseLyricMotion: Boolean, browsing: Boolean, translated: Boolean, roman: Boolean,
+                                blurEffects: List<BlurEffect>, halo: BlurEffect,
+                                appearance: PlayerLyricPreferences, past: Boolean,
                                 modifier: Modifier = Modifier) {
     val focus by animateFloatAsState(if (active) 1.035f else 1f,
         animationSpec = coreTween((280 / AppleLyricsPreset.animationSpeed).toInt()),
@@ -762,56 +911,65 @@ private fun AppleMusicLyricRow(line: LyricLine, position: State<Int>?, active: B
         animationSpec = coreTween((350 / AppleLyricsPreset.animationSpeed).toInt()),
         label = "apple-lyric-opacity")
     val blur by animateFloatAsState(
-        if (AppleLyricsPreset.blurEnabled && !active) {
+        if (AppleLyricsPreset.blurEnabled && !active &&
+            (!appearance.clearBlurWhileBrowsing || !browsing)) {
             (if (distance <= 1) 3f else 8f) * AppleLyricsPreset.blurStrength
         } else 0f,
         animationSpec = coreTween((320 / AppleLyricsPreset.animationSpeed).toInt()),
         label = "apple-lyric-blur")
-    val density = LocalDensity.current
-    val shape = TextStyle(fontSize = AppleLyricsPreset.fontSize.sp,
-        lineHeight = (AppleLyricsPreset.fontSize * AppleLyricsPreset.lineHeight).sp,
+    val defaultInk = playerTextColor()
+    val playedInk = lyricColor(appearance.playedColor, defaultInk)
+    val unplayedInk = lyricColor(appearance.unplayedColor, defaultInk)
+    val rowInk = if (active || past) playedInk else unplayedInk
+    val timedBaseInk = lyricColor(appearance.unplayedColor, defaultInk.copy(alpha = .4f))
+    val fontSize = appearance.fontSize
+    val secondarySize = (fontSize * (16f / 30f)).coerceAtLeast(1f)
+    val shape = TextStyle(fontSize = fontSize.sp,
+        lineHeight = (fontSize * AppleLyricsPreset.lineHeight).sp,
         fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Start,
-        color = playerTextColor())
+        color = rowInk)
     Column(modifier.graphicsLayer {
         alpha = opacity
         scaleX = focus
         scaleY = focus
         // RenderEffect is supported from Android 12, below this application's minSdk 33.
         renderEffect = if (blur > 0.01f) {
-            val radius = with(density) { blur.dp.toPx() }
-            BlurEffect(radius, radius, TileMode.Clamp)
+            blurEffects.getOrNull((blur * 2f).roundToInt().coerceAtMost(16) - 1)
         } else null
     }, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Box(Modifier.fillMaxWidth()) {
             if (active && AppleLyricsPreset.glowEnabled) {
-                Text(line.text, style = shape.copy(color = playerTextColor(
-                    .70f * AppleLyricsPreset.glowIntensity)),
-                    modifier = Modifier.fillMaxWidth().graphicsLayer {
-                        val radius = with(density) { (15f * AppleLyricsPreset.glowIntensity).dp.toPx() }
-                        renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
-                    })
+                Text(line.text, style = shape.copy(color = playedInk.copy(alpha =
+                    (if (line.hasTimedWords) .24f else .46f) * AppleLyricsPreset.glowIntensity)),
+                    modifier = Modifier.fillMaxWidth().graphicsLayer { renderEffect = halo })
             }
-            AppleMusicTimedInk(line, position, active, shape, Modifier.fillMaxWidth())
+            AppleMusicTimedInk(line, position, active, !pauseLyricMotion, shape,
+                playedInk, timedBaseInk, Modifier.fillMaxWidth())
         }
         if (roman && line.romanization.isNotBlank()) Text(line.romanization,
-            color = playerTextColor(if (active) .70f else .56f),
-            style = shape.copy(fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal))
+            color = rowInk.copy(alpha = if (active) .70f else .56f),
+            style = shape.copy(fontSize = secondarySize.sp, lineHeight = (secondarySize * 1.25f).sp,
+                fontWeight = FontWeight.Normal))
         if (translated && line.translation.isNotBlank()) Text(line.translation,
-            color = playerTextColor(if (active) .76f else .56f),
-            style = shape.copy(fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal))
+            color = rowInk.copy(alpha = if (active) .76f else .56f),
+            style = shape.copy(fontSize = secondarySize.sp, lineHeight = (secondarySize * 1.25f).sp,
+                fontWeight = FontWeight.Normal))
     }
 }
 
 @Composable
-private fun AppleMusicTimedInk(line: LyricLine, position: State<Int>?, active: Boolean,
-                               shape: TextStyle, modifier: Modifier = Modifier) {
+private fun AppleMusicTimedInk(line: LyricLine, position: State<Int>?, active: Boolean, animateWords: Boolean,
+                               shape: TextStyle, playedInk: Color, unplayedInk: Color,
+                               modifier: Modifier = Modifier) {
     val timed = active && position != null && line.hasTimedWords
-    val lyricInk = playerTextColor()
-    var textLayout by remember(line) { mutableStateOf<TextLayoutResult?>(null) }
+    var textLayout by remember(line, shape.fontSize) { mutableStateOf<TextLayoutResult?>(null) }
     val karaoke = if (timed && position != null)
-        Modifier.timedLyricInk(line, position, { textLayout }, lyricInk) else Modifier
-    Text(line.text, modifier = modifier.then(karaoke), style = shape.copy(
-        color = if (timed) playerTextColor(.4f) else playerTextColor()),
+        Modifier.timedLyricInk(line, position, { textLayout }, playedInk,
+            motion = animateWords && android.animation.ValueAnimator.areAnimatorsEnabled(),
+            baseInk = unplayedInk) else Modifier
+    val drawRate = if (timed) LocalAppFrameRate.current else 0f
+    Text(line.text, modifier = modifier.appFrameRate(drawRate).then(karaoke), style = shape.copy(
+        color = if (timed) unplayedInk else shape.color),
         onTextLayout = if (timed) ({ textLayout = it }) else null)
 }
 
@@ -1074,27 +1232,67 @@ private fun PlayerPlainAction(label: String, symbol: String, onClick: () -> Unit
         }
         return
     }
-    Box(Modifier.size(48.dp).clip(Capsule()).clickable { onClick() }, contentAlignment = Alignment.Center) {
+    val feedback = rememberTapFeedback()
+    Box(Modifier.size(48.dp).clip(Capsule()).clickable { feedback(); onClick() }, contentAlignment = Alignment.Center) {
         AppIcon(symbol, label, size = size, tint = playerTextColor())
     }
 }
 
 @Composable
 private fun PlayerPaneButtons(pane: PlayerPane, onPane: (PlayerPane) -> Unit,
-                              onDesktop: () -> Unit, backdrop: Backdrop, compact: Boolean) {
+                              onDesktop: () -> Unit, onSleep: () -> Unit, sleepActive: Boolean,
+                              backdrop: Backdrop, compact: Boolean) {
     Row(Modifier.fillMaxWidth().padding(top = if (compact) 3.dp else 12.dp),
         horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
         listOf(PlayerPane.LYRICS, PlayerPane.COMMENTS, PlayerPane.QUEUE).forEach { item ->
             AppIconButton(onClick = { onPane(if (pane == item) PlayerPane.COVER else item) },
-                backdrop = backdrop, size = if (compact) 44.dp else 56.dp) {
-                if (item == PlayerPane.COMMENTS) Text("评", style = AppTypography.title2,
+                backdrop = backdrop, size = if (compact) 40.dp else 48.dp) {
+                if (item == PlayerPane.COMMENTS && LocalColorOsFluidStyle.current) Text("评", style = AppTypography.title2,
                     color = if (pane == item) (if (LocalColorOsFluidStyle.current) COUITheme.colorScheme.primary else Color(0xFFFF4245)) else playerTextColor(.86f))
                 else AppIcon(item.symbol, item.label,
                     tint = if (pane == item) (if (LocalColorOsFluidStyle.current) COUITheme.colorScheme.primary else Color(0xFFFF4245)) else playerTextColor(.86f), size = 24.dp)
             }
         }
-        AppIconButton(onClick = onDesktop, backdrop = backdrop, size = if (compact) 44.dp else 56.dp) {
-            Text("词", style = AppTypography.title2, color = playerTextColor(.86f))
+        AppIconButton(onClick = onDesktop, backdrop = backdrop, size = if (compact) 40.dp else 48.dp) {
+            if (LocalColorOsFluidStyle.current) Text("词", style = AppTypography.title2, color = playerTextColor(.86f))
+            else AppIcon("desktopcomputer", "桌面歌词", tint = playerTextColor(.86f), size = 24.dp)
         }
+        AppIconButton(onClick = onSleep, backdrop = backdrop, size = if (compact) 40.dp else 48.dp) {
+            AppIcon("timer", "睡眠定时", tint = if (sleepActive) LocalGlassColors.current.accent
+                else playerTextColor(.86f), size = 23.dp)
+        }
+    }
+}
+
+@Composable
+private fun SleepTimerDialog(player: AudioPlayer, onClose: () -> Unit) {
+    var minutes by remember { mutableIntStateOf(30) }
+    var now by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
+    LaunchedEffect(player.sleepDeadline) {
+        while (player.sleepDeadline > 0L) {
+            now = android.os.SystemClock.elapsedRealtime()
+            delay(1_000L)
+        }
+    }
+    val remaining = ((player.sleepDeadline - now).coerceAtLeast(0L) + 999L) / 1000L
+    AppAlertDialog(onDismissRequest = onClose, title = "睡眠定时",
+        message = if (player.sleepDeadline > 0L)
+            "剩余 ${remaining / 60} 分 ${remaining % 60} 秒；到时自动停止播放。"
+        else "设置播放时长，时间结束后自动停止播放。") {
+        Text("$minutes 分钟", style = AppTypography.headline)
+        listOf(listOf(15, 30, 45), listOf(60, 90)).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { value ->
+                    AppButton(onClick = { minutes = value }, modifier = Modifier.weight(1f)) {
+                        Text(if (minutes == value) "$value 分 ✓" else "$value 分")
+                    }
+                }
+            }
+        }
+        AppButton(onClick = { player.scheduleSleepTimer(minutes); onClose() },
+            modifier = Modifier.fillMaxWidth()) { Text("开启睡眠定时") }
+        if (player.sleepDeadline > 0L) AppButton(
+            onClick = { player.cancelSleepTimer(); onClose() },
+            modifier = Modifier.fillMaxWidth()) { Text("关闭睡眠定时") }
     }
 }

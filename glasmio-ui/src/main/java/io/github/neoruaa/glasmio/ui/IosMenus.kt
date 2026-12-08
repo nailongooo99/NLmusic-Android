@@ -738,10 +738,11 @@ fun GlasmioMenu(
                     clippingEnabled = false,
                 ),
             ) {
+                CompositionLocalProvider(LocalDensity provides density) {
                 // The overshoot margin is invisible window area; treat taps there like
                 // outside taps (dismiss) instead of letting them vanish into the window.
                 Box(
-                    Modifier
+                    Modifier.glasmioPopupFrameRate()
                         .then(if (resolvedFullScreen) Modifier.fillMaxSize() else Modifier),
                     contentAlignment = androidx.compose.ui.AbsoluteAlignment.TopLeft,
                 ) {
@@ -801,6 +802,7 @@ fun GlasmioMenu(
                         }
                     }
                     overlayContent { menuAlpha.value.coerceIn(0f, 1f) }
+                }
                 }
             }
         }

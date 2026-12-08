@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -33,6 +34,9 @@ import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -143,101 +147,105 @@ fun GlasmioAlertDialog(
         windowToken = properties.windowToken,
     )
     val dismiss = { if (visible) onDismissRequest() }
+    val dialogDensity = LocalDensity.current
     Dialog(onDismissRequest = dismiss, properties = fullScreenProperties) {
-        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        val focusManager = LocalFocusManager.current
-        SideEffect { window?.setWindowAnimations(0) }
-        LaunchedEffect(visible) {
-            if (!visible) focusManager.clearFocus(force = true)
-        }
-        GlasmioTextEditingWindow(backdrop) {
-            Box(Modifier.fillMaxSize()) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = dimming.value }
-                        .background(Color.Black.copy(alpha = dimAmount))
-                        .then(
-                            if (properties.dismissOnClickOutside) {
-                                Modifier.clickable(
-                                    interactionSource = null,
-                                    indication = null,
-                                    onClick = dismiss,
-                                )
-                            } else {
-                                Modifier
+        CompositionLocalProvider(LocalDensity provides dialogDensity) {
+            val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+            val focusManager = LocalFocusManager.current
+            SideEffect { window?.setWindowAnimations(0) }
+            LaunchedEffect(visible) {
+                if (!visible) focusManager.clearFocus(force = true)
+            }
+            GlasmioTextEditingWindow(backdrop) {
+                Box(Modifier.fillMaxSize()) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = dimming.value }
+                            .background(Color.Black.copy(alpha = dimAmount))
+                            .then(
+                                if (properties.dismissOnClickOutside) {
+                                    Modifier.clickable(
+                                        interactionSource = null,
+                                        indication = null,
+                                        onClick = dismiss,
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    )
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .windowInsetsPadding(WindowInsets.glasmioSafeDrawing.union(WindowInsets.ime))
+                            // Fade the viewport backing so the panel's exterior shadows stay inside
+                            // the alpha layer. A panel-sized offscreen layer would crop those shadows.
+                            .graphicsLayer {
+                                scaleX = scale.value
+                                scaleY = scale.value
+                                alpha = opacity.value
                             },
-                        ),
-                )
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .windowInsetsPadding(WindowInsets.glasmioSafeDrawing.union(WindowInsets.ime))
-                        // Fade the viewport backing so the panel's exterior shadows stay inside
-                        // the alpha layer. A panel-sized offscreen layer would crop those shadows.
-                        .graphicsLayer {
-                            scaleX = scale.value
-                            scaleY = scale.value
-                            alpha = opacity.value
-                        },
-                ) {
-                    GlasmioAlertSurface(
-                        modifier = modifier.align(Alignment.Center)
-                            .then(if (visible) Modifier else Modifier.clearAndSetSemantics {}),
-                        backdrop = backdrop,
-                        title = title,
-                        message = message,
-                        dimAmount = 0f,
-                        titleContent = titleContent,
                     ) {
-                        content()
-                        if (buttons.isNotEmpty()) {
-                            when (buttonLayout) {
-                                GlasmioAlertButtonLayout.SideBySide -> {
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        buttons.forEach { button ->
-                                            GlasmioAlertButton(
-                                                text = button.label,
-                                                onClick = { if (visible) button.onClick() },
-                                                modifier = Modifier.weight(1f),
-                                                role = button.role,
-                                                enabled = button.enabled,
-                                            )
+                        GlasmioAlertSurface(
+                            modifier = modifier.align(Alignment.Center)
+                                .then(if (visible) Modifier else Modifier.clearAndSetSemantics {}),
+                            backdrop = backdrop,
+                            title = title,
+                            message = message,
+                            dimAmount = 0f,
+                            titleContent = titleContent,
+                            scrollContent = true,
+                        ) {
+                            content()
+                            if (buttons.isNotEmpty()) {
+                                when (buttonLayout) {
+                                    GlasmioAlertButtonLayout.SideBySide -> {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            buttons.forEach { button ->
+                                                GlasmioAlertButton(
+                                                    text = button.label,
+                                                    onClick = { if (visible) button.onClick() },
+                                                    modifier = Modifier.weight(1f),
+                                                    role = button.role,
+                                                    enabled = button.enabled,
+                                                )
+                                            }
                                         }
                                     }
-                                }
 
-                                GlasmioAlertButtonLayout.Stacked -> {
-                                    Column(
-                                        Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        buttons.forEach { button ->
-                                            GlasmioAlertButton(
-                                                text = button.label,
-                                                onClick = { if (visible) button.onClick() },
-                                                modifier = Modifier.fillMaxWidth(),
-                                                role = button.role,
-                                                enabled = button.enabled,
-                                            )
+                                    GlasmioAlertButtonLayout.Stacked -> {
+                                        Column(
+                                            Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            buttons.forEach { button ->
+                                                GlasmioAlertButton(
+                                                    text = button.label,
+                                                    onClick = { if (visible) button.onClick() },
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    role = button.role,
+                                                    enabled = button.enabled,
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
-                if (!visible) {
-                    Box(Modifier.fillMaxSize().pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                awaitPointerEvent().changes.forEach { it.consume() }
+                    if (!visible) {
+                        Box(Modifier.fillMaxSize().pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent().changes.forEach { it.consume() }
+                                }
                             }
-                        }
-                    })
+                        })
+                    }
                 }
             }
         }
@@ -253,6 +261,7 @@ fun GlasmioAlertSurface(
     message: String? = null,
     dimAmount: Float? = null,
     titleContent: (@Composable () -> Unit)? = null,
+    scrollContent: Boolean = false,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
     val materialContext = rememberGlassMaterialContext(inheritLuminance = false)
@@ -284,7 +293,7 @@ fun GlasmioAlertSurface(
         )
     }
     BoxWithConstraints(modifier) {
-        val alertWidth = 300.dp.coerceAtMost(maxWidth)
+        val alertWidth = (maxWidth - 32.dp).coerceIn(1.dp, 360.dp)
         Column(
             Modifier
                 .width(alertWidth)
@@ -305,6 +314,7 @@ fun GlasmioAlertSurface(
                 )
                 .then(interactiveHighlight.modifier)
                 .then(interactiveHighlight.gestureModifier)
+                .then(if (scrollContent) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 .padding(14.dp),
         ) {
             ProvideGlassMaterialContext(materialContext) {
@@ -344,7 +354,11 @@ fun GlasmioAlertButton(
     content: @Composable RowScope.() -> Unit = {
         Text(
             text,
+            modifier = Modifier.weight(1f, fill = false),
             style = IosTypography.headline,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            softWrap = true,
+            maxLines = Int.MAX_VALUE,
             color = when (role) {
                 GlasmioAlertButtonRole.Default -> Color.White
                 GlasmioAlertButtonRole.Cancel -> LocalGlassColors.current.content
@@ -355,7 +369,7 @@ fun GlasmioAlertButton(
 ) {
     val colors = LocalGlassColors.current
     val baseFill = when (role) {
-        GlasmioAlertButtonRole.Default -> Color(0xFF0088FF)
+        GlasmioAlertButtonRole.Default -> colors.accent
         GlasmioAlertButtonRole.Cancel,
         GlasmioAlertButtonRole.Destructive -> if (colors.isDark) {
             Color(0x52787880)
@@ -367,7 +381,7 @@ fun GlasmioAlertButton(
 
     Row(
         modifier
-            .height(48.dp)
+            .heightIn(min = 48.dp)
             .clip(Capsule())
             .background(fill)
             .clickable(
@@ -376,7 +390,7 @@ fun GlasmioAlertButton(
                 indication = null,
                 role = Role.Button,
                 onClick = onClick,
-            ),
+            ).padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
         content = content,

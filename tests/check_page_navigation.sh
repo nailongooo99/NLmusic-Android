@@ -13,22 +13,22 @@ data class MusicCollection(val id: String, val name: String, val platform: Platf
     val kind: CollectionKind)
 
 fun main() {
-    val tabs = listOf("home", "playlists", "mine", "settings")
+    val tabs = listOf("home", "mine", "settings")
         .map { musicDestination(it, null, null) }
-    check(tabs.map { it.order } == listOf(0, 10, 20, 30))
+    check(tabs.map { it.order } == listOf(0, 10, 20))
     check(tabs.zipWithNext().all { (left, right) -> right.order > left.order })
     check(tabs.reversed().zipWithNext().all { (left, right) -> right.order < left.order })
     val qq = MusicCollection("8956954060", "QQ歌单", Platform.QQ, CollectionKind.PLAYLIST)
     val detail = musicDestination("mine", null, qq)
     check(detail.key == "collection:tx:PLAYLIST:8956954060")
     check(detail.order > musicDestination("mine", null, null).order)
-    check(musicDestination("settings", "about", null).order == 31)
-    check(musicDestination("settings", "license", null).order == 32)
-    check(musicDestination("settings", "disclaimer", null).order == 32)
+    check(musicDestination("settings", "about", null).order == 21)
+    check(musicDestination("settings", "license", null).order == 22)
+    check(musicDestination("settings", "disclaimer", null).order == 22)
     check(musicDestination("settings", null, null).order <
         musicDestination("settings", "backup", null).order)
     check(musicDestination("home", null, qq).order == 1)
-    println("PASS Kotlin navigation order: four tabs and nested push/pop directions")
+    println("PASS Kotlin navigation order: three tabs and nested push/pop directions")
 }
 KOTLIN
 kotlinc "$ROOT/app/src/main/java/com/apple/android/music/PageNavigation.kt" \

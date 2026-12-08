@@ -1,0 +1,653 @@
+package com.apple.android.music
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.os.SystemClock
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.FormBody
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.security.SecureRandom
+import java.util.concurrent.TimeUnit
+
+/**
+ * Qishui provider adapter. Reference behavior: Coda QishuiMusicAPI.swift;
+ * qishui-api qishuiClient.js; libresoda docs/QR-LOGIN.md (2026-11).
+ *
+ * Only direct provider-owned HTTPS routes and user-authorized session cookies
+ * are used. No third-party signer, fabricated security signatures, or DRM keys.
+ */
+internal object QishuiProvider {
+    private const val PC = "https://api.qishui.com"
+    private const val APP = "https://beta-luna.douyin.com"
+    private val sessionNames = setOf("sessionid", "sessionid_ss")
+    private val profileNames = setOf("sessionid", "sessionid_ss", "sid_guard", "sid_tt",
+        "uid_tt", "uid_tt_ss", "ssid_ucp_v1", "ssid_ucp_v1_ss", "session_tlb_tag",
+        "odin_tt", "passport_csrf_token", "passport_csrf_token_default")
+    private val baseQuery = mapOf("aid" to "386088")
+    private val passport = baseQuery + mapOf("passport_jssdk_version" to "2.4.13",
+        "passport_jssdk_type" to "normal", "is_from_ttaccountsdk" to "1")
+    private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+        .connectTimeout(8, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS).build()
+
+    private fun JSONObject.text(vararg keys: String): String = keys.firstNotNullOfOrNull { key ->
+        optString(key).takeIf { it.isNotBlank() && it != "null" }
+    }.orEmpty()
+    private fun JSONObject.flag(key: String): Boolean = text(key).lowercase() in setOf("true", "1")
+    private fun JSONObject.obj(key: String): JSONObject? = optJSONObject(key)
+    private fun JSONObject.rows(key: String): List<JSONObject> =
+        optJSONArray(key)?.let { array -> (0 until array.length()).mapNotNull(array::optJSONObject) }.orEmpty()
+    private fun body(root: JSONObject) = root.obj("data") ?: root
+    private fun fail(message: String): Nothing = throw AccountLoginError(message)
+
+    private fun request(path: String, query: Map<String, String> = emptyMap(),
+                        payload: JSONObject? = null, cookie: String? = null,
+                        app: Boolean = false, form: Map<String, String>? = null,
+                        transport: OkHttpClient = client,
+                        businessCheck: Boolean = true): JSONObject {
+        require(path.startsWith("/") && !path.contains("..") && !path.contains('?'))
+        // Account credentials never go to a different host.
+        require(!app || cookie.isNullOrBlank())
+        val url = ((if (app) APP else PC) + path).toHttpUrl().newBuilder().apply {
+            (baseQuery + query).forEach { (key, value) -> addQueryParameter(key, value) }
+        }.build()
+        val builder = Request.Builder().url(url).header("Accept", "application/json")
+            .header("User-Agent", "Mozilla/5.0 NailongMusic/3.4")
+        if (!cookie.isNullOrBlank()) {
+            require(cookie.length <= 40_000 && !cookie.contains('\r') && !cookie.contains('\n'))
+            builder.header("Cookie", cookie)
+        }
+        when {
+            form != null -> builder.post(FormBody.Builder().apply {
+                form.forEach { (key, value) -> add(key, value) }
+            }.build())
+            payload != null -> builder.post(payload.toString().toRequestBody("application/json".toMediaType()))
+            else -> builder.get()
+        }
+        return transport.newCall(builder.build()).execute().use { response ->
+            if (!response.isSuccessful) fail("汽水接口 HTTP ${response.code}")
+            val source = response.body?.source() ?: fail("汽水接口返回空响应")
+            if (source.request(2L * 1024 * 1024 + 1)) fail("汽水接口响应过大")
+            val data = JSONObject(source.readUtf8())
+            if (businessCheck && data.has("status_code") && data.optInt("status_code", -1) != 0)
+                fail("汽水平台拒绝请求（${data.optInt("status_code", -1)}），请检查登录及播放授权")
+            data
+        }
+    }
+
+    private fun image(value: Any?): String {
+        val raw = when (value) {
+            is String -> value
+            is JSONObject -> {
+                val uri = value.text("uri")
+                val template = value.text("template_prefix")
+                val url = value.optJSONArray("urls")?.optString(0).orEmpty()
+                when {
+                    uri.isNotBlank() && template.isNotBlank() && !uri.contains("://") ->
+                        "https://p3-luna.douyinpic.com/img/$uri~$template-resize:960:960.png"
+                    url.isNotBlank() && url.endsWith("/") && !url.contains(uri) -> url + uri
+                    url.isNotBlank() -> url
+                    else -> value.text("url", "uri")
+                }
+            }
+            is JSONArray -> value.optString(0)
+            else -> ""
+        }
+        return MusicApi.artworkUrl(raw)
+    }
+    private fun entityTrack(resource: JSONObject): JSONObject? {
+        val entity = resource.obj("entity") ?: resource
+        return entity.obj("track_wrapper")?.obj("track") ?: entity.obj("track")
+            ?: entity.takeIf { it.text("id").isNotBlank() && it.has("name") && (it.has("artists") || it.has("album")) }
+    }
+    internal fun track(resource: JSONObject): MusicTrack? {
+        val item = entityTrack(resource) ?: return null
+        val id = item.text("id").takeIf { it.matches(Regex("[0-9]{1,25}")) } ?: return null
+        val title = item.text("name").ifBlank { return null }
+        val album = item.obj("album")
+        val artist = item.rows("artists").map {
+            it.text("name", "simple_display_name").ifBlank { it.obj("user_info")?.text("nickname").orEmpty() }
+        }.filter(String::isNotBlank).joinToString(" / ")
+        val cover = image(album?.opt("url_cover") ?: album?.opt("cover_url")
+            ?: item.opt("url_cover") ?: item.opt("cover_url"))
+        return MusicTrack(id, title, artist, Platform.QISHUI, cover,
+            duration = item.optLong("duration", item.optLong("duration_ms")).coerceAtLeast(0),
+            extra = JSONObject().put("albumName", album?.text("name").orEmpty())
+                .put("albumId", album?.text("id").orEmpty()).toString())
+    }
+    private fun playlist(resource: JSONObject, kind: CollectionKind = CollectionKind.PLAYLIST): MusicCollection? {
+        val entity = resource.obj("entity") ?: resource
+        val item = entity.obj("playlist") ?: entity
+        val id = item.text("id").takeIf { it.matches(Regex("[0-9]{1,25}")) } ?: return null
+        val title = item.text("public_title", "title", "name").ifBlank { return null }
+        return MusicCollection(id, title, Platform.QISHUI, kind,
+            image(item.opt("url_cover") ?: item.opt("cover_url")),
+            item.text("count_tracks", "track_count").takeIf(String::isNotBlank)?.let { "$it 首" }.orEmpty())
+    }
+    fun baselineCharts(): List<MusicCollection> =
+        listOf("7036274230471712007" to "热歌榜", "7060812597884869927" to "新歌榜",
+            "7061475546400005410" to "欧美榜", "7415959718721494311" to "音乐人歌曲榜")
+            .map { (id, name) -> MusicCollection(id, name, Platform.QISHUI, CollectionKind.BOARD) }
+
+    private fun <T> cursorPage(page: Int, fetch: (String) -> JSONObject, rows: (JSONObject) -> List<T>): ResultPage<T> {
+        var cursor = ""
+        val seen = mutableSetOf<String>()
+        val requested = page.coerceIn(1, 20)
+        for (index in 1..requested) {
+            if (!seen.add(cursor)) fail("汽水接口返回重复分页游标")
+            val data = body(fetch(cursor))
+            val next = data.text("next_cursor", "cursor")
+            val more = data.flag("has_more") && next.isNotBlank() && next != cursor
+            if (index == requested) {
+                val items = rows(data)
+                return ResultPage(items, if (items.isEmpty()) "汽水音乐暂未返回数据" else "",
+                    true, requested, more && requested < 20, data.optInt("total_num"))
+            }
+            if (!more) return ResultPage(emptyList(), "已到最后一页", true, requested, false)
+            cursor = next
+        }
+        return ResultPage(emptyList(), "分页结束", true, requested)
+    }
+    private inline fun <T> result(page: Int = 1, block: () -> ResultPage<T>): ResultPage<T> =
+        try { block() }
+        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (e: Exception) { ResultPage(emptyList(), "汽水音乐：${e.message.orEmpty().take(90)}",
+            false, page, failed = true) }
+
+    private fun searchPage(kind: String, keyword: String, cursor: String): JSONObject {
+        val root = body(request("/luna/pc/search/$kind", mapOf("q" to keyword, "cursor" to cursor, "count" to "30")))
+        val groups = root.rows("result_groups")
+        val first = groups.firstOrNull { it.flag("has_more") } ?: groups.firstOrNull()
+        if (groups.isEmpty()) return root
+        return JSONObject().put("results", JSONArray(groups.flatMap { it.rows("data") }))
+            .put("has_more", first?.flag("has_more") ?: false)
+            .put("next_cursor", first?.text("next_cursor").orEmpty().ifBlank { root.text("next_cursor") })
+    }
+    fun search(keyword: String, page: Int): ResultPage<MusicTrack> = result(page) {
+        cursorPage(page, { cursor -> searchPage("track", keyword, cursor) }) { data ->
+            (data.rows("results") + data.rows("tracks")).mapNotNull(::track).distinctBy { it.id }
+        }
+    }
+    fun searchPlaylists(keyword: String, page: Int): ResultPage<MusicCollection> = result(page) {
+        cursorPage(page, { cursor -> searchPage("playlist", keyword, cursor) }) { data ->
+            (data.rows("results") + data.rows("playlists")).mapNotNull { playlist(it) }.distinctBy { it.id }
+        }
+    }
+    fun tracks(collection: MusicCollection, page: Int, cookie: String? = null): ResultPage<MusicTrack> = result(page) {
+        require(collection.id.matches(Regex("[0-9]{1,25}")))
+        cursorPage(page, { cursor ->
+            request("/luna/pc/playlist/detail", mapOf("playlist_id" to collection.id,
+                "cursor" to cursor, "count" to "50"), cookie = cookie)
+        }) { data -> (data.rows("media_resources") + data.rows("tracks")).mapNotNull(::track).distinctBy { it.id } }
+    }
+    fun recommendedPlaylists(page: Int): ResultPage<MusicCollection> = result(page) {
+        if (page > 1) return@result ResultPage(emptyList(), "已到最后一页", true, page)
+        val data = body(request("/luna/discover/mix", payload = JSONObject().put("count", 30), app = true))
+        val items = (data.rows("playlists") + data.rows("media_resources") +
+            data.rows("groups").flatMap { it.rows("data") + it.rows("resources") }).mapNotNull { playlist(it) }.distinctBy { it.id }
+        if (items.isEmpty()) return@result ResultPage(baselineCharts(), "推荐暂不可用，显示已知公开榜单", false)
+        ResultPage(items, isLive = true)
+    }
+    fun daily(cookie: String? = null): ResultPage<MusicTrack> {
+        if (!cookie.isNullOrBlank()) {
+            val personalized = try {
+                val data = body(request("/luna/pc/feed/song-tab",
+                    payload = JSONObject().put("played_media", JSONArray())
+                        .put("did_first_use_time", System.currentTimeMillis() / 1000L)
+                        .put("is_first_request", true).put("is_did_first_request", true)
+                        .put("feed_counts", JSONObject().put("mix_session_count", 1)),
+                    cookie = cookie))
+                data.rows("items").mapNotNull(::track).distinctBy { it.id }
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { emptyList() }
+            if (personalized.isNotEmpty()) return ResultPage(personalized, "汽水音乐 · 账号推荐", true)
+        }
+        // Without an approved feed response, never mislabel a public chart as a personalized feed.
+        val result = tracks(baselineCharts()[1], 1, null)
+        return result.copy(note = listOf("汽水音乐 · 公开新歌榜（非账号个性化日推）", result.note)
+            .filter(String::isNotBlank).joinToString("；"))
+    }
+
+    fun cover(song: MusicTrack): String = body(seo(song)).obj("seo_track")?.let(::track)?.cover.orEmpty()
+    private fun seo(song: MusicTrack): JSONObject {
+        require(song.id.matches(Regex("[0-9]{1,25}")))
+        return request("/luna/h5/seo_track", mapOf("track_id" to song.id, "device_platform" to "web"), app = true)
+    }
+    fun lyrics(song: MusicTrack): String = body(seo(song)).obj("lyric")?.text("content").orEmpty()
+    private fun authorizedMediaUrl(value: String): Boolean {
+        val parsed = runCatching { value.toHttpUrl() }.getOrNull() ?: return false
+        val allowed = listOf("douyin.com", "qishui.com", "douyinvod.com", "bytecdn.cn",
+            "bytecdntp.com", "bytedance.com", "bytedance.net", "byted.org", "snssdk.com", "bytevcloud.com")
+        return parsed.isHttps && parsed.username.isEmpty() && parsed.password.isEmpty() &&
+            allowed.any { parsed.host == it || parsed.host.endsWith(".$it") } && SafeNet.validAudio(value)
+    }
+
+    private fun markStream(song: MusicTrack, url: String, kind: String): MusicTrack {
+        val extra = runCatching { JSONObject(song.extra) }.getOrDefault(JSONObject())
+        extra.put("qishuiStreamKind", kind)
+        return song.copy(playableUri = url, extra = extra.toString())
+    }
+
+    /**
+     * Try a real account-authorized track_v2 request. Accept only clear media
+     * returned by the service with a full playable range and matching duration.
+     * No application-signature fabrication or decryption of protected streams.
+     */
+    fun entitledStream(song: MusicTrack, cookie: String, quality: String): MusicTrack? {
+        require(song.id.matches(Regex("[0-9]{1,25}")))
+        val data = body(request("/luna/pc/track_v2",
+            payload = JSONObject().put("track_id", song.id).put("media_type", "track")
+                .put("queue_type", "favorite_track_playlist").put("scene_name", "library"),
+            cookie = cookie))
+        val seo = data.obj("seo_track")
+        val metadata = data.obj("track") ?: seo?.obj("track") ?: return null
+        if (metadata.text("id") != song.id) return null
+        val full = metadata.optLong("duration", metadata.optLong("duration_ms"))
+        if (full <= 0) return null
+        val range = metadata.obj("playable_range")
+        if (range != null && (range.optLong("start") != 0L ||
+                (range.optLong("duration") in 1L until (full - 1000L).coerceAtLeast(1L)))) return null
+        val player = data.obj("track_player") ?: seo?.obj("track_player") ?: return null
+        if (player.flag("is_preview") || player.flag("preview_only")) return null
+        val expiry = player.optLong("expire_at")
+        if (expiry in 1L..(System.currentTimeMillis() / 1000L)) return null
+        val model = when (val value = player.opt("video_model")) {
+            is JSONObject, is JSONArray -> value
+            is String -> runCatching { JSONObject(value) }.getOrNull()
+            else -> null
+        } ?: return null
+        data class Candidate(val url: String, val bitrate: Long, val lossless: Boolean)
+        val candidates = mutableListOf<Candidate>()
+        fun collect(node: Any?, inheritedDuration: Long, depth: Int, restrictedParent: Boolean) {
+            if (depth > 10 || candidates.size >= 50 || restrictedParent) return
+            when (node) {
+                is JSONArray -> for (index in 0 until node.length()) collect(node.opt(index), inheritedDuration, depth + 1, restrictedParent)
+                is JSONObject -> {
+                    val encryption = node.obj("encrypt_info") ?: node.obj("EncryptInfo") ?: node.obj("encryptInfo")
+                    val auth = node.text("play_auth", "PlayAuth", "spade_a", "encrypt_key")
+                    val protectedHere = auth.isNotBlank() || (encryption != null && encryption.length() > 0) ||
+                        node.flag("encrypted") || node.flag("is_encrypted") ||
+                        node.text("drm_type").let { it.isNotBlank() && it !in setOf("0", "none") }
+                    if (protectedHere) return
+                    val rawDuration = node.optDouble("video_duration", node.optDouble("duration", node.optDouble("Duration", 0.0)))
+                    val duration = if (rawDuration > 0) {
+                        if (rawDuration > 1000) rawDuration.toLong() else (rawDuration * 1000).toLong()
+                    } else inheritedDuration
+                    val url = node.text("main_url", "main_play_url", "MainPlayUrl", "MainUrl", "backup_url")
+                    if (duration >= full - 1000 && authorizedMediaUrl(url)) {
+                        val format = node.text("format", "Format", "codec_type", "vtype").lowercase()
+                        candidates += Candidate(url, node.optLong("bitrate", node.optLong("Bitrate")),
+                            format in setOf("flac", "alac", "wav", "ape"))
+                    }
+                    node.keys().asSequence().forEach { key -> collect(node.opt(key), duration, depth + 1, protectedHere) }
+                }
+            }
+        }
+        collect(model, 0, 0, player.text("play_auth", "spade_a", "PlayAuth").isNotBlank())
+        val choice = when (quality) {
+            "FLAC" -> candidates.filter { it.lossless }.maxByOrNull { it.bitrate }
+                ?: candidates.maxByOrNull { it.bitrate }
+            "128K" -> candidates.filter { !it.lossless }.minByOrNull { kotlin.math.abs(it.bitrate - 128000L) }
+            else -> candidates.filter { !it.lossless }.maxByOrNull { it.bitrate }
+        } ?: return null
+        return markStream(song, choice.url, "entitled-clear")
+    }
+
+    fun stream(song: MusicTrack, cookie: String?, quality: String): MusicTrack? {
+        if (!cookie.isNullOrBlank()) {
+            val authorized = try { entitledStream(song, cookie, quality) }
+                catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { null }
+            if (authorized != null) return authorized
+        }
+        return publicPreview(song)
+    }
+
+    /** Provider public H5 media only. Encrypted media and restricted full tracks are not altered. */
+    fun publicPreview(song: MusicTrack): MusicTrack? {
+        val data = body(seo(song))
+        val player = data.obj("track_player") ?: data.obj("seo_track")?.obj("track_player") ?: return null
+        if (player.text("play_auth", "PlayAuth", "spade_a").isNotBlank() ||
+            player.obj("encrypt_info")?.length()?.let { it > 0 } == true) return null
+        val model = player.obj("video_model") ?: runCatching { JSONObject(player.text("video_model")) }.getOrNull()
+            ?: return null
+        val candidates = model.rows("video_list")
+        val item = candidates.firstOrNull { candidate ->
+            candidate.text("spade_a", "play_auth", "PlayAuth", "encrypt_key", "drm_type")
+                .let { it.isBlank() || it == "0" || it == "none" } &&
+                candidate.obj("encrypt_info")?.length()?.let { it == 0 } != false &&
+                candidate.obj("EncryptInfo")?.length()?.let { it == 0 } != false &&
+                !candidate.flag("encrypted") && !candidate.flag("is_encrypted")
+        } ?: return null
+        val url = item.text("main_url", "backup_url")
+        val parsed = runCatching { url.toHttpUrl() }.getOrNull() ?: return null
+        val allowed = listOf("douyin.com", "qishui.com", "douyinvod.com", "bytecdn.cn",
+            "bytecdntp.com", "bytedance.com", "byted.org", "snssdk.com")
+        if (!parsed.isHttps || parsed.username.isNotEmpty() || parsed.password.isNotEmpty() ||
+            allowed.none { parsed.host == it || parsed.host.endsWith(".$it") } ||
+            !SafeNet.validAudio(url)) return null
+        return markStream(song, url, "public-preview")
+    }
+
+    fun profile(cookie: String): NeteaseAccountProfile {
+        require(sessionNames.any { name -> cookie.split(';').any { it.trim().startsWith("$name=") && it.substringAfter('=').isNotBlank() } })
+        val data = body(request("/luna/pc/me", cookie = cookie))
+        val info = data.obj("my_info") ?: data.obj("user") ?: data
+        val id = info.text("id").ifBlank { fail("未能验证汽水账号") }
+        val vip = when (info.text("is_vip").lowercase()) {
+            "1", "true" -> 1
+            "0", "false" -> 0
+            else -> -1
+        }
+        return NeteaseAccountProfile(id, info.text("nickname", "name"),
+            image(info.opt("medium_avatar_url") ?: info.opt("avatar_url") ?: info.opt("url_avatar")), vip)
+    }
+    fun userPlaylists(cookie: String): List<MusicCollection> {
+        val all = mutableListOf<MusicCollection>()
+        val seen = mutableSetOf<String>()
+        var cursor = ""
+        repeat(40) {
+            if (!seen.add(cursor)) fail("汽水歌单游标重复")
+            val data = body(request("/luna/pc/me/playlist",
+                mapOf("cursor" to cursor, "count" to "50"), cookie = cookie))
+            if (!data.has("playlists")) fail("汽水账号歌单格式异常")
+            all += data.rows("playlists").mapNotNull { playlist(it) }
+            if (!data.flag("has_more")) return all.distinctBy { it.id }
+            cursor = data.text("next_cursor").ifBlank { fail("汽水歌单缺少分页游标") }
+        }
+        fail("汽水歌单同步超过上限")
+    }
+    fun recent(cookie: String): List<NeteaseRecentPlay> {
+        val all = mutableListOf<NeteaseRecentPlay>()
+        val seen = mutableSetOf<String>()
+        var cursor = ""
+        repeat(10) {
+            if (!seen.add(cursor)) fail("汽水历史游标重复")
+            val data = body(request("/luna/pc/me/recently-played-media",
+                mapOf("cursor" to cursor, "count" to "50", "media_type" to "track", "scene" to ""), cookie = cookie))
+            if (!data.has("media") && data.flag("has_more")) fail("汽水收听记录格式异常")
+            all += data.rows("media").mapNotNull { row ->
+                val item = track(row) ?: return@mapNotNull null
+                val raw = row.optLong("play_start_timestamp")
+                val timestamp = if (raw in 1..10_000_000_000L) raw * 1000 else raw
+                if (timestamp <= 0) null else NeteaseRecentPlay(item, timestamp)
+            }
+            if (!data.flag("has_more") || all.size >= 100)
+                return all.distinctBy { "${it.track.id}:${it.playedAtMs}" }.sortedByDescending { it.playedAtMs }.take(100)
+            cursor = data.text("next_cursor").ifBlank { fail("汽水历史缺少分页游标") }
+        }
+        return all.distinctBy { "${it.track.id}:${it.playedAtMs}" }.take(100)
+    }
+
+    /** Host-scoped, per-attempt cookie jar; never uses the global WebView CookieManager. */
+    class Login(context: Context, private val trace: QishuiLoginTrace =
+        QishuiLoginTrace(SystemClock.elapsedRealtime())) {
+        private fun event(stage: QishuiLoginTrace.Stage, code: Int = 0,
+                          status: QishuiLoginTrace.Status = QishuiLoginTrace.Status.NONE) =
+            trace.add(stage, SystemClock.elapsedRealtime(), code, status)
+
+        private fun passportError(root: JSONObject, data: JSONObject): Int {
+            // Missing fields are permitted by the existing protocol; malformed
+            // present fields must never be interpreted as an explicit success.
+            val fields = listOf(data to "error_code", root to "error_code", root to "status_code")
+            var malformed = false
+            for ((objectValue, key) in fields) {
+                if (!objectValue.has(key) || objectValue.isNull(key)) continue
+                val code = QishuiLoginTrace.errorCode(objectValue.opt(key))
+                if (code == null) malformed = true
+                else if (code != 0) return code
+            }
+            if (malformed) {
+                event(QishuiLoginTrace.Stage.INVALID_RESPONSE)
+                fail("汽水平台响应中的错误码格式异常")
+            }
+            return 0
+        }
+        private val gate = PassportAttemptGate()
+        private val jar = mutableListOf<Cookie>()
+        private val browserPollCookies = linkedMapOf<String, String>()
+        // newBuilder normally shares dispatcher/pool; isolate them so closing a
+        // QR attempt cannot cancel another provider's music or profile requests.
+        private val transport = client.newBuilder()
+            .dispatcher(okhttp3.Dispatcher()).connectionPool(okhttp3.ConnectionPool())
+            .cookieJar(object : CookieJar {
+            override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+                synchronized(jar) {
+                    if (gate.isClosed()) return
+                    cookies.forEach { cookie ->
+                        jar.removeAll { it.name == cookie.name && it.domain == cookie.domain && it.path == cookie.path }
+                        if (cookie.expiresAt > System.currentTimeMillis()) jar += cookie
+                        // Subsequent native Set-Cookie wins for the same poll endpoint.
+                        if (cookie.matches(PassportCookieHandoff.POLL_URL.toHttpUrl()))
+                            browserPollCookies.remove(cookie.name)
+                    }
+                }
+            }
+            override fun loadForRequest(url: HttpUrl): List<Cookie> = synchronized(jar) {
+                if (gate.isClosed()) emptyList()
+                else {
+                    val native = jar.filter { it.expiresAt > System.currentTimeMillis() && it.matches(url) }
+                    if (!PassportCookieHandoff.pollTarget(url.scheme, url.host, url.port, url.encodedPath) ||
+                        browserPollCookies.isEmpty()) native
+                    else native.filterNot { it.name in browserPollCookies } +
+                        browserPollCookies.map { (name, value) ->
+                            Cookie.Builder().name(name).value(value).hostOnlyDomain(url.host)
+                                .path(url.encodedPath).secure().build()
+                        }
+                }
+            }
+        }).build()
+        private val device = context.applicationContext.getSharedPreferences("qishui_qr_device_v1", Context.MODE_PRIVATE)
+        private fun identifier(key: String, count: Int): String = synchronized(device) {
+            device.getString(key, null)?.takeIf { it.length == count && it.all(Char::isDigit) }
+                ?: SecureRandom().let { random ->
+                    (1 + random.nextInt(9)).toString() + (1 until count).joinToString("") { random.nextInt(10).toString() }
+                }.also { device.edit().putString(key, it).apply() }
+        }
+        private val deviceId = identifier("device_id", 16)
+        private val installId = identifier("install_id", 15)
+        private val identity = passport + mapOf("device_id" to deviceId, "did" to deviceId,
+            "install_id" to installId, "iid" to installId)
+        private var token = ""
+        private var frontier = "true"
+        private var deadline = 0L
+        private var lastPoll = 0L
+        private var scanObserved = false
+        private var transientFailures = 0
+        private var nextPollAt = 0L
+        private var processingSince = -1L
+        private val responseSession = linkedMapOf<String, String>()
+
+        fun create(): Bitmap {
+            check(!gate.isClosed()) { "登录会话已关闭" }
+            scanObserved = false
+            transientFailures = 0
+            nextPollAt = 0L
+            processingSince = -1L
+            lastPoll = 0L
+            responseSession.clear()
+            event(QishuiLoginTrace.Stage.QR_REQUEST)
+            val root = request("/passport/web/get_qrcode/", identity +
+                mapOf("next" to PC, "need_logo" to "false", "need_short_url" to "false", "is_new_login" to "1"),
+                transport = transport, businessCheck = false)
+            val data = body(root)
+            val error = passportError(root, data)
+            event(QishuiLoginTrace.Stage.QR_RESPONSE, error)
+            if (error != 0) {
+                event(QishuiLoginTrace.Stage.REJECTED, error)
+                fail("汽水二维码请求未获批准（$error）")
+            }
+            token = data.text("token").ifBlank { fail("汽水音乐未返回扫码令牌") }
+            frontier = data.text("is_frontier").ifBlank { "true" }
+            // The newer libresoda QR-LOGIN document uses the server's original index URL;
+            // never manufacture or log the scan token.
+            val scan = data.text("qrcode_index_url")
+            val url = runCatching { scan.toHttpUrl() }.getOrNull() ?: fail("汽水二维码内容无效")
+            if (!url.isHttps || url.host != "bff-pc.qishui.com" || url.username.isNotEmpty() || url.password.isNotEmpty())
+                fail("汽水二维码地址未通过安全检查")
+            val ttl = data.optLong("expire_time", 180)
+            val seconds = (if (ttl > 1_000_000_000L) ttl - System.currentTimeMillis() / 1000 else ttl).coerceIn(1L, 600L)
+            val now = SystemClock.elapsedRealtime()
+            deadline = now + seconds * 1000
+            check(gate.start(deadline, now)) { "二维码会话已失效，请重新扫码" }
+            event(QishuiLoginTrace.Stage.QR_READY)
+            val matrix = QRCodeWriter().encode(scan, BarcodeFormat.QR_CODE, 320, 320)
+            return Bitmap.createBitmap(IntArray(320 * 320) { index ->
+                if (matrix[index % 320, index / 320]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+            }, 320, 320, Bitmap.Config.ARGB_8888)
+        }
+        sealed interface State {
+            data object Waiting : State
+            data object Scanned : State
+            data object Expired : State
+            data object Processing : State
+            data object Deferred : State
+            data object RateLimited : State
+            class Rejected(val code: Int, val observedScan: Boolean) : State
+            class Verify(val code: Int, val request: PassportVerificationRequest?) : State
+            class Confirmed(val cookie: String, val profile: NeteaseAccountProfile) : State
+        }
+        fun poll(): State {
+            if (token.isBlank() || !gate.canPoll(SystemClock.elapsedRealtime())) return State.Expired
+            if (SystemClock.elapsedRealtime() < nextPollAt ||
+                SystemClock.elapsedRealtime() - lastPoll < 2500L) return State.Deferred
+            lastPoll = SystemClock.elapsedRealtime()
+            val root = request("/passport/web/check_qrconnect/", identity,
+                form = mapOf("token" to token, "is_frontier" to frontier, "need_logo" to "false",
+                    "need_short_url" to "false", "is_new_login" to "1", "next" to PC),
+                transport = transport, businessCheck = false)
+            val data = body(root)
+            val status = data.text("status", "qr_status").ifBlank { root.text("status", "qr_status") }.lowercase()
+            val error = passportError(root, data)
+            event(QishuiLoginTrace.Stage.POLL_RESPONSE, error, QishuiLoginTrace.status(status))
+            if (!gate.canPoll(SystemClock.elapsedRealtime())) return State.Expired
+            val offeredPage = if (error == 2046 || error == 1049)
+                PassportVerificationRequest.page(root, data) else null
+            // An explicitly offered official page is a user-driven challenge, not a successful login.
+            // Do not construct challenge URLs or execute private SDK assets.
+            if (error == 2046 || (error == 1049 && offeredPage != null)) {
+                val page = offeredPage
+                val id = gate.beginVerification(SystemClock.elapsedRealtime())
+                    ?: fail("汽水仍要求额外安全验证或会话已过期，请使用官方授权入口重新扫码")
+                val request = page?.let {
+                    PassportVerificationRequest.create(id, it, synchronized(jar) { jar.toList() }, deadline)
+                }
+                event(if (request == null) QishuiLoginTrace.Stage.VERIFICATION_UNAVAILABLE
+                    else QishuiLoginTrace.Stage.VERIFICATION_READY, error)
+                return State.Verify(error, request)
+            }
+            if (error in setOf(2, 10001) || status in setOf("expired", "cancelled", "canceled", "timeout", "-1")) return State.Expired
+            // Coda QishuiMusicAPI: 1049 is transient only after a scan was observed.
+            scanObserved = scanObserved || status in setOf("1", "scanned", "scaned", "3", "confirmed", "success", "confirm")
+            // Only accept session fields from a successful platform response.
+            if (error != 0) {
+                if (QishuiLoginRetryPolicy.canRetry(error, scanObserved, transientFailures)) {
+                    transientFailures++
+                    nextPollAt = SystemClock.elapsedRealtime() + 5000L
+                    return if (error == 7) State.RateLimited else processing()
+                }
+                event(QishuiLoginTrace.Stage.REJECTED, error)
+                android.util.Log.w("NailongLogin", "Qishui rejected: code=$error scanObserved=$scanObserved")
+                return State.Rejected(error, scanObserved)
+            }
+            data.text("session_cookie").split(';').forEach { pair ->
+                val name = pair.substringBefore('=').trim()
+                val value = pair.substringAfter('=', "").trim()
+                if (name in profileNames && value.isNotBlank() && value.none { it == '\r' || it == '\n' })
+                    responseSession[name] = value
+            }
+            transientFailures = 0
+            nextPollAt = 0L
+            if (status in setOf("new", "unscanned", "0", "waiting") && !scanObserved) {
+                processingSince = -1L
+                return State.Waiting
+            }
+            if (status in setOf("1", "scanned", "scaned")) {
+                if (processingSince < 0L) return State.Scanned
+                return processing()
+            }
+            if (status !in setOf("3", "confirmed", "success", "confirm") && !data.flag("logged_in"))
+                return processing()
+
+            event(QishuiLoginTrace.Stage.CONFIRMATION_REPORTED)
+            // The service may supply a short, provider-owned completion redirect.
+            val redirect = runCatching { data.text("redirect_url").toHttpUrl() }.getOrNull()
+            if (redirect != null && redirect.isHttps && redirect.username.isEmpty() && redirect.password.isEmpty() &&
+                redirect.host in setOf("api.qishui.com", "bff-pc.qishui.com")) {
+                transport.newCall(Request.Builder().url(redirect).get().build()).execute().use { }
+            }
+            val responseCookies = data.text("session_cookie").split(';').mapNotNull { pair ->
+                val name = pair.substringBefore('=').trim()
+                val value = pair.substringAfter('=', "").trim()
+                if (name in profileNames && value.isNotBlank() && !value.contains('\r') && !value.contains('\n'))
+                    name to value else null
+            }.toMap()
+            val providerCookies = synchronized(jar) {
+                jar.filter { it.domain == "qishui.com" || it.domain == "api.qishui.com" }
+                    .filter { it.name in profileNames && it.expiresAt > System.currentTimeMillis() }
+                    .associate { it.name to it.value }
+            } + responseSession + responseCookies
+            if (sessionNames.none { !providerCookies[it].isNullOrBlank() }) {
+                event(QishuiLoginTrace.Stage.SESSION_NOT_ISSUED)
+                return processing()
+            }
+            val cookie = providerCookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
+            // A QR status alone is not proof that the account can be used.
+            event(QishuiLoginTrace.Stage.PROFILE_CHECK)
+            val profile = profile(cookie)
+            event(QishuiLoginTrace.Stage.PROFILE_OK)
+            if (!gate.canPoll(SystemClock.elapsedRealtime())) return State.Expired
+            return State.Confirmed(cookie, profile)
+        }
+
+        // A completed scan must not remain stuck indefinitely waiting for a session.
+        private fun processing(): State {
+            val now = SystemClock.elapsedRealtime()
+            if (processingSince < 0L) processingSince = now
+            if (LoginAttemptLimits.processingExpired(processingSince, now))
+                fail("汽水平台长时间未签发有效会话，请在官方 App 检查授权状态后刷新二维码")
+            return State.Processing
+        }
+
+        /** Only the original attempt may consume the hosted page's non-account state.
+         * A subsequent server confirmation and authenticated profile remain mandatory. */
+        fun resumeAfterVerification(id: String, pollCookies: String): Boolean {
+            if (!gate.resume(id, SystemClock.elapsedRealtime())) return false
+            synchronized(jar) {
+                if (gate.isClosed()) return false
+                browserPollCookies.clear()
+                browserPollCookies.putAll(PassportCookieHandoff.parse(pollCookies))
+            }
+            processingSince = -1L
+            transientFailures = 0
+            nextPollAt = 0L
+            lastPoll = 0L
+            event(QishuiLoginTrace.Stage.VERIFICATION_RETURN)
+            android.util.Log.i("NailongLogin", "Hosted verification returned to original QR attempt")
+            return true
+        }
+
+        fun remainingVerificationMillis(): Long =
+            (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+
+        fun close() {
+            gate.close()
+            transport.dispatcher.cancelAll()
+            transport.connectionPool.evictAll()
+            synchronized(jar) { jar.clear(); browserPollCookies.clear() }
+            responseSession.clear()
+            token = ""
+        }
+    }
+}

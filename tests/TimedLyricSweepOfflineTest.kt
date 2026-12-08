@@ -28,5 +28,17 @@ fun main() {
     val instant = TimedLyricSweep(listOf(LyricWord("A", 100, 0)), floatArrayOf(20f), 10f)
     near(instant.lineEdge(99), -20f)
     near(instant.lineEdge(100), 20f)
-    println("PASS timed lyric sweep: continuous motion, boundary, gaps, overlap, zero duration, backward seek")
+    val sustained = LyricWord("长", 1000, 1400)
+    val motion = TimedWordMotion
+    near(motion.envelope(999, sustained), 0f)
+    near(motion.envelope(1000, sustained), 0f)
+    near(motion.envelope(2000, sustained), 1f)
+    val release = motion.envelope(2500, sustained)
+    check(release in 0.01f..0.99f)
+    near(motion.envelope(2700, sustained), 0f)
+    near(motion.envelope(2500, sustained), release) // deterministic after seek
+    check(motion.emphasis(sustained) > 0f)
+    near(motion.emphasis(words.first()), 0f)
+    near(motion.envelope(100, LyricWord("A", 100, 0)), 0f)
+    println("PASS timed lyric sweep: timing, gaps, overlap, zero duration, lift, release and backward seek")
 }

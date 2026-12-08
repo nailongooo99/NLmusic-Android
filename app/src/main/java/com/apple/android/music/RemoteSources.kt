@@ -2,10 +2,9 @@ package com.apple.android.music
 
 import android.content.Context
 import android.net.Uri
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
 
 /**
  * Always-on cloud source URL index, independent from user-editable sources.
@@ -26,7 +25,7 @@ class RemoteSources(context: Context) {
     suspend fun refresh(): Boolean = withContext(Dispatchers.IO) {
         try {
             InteractionNetworkGate.awaitIdle()
-            val request = URL(indexUrl).openConnection() as HttpURLConnection
+            val request = SafeNet.connect(indexUrl, connectTimeoutMs = 7000, readTimeoutMs = 9000)
             request.connectTimeout = 7000
             request.readTimeout = 9000
             request.instanceFollowRedirects = false
@@ -51,6 +50,8 @@ class RemoteSources(context: Context) {
                 prefs.edit().putString("urls", parsed.joinToString("\n")).apply()
                 true
             } finally { request.disconnect() }
+        } catch (cancel: CancellationException) {
+            throw cancel
         } catch (error: Exception) {
             lastRefreshIssue = "云端音源清单访问失败：${error.message?.take(100) ?: "连接异常"}"
             false

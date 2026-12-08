@@ -4,7 +4,9 @@ import java.net.URI
 import java.net.URL
 import java.net.HttpURLConnection
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
+import java.net.URLDecoder
+import java.io.IOException
 
 /** Link shapes are taken from LX Music mobile's five songList.js providers.
  * Only recognized public playlist paths and bounded provider share redirects are accepted.
@@ -21,6 +23,8 @@ object PlaylistLinks {
         "kugou.com" to Platform.KUGOU,
         "kuwo.cn" to Platform.KUWO,
         "migu.cn" to Platform.MIGU,
+        "music.douyin.com" to Platform.QISHUI,
+        "qishui.com" to Platform.QISHUI,
     )
     // Existing generic shorteners may redirect to a provider, but their own IDs
     // must never be interpreted as playlist IDs.
@@ -30,7 +34,7 @@ object PlaylistLinks {
         platformDomains.entries.firstOrNull { (domain, _) ->
             host == domain || host.endsWith(".$domain")
         }?.value
-    private val sharedUrlPattern = Regex("""https://[^\s<>"“”‘’'()\[\]（）【】]+""", RegexOption.IGNORE_CASE)
+    private val sharedUrlPattern = Regex("""https?://[^\s<>"“”‘’'()\[\]（）【】]+""", RegexOption.IGNORE_CASE)
 
     private fun sharedUrls(input: String): List<String> {
         // Clipboard captions/Markdown and HTML can escape the separator. Normalize only
@@ -38,6 +42,7 @@ object PlaylistLinks {
         val text = input.trim().replace("\\&", "&").replace("&amp;", "&", ignoreCase = true)
         return sharedUrlPattern.findAll(text)
             .map { it.value.trimEnd('。', '，', '、', ',', ';', '；', '*') }
+            .map { upgradeShortShare(it) }
             .distinct().toList()
     }
 
@@ -52,102 +57,167 @@ object PlaylistLinks {
         }
     }
 
-    // LX getListId -> handleParseId: resolve only known public provider share hosts.
-    // No arbitrary links, credentials, HTTP downgrade, or unbounded response reads.
-    suspend fun resolve(input: String, fallback: Platform): MusicCollection? = withContext(Dispatchers.IO) {
-        parse(input, fallback)?.let { return@withContext it }
-        if (input.length !in 1..1200) return@withContext null
-        var target = sharedUrls(input).firstOrNull { trustedUri(it) != null }
-            ?: return@withContext null
-        repeat(4) {
-            if (trustedUri(target) == null) return@withContext null
-            val connection = runCatching { SafeNet.requirePublicHost(target); (URL(target).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false
-                connectTimeout = 5000
-                readTimeout = 5000
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Android)")
-            } }.getOrNull() ?: return@withContext null
-            try {
-                if (connection.responseCode !in setOf(301, 302, 303, 307, 308)) return@withContext null
-                val location = connection.getHeaderField("Location") ?: return@withContext null
-                target = URL(URL(target), location).toString()
-                // Validate the actual Location URI before extracting its ID or
-                // opening another connection; never scan an untrusted redirect's text.
-                if (trustedUri(target) == null) return@withContext null
-                parseCandidate(target, fallback)?.let { return@withContext it }
-            } catch (_: java.io.IOException) { return@withContext null }
-            finally { connection.disconnect() }
+    // The LX Migu share example starts with http://c.migu.cn. Upgrade only
+    // recognized short-link hosts; never open a cleartext connection or downgrade TLS.
+    private fun upgradeShortShare(raw: String): String {
+        val uri = runCatching { URI(raw) }.getOrNull() ?: return raw
+        val host = uri.host?.lowercase()?.removeSuffix(".") ?: return raw
+        return if (uri.scheme.equals("http", true) && uri.userInfo == null && uri.port == -1 &&
+            (host in redirectOnlyHosts || host == "c.migu.cn")) "https://" + raw.substringAfter("://") else raw
+    }
+
+    private const val MAX_SHARE_TEXT = 8192
+    private val numeric = Regex("[0-9]{1,20}")
+    private val token = Regex("[A-Za-z0-9_-]{1,70}")
+    private val gcid = Regex("gcid_[A-Za-z0-9_]{1,65}")
+    private val mixed = Regex("kg-mix-([A-Za-z0-9_-]{1,70})\\.([A-Za-z0-9_-]{1,70})")
+    internal fun isMixedId(id: String) = mixed.matches(id)
+    internal fun mixedParts(id: String): Pair<String, String>? = mixed.matchEntire(id)?.let {
+        it.groupValues[1] to it.groupValues[2]
+    }
+    private fun positiveId(value: String?) = value?.takeIf { numeric.matches(it) && it.any { c -> c != '0' } }
+    private fun decode(value: String): String? = runCatching { URLDecoder.decode(value, "UTF-8") }.getOrNull()
+    private fun queryValues(query: String?): Map<String, String> = buildMap {
+        query.orEmpty().split('&').forEach { pair ->
+            val key = decode(pair.substringBefore('='))?.lowercase() ?: return@forEach
+            val value = decode(pair.substringAfter('=', "")) ?: return@forEach
+            // Never reinterpret a nested URL as query parameters or choose a later duplicate.
+            if (key !in this) put(key, value)
+        }
+    }
+
+    // LX getListId / handleParseId: bounded official-host redirects. Kugou's
+    // getUserListDetail also accepts the global_collection_id embedded in a share HTML page.
+    suspend fun resolve(input: String, fallback: Platform): MusicCollection? = runInterruptible(Dispatchers.IO) {
+        parse(input, fallback)?.let { return@runInterruptible it }
+        if (input.length !in 1..MAX_SHARE_TEXT) return@runInterruptible null
+        for (candidate in sharedUrls(input).filter { trustedUri(it) != null }.take(3)) {
+            resolveShare(candidate, fallback)?.let { return@runInterruptible it }
         }
         null
     }
 
+    private fun resolveShare(candidate: String, fallback: Platform): MusicCollection? {
+        var target = candidate
+        val visited = mutableSetOf<String>()
+        repeat(5) { hop ->
+            val uri = trustedUri(target) ?: return null
+            if (!visited.add(target)) return null
+            parseCandidate(target, fallback)?.let { return it }
+            val connection = try {
+                InteractionNetworkGate.awaitIdleOnWorker()
+                SafeNet.requirePublicHost(target)
+                (URL(target).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 11_0 like Mac OS X) AppleWebKit/604.1.38 Mobile/15A372 Safari/604.1")
+                }
+            } catch (_: IOException) { return null }
+            try {
+                val code = connection.responseCode
+                if (code in setOf(301, 302, 303, 307, 308)) {
+                    if (hop == 4) return null
+                    val location = connection.getHeaderField("Location") ?: return null
+                    target = URL(URL(target), location).toString()
+                    // Only a validated destination can be parsed or opened.
+                    if (trustedUri(target) == null) return null
+                } else {
+                    val host = uri.host.lowercase().removeSuffix(".")
+                    if (code == 200 && platformForHost(host) == Platform.KUGOU &&
+                        uri.path.orEmpty().let { it.startsWith("/songlist/") || it.startsWith("/share/") || it.endsWith("/zlist.html") }) {
+                        val bytes = connection.inputStream.use { InteractionNetworkGate.readLimited(it, 512 * 1024) }
+                        if (bytes.size <= 512 * 1024) {
+                            val global = Regex(""""global_collection_id"\s*:\s*"([A-Za-z0-9_-]{1,70})"""")
+                                .find(bytes.toString(Charsets.UTF_8))?.groupValues?.get(1)
+                            if (global != null) return collection("kg-global-$global", Platform.KUGOU)
+                        }
+                    }
+                    return null
+                }
+            } catch (_: IOException) { return null }
+            finally { connection.disconnect() }
+        }
+        return null
+    }
+
     fun parse(input: String, fallback: Platform): MusicCollection? {
         val pasted = input.trim()
-        if (pasted.length !in 1..1200) return null
-        // LX tx/songList.js getListId uses /playlist/<id> or id=<id>. A direct ID
-        // needs no share-page request. Check each URL so a truncated Markdown label
-        // does not hide the complete official URL in its link destination.
-        if (pasted.matches(Regex("[0-9]{1,20}"))) return parseCandidate(pasted, fallback)
+        if (pasted.length !in 1..MAX_SHARE_TEXT) return null
+        if (numeric.matches(pasted) || (fallback == Platform.KUGOU &&
+                (gcid.matches(pasted) || pasted.matches(Regex("id_[0-9]{1,20}")))) ||
+            (fallback == Platform.KUWO && pasted.matches(Regex("digest-[58]__[0-9]{1,20}"))))
+            return parseCandidate(pasted, fallback)
         return sharedUrls(pasted).firstNotNullOfOrNull { parseCandidate(it, fallback) }
     }
 
-    private fun parseCandidate(raw: String, fallback: Platform): MusicCollection? {
-        val id: String
-        val platform: Platform
-        if (raw.matches(Regex("[0-9]{1,20}"))) {
-            id = if (fallback == Platform.KUGOU) "kg-code-$raw" else raw
-            platform = fallback
-        } else {
-            val link = trustedUri(raw) ?: return null
-            val host = link.host?.lowercase()?.removeSuffix(".") ?: return null
-            platform = platformForHost(host) ?: return null
-            val target = (link.rawPath.orEmpty() + "?" + link.rawQuery.orEmpty() + "#" + link.rawFragment.orEmpty())
-            val special = when (platform) {
-                Platform.KUGOU -> {
-                    val global = Regex("[?&]global_collection_id=([A-Za-z0-9_-]{1,70})(?=[&#]|$)").find(target)?.groupValues?.get(1)
-                    val chain = Regex("[?&]chain=([A-Za-z0-9_-]{1,70})(?=[&#]|$)").find(target)?.groupValues?.get(1)
-                    when {
-                        global != null -> "kg-global-$global"
-                        chain != null -> "kg-chain-$chain"
-                        else -> Regex("/share/([A-Za-z0-9_-]{1,70})\\.html(?=[?&#]|$)").find(target)
-                            ?.groupValues?.get(1)?.let { "kg-chain-$it" }
-                    }
-                }
-                Platform.KUWO -> if (link.rawPath.orEmpty().contains("/bodian/")) {
-                    val listId = Regex("[?&]playlistId=([0-9]{1,20})(?=[&#]|$)").find(target)?.groupValues?.get(1)
-                    val source = Regex("[?&]source=([45])(?=[&#]|$)").find(target)?.groupValues?.get(1)
-                    if (listId != null && source != null) "kw-bd-${source}-$listId" else null
-                } else null
-                else -> null
-            }
-            val patterns = when (platform) {
-                // Both /n/ryqq/ and /n/ryqq_v2/ share the same /playlist/<ID> form.
-                // LX's secondary rule also recognizes share ?id=<ID> links. Match the
-                // complete numeric value, including i2.y.qq.com/n3/.../playlist.html.
-                Platform.QQ -> listOf("/playlist/(\\d+)(?=[/?#.]|$)", "/playsquare/(\\d+)\\.html",
-                    "[?&](?:id|disstid)=(\\d+)(?=[&#]|$)")
-                Platform.NETEASE -> listOf("[?&]id=(\\d+)", "/playlist/(\\d+)")
-                Platform.KUGOU -> listOf("/special/single/(\\d+)\\.html", "/plist/list/(\\d+)",
-                    "/songlist/(\\d+)", "/special/single/(\\d+)")
-                Platform.KUWO -> listOf("/playlist_detail/(\\d+)", "/playlist/(\\d+)", "[?&]pid=(\\d+)")
-                // LX mg/songList.js getListDetail recognizes both playlistId and
-                // id in a playlist URL, e.g. h5.nf.migu.cn/.../playlist/index.html?id=...
-                Platform.MIGU -> listOf("/playlist/(\\d+)", "[?&]playlistId=(\\d+)",
-                    "/playlist(?:/index\\.html)?\\?(?:[^#]*&)?id=(\\d+)(?=[&#]|$)")
-            }
-            id = special ?: patterns.firstNotNullOfOrNull { pattern ->
-                Regex(pattern, RegexOption.IGNORE_CASE).find(target)?.groupValues?.get(1)
-            } ?: return null
+    private fun collection(id: String, platform: Platform): MusicCollection? {
+        val valid = positiveId(id) != null || when (platform) {
+            Platform.KUGOU -> id.matches(Regex("kg-(?:code-[0-9]{1,20}|global-[A-Za-z0-9_-]{1,70}|chain-[A-Za-z0-9_-]{1,70}|gcid-[A-Za-z0-9_]{1,65})")) || isMixedId(id)
+            Platform.KUWO -> id.matches(Regex("kw-bd-[45]-[0-9]{1,20}|digest-[58]__[0-9]{1,20}"))
+            else -> false
         }
-        // Keep links bounded and consistent with the persisted playlist ID schema.
-        if (!id.matches(Regex("[0-9]{1,20}")) &&
-            !(platform == Platform.KUGOU && id.matches(Regex("kg-(?:code-[0-9]{1,20}|global-[A-Za-z0-9_-]{1,70}|chain-[A-Za-z0-9_-]{1,70})"))) &&
-            !(platform == Platform.KUWO && id.matches(Regex("kw-bd-[45]-[0-9]{1,20}")))) return null
-        // QQ's JSON numeric disstid must fit JavaScript's exact integer range; never use 0.
-        if (platform == Platform.QQ && id.toLongOrNull()?.let {
-                it in 1L..9_007_199_254_740_991L
-            } != true) return null
+        if (!valid || (platform == Platform.QQ &&
+                id.toLongOrNull()?.let { it in 1L..9_007_199_254_740_991L } != true)) return null
         return MusicCollection(id, "已导入 · ${platform.title} $id", platform,
             CollectionKind.PLAYLIST, subtitle = "点击读取该歌单歌曲")
+    }
+
+    private fun parseCandidate(raw: String, fallback: Platform): MusicCollection? {
+        if (numeric.matches(raw)) {
+            val id = positiveId(raw) ?: return null
+            return collection(if (fallback == Platform.KUGOU) "kg-code-$id" else id, fallback)
+        }
+        if (fallback == Platform.KUGOU && gcid.matches(raw)) return collection("kg-gcid-${raw.removePrefix("gcid_")}", fallback)
+        if (fallback == Platform.KUGOU && raw.startsWith("id_"))
+            return positiveId(raw.removePrefix("id_"))?.let { collection(it, fallback) }
+        if (fallback == Platform.KUWO && raw.matches(Regex("digest-[58]__[0-9]{1,20}")))
+            return collection(raw, fallback)
+        val link = trustedUri(raw) ?: return null
+        val host = link.host?.lowercase()?.removeSuffix(".") ?: return null
+        val platform = platformForHost(host) ?: return null
+        val path = link.path.orEmpty()
+        val fragment = link.rawFragment.orEmpty()
+        // NetEase and Migu use SPA hash routes. Don't inspect arbitrary query text for IDs.
+        val route = if (fragment.startsWith("/")) decode(fragment.substringBefore('?')).orEmpty() else path
+        val params = queryValues(if (fragment.startsWith("/") && '?' in fragment) fragment.substringAfter('?') else link.rawQuery)
+        fun number(vararg keys: String) = keys.firstNotNullOfOrNull { positiveId(params[it]) }
+        fun pathId(pattern: String) = positiveId(Regex(pattern, RegexOption.IGNORE_CASE).find(route)?.groupValues?.get(1))
+        fun hasRoute(vararg parts: String) = parts.any { route.contains(it, ignoreCase = true) }
+        val id = when (platform) {
+            Platform.QQ -> pathId("/playlist/([0-9]{1,20})(?=/|\\.html(?:/|$)|$)")
+                ?: pathId("/playsquare/([0-9]{1,20})\\.html$")
+                ?: if (hasRoute("/playlist", "/taoge", "/playsquare", "/share", "/diss")) number("id", "disstid") else null
+            Platform.NETEASE -> pathId("/playlist/([0-9]{1,20})(?=/|$)")
+                ?: if (hasRoute("/playlist", "/songlist")) number("id") else null
+            Platform.KUGOU -> {
+                val global = params["global_collection_id"]?.takeIf { token.matches(it) }
+                val chain = params["chain"]?.takeIf { token.matches(it) }
+                val code = Regex("/songlist/(gcid_[A-Za-z0-9_]{1,65})(?:/|$)").find(route)?.groupValues?.get(1)
+                val cid = params["src_cid"]?.takeIf { Regex("[A-Za-z0-9_]{1,65}").matches(it) &&
+                    route.trimEnd('/') in setOf("/songlist", "/songlist/$it", "/songlist/gcid_$it") }
+                when {
+                    global != null && chain != null -> "kg-mix-$global.$chain"
+                    global != null -> "kg-global-$global"
+                    chain != null -> "kg-chain-$chain"
+                    code != null -> "kg-gcid-${code.removePrefix("gcid_")}"
+                    else -> pathId("/special/single/([0-9]{1,20})(?:\\.html)?(?:/|$)")
+                        ?: pathId("/(?:plist/list|songlist)/([0-9]{1,20})(?:/|$)")
+                        ?: Regex("/share/([A-Za-z0-9_-]{1,70})\\.html$").find(route)?.groupValues?.get(1)?.let { "kg-chain-$it" }
+                        ?: cid?.let { "kg-gcid-${it.removePrefix("gcid_")}" }
+                }
+            }
+            Platform.KUWO -> if (hasRoute("/bodian/")) {
+                val listId = number("playlistid")
+                val source = params["source"]
+                if (listId != null && source in setOf("4", "5")) "kw-bd-$source-$listId" else null
+            } else pathId("/playlist(?:_detail)?/([0-9]{1,20})(?:/|$)")
+                ?: if (hasRoute("/playlist", "/playListInfo")) number("pid", "playlistid") else null
+            Platform.QISHUI -> pathId("/playlist/([0-9]{1,25})(?:/|$)")
+                ?: if (hasRoute("/playlist")) number("playlist_id", "id") else null
+            Platform.MIGU -> pathId("/playlist/([0-9]{1,20})(?:/|$)")
+                ?: if (hasRoute("/playlist")) number("playlistid", "id") else null
+        } ?: return null
+        return collection(id, platform)
     }
 }

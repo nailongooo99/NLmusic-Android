@@ -29,8 +29,9 @@ checks = {
         and 'val quality: DownloadQuality = DownloadQuality.HIGH' in rules and 'val template: String = "歌名-歌手"' in rules
         and all(f'val {p}: Boolean = true' in rules for p in ['writeTags','embedPicture','embedLyrics','embedTranslation','embedRomanization','embedEnhanced']),
     'settings persist independently': all(k in model for k in ['download.path','download.quality','download.template','download.tags','download.picture','download.lyrics','download.translation','download.romanization','download.enhanced']),
-    'single source and no automatic fallback for download': 'downloadOnly = true' in task and 'val candidates = if (downloadOnly) listOfNotNull(' in engine
-        and 'track.platform.key !in explicitlyDeclared' in engine and 'requested.lowercase() !in availableQualities' in engine,
+    'single source with optional descending quality attempts': 'downloadOnly = true' in task and 'val c = if (downloadOnly) listOfNotNull(' in engine
+        and 'track.platform.key !in explicitlyDeclared' in engine and 'requested.lowercase() !in availableQualities' in engine
+        and 'downloadSource = source' in task and 'settings.tryQualities' in task and 'allowLowerQuality' in rules,
     'HEAD size optional and GET validated': '"HEAD", 5_000' in task and '"GET", 30_000' in task
         and 'DownloadRules.badType(type)' in task and 'DownloadRules.detectedExtension(first)' in task and 'downloaded != expected' in task,
     'media store pending, no overwrite, cleanup': 'MediaStore.VOLUME_EXTERNAL_PRIMARY' in task and 'MediaStore.Downloads.IS_PENDING, 1' in task

@@ -9,11 +9,15 @@
 
 package io.github.neoruaa.glasmio.glass.render.effects
 
+import android.util.LruCache
 import androidx.annotation.FloatRange
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.TileMode
 import io.github.neoruaa.glasmio.glass.render.BackdropEffectScope
 import io.github.neoruaa.glasmio.glass.render.isRenderEffectSupported
+
+private data class SimpleBlurKey(val radius: Float, val edge: TileMode)
+private val simpleBlurCache = LruCache<SimpleBlurKey, BlurEffect>(32)
 
 fun BackdropEffectScope.blur(
     @FloatRange(from = 0.0) radius: Float,
@@ -28,11 +32,13 @@ fun BackdropEffectScope.blur(
         }
     }
 
-    renderEffect =
-        BlurEffect(
-            renderEffect,
-            radius,
-            radius,
-            edgeTreatment
-        )
+    val input = renderEffect
+    renderEffect = if (input == null) {
+        val key = SimpleBlurKey(radius, edgeTreatment)
+        synchronized(simpleBlurCache) {
+            simpleBlurCache.get(key) ?: BlurEffect(radius, radius, edgeTreatment).also {
+                simpleBlurCache.put(key, it)
+            }
+        }
+    } else BlurEffect(input, radius, radius, edgeTreatment)
 }

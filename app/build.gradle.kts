@@ -8,13 +8,17 @@ val analyticsEndpointLiteral = "\"" + analyticsEndpoint.replace("\\", "\\\\").re
     .replace("\n", "\\n").replace("\r", "\\r") + "\""
 android {
     namespace = "com.apple.android.music"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
     defaultConfig {
         applicationId = "com.apple.android.music"
         minSdk = 33
         targetSdk = 37
-        versionCode = 4
-        versionName = "3.1"
+        versionCode = 7
+        versionName = "3.4"
         buildConfigField("String", "ANALYTICS_ENDPOINT", analyticsEndpointLiteral)
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -25,10 +29,21 @@ android {
     }
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro")
         }
+    }
+}
+// Keep the existing Debug signing key; explicitly include legacy JAR
+// signatures for APK inspection tools, alongside modern APK signatures.
+// Only Release is affected; Debug keeps its existing signing scheme.
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.signingConfig.enableV1Signing.set(true)
+        variant.signingConfig.enableV2Signing.set(true)
+        variant.signingConfig.enableV3Signing.set(true)
     }
 }
 dependencies {
@@ -44,6 +59,12 @@ dependencies {
     implementation(project(":glasmio-scaffold"))
     implementation(project(":glasmio-preference"))
     implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.1")
+    implementation("androidx.datastore:datastore-preferences:1.3.0")
+    implementation(platform(libs.androidx.compose.bom))
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     // LX Mobile's TrackPlayer delegates Android audio to ExoPlayer. Media3 supports SAF/HTTPS.
     // Media3 CacheDataSource and SimpleCache live in the datasource module, not datasource-cache.
@@ -51,6 +72,9 @@ dependencies {
     implementation("androidx.media3:media3-database:1.11.1")
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
+    implementation("androidx.media3:media3-datasource-okhttp:1.11.1")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.google.zxing:core:3.5.3")
     // COUI 17 components are composed only when the user selects ColorOS流体.
     // Keep the Android-only artifact version aligned with the uploaded coui-coui17 source (2.1.0).
     implementation("io.github.suqi8.coui.kmp:coui-ui-android:2.1.0")
@@ -60,4 +84,7 @@ dependencies {
     // Android-native tag writer, aligned with CurrentMusicX (LGPL-3.0 option).
     implementation("net.jthink:jaudiotagger:3.0.1")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:core-ktx:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
 }

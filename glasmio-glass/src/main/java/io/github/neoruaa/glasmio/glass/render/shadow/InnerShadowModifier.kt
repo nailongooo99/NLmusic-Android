@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.nativePaint
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
@@ -137,11 +138,11 @@ internal class InnerShadowNode(
         }
         val nextTint = effect.color.copy(alpha = 1f).toArgb()
         if (tint != nextTint) {
-            compositingPaint.asFrameworkPaint().colorFilter = BlendModeColorFilter(nextTint, android.graphics.BlendMode.SRC_IN)
+            compositingPaint.nativePaint.colorFilter = BlendModeColorFilter(nextTint, android.graphics.BlendMode.SRC_IN)
             tint = nextTint
         }
         compositingPaint.blendMode = effect.blendMode
-        mask.setUseCompositingLayer(true, compositingPaint.asFrameworkPaint())
+        mask.setUseCompositingLayer(true, compositingPaint.nativePaint)
         mask.alpha = (effect.alpha * effect.color.alpha).coerceIn(0f, 1f)
         val save = canvas.save()
         try {

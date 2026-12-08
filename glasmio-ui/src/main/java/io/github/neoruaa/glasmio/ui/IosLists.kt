@@ -184,7 +184,7 @@ fun GlasmioListRow(
             Column(Modifier.weight(1f)) {
                 IosSheetText(
                     title,
-                    modifier = Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE, repeatDelayMillis = 1800, initialDelayMillis = 650),
+                    modifier = Modifier.fillMaxWidth().then(if (io.github.neoruaa.glasmio.core.LocalGlasmioMotionAllowed.current) Modifier.basicMarquee(iterations = Int.MAX_VALUE, repeatDelayMillis = 1800, initialDelayMillis = 650) else Modifier),
                     style = IosTypography.body,
                     color = if (titleColor == Color.Unspecified) colors.content else titleColor,
                     useMaterial = titleColor == Color.Unspecified,
@@ -195,7 +195,7 @@ fun GlasmioListRow(
                 subtitle?.let {
                     IosSheetText(
                         it,
-                        modifier = Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE, repeatDelayMillis = 1800, initialDelayMillis = 650),
+                        modifier = Modifier.fillMaxWidth().then(if (io.github.neoruaa.glasmio.core.LocalGlasmioMotionAllowed.current) Modifier.basicMarquee(iterations = Int.MAX_VALUE, repeatDelayMillis = 1800, initialDelayMillis = 650) else Modifier),
                         style = IosTypography.subheadline,
                         color = colors.secondaryContent,
                         role = IosSheetTextRole.Secondary,

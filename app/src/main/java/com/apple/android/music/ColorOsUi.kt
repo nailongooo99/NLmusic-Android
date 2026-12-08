@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -41,6 +42,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioNavigationScrollState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
@@ -56,6 +58,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.ImageVector.Builder
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.positionInRoot
@@ -79,6 +82,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import io.github.suqi8.coui.kmp.basic.FloatingNavigationBarDefaults
 import io.github.suqi8.coui.kmp.basic.FloatingNavigationBar
@@ -158,7 +162,7 @@ import io.github.suqi8.coui.kmp.theme.ColorSchemeMode
 import io.github.suqi8.coui.kmp.theme.ThemeController
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
-import io.github.suqi8.coui.kmp.basic.glowScrollOffsetPx
+import io.github.suqi8.coui.kmp.basic.ScrollBehavior
 
 internal val LocalColorOsFluidStyle = staticCompositionLocalOf { false }
 internal val LocalCouiBlurEnabled = staticCompositionLocalOf { false }
@@ -172,13 +176,8 @@ private val EmptyColorOsNavIcon by lazy { Builder(
 ).build() }
 
 @Composable
-internal fun ColorOsFluidTheme(theme: String, blurEnabled: Boolean, content: @Composable () -> Unit) {
-    val mode = when (theme) {
-        "亮色" -> ColorSchemeMode.Light
-        "暗色" -> ColorSchemeMode.Dark
-        else -> ColorSchemeMode.System
-    }
-    val controller = remember(mode) { ThemeController(colorSchemeMode = mode, themeColor = COUIThemeColors.Green) }
+internal fun ColorOsFluidTheme(preferences: Preferences, blurEnabled: Boolean, content: @Composable () -> Unit) {
+    val controller = ThemeColors.controller(preferences)
     COUITheme(controller = controller) {
         val colors = COUITheme.colorScheme
         val glassColors = GlassColors(
@@ -241,12 +240,15 @@ internal fun ColorOsRootScaffold(modifier: Modifier = Modifier, content: @Compos
 }
 
 @Composable
-internal fun ColorOsChoice(title: String, value: String, choices: List<String>, onSelect: (String) -> Unit) {
+internal fun ColorOsChoice(title: String, value: String, choices: List<String>,
+                           showTopSeparator: Boolean = true, onSelect: (String) -> Unit) {
+    val feedback = rememberTapFeedback()
+    ColorOsRowDivider(showTopSeparator)
     OverlayDropdownPreference(
         items = choices,
         selectedIndex = choices.indexOf(value).coerceAtLeast(0),
         title = title,
-        onSelectedIndexChange = { index -> choices.getOrNull(index)?.let(onSelect) },
+        onSelectedIndexChange = { index -> choices.getOrNull(index)?.let { feedback(); onSelect(it) } },
     )
 }
 
@@ -310,10 +312,15 @@ internal fun ColorOsPinnedPage(
     onLargeTitleBoundsChanged: ((Rect) -> Unit)? = null,
     largeTitleAlpha: () -> Float = { 1f },
     actions: @Composable RowScope.() -> Unit = {},
+    sharedBackdrop: LayerBackdrop? = null,
+    captureBackdrop: Boolean = true,
     content: @Composable BoxScope.(PaddingValues) -> Unit,
 ) {
-    val blurEnabled = LocalCouiBlurEnabled.current && isRuntimeShaderSupported()
-    val backdrop = if (blurEnabled) androidx.compose.runtime.key(COUITheme.colorScheme.isDark) { rememberLayerBackdrop() } else null
+    val blurEnabled = captureBackdrop && LocalCouiBlurEnabled.current && isRuntimeShaderSupported()
+    // Both top and bottom chrome sample only the page body, once, as sibling
+    // consumers. Do not re-record the full scaffold including its blurred top bar.
+    val backdrop = if (blurEnabled) sharedBackdrop ?:
+        androidx.compose.runtime.key(COUITheme.colorScheme.isDark) { rememberLayerBackdrop() } else null
     val scroll = COUIScrollBehavior()
     val viewBackdrop = rememberColorOsViewBackdrop(backdrop)
     val popupBlur = rememberColorOsPopupBlur(backdrop)
@@ -337,9 +344,10 @@ internal fun ColorOsPinnedPage(
     val density = LocalDensity.current
     var navigationWidth by remember { mutableStateOf(0) }
     var actionsWidth by remember { mutableStateOf(0) }
-    val collapsed = scroll.state.heightOffsetLimit != -Float.MAX_VALUE &&
-        scroll.state.heightOffsetLimit < 0f &&
-        scroll.state.displayedHeightOffset / scroll.state.heightOffsetLimit >= .9999f
+    val collapsed by remember(scroll.state) { derivedStateOf {
+        val limit = scroll.state.heightOffsetLimit
+        limit != -Float.MAX_VALUE && limit < 0f && scroll.state.displayedHeightOffset / limit >= .9999f
+    } }
     io.github.suqi8.coui.kmp.basic.Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = surface,
@@ -373,8 +381,7 @@ internal fun ColorOsPinnedPage(
                         // Use COUI TopAppBarGlow's neutral, no-blend blur and exact alpha stops.
                         // Explicitly separate the sampled RGB from the theme tint; avoid dark
                         // colour transforms and shader dithering on the progressive layer.
-                        ColorOsNeutralTopGlow(backdrop, scroll.glowScrollOffsetPx(), surface,
-                            COUITheme.colorScheme.isDark)
+                        ColorOsNeutralTopGlow(backdrop, scroll, surface, COUITheme.colorScheme.isDark)
                     }} else null,
                 )
                 if (collapsed) {
@@ -385,10 +392,17 @@ internal fun ColorOsPinnedPage(
                     Box(Modifier.fillMaxWidth().statusBarsPadding()
                         .height(TopAppBarDefaults.CollapsedHeight).padding(start = start, end = end),
                         contentAlignment = Alignment.CenterStart) {
-                        MarqueeText(title, modifier = Modifier.fillMaxWidth().clearAndSetSemantics {},
-                            color = titleColor.copy(alpha = titleColor.alpha * largeTitleAlpha().coerceIn(0f, 1f)),
-                            style = COUITheme.textStyles.bodyXL.copy(fontWeight = FontWeight.SemiBold,
-                                fontSize = with(density) { 24.dp.toSp() }), startOffset = 0.dp)
+                        val collapsedColor = titleColor.copy(alpha = titleColor.alpha * largeTitleAlpha().coerceIn(0f, 1f))
+                        val collapsedStyle = COUITheme.textStyles.bodyXL.copy(fontWeight = FontWeight.SemiBold,
+                            fontSize = with(density) { 24.dp.toSp() })
+                        val titleModifier = Modifier.fillMaxWidth().clearAndSetSemantics {}
+                        if (LocalPageMotionAllowed.current) {
+                            MarqueeText(title, modifier = titleModifier, color = collapsedColor,
+                                style = collapsedStyle, startOffset = 0.dp)
+                        } else {
+                            androidx.compose.material3.Text(title, modifier = titleModifier, color = collapsedColor,
+                                style = collapsedStyle, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
+                        }
                     }
                 }
                 if (onLargeTitleBoundsChanged != null) {
@@ -432,7 +446,7 @@ internal fun ColorOsPinnedPage(
             Box(
                 Modifier.fillMaxSize()
                     .nestedScroll(scroll.nestedScrollConnection)
-                    .then(if (viewBackdrop != null && backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
+                    .then(if (viewBackdrop != null && backdrop != null) Modifier.couiRecordedContent(backdrop) else Modifier)
                     .background(surface),
             ) {
                 content(pagePadding)
@@ -451,24 +465,28 @@ internal fun AppPinnedPage(
     onNavigateBack: (() -> Unit)? = null,
     onLargeTitleBoundsChanged: ((Rect) -> Unit)? = null,
     largeTitleAlpha: () -> Float = { 1f },
+    sharedCouiBackdrop: LayerBackdrop? = null,
+    captureCouiBackdrop: Boolean = true,
     actions: @Composable RowScope.() -> Unit = {},
     content: @Composable BoxScope.(PaddingValues) -> Unit,
 ) {
     if (LocalColorOsFluidStyle.current) {
         ColorOsPinnedPage(
             title = title,
-            modifier = modifier,
+            modifier = modifier.appFrameRate(LocalAppFrameRate.current),
             bottomPadding = bottomPadding,
             onNavigateBack = onNavigateBack,
             onLargeTitleBoundsChanged = onLargeTitleBoundsChanged,
             largeTitleAlpha = largeTitleAlpha,
             actions = actions,
             content = content,
+            sharedBackdrop = sharedCouiBackdrop,
+            captureBackdrop = captureCouiBackdrop,
         )
     } else {
         io.github.neoruaa.glasmio.scaffold.GlasmioPinnedPage(
             title = title,
-            modifier = modifier,
+            modifier = modifier.appFrameRate(LocalAppFrameRate.current),
             bottomPadding = bottomPadding,
             topBarBlurProgressProvider = topBarBlurProgressProvider,
             collapseProgressProvider = collapseProgressProvider,
@@ -481,18 +499,19 @@ internal fun AppPinnedPage(
 
 @Composable
 internal fun AppToolbarIconButton(onClick: () -> Unit, content: @Composable BoxScope.() -> Unit) {
+    val tap = ModifierTapFeedback(onClick) ?: onClick
     if (LocalColorOsFluidStyle.current) {
-        IconButton(onClick = onClick, material = LocalCouiBlurEnabled.current, minWidth = 40.dp, minHeight = 40.dp) {
+        IconButton(onClick = tap, material = LocalCouiBlurEnabled.current, minWidth = 40.dp, minHeight = 40.dp) {
             Box(content = content)
         }
     } else {
-        GlasmioIconButton(onClick = onClick, content = content)
+        GlasmioIconButton(onClick = tap, content = content)
     }
 }
 
 @Composable
 internal fun ColorOsToolbarTextButton(text: String, onClick: () -> Unit) {
-    ToolbarTextButton(text = text, onClick = onClick, material = LocalCouiBlurEnabled.current)
+    ToolbarTextButton(text = text, onClick = ModifierTapFeedback(onClick) ?: onClick, material = LocalCouiBlurEnabled.current)
 }
 
 @Composable
@@ -526,7 +545,7 @@ internal fun ColorOsFloatingNavigationBar(
                     horizontalOutSidePadding = 0.dp,
                 ) {
                     ColorOsNavigationItem("home", "首页", COUIIcons.Home, selectedKey, onSelected, labelMode)
-                    ColorOsNavigationItem("playlists", "歌单", COUIIcons.Playlist, selectedKey, onSelected, labelMode)
+                    ColorOsNavigationItem("brush", "刷歌", COUIIcons.Music, selectedKey, onSelected, labelMode)
                     ColorOsNavigationItem("mine", "我的", COUIIcons.Favorites, selectedKey, onSelected, labelMode)
                     ColorOsNavigationItem("settings", "设置", COUIIcons.Settings, selectedKey, onSelected, labelMode)
                 }
@@ -620,45 +639,60 @@ internal fun rememberAppNavigationScrollState(
 @Composable
 internal fun ColorOsBottomChrome(
     selectedKey: String, onSelected: (String) -> Unit, onSearch: () -> Unit,
-    backdrop: LayerBackdrop?, player: AudioPlayer, collapseProgress: Float,
+    backdrop: LayerBackdrop?, player: AudioPlayer, collapseProgress: State<Float>,
     labelMode: String, onExpand: () -> Unit, onNext: () -> Unit, onPrevious: () -> Unit,
     onArtworkBoundsChanged: (Rect?) -> Unit, hideArtwork: Boolean, modifier: Modifier = Modifier,
     searchState: ToolbarSearchState? = null,
     onSearchBoundsChanged: ((Rect) -> Unit)? = null,
 ) {
-    BoxWithConstraints(modifier.height(168.dp), contentAlignment = Alignment.BottomCenter) {
+    BoxWithConstraints(modifier.height(168.dp).appFrameRate(LocalAppFrameRate.current),
+        contentAlignment = Alignment.BottomCenter) {
         val width = maxWidth.coerceAtMost(396.dp)
         val slot = FloatingNavigationBarDefaults.ExpansionSlotSize
         val gap = FloatingNavigationBarDefaults.ExpansionSpacing
         // On extremely narrow / heavily scaled layouts, keep the audio bar above
         // rather than leave the four navigation items without readable hit targets.
-        val p = if (width >= 288.dp) collapseProgress.coerceIn(0f, 1f) else 0f
-        val shrink = (p * 2f).coerceIn(0f, 1f)
-        val descent = (p * 2f - 1f).coerceIn(0f, 1f)
-        val reserved = (slot + gap) * shrink
-        val navWidth = width - reserved
-        val playerWidth = width + (slot - width) * shrink
-        val playerHeight = 72.dp + (slot - 72.dp) * shrink
-        val playerBottom = 88.dp - (88.dp - FloatingNavigationBarDefaults.VerticalOutSidePadding) * descent
-        val playerStartOffset = -(width - playerWidth) / 2
+        val shrink = remember(width, collapseProgress) { derivedStateOf {
+            if (width >= 288.dp) (collapseProgress.value * 2f).coerceIn(0f, 1f) else 0f
+        } }
+        val compact by remember(shrink) { derivedStateOf { shrink.value >= .75f } }
         // offset is relative to layout direction; the start accessory follows RTL as well.
         ColorOsFloatingNavigationBar(
             selectedKey = selectedKey, onSelected = onSelected, onSearch = onSearch,
             backdrop = backdrop, labelMode = labelMode,
             searchState = searchState, onSearchBoundsChanged = onSearchBoundsChanged,
-            modifier = Modifier.width(navWidth).offset(x = reserved / 2),
+            modifier = Modifier.chromeAnimatedSize(
+                width = { width - (slot + gap) * shrink.value }, height = null,
+            ).offset { IntOffset(((slot + gap) * shrink.value / 2).roundToPx(), 0) },
         )
         ColorOsMiniPlayer(
-            player = player, compact = shrink >= .75f, collapseProgress = shrink,
+            player = player, compact = compact, collapseProgress = shrink,
             onExpand = onExpand, onPrevious = onPrevious, onNext = onNext,
             onArtworkBoundsChanged = onArtworkBoundsChanged, hideArtwork = hideArtwork,
-            modifier = Modifier.width(playerWidth).height(playerHeight)
-                .offset(x = playerStartOffset, y = -playerBottom),
-            accessoryOnly = shrink >= .75f,
+            modifier = Modifier.chromeAnimatedSize(
+                width = { width + (slot - width) * shrink.value },
+                height = { 72.dp + (slot - 72.dp) * shrink.value },
+            ).offset {
+                val p = if (width >= 288.dp) collapseProgress.value.coerceIn(0f, 1f) else 0f
+                val descent = (p * 2f - 1f).coerceIn(0f, 1f)
+                val bottom = 88.dp - (88.dp - FloatingNavigationBarDefaults.VerticalOutSidePadding) * descent
+                IntOffset((-(width - slot) * shrink.value / 2).roundToPx(), -bottom.roundToPx())
+            },
+            accessoryOnly = compact,
             colorOsBackdrop = backdrop,
         )
     }
 }
+
+/** Keep the parent/navigation composition stable during the actual dimension morph. */
+private fun Modifier.chromeAnimatedSize(width: () -> Dp, height: (() -> Dp)?): Modifier =
+    layout { measurable, constraints ->
+        val w = width().roundToPx().coerceIn(constraints.minWidth, constraints.maxWidth)
+        val h = height?.invoke()?.roundToPx()?.coerceIn(constraints.minHeight, constraints.maxHeight)
+        val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w,
+            minHeight = h ?: constraints.minHeight, maxHeight = h ?: constraints.maxHeight))
+        layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+    }
 
 @Composable
 internal fun ColorOsNavigationRail(
@@ -670,23 +704,23 @@ internal fun ColorOsNavigationRail(
     searchState: ToolbarSearchState? = null,
     onSearchBoundsChanged: ((Rect) -> Unit)? = null,
 ) {
-    NavigationRail(
-        modifier = modifier,
-        defaultWindowInsetsPadding = false,
-        mode = if (labelMode == "仅文本") NavigationRailDisplayMode.TextOnly
-            else NavigationRailDisplayMode.IconAndText,
-        header = {
-            IconButton(onClick = onSearch, material = LocalCouiBlurEnabled.current,
-                modifier = Modifier.then(if (searchState != null) Modifier.toolbarSearchEntry(searchState) else Modifier)
-                    .onGloballyPositioned { onSearchBoundsChanged?.invoke(it.boundsInRoot()) }) {
-                Icon(COUIIcons.Basic.Search, "搜索")
-            }
-        },
-    ) {
-        ColorOsRailItem("home", "首页", COUIIcons.Home, selectedKey, onSelected, labelMode)
-        ColorOsRailItem("playlists", "歌单", COUIIcons.Playlist, selectedKey, onSelected, labelMode)
-        ColorOsRailItem("mine", "我的", COUIIcons.Favorites, selectedKey, onSelected, labelMode)
-        ColorOsRailItem("settings", "设置", COUIIcons.Settings, selectedKey, onSelected, labelMode)
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        IconButton(onClick = onSearch, material = LocalCouiBlurEnabled.current,
+            modifier = Modifier.then(if (searchState != null) Modifier.toolbarSearchEntry(searchState) else Modifier)
+                .onGloballyPositioned { onSearchBoundsChanged?.invoke(it.boundsInRoot()) }) {
+            if (labelMode == "仅文本") Text("搜索") else Icon(COUIIcons.Basic.Search, "搜索")
+        }
+        NavigationRail(
+            modifier = Modifier.weight(1f),
+            defaultWindowInsetsPadding = false,
+            mode = if (labelMode == "仅文本") NavigationRailDisplayMode.TextOnly
+                else NavigationRailDisplayMode.IconAndText,
+        ) {
+            ColorOsRailItem("home", "首页", COUIIcons.Home, selectedKey, onSelected, labelMode)
+            ColorOsRailItem("brush", "刷歌", COUIIcons.Music, selectedKey, onSelected, labelMode)
+            ColorOsRailItem("mine", "我的", COUIIcons.Favorites, selectedKey, onSelected, labelMode)
+            ColorOsRailItem("settings", "设置", COUIIcons.Settings, selectedKey, onSelected, labelMode)
+        }
     }
 }
 
@@ -779,9 +813,9 @@ internal fun ColorOsSearchHost(
     val endCenterY = hostTop + statusTop + with(density) { 28.dp.toPx() }
     Box(Modifier.fillMaxSize().onGloballyPositioned { hostTop = it.positionInRoot().y }) {
         Box(Modifier.fillMaxSize().then(if (active) Modifier.clearAndSetSemantics {} else Modifier), content = content)
-        if (active || progress.value > .001f) {
-            val p = progress.value.coerceIn(0f, 1f)
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = p }
+        val searchVisible by remember(progress) { derivedStateOf { progress.value > .001f } }
+        if (active || searchVisible) {
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
                 .background(COUITheme.colorScheme.backgroundWithCard))
             CompositionLocalProvider(LocalMaterialBackdrop provides viewBackdrop) {
                 ToolbarFloatingSearchBar(
@@ -810,7 +844,7 @@ internal fun ColorOsSearchHost(
                     ) {
                         CompositionLocalProvider(LocalMaterialBackdrop provides null) {
                             Box(Modifier.fillMaxSize()
-                                .then(if (viewBackdrop != null && backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
+                                .then(if (viewBackdrop != null && backdrop != null) Modifier.couiRecordedContent(backdrop) else Modifier)
                                 .background(COUITheme.colorScheme.backgroundWithCard)) {
                                 // The search result recording never contains player/navigation overlays.
                                 val bottom = with(density) { maxOf(imeBottom, navBottom).toDp() } +
@@ -873,12 +907,13 @@ internal fun AppFloatingSearch(
             placeholder = placeholder,
             cancelLabel = cancelLabel,
             extraBottomSpacing = extraBottomSpacing,
-            resultsBottomSpacing = 132.dp,
+            resultsBottomSpacing = 72.dp,
             handleBack = handleBack,
             transition = transition,
             sourceBoundsInWindow = sourceBoundsInWindow,
             backdrop = backdrop,
             showEmptyResults = true,
+            preferTopAlignment = true,
             results = results,
             content = content,
         )
@@ -942,17 +977,31 @@ internal fun ColorOsStatusBanner(
     }
 }
 
+// COUI LayerBackdrop draws the visible content and records it for consumers.
+// Put a retained display list between those passes, as in Glasmio's reusable capture.
+private fun Modifier.couiRecordedContent(backdrop: LayerBackdrop): Modifier =
+    layerBackdrop(backdrop).graphicsLayer()
+
 /** COUI TopAppBarGlow.kt: 30 raw px, cubic ramp, neutral colour controls and native alpha stops. */
 @Composable
-private fun BoxScope.ColorOsNeutralTopGlow(backdrop: LayerBackdrop, offset: Float, surface: Color, dark: Boolean) {
+private fun BoxScope.ColorOsNeutralTopGlow(backdrop: LayerBackdrop, scroll: ScrollBehavior, surface: Color, dark: Boolean) {
     val density = LocalDensity.current
-    val alpha = (offset / with(density) { TopAppBarGlowDefaults.AlphaScrollThreshold.toPx() }).coerceIn(0f, 1f)
-    if (alpha <= 0f) return
+    val thresholdPx = with(density) { TopAppBarGlowDefaults.AlphaScrollThreshold.toPx() }
+    val readAlpha = remember(scroll, thresholdPx) {
+        {
+            val heightOffset = scroll.state.displayedHeightOffset
+            val offset = if (heightOffset != 0f) -heightOffset else -scroll.state.contentOffset
+            (offset / thresholdPx).coerceIn(0f, 1f)
+        }
+    }
+    val visible by remember(readAlpha) { derivedStateOf { readAlpha() > 0f } }
+    if (!visible) return
     val gradient = remember(surface, dark) {
         if (dark) Brush.verticalGradient(0f to surface.copy(alpha = .4f), 1f to surface.copy(alpha = 0f))
         else Brush.verticalGradient(0f to surface, .6f to surface.copy(alpha = .7f), 1f to surface.copy(alpha = 0f))
     }
-    Box(Modifier.matchParentSize().graphicsLayer { this.alpha = alpha }
+    Box(Modifier.matchParentSize().graphicsLayer { alpha = readAlpha() }
+        .appFrameRate(LocalAppFrameRate.current)
         .progressiveTextureBlur(backdrop, RectangleShape,
             blurRadius = TopAppBarGlowDefaults.BlurRadiusPx / density.density,
             gradient = TopAppBarGlowDefaults.Gradient, noiseCoefficient = 0f,

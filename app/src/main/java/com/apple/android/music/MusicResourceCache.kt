@@ -75,6 +75,11 @@ internal object MusicResourceCache {
 
     private fun file(context: Context, category: String, key: String) = File(folder(context, category), digest(key))
 
+    fun hasArtwork(context: Context, url: String): Boolean = synchronized(metadataLock) {
+        val entry = file(context, "artworks", url)
+        entry.isFile && entry.length() in 1L..1_500_000L
+    }
+
     fun read(context: Context, category: String, key: String): ByteArray? = synchronized(metadataLock) {
         if (category !in metadataBudgets) return@synchronized null
         val entry = file(context, category, key)
@@ -88,29 +93,31 @@ internal object MusicResourceCache {
         }.getOrNull()
     }
 
-    fun write(context: Context, category: String, key: String, value: ByteArray, label: String = "") {
-        val budget = metadataBudgets[category] ?: return
+    fun write(context: Context, category: String, key: String, value: ByteArray, label: String = ""): Boolean {
+        val budget = metadataBudgets[category] ?: return false
         val limit = if (category == "artworks") 1_500_000 else 2_000_000
-        if (value.size !in 1..limit) return
-        synchronized(metadataLock) {
+        if (value.size !in 1..limit) return false
+        return synchronized(metadataLock) {
             val entry = file(context, category, key)
-            val directory = entry.parentFile ?: return
+            val directory = entry.parentFile ?: return false
             val previousSize = entry.length()
             val used = metadataSizes.getOrPut(category) { byteSize(directory) }
             val temp = File(directory, "${entry.name}.tmp")
             try {
                 temp.outputStream().use { it.write(value) }
                 if (!temp.renameTo(entry)) {
-                    temp.copyTo(entry, overwrite = true)
                     temp.delete()
+                    return@synchronized false
                 }
                 val estimated = (used - previousSize).coerceAtLeast(0L) + value.size
                 metadataSizes[category] = if (estimated > budget) trim(directory, budget) else estimated
                 if (label.isNotBlank() && entry.isFile)
                     saveIndex(context, category, key, JSONObject().put("label", label.take(300)).put("key", key))
+                true
             } catch (_: Exception) {
                 metadataSizes.remove(category)
                 temp.delete()
+                false
             }
         }
     }
@@ -296,8 +303,9 @@ internal object MusicResourceCache {
     }
 
     /** Explicit playlist refresh invalidates its pages together, preventing mixed revisions. */
-    fun invalidateCatalog(context: Context, prefix: String) = synchronized(metadataLock) {
+    fun invalidateCatalog(context: Context, prefix: String, keepPage: Int? = null) = synchronized(metadataLock) {
         for (page in 1..100) {
+            if (page == keepPage) continue
             val key = "$prefix$page"
             file(context, "catalog", key).delete()
             indexFile(context, "catalog", digest(key)).delete()
@@ -317,9 +325,7 @@ internal object MusicResourceCache {
         if (!NextTrackPolicy.canPreload(context, allowMetered)) return@withContext
         val fs = StatFs(context.cacheDir.absolutePath)
         if (fs.availableBytes < 256L * 1024 * 1024) return@withContext
-        val upstream = DefaultHttpDataSource.Factory()
-            .setConnectTimeoutMs(5000).setReadTimeoutMs(8000)
-            .setAllowCrossProtocolRedirects(false)
+        val upstream = SourceTransport.mediaFactory(5000, 8000)
         val source = CacheDataSource.Factory().setCache(audioCache(context))
             .setUpstreamDataSourceFactory(upstream)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)

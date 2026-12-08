@@ -1,0 +1,821 @@
+package com.apple.android.music
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.mutableIntStateOf
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import io.github.neoruaa.glasmio.core.LocalGlassColors
+import io.github.neoruaa.glasmio.ui.GlasmioButtonSize
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/** Credentials stay isolated by provider and are encrypted with a device Keystore key. */
+internal enum class MusicAccountProvider(val id: String, val title: String) {
+    NETEASE("netease", "网易云音乐"),
+    QQ("qq", "QQ音乐"),
+    QISHUI("qishui", "汽水音乐"),
+}
+
+internal data class MusicAccountSummary(
+    val provider: MusicAccountProvider,
+    val enabled: Boolean,
+    val hasSession: Boolean,
+    val accountLabel: String,
+    val neteaseProfile: NeteaseAccountProfile? = null,
+)
+
+/** Never exposes cookies through Compose state, saved state, or data-class toString(). */
+internal class MusicAccountVault(private val context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("music_accounts_secure_v1", Context.MODE_PRIVATE)
+    private val alias = "com.apple.android.music.account-cookie.v1"
+    private val records = mutableMapOf<MusicAccountProvider, Record>()
+    private class Record(val cookie: String, val enabled: Boolean, val label: String,
+                         val profile: NeteaseAccountProfile? = null) {
+        fun withEnabled(value: Boolean) = Record(cookie, value, label, profile)
+    }
+    var neteaseLibrary by mutableStateOf(NeteaseAccountLibrary())
+        private set
+    var qishuiLibrary by mutableStateOf(NeteaseAccountLibrary())
+        private set
+    private val additionalLibraries = mutableStateMapOf<MusicAccountProvider, NeteaseAccountLibrary>()
+    val combinedLibrary: NeteaseAccountLibrary
+        get() {
+            val snapshots = listOf(MusicAccountProvider.NETEASE to neteaseLibrary,
+                MusicAccountProvider.QISHUI to qishuiLibrary) + additionalLibraries.entries.map { it.key to it.value }
+            return NeteaseAccountLibrary(
+                snapshots.flatMap { it.second.playlists }.distinctBy { "${it.platform.key}:${it.id}" },
+                snapshots.flatMap { it.second.history }.distinctBy {
+                    "${it.track.platform.key}:${it.track.id}:${it.playedAtMs}"
+                }.sortedByDescending { it.playedAtMs },
+                snapshots.mapNotNull { (provider, library) ->
+                    library.status.takeIf(String::isNotBlank)?.let { "${provider.title}：$it" }
+                }.joinToString("；"),
+                snapshots.flatMap { it.second.ranks })
+        }
+    companion object {
+        // Only the process-local verified credential snapshot is visible to the Qishui catalog.
+        // Never expose it in a data class, log, UI state, backup, or external source script.
+        @Volatile private var activeQishuiCookie: String? = null
+        @Volatile private var additionalCredentials: Map<MusicAccountProvider, String> = emptyMap()
+        internal fun qishuiSession(): String? = activeQishuiCookie
+        internal fun verifiedSession(provider: MusicAccountProvider): String? =
+            if (provider == MusicAccountProvider.QISHUI) activeQishuiCookie else additionalCredentials[provider]
+    }
+    private val state = mutableStateMapOf<MusicAccountProvider, MusicAccountSummary>()
+
+    init {
+        // Remove only the retired scanner's local device preferences. Other
+        // provider accounts and the shared public KuGou music catalog are untouched.
+        runCatching { context.applicationContext.deleteSharedPreferences("kugou_qr_device_v1") }
+        load()
+    }
+
+    fun accounts(): List<MusicAccountSummary> = MusicAccountProvider.entries.map { provider ->
+        state[provider] ?: MusicAccountSummary(provider, false, false, "未登录")
+    }
+
+    fun isEnabled(provider: MusicAccountProvider): Boolean = records[provider]?.enabled == true
+    fun sessionCookie(provider: MusicAccountProvider): String? =
+        records[provider]?.takeIf { it.enabled }?.cookie
+
+    fun setEnabled(provider: MusicAccountProvider, enabled: Boolean) {
+        val existing = records[provider] ?: return
+        records[provider] = existing.withEnabled(enabled)
+        if (provider == MusicAccountProvider.NETEASE && !enabled) neteaseLibrary = NeteaseAccountLibrary()
+        if (provider == MusicAccountProvider.QISHUI && !enabled) qishuiLibrary = NeteaseAccountLibrary()
+        if (!enabled) additionalLibraries.remove(provider)
+        try { persist() } catch (error: Exception) {
+            records[provider] = existing
+            publish()
+            throw error
+        }
+    }
+
+    fun remove(provider: MusicAccountProvider) {
+        val previous = records.remove(provider)
+        try { persist() } catch (error: Exception) {
+            if (previous != null) records[provider] = previous
+            publish()
+            throw error
+        }
+        if (provider == MusicAccountProvider.NETEASE) neteaseLibrary = NeteaseAccountLibrary()
+        if (provider == MusicAccountProvider.QISHUI) qishuiLibrary = NeteaseAccountLibrary()
+        additionalLibraries.remove(provider)
+    }
+
+    fun saveNeteaseAccount(cookie: String, profile: NeteaseAccountProfile) {
+        require(cookie.split(';').any { it.trim().startsWith("MUSIC_U=") && it.substringAfter('=').isNotBlank() })
+        require(cookie.length <= 40_000 && !cookie.contains('\n') && !cookie.contains('\r'))
+        val provider = MusicAccountProvider.NETEASE
+        val previous = records[provider]
+        records[provider] = Record(cookie, true, profile.nickname.ifBlank { "已验证账号" }, profile)
+        try { persist() } catch (error: Exception) {
+            if (previous == null) records.remove(provider) else records[provider] = previous
+            publish()
+            throw error
+        }
+        if (previous?.profile?.id != profile.id) neteaseLibrary = NeteaseAccountLibrary()
+    }
+
+    /** Sync metadata and history separately; a failed history call must not erase playlists.
+     * A response for a removed or replaced account is always discarded. */
+    suspend fun syncNeteaseLibrary() {
+        val provider = MusicAccountProvider.NETEASE
+        val previous = records[provider]?.takeIf { it.enabled } ?: return
+        val session = NeteaseAccountSession(context, previous.cookie)
+        val profile = try { withContext(Dispatchers.IO) { session.profile() } }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) {
+                if (records[provider] === previous) neteaseLibrary = NeteaseAccountLibrary(
+                    status = "网易云账号验证失败，请重新登录")
+                return
+            }
+        val lists = try { withContext(Dispatchers.IO) { session.playlists(profile) } }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        val history = try { withContext(Dispatchers.IO) { session.recent() } }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        currentCoroutineContext().ensureActive()
+        if (records[provider] !== previous || !previous.enabled) return
+        val cookie = session.authenticatedCookie()
+        if (previous.profile != profile || previous.cookie != cookie) saveNeteaseAccount(cookie, profile)
+        val old = neteaseLibrary
+        neteaseLibrary = NeteaseAccountLibrary(lists ?: old.playlists, history ?: old.history,
+            if (lists == null || history == null) "部分账号数据同步失败，保留上次已验证的数据" else "账号数据已同步")
+    }
+
+    fun saveQishuiAccount(cookie: String, profile: NeteaseAccountProfile) {
+        require(cookie.length <= 40_000 && !cookie.contains('\r') && !cookie.contains('\n'))
+        require(cookie.split(';').any { pair ->
+            pair.trim().substringBefore('=') in setOf("sessionid", "sessionid_ss") &&
+                pair.substringAfter('=', "").isNotBlank()
+        })
+        val provider = MusicAccountProvider.QISHUI
+        val previous = records[provider]
+        records[provider] = Record(cookie, true, profile.nickname.ifBlank { "已验证账号" }, profile)
+        try { persist() } catch (error: Exception) {
+            if (previous == null) records.remove(provider) else records[provider] = previous
+            publish()
+            throw error
+        }
+        if (previous?.profile?.id != profile.id) qishuiLibrary = NeteaseAccountLibrary()
+    }
+
+    suspend fun syncQishuiLibrary() {
+        val provider = MusicAccountProvider.QISHUI
+        val previous = records[provider]?.takeIf { it.enabled && it.profile != null } ?: return
+        val profile = try { withContext(Dispatchers.IO) { QishuiProvider.profile(previous.cookie) } }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) {
+                if (records[provider] === previous) qishuiLibrary = qishuiLibrary.copy(
+                    status = "账号验证暂不可用，请检查网络或重新登录")
+                return
+            }
+        val lists = try { withContext(Dispatchers.IO) { QishuiProvider.userPlaylists(previous.cookie) } }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        val history = try { withContext(Dispatchers.IO) { QishuiProvider.recent(previous.cookie) } }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        currentCoroutineContext().ensureActive()
+        if (records[provider] !== previous || !previous.enabled) return
+        if (profile.id != previous.profile?.id) {
+            qishuiLibrary = NeteaseAccountLibrary(status = "账号身份变化，请重新扫码")
+            return
+        }
+        if (profile != previous.profile) saveQishuiAccount(previous.cookie, profile)
+        qishuiLibrary = NeteaseAccountLibrary(lists ?: qishuiLibrary.playlists,
+            history ?: qishuiLibrary.history,
+            if (lists == null || history == null) "部分数据同步失败，保留已验证快照" else "账号数据已同步")
+    }
+
+    fun saveAdditionalAccount(provider: MusicAccountProvider, credential: String, profile: NeteaseAccountProfile) {
+        require(provider == MusicAccountProvider.QQ)
+        require(credential.length <= 40_000 && !credential.contains('\n') && !credential.contains('\r'))
+        require(profile.id.isNotBlank() && profile.id != "0")
+        val previous = records[provider]
+        records[provider] = Record(credential, true, profile.nickname.ifBlank { "已验证账号" }, profile)
+        try { persist() } catch (error: Exception) {
+            if (previous == null) records.remove(provider) else records[provider] = previous
+            publish()
+            throw error
+        }
+        if (previous?.profile?.id != profile.id) additionalLibraries.remove(provider)
+    }
+
+    suspend fun syncAdditionalLibrary(provider: MusicAccountProvider) {
+        if (provider != MusicAccountProvider.QQ) return
+        val previous = records[provider]?.takeIf { it.enabled && it.profile != null } ?: return
+        val oldProfile = previous.profile ?: return
+        val profile = try {
+            withContext(Dispatchers.IO) { QQAccountData.profile(previous.cookie) }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) {
+            if (records[provider] === previous) {
+                additionalLibraries[provider] = (additionalLibraries[provider] ?: NeteaseAccountLibrary())
+                    .copy(status = "账号验证暂不可用，请检查网络或重新扫码")
+            }
+            return
+        }
+        val lists = try {
+            withContext(Dispatchers.IO) { QQAccountData.playlists(previous.cookie) }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { null }
+        val ranks = try {
+            withContext(Dispatchers.IO) { QQAccountData.ranks(previous.cookie) }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { null }
+        currentCoroutineContext().ensureActive()
+        if (records[provider] !== previous || profile.id != oldProfile.id) return
+        if (profile != oldProfile) saveAdditionalAccount(provider, previous.cookie, profile)
+        val old = additionalLibraries[provider] ?: NeteaseAccountLibrary()
+        additionalLibraries[provider] = NeteaseAccountLibrary(
+            lists ?: old.playlists, old.history,
+            if (lists == null || ranks == null) "部分账号数据同步失败，保留已验证快照" else "账号数据已同步",
+            ranks ?: old.ranks)
+    }
+
+    private fun key(): SecretKey {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (keyStore.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.secretKey?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(KeyGenParameterSpec.Builder(alias,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setRandomizedEncryptionRequired(true)
+            .build())
+        return generator.generateKey()
+    }
+
+    private fun load() {
+        val encoded = runCatching { prefs.getString("payload", null) }.getOrNull()
+        if (encoded == null) { publish(); return }
+        var retiredProvider = false
+        runCatching {
+            val packed = Base64.decode(encoded, Base64.NO_WRAP)
+            require(packed.size > 12)
+            val iv = packed.copyOfRange(0, 12)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
+            val json = JSONObject(String(cipher.doFinal(packed.copyOfRange(12, packed.size)), Charsets.UTF_8))
+            val list = json.optJSONArray("accounts") ?: JSONArray()
+            for (index in 0 until list.length()) {
+                val item = list.optJSONObject(index) ?: continue
+                if (item.optString("provider") in setOf("kuwo", "kugou")) { retiredProvider = true; continue }
+                val provider = MusicAccountProvider.entries.firstOrNull { it.id == item.optString("provider") } ?: continue
+                val cookie = item.optString("cookie").takeIf { it.isNotBlank() && it.length <= 40_000 } ?: continue
+                val profile = item.optJSONObject("profile")?.let({ NeteaseAccountProfile.fromJson(it) })
+                records[provider] = Record(cookie, item.optBoolean("enabled"),
+                    profile?.nickname?.ifBlank { "已验证账号" } ?: "已保存登录态，待验证", profile)
+            }
+        }.onFailure {
+            records.clear()
+            prefs.edit().remove("payload").apply()
+        }
+        if (retiredProvider) runCatching { persist() }
+        publish()
+    }
+
+    private fun persist() {
+        val list = JSONArray().apply {
+            records.forEach { (provider, record) -> put(JSONObject()
+                .put("provider", provider.id).put("cookie", record.cookie).put("enabled", record.enabled)
+                .put("profile", record.profile?.json())) }
+        }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        val packed = cipher.iv + cipher.doFinal(JSONObject().put("accounts", list).toString().toByteArray(Charsets.UTF_8))
+        check(prefs.edit().putString("payload", Base64.encodeToString(packed, Base64.NO_WRAP)).commit()) {
+            "无法安全保存音乐平台登录态"
+        }
+        publish()
+    }
+
+    private fun publish() {
+        activeQishuiCookie = records[MusicAccountProvider.QISHUI]?.takeIf {
+            it.enabled && it.profile != null
+        }?.cookie
+        additionalCredentials = records.filter { (provider, record) ->
+            provider == MusicAccountProvider.QQ &&
+                record.enabled && record.profile != null
+        }.mapValues { it.value.cookie }
+        state.clear()
+        MusicAccountProvider.entries.forEach { provider ->
+            val saved = records[provider]
+            state[provider] = MusicAccountSummary(provider, saved?.enabled == true,
+                saved != null, saved?.label ?: "未登录", saved?.profile)
+        }
+    }
+}
+
+@Composable
+internal fun AccountSettingsScreen(
+    vault: MusicAccountVault,
+    state: LazyListState,
+    padding: androidx.compose.foundation.layout.PaddingValues,
+    collapse: () -> Float,
+) {
+    var loginProvider by remember { mutableStateOf<MusicAccountProvider?>(null) }
+    var notice by remember { mutableStateOf("") }
+    var removeProvider by remember { mutableStateOf<MusicAccountProvider?>(null) }
+    val accounts = vault.accounts()
+    LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding,
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item { LargeTitle("账号设置", collapse) }
+        item { InfoNote("网易云、QQ、汽水提供应用内二维码登录；账号验证后由 Android Keystore 加密保存。") }
+        items(accounts, key = { it.provider.id }) { account ->
+            val profile = account.neteaseProfile
+            val accountPlatform = when (account.provider) {
+                MusicAccountProvider.NETEASE -> Platform.NETEASE
+                MusicAccountProvider.QISHUI -> Platform.QISHUI
+                MusicAccountProvider.QQ -> Platform.QQ
+            }
+            val accountInfo = profile?.let {
+                "${it.nickname} · " + when {
+                    it.vipType > 0 -> "会员"
+                    it.vipType == 0 -> "非会员"
+                    else -> "会员状态未知"
+                }
+            } ?: if (account.hasSession) "已保存登录态，待验证" else "尚未登录"
+            AppGroupedList {
+                BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    val stacked = maxWidth < 300.dp || LocalDensity.current.fontScale >= 1.2f
+                    val info: @Composable () -> Unit = {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            if (profile != null) Artwork(profile.avatar, accountPlatform, profile.nickname, Modifier.size(44.dp))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(account.provider.title, style = AppTypography.body,
+                                    color = LocalGlassColors.current.content, softWrap = true)
+                                Text(accountInfo, style = AppTypography.subheadline,
+                                    color = LocalGlassColors.current.secondaryContent, softWrap = true)
+                            }
+                        }
+                    }
+                    val login: @Composable () -> Unit = {
+                        AppButton(size = GlasmioButtonSize.Small,
+                            modifier = if (stacked) Modifier.fillMaxWidth() else Modifier.widthIn(max = maxWidth * .38f),
+                            onClick = { loginProvider = account.provider }) {
+                            Text(if (account.hasSession) "重新登录" else "扫码登录",
+                                textAlign = TextAlign.Center, softWrap = true)
+                        }
+                    }
+                    if (stacked) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        info()
+                        login()
+                    } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { info() }
+                        login()
+                    }
+                }
+                AppSwitchPreference(title = { Text("启用${account.provider.title}账号", softWrap = true) },
+                    checked = account.enabled, isEnabled = account.hasSession,
+                    onCheckedChange = { vault.setEnabled(account.provider, it) })
+                if (account.hasSession) {
+                    AppListRow("退出${account.provider.title}", subtitle = "删除本机加密保存的登录态",
+                        onClick = { removeProvider = account.provider })
+                }
+            }
+        }
+        item { InfoNote("汽水登录若触发额外安全验证，请按平台官方提示完成；整曲及会员音质必须由平台认可的播放授权链路提供。") }
+        if (vault.combinedLibrary.status.isNotBlank()) item { InfoNote(vault.combinedLibrary.status) }
+        if (notice.isNotBlank()) item { InfoNote(notice) }
+    }
+    removeProvider?.let { provider ->
+        AppAlertDialog(onDismissRequest = { removeProvider = null }, title = "退出${provider.title}",
+            message = "确认删除本机加密保存的登录态？之后需要重新扫码登录。") {
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                try { vault.remove(provider); removeProvider = null }
+                catch (_: Exception) { notice = "删除登录态失败，请重试"; removeProvider = null }
+            }) { Text("确认删除") }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { removeProvider = null }) { Text("取消") }
+        }
+    }
+    loginProvider?.let { provider ->
+        if (provider == MusicAccountProvider.NETEASE) NeteaseQRLoginDialog(vault,
+            onSaved = { notice = it; loginProvider = null }, onClose = { loginProvider = null })
+        else if (provider == MusicAccountProvider.QISHUI) QishuiQRLoginDialog(vault,
+            onSaved = { notice = it; loginProvider = null }, onClose = { loginProvider = null })
+        else if (provider == MusicAccountProvider.QQ)
+            AdditionalNativeQRDialog(provider, vault, onSaved = { notice = it; loginProvider = null },
+                onClose = { loginProvider = null })
+
+    }
+}
+
+@Composable
+private fun NeteaseQRLoginDialog(vault: MusicAccountVault, onSaved: (String) -> Unit, onClose: () -> Unit) {
+    val context = LocalContext.current.applicationContext
+    var generation by remember { mutableIntStateOf(0) }
+    var image by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var status by remember { mutableStateOf("正在获取二维码…") }
+    LaunchedEffect(generation) {
+        image = null
+        status = "正在获取二维码…"
+        try {
+            val session = NeteaseAccountSession(context)
+            val (key, bitmap) = withContext(Dispatchers.IO) { session.qrKey().let { it to session.qrBitmap(it) } }
+            image = bitmap
+            status = "请使用网易云音乐 App 扫码"
+            val deadline = android.os.SystemClock.elapsedRealtime() + 180_000L
+            var failures = 0
+            while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                snapshotFlow { MusicRuntime.isForeground }.first { it }
+                if (android.os.SystemClock.elapsedRealtime() >= deadline) break
+                delay(1_500)
+                if (!MusicRuntime.isForeground) continue
+                val code = try { withContext(Dispatchers.IO) { session.poll(key) } }
+                    catch (cancel: CancellationException) { throw cancel }
+                    catch (_: Exception) {
+                        if (++failures >= 3) throw IOException("网络连接中断，请刷新二维码")
+                        status = "连接暂时中断，正在重试…"
+                        continue
+                    }
+                failures = 0
+                when (code) {
+                    800 -> { status = "二维码已过期，请刷新"; return@LaunchedEffect }
+                    801 -> status = "等待扫码"
+                    802 -> status = "已扫码，请在手机上确认登录"
+                    803 -> {
+                        status = "正在验证账号…"
+                        val (profile, cookie) = withContext(Dispatchers.IO) {
+                            session.profile() to session.authenticatedCookie()
+                        }
+                        currentCoroutineContext().ensureActive()
+                        vault.saveNeteaseAccount(cookie, profile)
+                        onSaved("网易云账号已验证并加密保存在本机")
+                        return@LaunchedEffect
+                    }
+                    else -> throw IOException("平台返回未知登录状态，请刷新二维码")
+                }
+            }
+            status = "二维码已过期，请刷新"
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { status = "二维码获取或账号验证失败，请检查网络后重试" }
+    }
+    AppAlertDialog(onDismissRequest = onClose, title = "网易云音乐扫码登录") {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            image?.let { Image(it.asImageBitmap(), "使用网易云音乐 App 扫描的登录二维码", Modifier.size(210.dp)) }
+            Text(status, style = AppTypography.subheadline)
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { generation++ }) { Text("刷新二维码") }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text("取消") }
+        }
+    }
+}
+
+
+/** Directly renders the server-issued QR in the app's existing Glasmio / COUI dialog.
+ * Security challenges remain user-controlled and never become a fabricated successful login. */
+@Composable
+private fun QishuiQRLoginDialog(vault: MusicAccountVault, onSaved: (String) -> Unit, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val settings = MusicRuntime.user(context).settings
+    var generation by remember { mutableIntStateOf(0) }
+    var diagnostic by remember { mutableStateOf("") }
+    var image by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var status by remember { mutableStateOf("正在获取二维码…") }
+    var challenge by remember { mutableStateOf<PassportVerificationRequest?>(null) }
+    var requestedId by remember { mutableStateOf<String?>(null) }
+    var result by remember { mutableStateOf<PassportVerificationReturn?>(null) }
+    val verificationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { reply ->
+        val id = requestedId
+        requestedId = null
+        if (id != null && challenge?.id == id) {
+            val matching = reply.resultCode == android.app.Activity.RESULT_OK &&
+                reply.data?.getStringExtra("attempt") == id
+            // Successful return state arrives via the attempt-bound ResultReceiver.
+            // Do not race it by replacing it with an empty ActivityResult.
+            if (!matching && result?.id != id)
+                result = PassportVerificationReturn(id, false)
+        }
+    }
+    LaunchedEffect(generation) {
+        image = null
+        challenge = null
+        requestedId = null
+        result = null
+        status = "正在获取汽水二维码…"
+        diagnostic = ""
+        val trace = QishuiLoginTrace(android.os.SystemClock.elapsedRealtime())
+        fun record(stage: QishuiLoginTrace.Stage) {
+            trace.add(stage, android.os.SystemClock.elapsedRealtime())
+        }
+        var activeSession: QishuiProvider.Login? = null
+        try {
+            val session = QishuiProvider.Login(context.applicationContext, trace)
+            activeSession = session
+            image = withContext(Dispatchers.IO) { session.create() }
+            status = "请使用已登录的抖音 App 扫码，并确认汽水音乐授权"
+            var backoff = 2500L
+            var failures = 0
+            while (true) {
+                val remaining = session.remainingVerificationMillis()
+                if (remaining <= 0L || kotlinx.coroutines.withTimeoutOrNull(remaining) {
+                        snapshotFlow { MusicRuntime.isForeground }.first { it }
+                    } != true) {
+                    record(QishuiLoginTrace.Stage.EXPIRED)
+                    status = "二维码或原会话已过期，请刷新"
+                    return@LaunchedEffect
+                }
+                delay(minOf(backoff, session.remainingVerificationMillis()))
+                if (!MusicRuntime.isForeground) continue
+                val phase = try { withContext(Dispatchers.IO) { session.poll() } }
+                    catch (cancel: CancellationException) { throw cancel }
+                    catch (error: AccountLoginError) { throw error }
+                    catch (error: Exception) {
+                        if (error !is java.net.SocketTimeoutException && error !is java.net.ConnectException &&
+                            error !is java.net.UnknownHostException) throw error
+                        record(QishuiLoginTrace.Stage.NETWORK_FAILURE)
+                        if (++failures >= 3) throw AccountLoginError("汽水登录网络连接失败（已停止重试）")
+                        status = "平台连接暂时中断，正在重试…"
+                        backoff = 5000
+                        continue
+                    }
+                failures = 0
+                backoff = 2500
+                when (phase) {
+                    QishuiProvider.Login.State.Waiting -> status = "等待扫码"
+                    QishuiProvider.Login.State.Scanned -> status = "已扫码，请在抖音 App 完成本次授权确认"
+                    QishuiProvider.Login.State.Processing -> status = "正在等待平台签发会话…（扫码确认不等于平台已签发会话）"
+                    is QishuiProvider.Login.State.Rejected -> {
+                        status = if (phase.code == 1049)
+                            if (phase.observedScan)
+                                "平台已报告扫码状态，但本次登录未获批准（1049）。尚未取得有效登录会话；可复制诊断记录排查失败阶段。"
+                            else "平台返回 1049，尚未报告可确认的扫码状态。本次会话已停止；可复制诊断记录。"
+                        else "平台未批准登录（${phase.code}），本次会话已停止。"
+                        image = null
+                        return@LaunchedEffect
+                    }
+                    QishuiProvider.Login.State.Deferred -> Unit
+                    QishuiProvider.Login.State.RateLimited -> {
+                        status = "平台暂时限流，稍后重试…"; backoff = 5000
+                    }
+                    QishuiProvider.Login.State.Expired -> {
+                        record(QishuiLoginTrace.Stage.EXPIRED)
+                        status = "二维码或原会话已过期，请刷新"; return@LaunchedEffect
+                    }
+                    is QishuiProvider.Login.State.Verify -> {
+                        val request = phase.request
+                        if (request == null) {
+                            status = "本次请求未能继续官方验证（${phase.code}）：没有可安全打开的验证页面，或会话已失效。可复制诊断记录。"
+                            return@LaunchedEffect
+                        }
+                        status = "需要完成平台安全验证。本次扫码会话将保留至平台规定的过期时间。"
+                        challenge = request
+                        val returned = kotlinx.coroutines.withTimeoutOrNull(session.remainingVerificationMillis()) {
+                            snapshotFlow { result }.first { it?.id == request.id }
+                        }
+                        challenge = null
+                        result = null
+                        if (returned == null) {
+                            record(QishuiLoginTrace.Stage.EXPIRED)
+                            status = "原扫码会话已过期，请刷新二维码"
+                            return@LaunchedEffect
+                        }
+                        if (!returned.approved) {
+                            record(QishuiLoginTrace.Stage.CANCELLED)
+                            status = "已取消官方验证，请刷新二维码"
+                            return@LaunchedEffect
+                        }
+                        if (!withContext(Dispatchers.IO) { session.resumeAfterVerification(request.id, returned.pollCookies) }) {
+                            record(QishuiLoginTrace.Stage.EXPIRED)
+                            status = "原扫码会话已过期，请刷新二维码"
+                            return@LaunchedEffect
+                        }
+                        status = "已返回，正在检查平台确认结果…"
+                        // Resume the same session. Browser success alone never saves an account.
+                    }
+                    is QishuiProvider.Login.State.Confirmed -> {
+                        currentCoroutineContext().ensureActive()
+                        vault.saveQishuiAccount(phase.cookie, phase.profile)
+                        record(QishuiLoginTrace.Stage.SAVED)
+                        onSaved("汽水音乐账号已验证并加密保存在本机")
+                        return@LaunchedEffect
+                    }
+                }
+            }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (error: AccountLoginError) { status = error.message.orEmpty() }
+        catch (_: java.net.SocketTimeoutException) {
+            record(QishuiLoginTrace.Stage.NETWORK_FAILURE)
+            status = "汽水登录请求超时，请检查网络后重试"
+        }
+        catch (error: Exception) {
+            // Never log response bodies, credentials, URLs, or exception messages.
+            record(QishuiLoginTrace.Stage.LOCAL_FAILURE)
+            android.util.Log.w("NailongLogin", "Qishui login failed: " + error.javaClass.simpleName)
+            status = "汽水登录响应或账号验证异常，可复制诊断记录定位失败阶段"
+        }
+        finally {
+            if (currentCoroutineContext().isActive) {
+                challenge = null
+                result = null
+                requestedId = null
+                // This attempt has ended; do not leave a stale, scannable QR on screen.
+                image = null
+                trace.finish(android.os.SystemClock.elapsedRealtime())
+                diagnostic = trace.summary()
+            }
+            withContext(NonCancellable + Dispatchers.IO) {
+                try { activeSession?.close() }
+                catch (error: Exception) {
+                    android.util.Log.w("NailongLogin", "Qishui cleanup failed: " + error.javaClass.simpleName)
+                }
+            }
+        }
+    }
+    AppAlertDialog(onDismissRequest = onClose, title = "汽水音乐扫码登录") {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            image?.let { Image(it.asImageBitmap(), "汽水音乐登录二维码", Modifier.size(210.dp)) }
+            Text(status, style = AppTypography.subheadline)
+            challenge?.let { request ->
+                AppButton(modifier = Modifier.fillMaxWidth(), enabled = requestedId == null, onClick = {
+                    requestedId = request.id
+                    val receiver = object : android.os.ResultReceiver(android.os.Handler(android.os.Looper.getMainLooper())) {
+                        override fun onReceiveResult(code: Int, data: android.os.Bundle?) {
+                            if (challenge?.id != request.id || result?.id == request.id ||
+                                code != android.app.Activity.RESULT_OK ||
+                                data?.getString("attempt") != request.id) return
+                            result = PassportVerificationReturn(request.id, true,
+                                PassportCookieHandoff.sanitized(data?.getString("poll_cookies")))
+                        }
+                    }
+                    try { verificationLauncher.launch(request.intent(context, settings, receiver)) }
+                    catch (_: Exception) {
+                        requestedId = null
+                        result = PassportVerificationReturn(request.id, false)
+                    }
+                }) { Text("在独立页面完成官方验证") }
+            }
+            if (diagnostic.isNotBlank()) {
+                AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                    if (clipboard != null) {
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("汽水登录诊断", diagnostic))
+                        android.widget.Toast.makeText(context, "已复制脱敏诊断", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text("复制本次登录诊断", softWrap = true) }
+            }
+            AppButton(modifier = Modifier.fillMaxWidth(), enabled = requestedId == null,
+                onClick = { generation++ }) { Text("刷新二维码") }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text("取消") }
+        }
+    }
+}
+
+
+@Composable
+private fun AdditionalNativeQRDialog(provider: MusicAccountProvider, vault: MusicAccountVault,
+                                     onSaved: (String) -> Unit, onClose: () -> Unit) {
+    var generation by remember { mutableIntStateOf(0) }
+    var image by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var status by remember { mutableStateOf("正在获取二维码…") }
+    var consentNeeded by remember { mutableStateOf(false) }
+    var approved by remember { mutableStateOf(false) }
+    var channel by remember(provider) { mutableStateOf("QQ") }
+    LaunchedEffect(provider, generation, channel) {
+        image = null; approved = false; consentNeeded = false
+        status = "正在获取${provider.title}二维码…"
+        var active: NativeAccountQr? = null
+        try {
+            val session: NativeAccountQr = when (provider) {
+                MusicAccountProvider.QQ -> when (channel) {
+                    "微信" -> QQWechatQr()
+                    "QQ音乐" -> QQMusicAppQr()
+                    else -> QQNativeQr()
+                }
+                else -> throw IOException("平台原生扫码尚未接入")
+            }
+            active = session
+            image = withContext(Dispatchers.IO) { session.create() }
+            status = if (provider == MusicAccountProvider.QQ) "请使用 $channel 扫码并确认"
+                else "请使用官方 App 扫码并确认"
+            while (true) {
+                snapshotFlow { MusicRuntime.isForeground }.first { it }
+                delay(3000)
+                if (!MusicRuntime.isForeground) continue
+                val phase = withContext(Dispatchers.IO) { session.poll() }
+                when (phase) {
+                    NativeAccountQr.Scan.Waiting -> status = "等待扫码"
+                    NativeAccountQr.Scan.Scanned -> status = "已扫码，请确认登录"
+                    NativeAccountQr.Scan.Expired -> { status = "二维码已过期，请刷新"; return@LaunchedEffect }
+                    NativeAccountQr.Scan.Consent -> {
+                        consentNeeded = true
+                        status = "请确认继续 QQ 音乐账号授权"
+                        val consent = kotlinx.coroutines.withTimeoutOrNull(session.remainingConsentMillis()) {
+                            snapshotFlow { approved }.first { it }
+                        }
+                        consentNeeded = false
+                        if (consent != true || session.remainingConsentMillis() <= 0L) {
+                            status = "本次 QQ 音乐授权已过期，请刷新二维码"
+                            return@LaunchedEffect
+                        }
+                        status = "正在验证 QQ 音乐账号…"
+                        val authorized = withContext(Dispatchers.IO) { session.authorize() }
+                        if (authorized !is NativeAccountQr.Scan.Success) {
+                            status = "授权未完成，请重新扫码"; return@LaunchedEffect
+                        }
+                        currentCoroutineContext().ensureActive()
+                        vault.saveAdditionalAccount(provider, authorized.credential, authorized.profile)
+                        onSaved("${provider.title}账号已验证并加密保存")
+                        return@LaunchedEffect
+                    }
+                    is NativeAccountQr.Scan.Success -> {
+                        currentCoroutineContext().ensureActive()
+                        vault.saveAdditionalAccount(provider, phase.credential, phase.profile)
+                        onSaved("${provider.title}账号已验证并加密保存")
+                        return@LaunchedEffect
+                    }
+                }
+            }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (error: AccountLoginError) { status = error.message.orEmpty() }
+        catch (_: java.net.SocketTimeoutException) { status = "平台连接超时，请检查网络或切换扫码方式" }
+        catch (_: Exception) {
+            status = "QQ音乐登录响应或账号验证异常，请刷新二维码或切换扫码方式"
+        }
+        finally {
+            if (currentCoroutineContext().isActive) consentNeeded = false
+            withContext(NonCancellable + Dispatchers.IO) {
+                try { active?.close() }
+                catch (error: Exception) {
+                    android.util.Log.w("NailongLogin", "Account cleanup failed: " + error.javaClass.simpleName)
+                }
+            }
+        }
+    }
+    AppAlertDialog(onDismissRequest = onClose, title = "${provider.title}扫码登录") {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (provider == MusicAccountProvider.QQ) {
+                AppSegmentedControl(items = listOf("QQ", "微信", "QQ音乐").map { it to it },
+                    selected = channel, onSelected = { channel = it })
+            }
+            image?.let { Image(it.asImageBitmap(), "${provider.title}官方登录二维码", Modifier.size(210.dp)) }
+            Text(status, style = AppTypography.subheadline)
+            if (consentNeeded) {
+                InfoNote("继续授权将使用本次扫码确认的 QQ 音乐账号，读取你的账号资料、歌单及听歌排行；凭证仅保存在本机。")
+                AppButton(modifier = Modifier.fillMaxWidth(), enabled = !approved, onClick = { approved = true }) { Text("确认继续授权") }
+            }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { generation++ }) { Text("刷新二维码") }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text("取消") }
+        }
+    }
+}

@@ -93,10 +93,11 @@ internal fun colorOsIcon(systemName: String): ImageVector = when (systemName) {
     "externaldrive" -> COUIIcons.File
     "antenna.radiowaves.left.and.right" -> COUIIcons.Carrier
     "curlybraces" -> COUIIcons.File
-    "chart.bar.xaxis" -> COUIIcons.ListView
+    "chart.bar.xaxis", "square.grid.2x2" -> COUIIcons.ListView
     "waveform" -> COUIIcons.Recording
     "square.and.arrow.up" -> COUIIcons.UploadCloud
     "square.and.arrow.down" -> COUIIcons.Download
+    "text.badge.plus" -> COUIIcons.Link
     "speaker.fill" -> COUIIcons.VolumeOff
     "speaker.wave.2.fill" -> COUIIcons.VolumeUp
     "shuffle" -> ColorOsPlaybackIcons.shuffle
@@ -124,7 +125,7 @@ internal fun colorOsIcon(systemName: String): ImageVector = when (systemName) {
     "gear" -> COUIIcons.Settings
     "icloud.fill" -> COUIIcons.CloudFill
     "arrow.down.circle.fill" -> COUIIcons.Download
-    "clock", "clock.fill" -> COUIIcons.Recent
+    "clock", "clock.fill", "timer" -> COUIIcons.Recent
     "mic" -> COUIIcons.Mic
     "square.3.layers.3d" -> COUIIcons.Layers
     "dot.radiowaves.left.and.right", "radio.fill" -> COUIIcons.Carrier

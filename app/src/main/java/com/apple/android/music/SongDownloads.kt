@@ -24,14 +24,17 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
+import org.json.JSONObject
+import android.content.SharedPreferences
 
 /**
  * Native Android port of Pride-lee/lx-music-mobile:
  * downloadInfo.ts -> downloader.ts -> utils/download.ts -> localMediaMetadata.ts.
- * No playback cache, cross-platform/quality fallback, account bypass or decryption.
+ * No playback cache, cross-platform fallback, account bypass or decryption. Optional
+ * descending quality attempts stay within one configured source and the same song.
  * The configured source must lawfully provide the requested downloadable audio.
  */
-internal enum class DownloadStatus { WAITING, RUNNING, WRITING, COMPLETED, ERROR, CANCELLED }
+internal enum class DownloadStatus { WAITING, RUNNING, WRITING, COMPLETED, ERROR, CANCELLED, INTERRUPTED }
 
 internal data class SongDownloadTask(
     val title: String,
@@ -52,23 +55,111 @@ internal object SongDownloads {
     private val slots = Semaphore(2)
     private val jobs = mutableMapOf<String, Job>()
     private val states = mutableStateMapOf<String, SongDownloadTask>()
+    private data class Request(val track: MusicTrack, val settings: DownloadPreferences)
+    private val requests = mutableMapOf<String, Request>()
+    private var store: SharedPreferences? = null
+    private val lastPersist = mutableMapOf<String, Long>()
     val tasks: Map<String, SongDownloadTask> get() = states
     fun key(song: MusicTrack) = "${song.platform.key}:${song.id}"
     fun task(song: MusicTrack) = states[key(song)]
 
-    fun start(context: Context, song: MusicTrack, settings: DownloadPreferences) {
+    fun canDownload(song: MusicTrack): Boolean =
+        song.id.isNotBlank() && !song.playableUri.startsWith("content://") &&
+            !song.playableUri.startsWith("file://")
+
+    // Same durable task-list principle as LX Mobile/Pride-lee's downloadInfo store.
+    // A killed process does not own its former coroutines or partial MediaStore writes:
+    // keep history and require an explicit retry, resolving a fresh authorized URL.
+    fun restore(context: Context) {
+        if (store != null) return
+        val prefs = context.applicationContext.getSharedPreferences("nailong_download_tasks_v1", Context.MODE_PRIVATE)
+        store = prefs
+        prefs.all.forEach { (id, value) ->
+            if (value !is String) return@forEach
+            runCatching {
+                val json = JSONObject(value)
+                val song = MusicTrack.fromJson(json.getJSONObject("track")).copy(playableUri = "")
+                if (key(song) != id || !canDownload(song)) return@runCatching
+                val config = json.getJSONObject("settings")
+                val settings = DownloadPreferences(
+                    path = DownloadRules.normalizedPath(config.optString("path")) ?: DownloadRules.DEFAULT_PATH,
+                    quality = DownloadQuality.fromId(config.optString("quality")),
+                    template = config.optString("template").takeIf(DownloadRules::validTemplate) ?: "歌名-歌手",
+                    writeTags = config.optBoolean("tags", true),
+                    embedPicture = config.optBoolean("picture", true),
+                    embedLyrics = config.optBoolean("lyrics", true),
+                    embedTranslation = config.optBoolean("translation", true),
+                    embedRomanization = config.optBoolean("romanization", true),
+                    embedEnhanced = config.optBoolean("enhanced", true),
+                    allowLowerQuality = config.optBoolean("lower", true),
+                )
+                val old = runCatching { DownloadStatus.valueOf(json.optString("status")) }
+                    .getOrDefault(DownloadStatus.INTERRUPTED)
+                val interrupted = old in setOf(DownloadStatus.WAITING, DownloadStatus.RUNNING, DownloadStatus.WRITING)
+                requests[id] = Request(song, settings)
+                states[id] = SongDownloadTask(song.title, DownloadQuality.fromId(json.optString("quality")),
+                    status = if (interrupted) DownloadStatus.INTERRUPTED else old,
+                    written = json.optLong("written").coerceAtLeast(0),
+                    total = json.optLong("total", -1).takeIf { it >= 0 },
+                    message = if (interrupted) "上次进程已结束；请检查下载目录后重试（重新获取音源）"
+                        else json.optString("message"))
+                if (interrupted) persist(id)
+            }
+        }
+    }
+
+    private fun persist(id: String, progressOnly: Boolean = false) {
+        val prefs = store ?: return
+        val task = states[id] ?: return
+        val request = requests[id] ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (progressOnly && now - (lastPersist[id] ?: 0L) < 2_000L) return
+        lastPersist[id] = now
+        val config = request.settings
+        val json = JSONObject().put("track", request.track.copy(playableUri = "").toJson())
+            .put("settings", JSONObject().put("path", config.path).put("quality", config.quality.id)
+                .put("template", config.template).put("tags", config.writeTags)
+                .put("picture", config.embedPicture).put("lyrics", config.embedLyrics)
+                .put("translation", config.embedTranslation).put("romanization", config.embedRomanization)
+                .put("enhanced", config.embedEnhanced).put("lower", config.allowLowerQuality))
+            .put("quality", task.quality.id).put("status", task.status.name)
+            .put("written", task.written).put("total", task.total ?: -1L).put("message", task.message)
+        prefs.edit().putString(id, json.toString()).apply()
+    }
+
+    fun startBatch(context: Context, songs: List<MusicTrack>, settings: DownloadPreferences): Int {
+        restore(context)
+        val eligible = songs.distinctBy(::key).filter { canDownload(it) &&
+            key(it) !in jobs && states[key(it)]?.status != DownloadStatus.COMPLETED }
+        eligible.forEach { start(context, it, settings, announce = false) }
+        Toast.makeText(context.applicationContext, "已加入 ${eligible.size} 首下载任务", Toast.LENGTH_SHORT).show()
+        return eligible.size
+    }
+
+    fun retry(context: Context, id: String) {
+        restore(context)
+        val request = requests[id] ?: return
+        if (states[id]?.status !in setOf(DownloadStatus.INTERRUPTED, DownloadStatus.ERROR, DownloadStatus.CANCELLED)) return
+        start(context, request.track, request.settings)
+    }
+
+    fun start(context: Context, song: MusicTrack, settings: DownloadPreferences, announce: Boolean = true) {
         val app = context.applicationContext
-        if (song.playableUri.startsWith("content://") || song.playableUri.startsWith("file://")) return
+        restore(app)
+        if (!canDownload(song)) return
         val id = key(song)
         if (id in jobs) return
         val captured = settings.copy()
+        requests[id] = Request(song.copy(playableUri = ""), captured)
         states[id] = SongDownloadTask(song.title, captured.quality)
+        persist(id)
         val published = AtomicReference<Pair<String, List<String>>?>(null)
         fun finish(saved: Pair<String, List<String>>) {
             val result = "已保存：${saved.first}" + saved.second.takeIf { it.isNotEmpty() }
                 ?.joinToString(prefix = "\n", separator = "；").orEmpty()
             states[id]?.let { states[id] = it.copy(status = DownloadStatus.COMPLETED, message = result, speed = 0) }
-            Toast.makeText(app, result, Toast.LENGTH_LONG).show()
+            persist(id)
+            if (announce) Toast.makeText(app, result, Toast.LENGTH_LONG).show()
         }
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
@@ -79,37 +170,54 @@ internal object SongDownloads {
                 val committed = published.get()
                 if (committed != null) finish(committed)
                 else states[id]?.let { states[id] = it.copy(status = DownloadStatus.CANCELLED, message = "已取消", speed = 0) }
+                persist(id)
                 throw cancel
             } catch (error: Exception) {
                 val message = (error.localizedMessage ?: "下载失败").take(200)
                 states[id]?.let { states[id] = it.copy(status = DownloadStatus.ERROR, message = message, speed = 0) }
-                Toast.makeText(app, message, Toast.LENGTH_LONG).show()
+                persist(id)
+                if (announce) Toast.makeText(app, message, Toast.LENGTH_LONG).show()
             } finally {
                 jobs.remove(id)
             }
         }
         jobs[id] = job
         job.start()
-        Toast.makeText(app, "已加入下载任务：${song.title}", Toast.LENGTH_SHORT).show()
+        if (announce) Toast.makeText(app, "已加入下载任务：${song.title}", Toast.LENGTH_SHORT).show()
     }
 
     fun cancel(id: String) { jobs[id]?.cancel() }
-    fun dismiss(id: String) { if (states[id]?.active != true) states.remove(id) }
+    fun dismiss(id: String) {
+        if (states[id]?.active == true) return
+        states.remove(id)
+        requests.remove(id)
+        lastPersist.remove(id)
+        store?.edit()?.remove(id)?.apply()
+    }
 
     private suspend fun update(id: String, block: (SongDownloadTask) -> SongDownloadTask) =
-        withContext(Dispatchers.Main.immediate) { states[id]?.let { states[id] = block(it) } }
+        withContext(Dispatchers.Main.immediate) {
+            states[id]?.let { previous ->
+                val next = block(previous)
+                states[id] = next
+                persist(id, progressOnly = previous.status == next.status &&
+                    previous.quality == next.quality && previous.message == next.message)
+            }
+        }
 
     private data class Selection(val url: String, val size: Long?, val ext: String)
 
-    private suspend fun resolve(context: Context, song: MusicTrack, quality: DownloadQuality): Selection {
-        val user = MusicRuntime.user(context)
-        val remote = MusicRuntime.remote(context)
-        if (user.customScriptUrls.isEmpty() && remote.sourceUrls.isEmpty()) {
-            withTimeoutOrNull(20_000L) { remote.refresh() }
-        }
-        val resolved = withTimeoutOrNull(45_000L) {
-            MusicRuntime.sources(context).resolve(song.copy(playableUri = ""), quality.id, downloadOnly = true)
-        } ?: throw IOException("音源未返回所选音质的下载地址；请检查音源与网络")
+    private suspend fun resolve(context: Context, song: MusicTrack, quality: DownloadQuality,
+                                source: String?): Selection {
+        val resolved = try {
+            withTimeoutOrNull(if (MusicRuntime.user(context).hasCustomAudioSources) 60_000L else 45_000L) {
+                MusicRuntime.sources(context).resolve(song.copy(playableUri = ""), quality.id,
+                    downloadOnly = true, downloadSource = source)
+            }
+        } catch (error: IOException) {
+            currentCoroutineContext().ensureActive()
+            throw DownloadQualityUnavailable("音源未返回${quality.label}下载地址", error)
+        } ?: throw DownloadQualityUnavailable("音源未返回${quality.label}下载地址；请检查音源与网络")
         check(resolved.sameSong(song)) { "下载音源返回了不同歌曲" }
         val url = resolved.playableUri
         require(SafeNet.validAudio(url)) { "无效的音频地址" }
@@ -120,57 +228,60 @@ internal object SongDownloads {
             try {
                 val head = connect(url, song.platform, "HEAD", 5_000)
                 try {
-                    if (head.responseCode in 200..299) {
-                        size = DownloadRules.contentLength(head.getHeaderField("Content-Range"), head.getHeaderField("Content-Length"))
-                        type = head.contentType.orEmpty()
+                    if (head.code in 200..299) {
+                        size = DownloadRules.contentLength(head.header("Content-Range"), head.header("Content-Length"))
+                        type = head.header("Content-Type").orEmpty()
                     }
-                } finally { head.disconnect() }
+                } finally { head.close() }
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: IOException) { /* some CDNs refuse HEAD */ }
-            if (DownloadRules.badType(type)) throw IOException("音源返回了非音频响应")
+            if (DownloadRules.badType(type)) throw DownloadQualityUnavailable("音源返回了非音频响应")
             Selection(url, size, DownloadRules.extension(url, quality.id, type))
         }
     }
 
     // Provider-specific headers are the same as Pride-lee downloadInfo.ts; public
     // host validation and bounded redirects reuse Nailong's existing SafeNet guard.
-    private fun connect(url: String, platform: Platform, method: String, timeout: Int): HttpURLConnection {
+    private fun connect(url: String, platform: Platform, method: String, timeout: Int): okhttp3.Response {
         val referer = when (platform) {
             Platform.NETEASE -> "https://music.163.com/"
             Platform.KUGOU -> "https://www.kugou.com/"
             Platform.KUWO -> "https://www.kuwo.cn/"
             Platform.QQ -> "https://y.qq.com/portal/player.html"
             Platform.MIGU -> "https://music.migu.cn/v3"
+            Platform.QISHUI -> "https://music.douyin.com/"
         }
-        var target = url
-        repeat(5) {
-            SafeNet.requirePublicHost(target)
-            val connection = (URL(target).openConnection() as HttpURLConnection).apply {
-                requestMethod = method
-                connectTimeout = timeout
-                readTimeout = timeout
-                instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10; Pixel 3) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/79.0.3945.79 Mobile Safari/537.36")
-                setRequestProperty("Referer", referer)
-                setRequestProperty("Accept-Encoding", "identity")
-            }
-            val code = try { connection.responseCode }
-            catch (e: Exception) { connection.disconnect(); throw e }
-            if (code !in setOf(301, 302, 303, 307, 308)) return connection
-            try {
-                val location = connection.getHeaderField("Location") ?: throw IOException("下载重定向缺少地址")
-                val next = URL(URL(target), location).toString()
-                if (target.startsWith("https://") && !next.startsWith("https://"))
-                    throw IOException("拒绝 HTTPS 降级跳转")
-                target = next
-            } finally { connection.disconnect() }
-        }
-        throw IOException("下载重定向次数过多")
+        InteractionNetworkGate.awaitIdleOnWorker()
+        val request = okhttp3.Request.Builder().url(url).method(method, null)
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 10; Pixel 3) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/79.0.3945.79 Mobile Safari/537.36")
+            .header("Referer", referer).header("Accept-Encoding", "identity").build()
+        return SourceTransport.client(timeout, timeout, redirects = true).newCall(request).execute()
     }
 
     private suspend fun runTask(context: Context, song: MusicTrack, settings: DownloadPreferences,
                                 id: String, published: AtomicReference<Pair<String, List<String>>?>): Pair<String, List<String>> {
-        val selected = resolve(context, song, settings.quality)
+        val user = MusicRuntime.user(context)
+        val remote = MusicRuntime.remote(context)
+        if (user.customScriptUrls.isEmpty() && remote.sourceUrls.isEmpty()) {
+            withTimeoutOrNull(20_000L) { remote.refresh() }
+        }
+        val source = if (user.hasCustomAudioSources) null else
+            MusicRuntime.sources(context).selectDownloadSource(song)
+                ?: throw IOException("暂无可用下载音源")
+        return settings.tryQualities { quality, attempt ->
+            currentCoroutineContext().ensureActive()
+            update(id) { it.copy(quality = quality, status = DownloadStatus.RUNNING,
+                written = 0, total = null, speed = 0,
+                message = if (attempt == 0) "正在获取${quality.label}下载地址"
+                else "正在降档尝试：${quality.label}") }
+            runQuality(context, song, settings.copy(quality = quality), settings.quality, source, id, published)
+        }
+    }
+
+    private suspend fun runQuality(context: Context, song: MusicTrack, settings: DownloadPreferences,
+                                   requestedQuality: DownloadQuality, source: String?, id: String,
+                                   published: AtomicReference<Pair<String, List<String>>?>): Pair<String, List<String>> {
+        val selected = resolve(context, song, settings.quality, source)
         return withContext(Dispatchers.IO) {
             val cacheDir = File(context.noBackupFilesDir, "song-download-staging")
             check(cacheDir.isDirectory || cacheDir.mkdirs()) { "无法创建下载临时目录" }
@@ -180,35 +291,41 @@ internal object SongDownloads {
             var raw: File? = null
             var tagged: File? = null
             try {
-                val connection = connect(selected.url, song.platform, "GET", 30_000)
+                val connection = try { connect(selected.url, song.platform, "GET", 30_000) }
+                catch (error: IOException) {
+                    currentCoroutineContext().ensureActive()
+                    throw DownloadQualityUnavailable("音频连接失败", error)
+                }
                 var ext = selected.ext
                 var downloaded = 0L
                 try {
-                    if (connection.responseCode != 200) throw IOException("音频下载 HTTP ${connection.responseCode}")
-                    val type = connection.contentType.orEmpty()
-                    if (DownloadRules.badType(type)) throw IOException("音源返回了非音频文件")
-                    val length = DownloadRules.contentLength(null, connection.getHeaderField("Content-Length"))
+                    // Rate limiting applies to the source, not to a particular quality.
+                    if (connection.code == 429) throw IOException("音源请求过于频繁，请稍后重试")
+                    if (connection.code != 200) throw DownloadQualityUnavailable("音频下载 HTTP ${connection.code}")
+                    val type = connection.header("Content-Type").orEmpty()
+                    if (DownloadRules.badType(type)) throw DownloadQualityUnavailable("音源返回了非音频文件")
+                    val length = DownloadRules.contentLength(null, connection.header("Content-Length"))
                         ?: selected.size
                     if (length != null && length > cacheDir.usableSpace) throw IOException("本机存储空间不足")
-                    connection.inputStream.buffered().use { input ->
+                    (connection.body?.byteStream() ?: throw DownloadQualityUnavailable("音频响应为空")).buffered().use { input ->
                         val prefix = ByteArray(64)
                         var prefixSize = 0
                         while (prefixSize < prefix.size) {
-                            val n = input.read(prefix, prefixSize, prefix.size - prefixSize)
+                            val n = readAudio(input, prefix, prefixSize, prefix.size - prefixSize)
                             if (n <= 0) break
                             prefixSize += n
                         }
                         val first = prefix.copyOf(prefixSize)
-                        val actual = DownloadRules.detectedExtension(first) ?: throw IOException("响应不是受支持的完整音频文件")
+                        val actual = DownloadRules.detectedExtension(first) ?: throw DownloadQualityUnavailable("响应不是受支持的完整音频文件")
                         val declared = DownloadRules.extension(selected.url, settings.quality.id, type)
                         // ID3 may appear before AAC/FLAC; use the declared format only for
                         // an ID3-prefixed stream with a credible declared audio container.
                         ext = if (actual == "mp3" && first.size >= 3 && first.copyOfRange(0, 3).contentEquals("ID3".toByteArray()) &&
                             declared in setOf("flac", "aac")) declared else actual
                         if (settings.quality in setOf(DownloadQuality.LOSSLESS, DownloadQuality.HIRES) && ext != "flac")
-                            throw IOException("音源没有返回所选 FLAC 音质；未自动降低音质")
+                            throw DownloadQualityUnavailable("音源没有返回所选 FLAC 音质")
                         if (settings.quality in setOf(DownloadQuality.ATMOS, DownloadQuality.ATMOS_PLUS, DownloadQuality.MASTER) &&
-                            ext == "mp3") throw IOException("音源未返回所选高阶音质；未自动降低音质")
+                            ext == "mp3") throw DownloadQualityUnavailable("音源未返回所选高阶音质")
                         raw = File.createTempFile("nlm-raw-", ".$ext", cacheDir)
                         update(id) { it.copy(status = DownloadStatus.RUNNING, total = length, message = "下载中") }
                         requireNotNull(raw).outputStream().buffered().use { output ->
@@ -219,7 +336,8 @@ internal object SongDownloads {
                             var lastBytes = downloaded
                             while (true) {
                                 currentCoroutineContext().ensureActive()
-                                val n = input.read(buffer)
+                                InteractionNetworkGate.awaitIdleOnWorker()
+                                val n = readAudio(input, buffer, 0, buffer.size)
                                 if (n < 0) break
                                 if (n == 0) continue
                                 output.write(buffer, 0, n)
@@ -233,16 +351,27 @@ internal object SongDownloads {
                             }
                         }
                     }
-                    val expected = connection.getHeaderField("Content-Length")?.toLongOrNull()
+                    val expected = connection.header("Content-Length")?.toLongOrNull()
                     if (downloaded <= 0 || expected != null && expected >= 0 && downloaded != expected)
-                        throw IOException("音频文件下载不完整")
-                } finally { connection.disconnect() }
+                        throw DownloadQualityUnavailable("音频文件下载不完整")
+                } finally { connection.close() }
                 currentCoroutineContext().ensureActive()
                 val original = requireNotNull(raw)
                 verifyAudio(original, song, settings.quality)
                 update(id) { it.copy(status = DownloadStatus.WRITING, written = downloaded,
                     total = downloaded, speed = 0, message = "写入歌曲信息") }
                 val warnings = mutableListOf<String>()
+                if (settings.quality != requestedQuality)
+                    warnings += "原选音质 ${requestedQuality.label} 不可用，已按 ${settings.quality.label} 下载"
+                var lyricLines = emptyList<LyricLine>()
+                var lyrics = ""
+                if (settings.embedLyrics) {
+                    lyricLines = optional(warnings, "歌词读取失败") {
+                        LyricRepository.get(context, song)
+                    }.orEmpty()
+                    lyrics = DownloadRules.lyrics(lyricLines, settings)
+                    if (lyrics.isBlank()) warnings += "当前音源未提供可用歌词"
+                }
                 // Write a staging copy: if the tag library fails, keep the original audio.
                 if (settings.writeTags || settings.embedPicture || settings.embedLyrics) {
                     val cover = if (settings.embedPicture) optional(warnings, "封面读取失败") {
@@ -251,9 +380,6 @@ internal object SongDownloads {
                             ?: ArtworkCache.coverFor(song).takeIf { it.startsWith("https://") }?.let { ArtworkCache.load(it) }
                         image
                     } else null
-                    val lyrics = if (settings.embedLyrics) optional(warnings, "歌词读取失败") {
-                        DownloadRules.lyrics(LyricRepository.get(context, song), settings)
-                    }.orEmpty() else ""
                     if (settings.writeTags || cover != null || lyrics.isNotBlank()) {
                         optional(warnings, "标签写入失败，已保留原始音频") {
                             val copy = File.createTempFile("nlm-tag-", ".$ext", cacheDir)
@@ -268,7 +394,32 @@ internal object SongDownloads {
                 val baseName = DownloadRules.fileBase(settings.template, song.title, song.artist, song.albumName,
                     song.platform.key, song.id, settings.quality.id)
                 val file = tagged ?: original
-                val savedName = publish(context, file, baseName, ext, settings.path)
+                val savedName = publish(context, file, baseName, ext, settings.path, reserveLyrics = lyrics.isNotBlank())
+                // The audio is committed: cancellation/fallback failures must not turn it into a failed download.
+                published.set(savedName to (warnings.toList() +
+                    if (lyrics.isNotBlank()) listOf("附加歌词尚未全部保存") else emptyList()))
+                if (settings.writeTags || lyrics.isNotBlank()) {
+                    optional(warnings, "本地歌曲信息索引写入失败") {
+                        LocalAudioMetadata.rememberDownload(context, file, song,
+                            if (lyrics.isNotBlank()) DownloadRules.lyrics(
+                                if (settings.embedEnhanced) lyricLines else lyricLines.map { it.copy(words = emptyList()) },
+                                settings.copy(embedEnhanced = true)) else "")
+                    }
+                }
+                if (lyrics.isNotBlank()) {
+                    optional(warnings, "独立歌词文件写入失败") {
+                        val plain = DownloadRules.lyrics(lyricLines, settings.copy(
+                            embedTranslation = false, embedRomanization = false, embedEnhanced = false))
+                        val lrc = File.createTempFile("nlm-lyric-", ".lrc", cacheDir)
+                        try {
+                            lrc.writeText(plain, Charsets.UTF_8)
+                            val stem = savedName.substringAfterLast('/').substringBeforeLast('.')
+                            val side = publish(context, lrc, stem, "lrc", settings.path)
+                            if (side.substringAfterLast('/') != "$stem.lrc")
+                                warnings += "歌词文件存在重名，已另存：${side.substringAfterLast('/')}"
+                        } finally { lrc.delete() }
+                    }
+                }
                 (savedName to warnings.toList()).also { published.set(it) }
             } finally {
                 tagged?.delete()
@@ -276,6 +427,15 @@ internal object SongDownloads {
             }
         }
     }
+
+    private suspend fun readAudio(input: java.io.InputStream, buffer: ByteArray, offset: Int, length: Int): Int =
+        try {
+            currentCoroutineContext().ensureActive()
+            input.read(buffer, offset, length)
+        } catch (error: IOException) {
+            currentCoroutineContext().ensureActive()
+            throw DownloadQualityUnavailable("音频读取失败", error)
+        }
 
     private suspend fun <T> optional(warnings: MutableList<String>, message: String, block: suspend () -> T): T? =
         try { block() } catch (cancel: CancellationException) { throw cancel }
@@ -286,6 +446,22 @@ internal object SongDownloads {
      * Bit depth/Atmos/master cannot be universally authenticated from a URL, and are not fabricated.
      */
     private fun verifyAudio(file: File, song: MusicTrack, quality: DownloadQuality) {
+        // ID3 by itself is not evidence of FLAC/AAC. Read the real stream header
+        // after the tag before accepting an opaque URL as a higher-quality file.
+        if (file.extension in setOf("flac", "aac")) java.io.RandomAccessFile(file, "r").use { input ->
+            val header = ByteArray(10)
+            if (input.length() >= header.size.toLong()) input.readFully(header)
+            if (header.copyOfRange(0, 3).contentEquals("ID3".toByteArray())) {
+                val offset = DownloadRules.id3AudioOffset(header)
+                    ?: throw DownloadQualityUnavailable("音频 ID3 标签无效")
+                if (offset >= input.length()) throw DownloadQualityUnavailable("音频文件缺少实际音频数据")
+                input.seek(offset)
+                val bytes = ByteArray(minOf(64L, input.length() - offset).toInt())
+                input.readFully(bytes)
+                if (DownloadRules.detectedExtension(bytes) != file.extension)
+                    throw DownloadQualityUnavailable("实际音频格式与所选音质不一致")
+            }
+        }
         val retriever = android.media.MediaMetadataRetriever()
         try {
             val metadata = try {
@@ -296,17 +472,18 @@ internal object SongDownloads {
             } catch (_: Exception) { null } // Android may not decode APE or other valid formats.
             val duration = metadata?.first
             if (duration != null && song.duration >= 30_000 && duration < song.duration * 0.80)
-                throw IOException("音源返回的音频明显短于完整歌曲，未保存试听片段")
+                throw DownloadQualityUnavailable("音源返回的音频明显短于完整歌曲，未保存试听片段")
             val bitrate = metadata?.second
             if (quality == DownloadQuality.HIGH && file.extension == "mp3" && bitrate != null && bitrate < 256_000)
-                throw IOException("音源返回的码率低于所选高品音质")
+                throw DownloadQualityUnavailable("音源返回的码率低于所选高品音质")
         } finally { runCatching { retriever.release() } }
     }
 
     private val publishLock = kotlinx.coroutines.sync.Mutex()
 
     /** Scoped storage: MediaStore creates an owned pending row, then atomically publishes it. */
-    private suspend fun publish(context: Context, file: File, base: String, ext: String, path: String): String {
+    private suspend fun publish(context: Context, file: File, base: String, ext: String, path: String,
+                                reserveLyrics: Boolean = false): String {
         val resolver = context.contentResolver
         val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val relative = DownloadRules.relativePath(path)
@@ -324,13 +501,15 @@ internal object SongDownloads {
             } catch (_: SecurityException) { }
             var index = 0
             var name = "$base.$ext"
-            while (name.lowercase(Locale.ROOT) in taken) {
+            val occupiedStems = if (reserveLyrics) taken.map { it.substringBeforeLast('.') }.toSet() else emptySet()
+            while (name.lowercase(Locale.ROOT) in taken ||
+                reserveLyrics && name.substringBeforeLast('.').lowercase(Locale.ROOT) in occupiedStems) {
                 index++
                 name = "$base ($index).$ext"
             }
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
-                put(MediaStore.Downloads.MIME_TYPE, DownloadRules.mime(ext))
+                put(MediaStore.Downloads.MIME_TYPE, if (ext == "lrc") "text/plain" else DownloadRules.mime(ext))
                 put(MediaStore.Downloads.RELATIVE_PATH, relative)
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }

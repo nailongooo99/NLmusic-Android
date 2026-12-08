@@ -16,6 +16,8 @@ import java.io.InputStream
 internal object InteractionNetworkGate {
     @Volatile private var touching = false
     @Volatile private var lastRelease = 0L
+    @Volatile private var scrolling = false
+    @Volatile private var animating = false
     private const val QUIET_MS = 180L
 
     fun startTouch() { touching = true }
@@ -24,7 +26,15 @@ internal object InteractionNetworkGate {
         lastRelease = SystemClock.uptimeMillis()
         touching = false
     }
-    fun isBusy(): Boolean = touching ||
+    fun setPageScrolling(value: Boolean) {
+        if (scrolling && !value) lastRelease = SystemClock.uptimeMillis()
+        scrolling = value
+    }
+    fun setPageAnimating(value: Boolean) {
+        if (animating && !value) lastRelease = SystemClock.uptimeMillis()
+        animating = value
+    }
+    fun isBusy(): Boolean = touching || scrolling || animating ||
         SystemClock.uptimeMillis() - lastRelease < QUIET_MS
 
     suspend fun awaitIdle() {

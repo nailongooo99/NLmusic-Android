@@ -2,6 +2,7 @@ package com.apple.android.music
 
 import java.util.Base64
 import java.util.Locale
+import java.io.IOException
 
 /** Adapted from Pride-lee/lx-music-mobile src/utils/download.ts and src/utils/lrcTools.ts (Apache-2.0). */
 internal enum class DownloadQuality(val id: String, val label: String) {
@@ -12,6 +13,11 @@ internal enum class DownloadQuality(val id: String, val label: String) {
     ATMOS("atmos", "臻品音质"),
     ATMOS_PLUS("atmos_plus", "臻品音质2.0"),
     MASTER("master", "臻品母带");
+
+    /** LX TRY_QUALITYS_LIST uses a descending slice starting at the selected quality.
+     * Extend its existing flac24bit -> flac -> 320k -> 128k policy with our existing tiers. */
+    fun candidates(allowLowerQuality: Boolean): List<DownloadQuality> =
+        if (allowLowerQuality) entries.take(ordinal + 1).asReversed() else listOf(this)
 
     companion object {
         fun fromId(id: String) = entries.firstOrNull { it.id == id } ?: HIGH
@@ -28,7 +34,29 @@ internal data class DownloadPreferences(
     val embedTranslation: Boolean = true,
     val embedRomanization: Boolean = true,
     val embedEnhanced: Boolean = true,
+    val allowLowerQuality: Boolean = true,
 )
+
+/** Only source/response/quality failures may enter the next quality attempt. Local IO,
+ * cancellation, invalid paths and publication failures must not silently downgrade. */
+internal class DownloadQualityUnavailable(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+internal suspend fun <T> DownloadPreferences.tryQualities(
+    attempt: suspend (DownloadQuality, Int) -> T,
+): T {
+    val candidates = quality.candidates(allowLowerQuality)
+    for ((index, candidate) in candidates.withIndex()) {
+        try {
+            return attempt(candidate, index)
+        } catch (failure: DownloadQualityUnavailable) {
+            if (index == candidates.lastIndex) {
+                if (candidates.size == 1) throw failure
+                throw IOException("所有候选下载音质均不可用：${failure.message}", failure)
+            }
+        }
+    }
+    error("下载音质列表不能为空")
+}
 
 internal object DownloadRules {
     const val DEFAULT_PATH = "/storage/emulated/0/Download/NLmusic"
@@ -107,6 +135,19 @@ internal object DownloadRules {
     }
     fun contentLength(range: String?, length: String?): Long? =
         (range?.substringAfterLast('/')?.toLongOrNull() ?: length?.toLongOrNull())?.takeIf { it > 0 }
+
+    /** ID3v2's four-byte synchsafe tag size allows checking an actual FLAC/AAC header
+     * beyond metadata, rather than trusting the requested tier or a URL extension. */
+    fun id3AudioOffset(header: ByteArray): Long? {
+        if (header.size < 10 || header[0] != 73.toByte() || header[1] != 68.toByte() ||
+            header[2] != 51.toByte()) return null
+        val version = header[3].toInt() and 255
+        if (version !in 2..4 || (6..9).any { (header[it].toInt() and 128) != 0 }) return null
+        var size = 0L
+        for (i in 6..9) size = (size shl 7) or (header[i].toLong() and 127L)
+        val footer = if (version == 4 && (header[5].toInt() and 16) != 0) 10L else 0L
+        return 10L + size + footer
+    }
 
     /** Refuse error pages/playlist documents, even if the response was mislabeled audio. */
     fun detectedExtension(bytes: ByteArray): String? {

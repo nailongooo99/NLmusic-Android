@@ -2,6 +2,7 @@ package io.github.neoruaa.glasmio.glass.render.highlight
 
 import android.os.Build
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.nativePaint
 
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
@@ -85,13 +86,13 @@ internal class HighlightNode(
             shader!!.setFloatUniform("height", width)
             lastWidth = width
         }
-        paint.asFrameworkPaint().xfermode = null
+        paint.nativePaint.xfermode = null
         paint.blendMode = nextStyle.blendMode
         if (matrix != null && Build.VERSION.SDK_INT >= 36) {
             if (!drawContext.canvas.nativeCanvas.isHardwareAccelerated) return
             val blender = nativeBlender ?: NativeVibrantColorMatrixBlender().also { nativeBlender = it }
             blender.prepare(matrix)
-            paint.asFrameworkPaint().xfermode = blender.shader
+            paint.nativePaint.xfermode = blender.shader
         }
         paint.alpha = (effect.alpha * nextStyle.color.alpha).coerceIn(0f, 1f)
         val canvas = drawContext.canvas

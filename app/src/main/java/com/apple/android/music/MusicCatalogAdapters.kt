@@ -70,7 +70,7 @@ internal object MusicCatalogAdapters {
         repeat(5) { attempt ->
             if (!SafeNet.validHttps(target)) throw IOException("元数据接口必须为公网 HTTPS")
             SafeNet.requirePublicHost(target)
-            val c = URL(target).openConnection() as HttpURLConnection
+            val c = SafeNet.openConnection(target)
             try {
                 c.connectTimeout = 8000
                 c.readTimeout = 12000
@@ -119,8 +119,9 @@ internal object MusicCatalogAdapters {
     private fun json(url: String, headers: Map<String, String> = emptyMap()): JSONObject = JSONObject(request(url, headers = headers))
     private fun postJson(url: String, data: JSONObject, headers: Map<String, String> = emptyMap()): JSONObject =
         JSONObject(request(url, "POST", data.toString(), headers))
-    private fun postForm(url: String, form: String): JSONObject = JSONObject(request(url, "POST", form,
-        mapOf("Content-Type" to "application/x-www-form-urlencoded; charset=utf-8")))
+    private fun postForm(url: String, form: String, headers: Map<String, String> = emptyMap()): JSONObject =
+        JSONObject(request(url, "POST", form,
+            mapOf("Content-Type" to "application/x-www-form-urlencoded; charset=utf-8") + headers))
 
     private fun track(id: String, title: String, artist: String, platform: Platform,
                       image: String, extra: JSONObject = JSONObject(), seconds: Long = 0L): MusicTrack? {
@@ -148,7 +149,7 @@ internal object MusicCatalogAdapters {
         types.put(quality, value)
     }
 
-    private fun qqTrack(item: JSONObject): MusicTrack? {
+    internal fun qqTrack(item: JSONObject): MusicTrack? {
         val file = item.obj("file")
         val album = item.obj("album")
         val mid = item.text("mid", "songmid", "songMid")
@@ -169,7 +170,7 @@ internal object MusicCatalogAdapters {
             item.artists("singer"), Platform.QQ, cover, extra, item.optLong("interval"))
     }
 
-    private fun wyTrack(item: JSONObject): MusicTrack? {
+    internal fun wyTrack(item: JSONObject): MusicTrack? {
         val album = if (item.has("al")) item.obj("al") else item.obj("album")
         val artists = if (item.has("ar")) item.artists("ar") else item.artists("artists")
         val id = item.text("id")
@@ -190,8 +191,13 @@ internal object MusicCatalogAdapters {
      * then falls back to this platform's new-song recommendation list; keep the same
      * source-first behavior while the Nailong client routes playback through its LX sources.
      */
-    fun neteaseDailyRecommendations(): List<MusicTrack> {
-        val root = json("https://music.163.com/api/personalized/newsong?limit=30")
+    fun neteaseDailyRecommendations(cookie: String? = null): List<MusicTrack> {
+        val root = if (!cookie.isNullOrBlank()) {
+            val payload = JSONObject().put("total", "true").put("limit", "30")
+            val form = MusicSignatures.neteaseEapi("/api/v3/discovery/recommend/songs", payload)
+            postForm("https://interface3.music.163.com/eapi/v3/discovery/recommend/songs", form,
+                mapOf("Cookie" to cookie, "Referer" to "https://music.163.com/"))
+        } else json("https://music.163.com/api/personalized/newsong?limit=30")
         val data = root.obj("data")
         val records = when {
             data.arr("dailySongs").length() > 0 -> data.arr("dailySongs").objects()
@@ -206,7 +212,7 @@ internal object MusicCatalogAdapters {
         return songs
     }
 
-    private fun kgTrack(item: JSONObject): MusicTrack? {
+    internal fun kgTrack(item: JSONObject): MusicTrack? {
         // LX getMusicInfos v3 returns nested audio_info + album_info, unlike
         // flattened song_search_v2 and rank/song records. Never discard these.
         val audio = item.obj("audio_info")
@@ -352,6 +358,7 @@ internal object MusicCatalogAdapters {
                     val url = "https://artistpicserver.kuwo.cn/pic.web?corp=kuwo&type=rid_pic&pictype=500&size=500&rid=${enc(id)}"
                     MusicApi.artworkUrl(request(url).trim().trim('"'))
                 }
+                Platform.QISHUI -> QishuiProvider.cover(song)
                 Platform.MIGU -> {
                     val extra = runCatching { JSONObject(song.extra) }.getOrDefault(JSONObject())
                     val resourceId = extra.optString("copyrightId").takeUnless { it == "null" }
@@ -379,6 +386,7 @@ internal object MusicCatalogAdapters {
     private const val SEARCH_SIZE = 30
 
     suspend fun search(platform: Platform, q: String, page: Int): ResultPage<MusicTrack> = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+        if (platform == Platform.QISHUI) return@runInterruptible QishuiProvider.search(q, page)
         try {
             val songs = when (platform) {
                 Platform.QQ -> qqSearch(q, page)
@@ -386,6 +394,7 @@ internal object MusicCatalogAdapters {
                 Platform.KUGOU -> kgSearch(q, page)
                 Platform.KUWO -> kwSearch(q, page)
                 Platform.MIGU -> mgSearch(q, page)
+                Platform.QISHUI -> error("汽水搜索使用独立适配器")
             }
             ResultPage(songs.distinctBy { it.platform.key + ":" + it.id }, if (songs.isEmpty() && page == 1)
                 "${platform.title} 没有返回可用歌曲；可能需要更新平台接口" else "",
@@ -466,6 +475,7 @@ internal object MusicCatalogAdapters {
      */
     suspend fun searchPlaylists(platform: Platform, q: String, page: Int): ResultPage<MusicCollection> =
         kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+            if (platform == Platform.QISHUI) return@runInterruptible QishuiProvider.searchPlaylists(q, page)
             val limit = 20
             try {
                 val rows: List<JSONObject> = when (platform) {
@@ -482,6 +492,7 @@ internal object MusicCatalogAdapters {
                         .obj("data").arr("info").objects()
                     Platform.KUWO -> json("https://search.kuwo.cn/r.s?all=${enc(q)}&pn=${page - 1}&rn=$limit&rformat=json&encoding=utf8&ver=mbox&vipver=MUSIC_8.7.7.0_BCS37&plat=pc&ft=playlist")
                         .arr("abslist").objects()
+                    Platform.QISHUI -> error("汽水歌单搜索使用独立适配器")
                     Platform.MIGU -> {
                         val now = System.currentTimeMillis().toString()
                         val (deviceId, sign) = MusicSignatures.miguSignature(q, now)
@@ -534,6 +545,7 @@ internal object MusicCatalogAdapters {
                     Platform.KUWO -> json("https://tips.kuwo.cn/t.s?corp=kuwo&newver=3&p2p=1&notrace=0&c=mbox&w=$q&encoding=utf8&rformat=json",
                         mapOf("Referer" to "https://www.kuwo.cn/"))
                         .arr("WORDITEMS").objects().map { it.text("RELWORD") }
+                    Platform.QISHUI -> emptyList<String>()
                     Platform.MIGU -> json("https://music.migu.cn/v3/api/search/suggest?keyword=$q",
                         mapOf("Referer" to "https://music.migu.cn/v3"))
                         .arr("songs").objects().map { it.text("name") }
@@ -568,6 +580,7 @@ internal object MusicCatalogAdapters {
                     .map { it.text("keyword") }
                 Platform.KUWO -> json("https://hotword.kuwo.cn/hotword.s?prod=kwplayer_ar_9.3.0.1&corp=kuwo&newver=2&vipver=9.3.0.1&tabid=1&rformat=json&encoding=utf8")
                     .arr("tagvalue").objects().map { it.text("key") }
+                Platform.QISHUI -> emptyList<String>()
                 Platform.MIGU -> json("https://jadeite.migu.cn/music_search/v3/search/hotword")
                     .obj("data").arr("hotwords").optJSONObject(0)?.arr("hotwordList")?.objects().orEmpty()
                     .filter { it.text("resourceType") == "song" }.map { it.text("word") }
@@ -580,6 +593,7 @@ internal object MusicCatalogAdapters {
     }
 
     suspend fun tracks(collection: MusicCollection, page: Int = 1): ResultPage<MusicTrack> = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+        if (collection.platform == Platform.QISHUI) return@runInterruptible QishuiProvider.tracks(collection, page)
         val requestedPage = page.coerceIn(1, 100)
         try {
             var total = 0
@@ -589,6 +603,7 @@ internal object MusicCatalogAdapters {
                 Platform.KUGOU -> kgTracks(collection, requestedPage) { total = it }
                 Platform.KUWO -> kwTracks(collection, requestedPage) { total = it }
                 Platform.MIGU -> mgTracks(collection, requestedPage) { total = it }
+                Platform.QISHUI -> error("汽水歌单使用独立适配器")
             }
             val songs = rawSongs.distinctBy { it.id }
             ResultPage(songs, if (songs.isEmpty() && requestedPage == 1) "平台没有返回歌曲；请稍后重试或换一个歌单" else "",
@@ -617,10 +632,18 @@ internal object MusicCatalogAdapters {
                 .put("comm", JSONObject().put("uin", 0).put("format", "json").put("ct", 20).put("cv", 1859))
             postJson("https://u.y.qq.com/cgi-bin/musicu.fcg", req)
         } else return qqPlaylistTracks(col.id, page) { data, legacy ->
-            onTotal(if (legacy) data.arr("songlist").length() else data.optInt("total_song_num", 0))
+            onTotal(qqPlaylistTotal(data, legacy))
         }
         return response.obj("toplist").obj("data").arr("songInfoList")
             .objects().mapNotNull(::qqTrack)
+    }
+
+    private fun qqPlaylistTotal(data: JSONObject, legacy: Boolean): Int {
+        val count = data.arr("songlist").length()
+        val reported = maxOf(data.optInt("songnum", 0), data.optInt("total_song_num", 0),
+            data.obj("dirinfo").optInt("songnum", 0))
+        return if (legacy && count != DETAIL_PAGE_SIZE) maxOf(reported, count)
+            else if (legacy && reported <= count) 0 else reported
     }
 
     /**
@@ -630,22 +653,45 @@ internal object MusicCatalogAdapters {
      */
     internal suspend fun previewPlaylist(collection: MusicCollection): Pair<MusicCollection, ResultPage<MusicTrack>> =
         withContext(Dispatchers.IO) {
+            if (collection.platform == Platform.KUGOU) {
+                return@withContext try {
+                    val canonical = if (collection.id.startsWith("kg-gcid-")) collection.copy(
+                        id = "kg-global-${kotlinx.coroutines.runInterruptible(Dispatchers.IO) { kgDecodeGcid("gcid_" + collection.id.removePrefix("kg-gcid-")) }}") else collection
+                    val result = tracks(canonical)
+                    val info = synchronized(kgPlaylistInfoCache) { kgPlaylistInfoCache[canonical.id]?.second }
+                    val metadata = if (info != null) canonical.copy(
+                        name = info.text("specialname", "name", "list_title").ifBlank { canonical.name },
+                        cover = MusicApi.artworkUrl(info.text("imgurl", "pic", "img_size", "img")).ifBlank { canonical.cover },
+                        subtitle = info.text("nickname", "list_create_username", "username").ifBlank { canonical.subtitle }
+                    ) else canonical
+                    metadata to result
+                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (e: Exception) {
+                    collection to ResultPage<MusicTrack>(emptyList(), "酷狗歌单解析失败：${e.message?.take(120) ?: "接口错误"}", false, failed = true)
+                }
+            }
             if (collection.platform != Platform.QQ) return@withContext collection to tracks(collection)
             var metadata = collection
             try {
-                val songs = qqPlaylistTracks(collection.id, 1) { data, legacy ->
-                    val info = if (legacy) data else data.optJSONObject("dirinfo") ?: JSONObject()
-                    val title = info.text(if (legacy) "dissname" else "title")
-                    val picture = info.text(if (legacy) "logo" else "picurl")
-                    val author = info.text(if (legacy) "nickname" else "host_nick")
-                    metadata = collection.copy(
-                        name = title.ifBlank { collection.name },
-                        cover = MusicApi.artworkUrl(picture).ifBlank { collection.cover },
-                        subtitle = author.ifBlank { collection.subtitle }
-                    )
-                }.distinctBy { it.id }
+                var total = 0
+                val raw = kotlinx.coroutines.runInterruptible {
+                    qqPlaylistTracks(collection.id, 1) { data, legacy ->
+                        total = qqPlaylistTotal(data, legacy)
+                        val info = if (legacy) data else data.optJSONObject("dirinfo") ?: JSONObject()
+                        val title = info.text(if (legacy) "dissname" else "title")
+                        val picture = info.text(if (legacy) "logo" else "picurl")
+                        val author = info.text(if (legacy) "nickname" else "host_nick")
+                        metadata = collection.copy(
+                            name = title.ifBlank { collection.name },
+                            cover = MusicApi.artworkUrl(picture).ifBlank { collection.cover },
+                            subtitle = author.ifBlank { collection.subtitle }
+                        )
+                    }
+                }
+                val songs = raw.distinctBy { it.id }
                 metadata to ResultPage(songs, if (songs.isEmpty()) "歌单为空或平台未返回歌曲" else "",
-                    songs.isNotEmpty(), 1, songs.size >= DETAIL_PAGE_SIZE)
+                    songs.isNotEmpty(), 1,
+                    if (total > 0) total > DETAIL_PAGE_SIZE else raw.size >= DETAIL_PAGE_SIZE, total)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) {
                 collection to ResultPage<MusicTrack>(emptyList(), e.message?.take(200) ?: "歌单读取失败", false)
@@ -669,6 +715,7 @@ internal object MusicCatalogAdapters {
             .put("inCharset", "utf-8").put("outCharset", "utf-8")
             .put("platform", "yqq.json").put("needNewCode", 1).put("uin", 0)
         val errors = mutableListOf<String>()
+        var legacyCount = 0
         fun attempt(name: String, request: () -> List<MusicTrack>?): List<MusicTrack>? = try {
             request().also { if (it == null) errors.add("$name 响应内容无效") }
         } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
@@ -680,7 +727,10 @@ internal object MusicCatalogAdapters {
             val songs = qqPlaylistSongs(response, envelope, begin) ?: return null
             val data = if (envelope == "cdlist") response.optJSONArray("cdlist")?.optJSONObject(0)
                 else response.optJSONObject(envelope)?.optJSONObject("data")
-            if (data != null) onMetadata?.invoke(data, envelope == "cdlist")
+            if (data != null) {
+                if (envelope == "cdlist") legacyCount = data.arr("songlist").length()
+                onMetadata?.invoke(data, envelope == "cdlist")
+            }
             return songs
         }
         fun legacyRequest(): List<MusicTrack>? = attempt("QQ 旧版接口") {
@@ -698,7 +748,10 @@ internal object MusicCatalogAdapters {
         }
         // LX getListDetail first tries the legacy detail CGI; it falls back to uniform_get_Dissinfo.
         val legacy = legacyRequest()
-        if (legacy != null && (page > 1 || legacy.isNotEmpty())) return legacy
+        // The legacy endpoint occasionally returns only the first 100 rows without
+        // its original total. Prefer the paginated LX endpoint at that boundary.
+        if (legacy != null && legacy.isNotEmpty() &&
+            (page > 1 || legacyCount != DETAIL_PAGE_SIZE)) return legacy
         // LX's music.srfDissInfo.aiDissInfo / uniform_get_Dissinfo.
         val modern = attempt("QQ 歌单接口") {
             val param = JSONObject().put("disstid", id).put("userinfo", 1)
@@ -745,7 +798,8 @@ internal object MusicCatalogAdapters {
         // Some failed/private requests report a nonzero total but omit songs. In that
         // case try LX's fallback instead of accepting a falsely empty playlist.
         if (songList.length() == 0 && data.optInt("total_song_num", 0) > offset) return null
-        if (envelope == "cdlist" && data.optInt("songnum", songList.length()) > songList.length()) return null
+        if (envelope == "cdlist" && maxOf(data.optInt("songnum", songList.length()),
+                data.optInt("total_song_num", 0)) > songList.length()) return null
         val rows = songList.objects().let { if (envelope == "cdlist") it.drop(offset).take(DETAIL_PAGE_SIZE) else it }
         val songs = rows.mapNotNull { row ->
             qqTrack(row.optJSONObject("songInfo") ?: row.optJSONObject("songinfo") ?: row.optJSONObject("musicData") ?: row)
@@ -759,20 +813,38 @@ internal object MusicCatalogAdapters {
     }
 
     private fun wyTracks(col: MusicCollection, page: Int): Pair<List<MusicTrack>, Int> {
-        val count = (page * DETAIL_PAGE_SIZE).coerceAtMost(1000)
+        val count = (page * DETAIL_PAGE_SIZE).coerceAtMost(10_000)
         val data = synchronized(wySnapshots) {
-            wySnapshots[col.id]?.takeIf { page > 1 && it.expires > System.currentTimeMillis() }?.data
+            wySnapshots[col.id]?.takeIf { snapshot ->
+                val ids = snapshot.data.arr("trackIds").length()
+                page > 1 && snapshot.expires > System.currentTimeMillis() &&
+                    ids >= minOf(count, snapshot.data.optInt("trackCount", ids))
+            }?.data
         } ?: run {
             val linux = runCatching {
                 postForm("https://music.163.com/api/linux/forward", MusicSignatures.neteaseLinuxapi(col.id, count))
             }.getOrElse { JSONObject() }
-            val root = if (linux.obj("playlist").length() > 0) linux else runCatching {
-                val params = JSONObject().put("id", col.id).put("n", count).put("s", 8)
-                postForm("https://music.163.com/weapi/v3/playlist/detail", MusicSignatures.neteaseWeapi(params))
-            }.getOrElse {
-                json("https://music.163.com/api/playlist/detail?id=${enc(col.id)}")
+            fun validPlaylist(root: JSONObject): JSONObject? {
+                if (root.has("code") && root.optInt("code", -1) != 200) return null
+                return (root.optJSONObject("playlist") ?: root.optJSONObject("result"))?.takeIf {
+                    it.optJSONArray("trackIds") != null || it.optJSONArray("tracks") != null
+                }
             }
-            val result = root.obj("playlist").takeIf { it.length() > 0 } ?: root.obj("result")
+            fun available(data: JSONObject) = maxOf(data.arr("trackIds").length(), data.arr("tracks").length())
+            fun enough(data: JSONObject) = available(data) >= minOf(count, data.optInt("trackCount", available(data)))
+            val first = validPlaylist(linux)
+            // Some responses advertise the full count but contain a truncated ID list.
+            // Like LX, prefer the complete ID list, then resolve details in small batches.
+            val second = if (first != null && enough(first)) null else runCatching {
+                val params = JSONObject().put("id", col.id).put("n", count).put("s", 8)
+                validPlaylist(postForm("https://music.163.com/weapi/v3/playlist/detail", MusicSignatures.neteaseWeapi(params)))
+            }.getOrNull()
+            val third = if (listOfNotNull(first, second).any(::enough)) null else runCatching {
+                validPlaylist(json("https://music.163.com/api/playlist/detail?id=${enc(col.id)}"))
+            }.getOrNull()
+            val result = listOfNotNull(first, second, third).maxWithOrNull(
+                compareBy<JSONObject> { enough(it) }.thenBy { available(it) })
+                ?: throw IOException("网易云未返回公开歌单详情")
             if (result.length() == 0) throw IOException("网易云未返回公开歌单详情")
             if (result.arr("trackIds").length() > 0) synchronized(wySnapshots) {
                 wySnapshots[col.id] = WySnapshot(result, System.currentTimeMillis() + 180_000L)
@@ -783,11 +855,14 @@ internal object MusicCatalogAdapters {
         val ids = data.arr("trackIds").objects().map { it.text("id") }.filter(String::isNotBlank)
         val tracks = data.arr("tracks").objects()
         val total = maxOf(ids.size, data.optInt("trackCount", tracks.size), tracks.size)
+        val expected = minOf(DETAIL_PAGE_SIZE, (total - offset).coerceAtLeast(0))
         if (ids.isEmpty()) {
-            if (offset >= tracks.size && offset < total) throw IOException("网易云仅返回部分歌曲且缺少完整 ID，请重试")
+            if (tracks.drop(offset).take(DETAIL_PAGE_SIZE).size < expected)
+                throw IOException("网易云仅返回部分歌曲且缺少完整 ID，请重试")
             return tracks.drop(offset).take(DETAIL_PAGE_SIZE).mapNotNull(::wyTrack) to total
         }
         val wanted = ids.drop(offset).take(DETAIL_PAGE_SIZE)
+        if (wanted.size < expected) throw IOException("网易云歌单 ID 列表不完整，请重试")
         val indexed = tracks.associateBy { it.text("id") }.toMutableMap()
         val missing = wanted.filterNot { it in indexed }
         if (missing.isNotEmpty()) {
@@ -828,23 +903,109 @@ internal object MusicCatalogAdapters {
     private fun kgShareRows(rows: List<JSONObject>): List<MusicTrack> {
         val hashes = rows.map { it.text("hash", "FileHash") }.filter(String::isNotBlank).distinct()
         val enriched = if (hashes.isNotEmpty()) kgEnrichHashes(hashes) else emptyList()
-        return enriched.ifEmpty { rows.mapNotNull(::kgTrack) }
+        val byHash = enriched.mapNotNull { song ->
+            val hash = runCatching { JSONObject(song.extra).text("hash") }.getOrDefault("")
+            hash.takeIf(String::isNotBlank)?.lowercase()?.let { it to song }
+        }.toMap()
+        return rows.mapNotNull { row ->
+            byHash[row.text("hash", "FileHash").lowercase()] ?: kgTrack(row)
+        }.ifEmpty { enriched }
+    }
+
+    private val kgToken = Regex("[A-Za-z0-9_-]{1,70}")
+    private val kgMobileHeaders = mapOf(
+        "User-Agent" to "Mozilla/5.0 (iPhone; CPU iPhone OS 11_0 like Mac OS X) AppleWebKit/604.1.38 (KHTML, like Gecko) Version/11.0 Mobile/15A372 Safari/604.1",
+        "Referer" to "https://m3ws.kugou.com/share/index.php")
+    private val kgGcidCache = object : LinkedHashMap<String, Pair<Long, String>>(16, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, String>>?): Boolean = size > 64
+    }
+    private val kgPlaylistInfoCache = object : LinkedHashMap<String, Pair<Long, JSONObject>>(16, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, JSONObject>>?): Boolean = size > 24
+    }
+
+    // LX kg/songList.js decodeGcid/createHttp: status + data/info envelope.
+    private fun kgPayload(root: JSONObject): JSONObject {
+        for (key in listOf("errcode", "error_code", "err_code")) {
+            if (root.has(key) && root.optInt(key, -1) != 0) throw IOException("酷狗分享接口返回错误 ($key=${root.optInt(key, -1)})")
+        }
+        return root.optJSONObject("data") ?: if (root.has("list") || root.has("global_collection_id")) root
+        else root.optJSONObject("info") ?: root
+    }
+
+    internal fun kgDecodedGlobalId(root: JSONObject): String? {
+        return try {
+            val data = kgPayload(root)
+            data.arr("list").optJSONObject(0)?.text("global_collection_id")?.takeIf { kgToken.matches(it) }
+        } catch (_: IOException) { null }
+    }
+
+    private fun kgDecodeGcid(gcid: String): String {
+        require(gcid.matches(Regex("gcid_[A-Za-z0-9_]{1,65}"))) { "酷狗 GCID 无效" }
+        synchronized(kgGcidCache) {
+            kgGcidCache[gcid]?.takeIf { System.currentTimeMillis() - it.first in 0..600_000L }?.let { return it.second }
+        }
+        // Exact body bytes must be signed and sent unchanged. Reference: both supplied LX mobile versions.
+        val params = "dfid=-&appid=1005&mid=0&clientver=20109&clienttime=640612895&uuid=-"
+        val body = JSONObject().put("ret_info", 1).put("data", JSONArray().put(
+            JSONObject().put("id", gcid).put("id_type", 2))).toString()
+        val signature = MusicSignatures.kugouSignature(params, body = body)
+        val root = JSONObject(request("https://t.kugou.com/v1/songlist/batch_decode?$params&signature=$signature", "POST", body,
+            mapOf("User-Agent" to "Mozilla/5.0 (Linux; Android 10; HUAWEI HMA-AL00) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/83.0.4103.106 Mobile Safari/537.36",
+                "Referer" to "https://m.kugou.com/")))
+        val global = kgDecodedGlobalId(root) ?: throw IOException("GCID 转换未返回公开歌单编号")
+        synchronized(kgGcidCache) { kgGcidCache[gcid] = System.currentTimeMillis() to global }
+        return global
+    }
+
+    private fun kgRememberInfo(id: String, info: JSONObject) {
+        if (info.length() != 0) synchronized(kgPlaylistInfoCache) { kgPlaylistInfoCache[id] = System.currentTimeMillis() to info }
+    }
+
+    // LX getListDetailByGcidChain uses 50 rows per request. Adapt to our 100-row pages
+    // without changing the page contract or silently dropping the second half.
+    private fun kgMixedTracks(col: MusicCollection, page: Int, onTotal: (Int) -> Unit): List<MusicTrack> {
+        val (global, chain) = PlaylistLinks.mixedParts(col.id) ?: throw IOException("酷狗混合分享编号无效")
+        val headers = kgMobileHeaders + mapOf("mid" to "1586163263991", "clienttime" to "1586163263991", "dfid" to "-")
+        fun fetch(index: Int): JSONObject {
+            val params = "srcappid=2919&clientver=20000&clienttime=1789566751657&mid=1789566751657&uuid=1789566751657&dfid=-&listid=15&type=0&pagesize=50&global_collection_id=${enc(global)}&page=$index&share_type=collect&appid=1058&chain=${enc(chain)}"
+            return kgPayload(json("https://m3ws.kugou.com/v2/zlist/list?$params&signature=${MusicSignatures.kugouSignature(params, web = true)}", headers))
+        }
+        val firstPage = (page - 1) * 2 + 1
+        val first = fetch(firstPage)
+        val info = first.arr("info").optJSONObject(0) ?: throw IOException("酷狗混合歌单未返回信息")
+        val count = info.optInt("count", 0)
+        onTotal(count)
+        val rows = first.obj("list").optJSONArray("info") ?: throw IOException("酷狗混合歌单未返回歌曲")
+        val all = rows.objects().toMutableList()
+        if (all.isEmpty() && count > (firstPage - 1) * 50) throw IOException("酷狗混合歌单歌曲数据不完整")
+        if (count > firstPage * 50 || (count <= 0 && rows.length() >= 50)) {
+            val second = fetch(firstPage + 1).obj("list").optJSONArray("info") ?: throw IOException("酷狗歌单分页缺失")
+            all.addAll(second.objects())
+        }
+        kgRememberInfo(col.id, info)
+        return kgShareRows(all)
     }
 
     private fun kgSharedTracks(col: MusicCollection, page: Int, onTotal: (Int) -> Unit): List<MusicTrack> {
-        val mobileHeaders = mapOf("User-Agent" to "Mozilla/5.0 (iPhone; CPU iPhone OS 11_0 like Mac OS X) AppleWebKit/604.1.38 Mobile/15A372 Safari/604.1",
-            "Referer" to "https://m3ws.kugou.com/share/index.php")
-        fun payload(root: JSONObject): JSONObject {
-            if (root.optInt("errcode", 0) != 0 || root.optInt("error_code", 0) != 0)
-                throw IOException("酷狗分享接口返回错误")
-            return root.optJSONObject("data") ?: root
+        val mobileHeaders = kgMobileHeaders
+        if (col.id.startsWith("kg-gcid-")) {
+            val global = kgDecodeGcid("gcid_" + col.id.removePrefix("kg-gcid-"))
+            return kgSharedTracks(col.copy(id = "kg-global-$global"), page, onTotal)
+        }
+        if (col.id.startsWith("kg-mix-")) {
+            val mixed = PlaylistLinks.mixedParts(col.id) ?: throw IOException("酷狗混合歌单编号无效")
+            try { return kgMixedTracks(col, page, onTotal) }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) {
+                return kgSharedTracks(col.copy(id = "kg-global-${mixed.first}"), page, onTotal)
+            }
         }
         if (col.id.startsWith("kg-code-")) {
             val code = col.id.removePrefix("kg-code-")
             val body = JSONObject().put("appid", 1001).put("clientver", 9020)
                 .put("mid", "21511157a05844bd085308bc76ef3343").put("clienttime", 640612895)
                 .put("key", "36164c4015e704673c588ee202b9ecb8").put("data", code)
-            val result = payload(postJson("https://t.kugou.com/command/", body,
+            val result = kgPayload(postJson("https://t.kugou.com/command/", body,
                 mobileHeaders + mapOf("KG-RC" to "1", "KG-THash" to "network_super_call.cpp:3676261689:379")))
             val info = result.obj("info")
             val global = info.text("global_collection_id")
@@ -859,12 +1020,15 @@ internal object MusicCatalogAdapters {
         }
         if (col.id.startsWith("kg-chain-")) {
             val chain = col.id.removePrefix("kg-chain-")
-            val result = payload(json("https://m.kugou.com/schain/transfer?pagesize=$DETAIL_PAGE_SIZE&chain=${enc(chain)}&su=1&page=$page", mobileHeaders))
+            val result = kgPayload(json("https://m.kugou.com/schain/transfer?pagesize=$DETAIL_PAGE_SIZE&chain=${enc(chain)}&su=1&page=$page", mobileHeaders))
             val global = result.text("global_collection_id")
-            if (result.optJSONArray("list") == null && global.matches(Regex("[A-Za-z0-9_-]{1,70}")))
+            if (result.optJSONArray("list") == null && result.obj("list").optJSONArray("info") == null && global.matches(kgToken))
                 return kgSharedTracks(col.copy(id = "kg-global-$global"), page, onTotal)
-            val rows = result.optJSONArray("list") ?: throw IOException("酷狗分享链未返回歌单数据")
-            onTotal(result.obj("info").optInt("count", 0))
+            val rows = result.optJSONArray("list") ?: result.obj("list").optJSONArray("info")
+                ?: throw IOException("酷狗分享链未返回歌单数据")
+            val info = result.optJSONObject("info") ?: result.arr("info").optJSONObject(0) ?: JSONObject()
+            kgRememberInfo(col.id, info)
+            onTotal(info.optInt("count", 0))
             return kgShareRows(rows.objects())
         }
         val global = col.id.removePrefix("kg-global-")
@@ -873,10 +1037,17 @@ internal object MusicCatalogAdapters {
         val timestamp = System.currentTimeMillis()
         val common = "srcappid=2919&clientver=20000&clienttime=$timestamp&mid=$timestamp&uuid=$timestamp&dfid=-&appid=1058"
         val infoParams = "$common&specialid=0&global_specialid=${enc(global)}&format=json"
-        val info = payload(json("https://mobiles.kugou.com/api/v5/special/info_v2?$infoParams&signature=${MusicSignatures.kugouSignature(infoParams, web = true)}", mobileHeaders))
+        // Metadata failure should not prevent an otherwise readable public playlist.
+        val info = synchronized(kgPlaylistInfoCache) {
+            kgPlaylistInfoCache[col.id]?.takeIf { System.currentTimeMillis() - it.first in 0..180_000L }?.second
+        } ?: try {
+            kgPayload(json("https://mobiles.kugou.com/api/v5/special/info_v2?$infoParams&signature=${MusicSignatures.kugouSignature(infoParams, web = true)}",
+                mobileHeaders + mapOf("mid" to "$timestamp", "clienttime" to "$timestamp", "dfid" to "-"))).also { kgRememberInfo(col.id, it) }
+        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (_: Exception) { JSONObject() }
         onTotal(info.optInt("songcount", 0))
         val songParams = "specialid=0&need_sort=1&module=CloudMusic&clientver=11409&pagesize=$DETAIL_PAGE_SIZE&global_collection_id=${enc(global)}&userid=0&page=$page&type=1&area_code=1&appid=1005"
-        val data = payload(json("https://pubsongscdn.tx.kugou.com/v2/get_other_list_file?$songParams&signature=${MusicSignatures.kugouSignature(songParams)}", mobileHeaders))
+        val data = kgPayload(json("https://pubsongscdn.tx.kugou.com/v2/get_other_list_file?$songParams&signature=${MusicSignatures.kugouSignature(songParams)}", mobileHeaders))
         val rows = data.optJSONArray("info") ?: data.optJSONArray("list") ?: data.optJSONObject("list")?.optJSONArray("info")
             ?: throw IOException("酷狗全局歌单接口未返回歌曲")
         return kgShareRows(rows.objects())
@@ -949,12 +1120,12 @@ internal object MusicCatalogAdapters {
             if (id.isBlank()) throw IOException("酷我 digest-5 歌单未返回实际 ID")
         } else if (col.id.startsWith("digest-13__")) throw IOException("该酷我类型为专辑，暂不支持作为歌单导入")
         val url = "https://nplserver.kuwo.cn/pl.svc?op=getlistinfo&pid=${enc(id)}&pn=${page - 1}&rn=$DETAIL_PAGE_SIZE&encode=utf8&keyset=pl2012&identity=kuwo&pcmp4=1&vipver=MUSIC_9.0.5.0_W1&newver=1"
-        val root = runCatching { json(url) }.getOrElse {
-            json("https://www.kuwo.cn/api/www/playlist/playListInfo?pid=${enc(id)}&pn=$page&rn=$DETAIL_PAGE_SIZE")
-        }
+        fun rows(root: JSONObject): JSONArray? = root.optJSONArray("musiclist") ?: root.obj("data").optJSONArray("musicList")
+        val legacy = runCatching { json(url) }.getOrNull()
+        val root = legacy?.takeIf { rows(it)?.length()?.let { n -> n > 0 } == true ||
+            (page > 1 && rows(it) != null) } ?: json("https://www.kuwo.cn/api/www/playlist/playListInfo?pid=${enc(id)}&pn=$page&rn=$DETAIL_PAGE_SIZE")
         onTotal(root.optInt("total", root.obj("data").optInt("total", 0)))
-        val rows = root.arr("musiclist").objects().ifEmpty { root.obj("data").arr("musicList").objects() }
-        return rows.mapNotNull(::kwTrack)
+        return (rows(root) ?: throw IOException("酷我未返回公开歌单歌曲")).objects().mapNotNull(::kwTrack)
     }
 
     private fun mgTracks(col: MusicCollection, page: Int, onTotal: (Int) -> Unit): List<MusicTrack> {

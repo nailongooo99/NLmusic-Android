@@ -12,3 +12,8 @@
 -dontwarn java.awt.image.BufferedImage
 -dontwarn javax.imageio.ImageIO
 -dontwarn javax.imageio.stream.ImageInputStream
+
+# [BUILD-FIX] Optional Markwon image decoders (SVG/GIF) are not bundled; ignore missing classes.
+-dontwarn com.caverock.androidsvg.SVG
+-dontwarn com.caverock.androidsvg.SVGParseException
+-dontwarn pl.droidsonroids.gif.GifDrawable

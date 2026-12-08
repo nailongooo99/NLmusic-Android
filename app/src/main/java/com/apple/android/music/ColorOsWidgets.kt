@@ -1,10 +1,13 @@
 package com.apple.android.music
 
+import androidx.compose.ui.unit.DpSize
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -16,9 +19,15 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
@@ -32,13 +41,13 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
@@ -49,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import io.github.neoruaa.glasmio.core.LocalGlassColors
+import io.github.neoruaa.glasmio.core.LocalGlassAppearance
 import io.github.neoruaa.glasmio.glass.GlassEmphasis
 import io.github.neoruaa.glasmio.glass.GlassSurfaceStyle
 import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
@@ -71,6 +81,8 @@ import io.github.neoruaa.glasmio.ui.GlasmioTextField
 import io.github.neoruaa.glasmio.ui.GlasmioSegmentedControl
 import io.github.neoruaa.glasmio.ui.GlasmioSlider
 import io.github.neoruaa.glasmio.preference.GlasmioSwitchPreference
+import io.github.suqi8.coui.kmp.basic.HorizontalDivider
+import io.github.suqi8.coui.kmp.basic.DividerDefaults
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Button as COUIButton
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
@@ -119,14 +131,33 @@ internal fun AppButton(
     destructive: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
+    val tapClick = ModifierTapFeedback(onClick) ?: onClick
+    val brushColors = LocalBrushControlColors.current
     if (!LocalColorOsFluidStyle.current) {
-        GlasmioButton(onClick, modifier, backdrop, style, navigationSurfaceColor, enabled,
-            emphasis, navigationSurfaceAlphaMultiplier, sampleBackdrop, detailAction, size,
-            destructive, content = content)
+        if (brushColors == null) {
+            GlasmioButton(tapClick, modifier, backdrop, style, navigationSurfaceColor, enabled,
+                emphasis, navigationSurfaceAlphaMultiplier, sampleBackdrop, detailAction, size,
+                destructive, content = content)
+        } else {
+            val colors = LocalGlassColors.current.copy(content = brushColors.content,
+                container = brushColors.surface, prominentContainer = brushColors.surface)
+            CompositionLocalProvider(LocalGlassColors provides colors,
+                LocalGlassAppearance provides LocalGlassAppearance.current.copy(
+                    liquidGlassEnabled = false, reduceTransparency = true)) {
+                GlasmioButton(tapClick, modifier, backdrop, style, brushColors.surface, enabled,
+                    GlassEmphasis.Regular, 1f, false, detailAction, size,
+                    destructive, content = content)
+            }
+        }
         return
     }
     val primary = emphasis == GlassEmphasis.Prominent
     val colors = when {
+        brushColors != null -> ButtonDefaults.buttonColors(
+            color = brushColors.surface,
+            disabledColor = brushColors.surface.copy(alpha = .72f),
+            contentColor = brushColors.content,
+            disabledContentColor = brushColors.content.copy(alpha = .6f))
         destructive -> ButtonDefaults.buttonColors(
             color = COUITheme.colorScheme.error.copy(alpha = .12f),
             disabledColor = COUITheme.colorScheme.dialogButton,
@@ -144,17 +175,17 @@ internal fun AppButton(
     }
     val foreground = if (enabled) colors.contentColor else colors.disabledContentColor
     COUIButton(
-        onClick = onClick,
+        onClick = tapClick,
         enabled = enabled,
         // COUI Button draws its own material edge after applying touch motion.
         modifier = modifier,
         minHeight = minHeight,
         colors = colors,
-        material = if (MusicRuntime.startupCompatibilityFallback) ButtonMaterial.None else ButtonMaterial.Auto,
+        material = if (MusicRuntime.startupCompatibilityFallback || brushColors != null) ButtonMaterial.None else ButtonMaterial.Auto,
         materialBackdrop = false,
     ) {
         CompositionLocalProvider(LocalContentColor provides foreground) {
-            ProvideTextStyle(COUITheme.textStyles.buttonL.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium)) {
+            ProvideTextStyle(COUITheme.textStyles.buttonL.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)) {
                 content()
             }
         }
@@ -181,26 +212,47 @@ internal fun AppIconButton(
     size: Dp? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val tapClick = ModifierTapFeedback(onClick) ?: onClick
+    val brushColors = LocalBrushControlColors.current
     if (!LocalColorOsFluidStyle.current) {
-        GlasmioIconButton(onClick = onClick, modifier = modifier, backdrop = backdrop,
-            style = style, navigationSurfaceColor = navigationSurfaceColor,
-            navigationSurfaceAlphaMultiplier = navigationSurfaceAlphaMultiplier,
-            enabled = enabled, emphasis = emphasis, sampleBackdrop = sampleBackdrop,
-            morphProgress = morphProgress, morphCaptureWidth = morphCaptureWidth,
-            nativeNavigationFlex = nativeNavigationFlex, groupSurfaceSeparation = groupSurfaceSeparation,
-            onLongClick = onLongClick, detailAction = detailAction, size = size, content = content)
+        if (brushColors == null) {
+            GlasmioIconButton(onClick = tapClick, modifier = modifier, backdrop = backdrop,
+                style = style, navigationSurfaceColor = navigationSurfaceColor,
+                navigationSurfaceAlphaMultiplier = navigationSurfaceAlphaMultiplier,
+                enabled = enabled, emphasis = emphasis, sampleBackdrop = sampleBackdrop,
+                morphProgress = morphProgress, morphCaptureWidth = morphCaptureWidth,
+                nativeNavigationFlex = nativeNavigationFlex, groupSurfaceSeparation = groupSurfaceSeparation,
+                onLongClick = onLongClick, detailAction = detailAction, size = size, content = content)
+        } else {
+            val colors = LocalGlassColors.current.copy(content = brushColors.content,
+                container = brushColors.surface, prominentContainer = brushColors.surface)
+            CompositionLocalProvider(LocalGlassColors provides colors,
+                LocalGlassAppearance provides LocalGlassAppearance.current.copy(
+                    liquidGlassEnabled = false, reduceTransparency = true)) {
+                GlasmioIconButton(onClick = tapClick, modifier = modifier, backdrop = backdrop,
+                    style = style, navigationSurfaceColor = brushColors.surface,
+                    enabled = enabled, sampleBackdrop = false, size = size, onLongClick = onLongClick,
+                    content = content)
+            }
+        }
         return
     }
     val diameter = size ?: 40.dp
     COUIIconButton(
-        onClick = onClick,
+        onClick = tapClick,
         enabled = enabled,
         modifier = modifier.size(diameter),
         cornerRadius = diameter / 2,
-        material = LocalCouiBlurEnabled.current && sampleBackdrop,
+        material = brushColors == null && LocalCouiBlurEnabled.current && sampleBackdrop,
+        backgroundColor = brushColors?.surface ?: Color.Unspecified,
         minWidth = diameter,
         minHeight = diameter,
-        content = { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center, content = content) },
+        content = {
+            val foreground = brushColors?.content ?: LocalContentColor.current
+            CompositionLocalProvider(LocalContentColor provides foreground) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center, content = content)
+            }
+        },
     )
 }
 
@@ -218,40 +270,90 @@ internal fun AppAlertDialog(
     ),
     titleContent: (@Composable () -> Unit)? = null,
     visible: Boolean = true,
+    headerContent: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
+    val feedback = rememberTapFeedback()
+    val tapButtons = buttons.map { spec -> spec.copy(onClick = { feedback(); spec.onClick() }) }
+    val density = LocalDensity.current
+    val window = LocalWindowInfo.current.containerSize
+    val windowWidth = with(density) { window.width.toDp() }
+    val measure = rememberTextMeasurer()
+    val actionStyle = if (LocalColorOsFluidStyle.current) COUITheme.textStyles.buttonL
+        else io.github.neoruaa.glasmio.core.IosTypography.headline
+    val widestAction = tapButtons.maxOfOrNull {
+        measure.measure(AnnotatedString(it.label), style = actionStyle, softWrap = false, maxLines = 1).size.width
+    } ?: 0
+    val availableActionWidth = ((windowWidth - 32.dp).coerceIn(1.dp, 360.dp) - 44.dp).coerceAtLeast(0.dp)
+    val stackActions = tapButtons.size > 1 && !AdaptiveButtonLayout.fits(
+        with(density) { availableActionWidth.roundToPx() }, tapButtons.size,
+        with(density) { 8.dp.roundToPx() }, with(density) { 32.dp.roundToPx() }, widestAction)
     if (!LocalColorOsFluidStyle.current) {
-        GlasmioAlertDialog(onDismissRequest, title, message, modifier, backdrop, buttonLayout,
-            buttons, properties, titleContent, visible, content)
+        val rate = LocalAppFrameRate.current
+        val layout = if (stackActions) GlasmioAlertButtonLayout.Stacked else buttonLayout
+        GlasmioAlertDialog(onDismissRequest, title, message, modifier.appFrameRate(rate), backdrop, layout,
+            tapButtons, properties, headerContent ?: titleContent, visible) {
+            ApplyDialogRefreshRate()
+            content()
+        }
         return
+    }
+    val header = headerContent ?: titleContent
+    // COUI DialogContentLayout gives customContent a bounded, weighted viewport.
+    // Use the current scaled density rather than Configuration.screenWidthDp.
+    val margin = if (windowWidth < 320.dp) 10.dp else 16.dp
+    val panelWidth = (windowWidth - margin * 2).coerceIn(1.dp, 360.dp)
+    val innerMargin = if (panelWidth < 280.dp) 12.dp else 20.dp
+    val body: @Composable () -> Unit = {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(horizontal = innerMargin, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            header?.invoke()
+            content()
+        }
     }
     // An opaque COUI panel must use the upstream non-material dialog button
     // palette. The translucent material palette is for a genuinely blurred panel.
     OverlayDialog(
         show = visible,
-        modifier = modifier,
-        title = title,
+        modifier = modifier.widthIn(max = panelWidth).fillMaxWidth().appFrameRate(LocalAppFrameRate.current),
+        title = if (header != null) null else title,
         titleColor = COUITheme.colorScheme.labelPrimary,
         summary = message,
         summaryColor = COUITheme.colorScheme.labelSecondary,
+        outsideMargin = DpSize(margin, margin),
+        insideMargin = DpSize(innerMargin, 20.dp),
+        maxWidth = panelWidth,
         backgroundColor = DialogDefaults.backgroundColor(),
-        customContent = titleContent,
+        // COUI's custom panel is the slot that participates in its vertical spacing.
+        // Prefer the newer header slot; previously it was silently dropped in ColorOS mode.
+        customContent = body,
         onDismissRequest = if (properties.dismissOnBackPress || properties.dismissOnClickOutside) onDismissRequest else null,
         materialStroke = false,
         renderInRootScaffold = true,
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            content()
-        }
-        if (buttons.isNotEmpty()) {
-            DialogButtonBar(
-                negative = buttons.firstOrNull { it.role == GlasmioAlertButtonRole.Cancel }?.let {
+        if (tapButtons.isNotEmpty()) {
+            // Native COUI DialogButtonBar owns its own horizontal/vertical padding.
+            // Stack narrow or multi-action dialogs so every action stays reachable.
+            if (buttonLayout == GlasmioAlertButtonLayout.Stacked ||
+                panelWidth < 270.dp || tapButtons.size > 3 ||
+                stackActions || density.fontScale >= 1.2f ||
+                tapButtons.map { it.role }.distinct().size != tapButtons.size) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = innerMargin, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    tapButtons.forEach { spec ->
+                        AppAlertButton(spec.label, spec.onClick, Modifier.fillMaxWidth(), spec.role, spec.enabled)
+                    }
+                }
+            } else DialogButtonBar(
+                negative = tapButtons.firstOrNull { it.role == GlasmioAlertButtonRole.Cancel }?.let {
                     DialogButtonBarAction(it.label, it.enabled, onClick = it.onClick)
                 },
-                positive = buttons.firstOrNull { it.role == GlasmioAlertButtonRole.Default }?.let {
+                positive = tapButtons.firstOrNull { it.role == GlasmioAlertButtonRole.Default }?.let {
                     DialogButtonBarAction(it.label, it.enabled, recommended = true, onClick = it.onClick)
                 },
-                neutral = buttons.firstOrNull { it.role == GlasmioAlertButtonRole.Destructive }?.let {
+                neutral = tapButtons.firstOrNull { it.role == GlasmioAlertButtonRole.Destructive }?.let {
                     DialogButtonBarAction(it.label, it.enabled, onClick = it.onClick)
                 },
                 material = false,
@@ -272,9 +374,10 @@ internal fun AppAlertButton(
     enabled: Boolean = true,
     content: (@Composable RowScope.() -> Unit)? = null,
 ) {
+    val tapClick = ModifierTapFeedback(onClick) ?: onClick
     if (!LocalColorOsFluidStyle.current) {
-        if (content == null) GlasmioAlertButton(text, onClick, modifier, role, enabled)
-        else GlasmioAlertButton(text, onClick, modifier, role, enabled, content)
+        if (content == null) GlasmioAlertButton(text, tapClick, modifier, role, enabled)
+        else GlasmioAlertButton(text, tapClick, modifier, role, enabled, content)
         return
     }
     val destructive = role == GlasmioAlertButtonRole.Destructive
@@ -295,12 +398,13 @@ internal fun AppAlertButton(
     }
     val textColor = if (enabled) colors.contentColor else colors.disabledContentColor
     val buttonContent: @Composable RowScope.() -> Unit = content ?: {
-        Text(text, style = COUITheme.textStyles.buttonL, color = textColor)
+        Text(text, modifier = Modifier.weight(1f, fill = false), style = COUITheme.textStyles.buttonL,
+            color = textColor, textAlign = TextAlign.Center, softWrap = true, maxLines = Int.MAX_VALUE)
     }
     COUIButton(
-        onClick = onClick,
+        onClick = tapClick,
         enabled = enabled,
-        modifier = modifier.height(44.dp),
+        modifier = modifier.heightIn(min = 44.dp),
         minHeight = 44.dp,
         colors = colors,
         material = ButtonMaterial.None,
@@ -317,8 +421,9 @@ internal fun AppCard(
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val tapClick = ModifierTapFeedback(onClick)
     if (!LocalColorOsFluidStyle.current) {
-        GlasmioCard(modifier, backdrop, onClick, content)
+        GlasmioCard(modifier, backdrop, tapClick, content)
         return
     }
     val outlineShape = colorOsSurfaceShape(CardDefaults.CornerRadius, COUIRoundCorner.Normal.Weight)
@@ -330,7 +435,7 @@ internal fun AppCard(
     if (onClick == null) {
         COUICard(modifier = modifier, insideMargin = PaddingValues(0.dp), content = cardContent)
     } else {
-        COUICard(modifier = modifier, insideMargin = PaddingValues(0.dp), onClick = onClick, content = cardContent)
+        COUICard(modifier = modifier, insideMargin = PaddingValues(0.dp), onClick = tapClick ?: onClick, content = cardContent)
     }
 }
 
@@ -357,6 +462,16 @@ internal fun AppGroupedList(
     }
 }
 
+/** COUI 17 Divider.kt: layout-reserved line with a whole-pixel stroke, rather than
+ * a drawBehind stroke centered on a clipped row boundary. Respect the first-row flag. */
+@Composable
+internal fun ColorOsRowDivider(show: Boolean) {
+    if (show && LocalColorOsGroupedContent.current) {
+        HorizontalDivider(modifier = Modifier.padding(horizontal = DividerDefaults.CardInset),
+            thickness = androidx.compose.ui.platform.LocalDensity.current.run { maxOf(1, DividerDefaults.Thickness.roundToPx()).toDp() })
+    }
+}
+
 @Composable
 internal fun AppListRow(
     title: String,
@@ -373,18 +488,13 @@ internal fun AppListRow(
     titleColor: Color = Color.Unspecified,
     titleAlignment: TextAlign = TextAlign.Start,
 ) {
+    val tapClick = ModifierTapFeedback(onClick)
     if (!LocalColorOsFluidStyle.current) {
-        GlasmioListRow(title, modifier, subtitle, detail, systemName, leading, onClick, trailing,
+        GlasmioListRow(title, modifier, subtitle, detail, systemName, leading, tapClick, trailing,
             showTopSeparator, enabled, showDisclosure, titleColor, titleAlignment)
         return
     }
-    val dividerColor = COUITheme.colorScheme.divider
-    val rowModifier = modifier.fillMaxWidth().then(
-        if (showTopSeparator) Modifier.drawBehind {
-            val inset = 16.dp.toPx()
-            drawLine(dividerColor, Offset(inset, 0f), Offset(size.width - inset, 0f), 1.dp.toPx())
-        } else Modifier,
-    )
+    val rowModifier = modifier.fillMaxWidth()
     val content: @Composable ColumnScope.() -> Unit = {
         Column(Modifier.fillMaxWidth()) {
             ProvideTextStyle(COUITheme.textStyles.headlineXS) {
@@ -414,14 +524,16 @@ internal fun AppListRow(
             insideMargin = PaddingValues(horizontal = 16.dp, vertical = if (subtitle == null) 10.dp else 8.dp),
             startAction = startAction,
             endActions = endActions,
-            onClick = onClick,
+            onClick = tapClick,
             role = if (onClick != null) Role.Button else null,
             enabled = enabled,
             content = content,
         )
     }
-    if (LocalColorOsGroupedContent.current) row()
-    else AppCard(Modifier.fillMaxWidth(), onClick = null) { row() }
+    if (LocalColorOsGroupedContent.current) {
+        ColorOsRowDivider(showTopSeparator)
+        row()
+    } else AppCard(Modifier.fillMaxWidth(), onClick = null) { row() }
 }
 
 @Composable
@@ -444,24 +556,20 @@ internal fun AppSwitchPreference(
     isEnabled: Boolean = true,
     showTopSeparator: Boolean = true,
 ) {
+    val feedback = rememberTapFeedback()
     if (!LocalColorOsFluidStyle.current) {
-        GlasmioSwitchPreference(modifier, title, description, icon, checked, onCheckedChange,
+        GlasmioSwitchPreference(modifier, title, description, icon, checked, { value -> feedback(); onCheckedChange(value) },
             isEnabled, showTopSeparator)
         return
     }
-    val dividerColor = COUITheme.colorScheme.divider
-    val rowModifier = modifier.fillMaxWidth().then(
-        if (showTopSeparator) Modifier.drawBehind {
-            val inset = 16.dp.toPx()
-            drawLine(dividerColor, Offset(inset, 0f), Offset(size.width - inset, 0f), 1.dp.toPx())
-        } else Modifier,
-    )
+    val rowModifier = modifier.fillMaxWidth()
+    ColorOsRowDivider(showTopSeparator)
     BasicComponent(
         modifier = rowModifier,
         insideMargin = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         startAction = icon,
         endActions = { Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = isEnabled) },
-        onClick = { if (isEnabled) onCheckedChange(!checked) },
+        onClick = { if (isEnabled) { feedback(); onCheckedChange(!checked) } },
         role = Role.Switch,
         enabled = isEnabled,
         content = {
@@ -554,6 +662,49 @@ internal fun AppTextField(
     )
 }
 
+/**
+ * Use the same Glasmio/COUI buttons for choices that cannot safely fit one fixed-height
+ * segment. Two columns are permitted only when both measured labels fit.
+ */
+@Composable
+internal fun <T> AppWrappingChoices(
+    items: List<Pair<T, String>>,
+    selected: T?,
+    onSelected: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    if (items.isEmpty()) return
+    val density = LocalDensity.current
+    val measure = rememberTextMeasurer()
+    val labelStyle = if (LocalColorOsFluidStyle.current)
+        COUITheme.textStyles.buttonL.copy(fontSize = 14.sp)
+    else io.github.neoruaa.glasmio.core.IosTypography.headline.copy(fontSize = 15.sp)
+    val maxLabel = items.maxOf { (_, label) ->
+        measure.measure(AnnotatedString(label), style = labelStyle, softWrap = false, maxLines = 1).size.width
+    }
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val columns = if (items.size > 1 && maxWidth != Dp.Infinity && maxWidth >= 220.dp &&
+            AdaptiveButtonLayout.fits(with(density) { maxWidth.roundToPx() }, 2,
+                with(density) { 6.dp.roundToPx() }, with(density) { 32.dp.roundToPx() }, maxLabel)) 2 else 1
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items.chunked(columns).forEach { group ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    group.forEach { (value, label) ->
+                        AppButton(onClick = { onSelected(value) }, modifier = Modifier.weight(1f),
+                            enabled = enabled, size = GlasmioButtonSize.Small,
+                            emphasis = if (value == selected) GlassEmphasis.Prominent else GlassEmphasis.Regular) {
+                            Text(label, modifier = Modifier.weight(1f, fill = false), textAlign = TextAlign.Center,
+                                softWrap = true, maxLines = Int.MAX_VALUE, overflow = TextOverflow.Clip)
+                        }
+                    }
+                    if (columns == 2 && group.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun <T> AppSegmentedControl(
     items: List<Pair<T, String>>,
@@ -567,8 +718,40 @@ internal fun <T> AppSegmentedControl(
     deferSelection: Boolean = false,
     itemContent: (@Composable BoxScope.(value: T, selected: Boolean) -> Unit)? = null,
 ) {
+    if (items.isEmpty()) return
+    val feedback = rememberTapFeedback()
+    val select: (T) -> Unit = { value -> if (selected != value) feedback(); onSelected(value) }
+    val labelStyle = if (LocalColorOsFluidStyle.current) COUITheme.textStyles.buttonM else
+        io.github.neoruaa.glasmio.core.IosTypography.caption.copy(fontSize = 13.sp)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier) {
+        val segmentWidthPx = with(density) { ((maxWidth - 12.dp).coerceAtLeast(0.dp) / items.size - 24.dp).coerceAtLeast(0.dp).toPx() }
+        val usableHeightPx = with(density) { (height - 8.dp).coerceAtLeast(0.dp).toPx() }
+        val wrap = itemContent == null && positionAnimation == null && !deferSelection &&
+            maxWidth != Dp.Infinity && items.any { (_, label) ->
+                val measured = measurer.measure(AnnotatedString(label), style = labelStyle, softWrap = false, maxLines = 1).size
+                measured.width > segmentWidthPx || measured.height > usableHeightPx
+            }
+        if (wrap) {
+            AppWrappingChoices(items, selected, select, Modifier.fillMaxWidth(), enabled)
+        } else {
+            NativeAppSegmentedControl(items, selected, select, Modifier.fillMaxWidth(), backdrop,
+                positionAnimation, height, enabled, deferSelection, itemContent)
+        }
+    }
+}
+
+@Composable
+private fun <T> NativeAppSegmentedControl(
+    items: List<Pair<T, String>>, selected: T?, select: (T) -> Unit,
+    modifier: Modifier, backdrop: Backdrop,
+    positionAnimation: Animatable<Float, AnimationVector1D>?, height: Dp,
+    enabled: Boolean, deferSelection: Boolean,
+    itemContent: (@Composable BoxScope.(value: T, selected: Boolean) -> Unit)?,
+) {
     if (!LocalColorOsFluidStyle.current) {
-        GlasmioSegmentedControl(items, selected, onSelected, modifier, backdrop, positionAnimation,
+        GlasmioSegmentedControl(items, selected, select, modifier, backdrop, positionAnimation,
             height, enabled, deferSelection, itemContent)
         return
     }
@@ -581,7 +764,7 @@ internal fun <T> AppSegmentedControl(
         SegmentButton(
             items = items.map { it.second },
             selectedIndex = selectedIndex,
-            onSelectedIndexChange = { index -> items.getOrNull(index)?.first?.let(onSelected) },
+            onSelectedIndexChange = { index -> items.getOrNull(index)?.first?.let(select) },
             modifier = modifier,
             enabled = enabled,
             materialEffect = false,

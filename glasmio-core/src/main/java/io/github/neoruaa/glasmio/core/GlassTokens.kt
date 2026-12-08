@@ -30,6 +30,9 @@ data class GlassAppearance(
 
 val LocalGlassAppearance = staticCompositionLocalOf { GlassAppearance() }
 
+/** Visual-only motion policy; app page lifecycle may suspend marquees without removing content. */
+val LocalGlasmioMotionAllowed = compositionLocalOf { true }
+
 /** Shared outer edge for top-toolbar buttons and aligned page content. */
 val IosPageHorizontalPadding = 16.dp
 

@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.nativePaint
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.invalidateDraw
@@ -110,7 +111,7 @@ class NavigationDropShadowRenderer(
         prepare(scope, shape, bounds.size, field)
         if (activeAlpha <= 0f) return
         val shadow = prepareShadowNode()
-        shadow.setUseCompositingLayer(true, compositingPaint.asFrameworkPaint())
+        shadow.setUseCompositingLayer(true, compositingPaint.nativePaint)
         shadow.alpha = activeAlpha * alpha.coerceIn(0f, 1f)
         val save = canvas.save()
         try {
@@ -138,7 +139,7 @@ class NavigationDropShadowRenderer(
         prepare(scope, shape, scope.size)
         if (activeAlpha <= 0f) return
         val shadow = prepareShadowNode()
-        shadow.setUseCompositingLayer(true, compositingPaint.asFrameworkPaint())
+        shadow.setUseCompositingLayer(true, compositingPaint.nativePaint)
         shadow.alpha = activeAlpha
         val node = transformNode ?: RenderNode("Navigation drop shadow transform").also {
             it.setClipToBounds(false)

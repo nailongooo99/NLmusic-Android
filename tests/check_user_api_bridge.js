@@ -9,6 +9,7 @@ const { webcrypto } = require('node:crypto');
 const source = fs.readFileSync(path.join(__dirname, '../app/src/main/assets/lx-user-api-bridge.js'), 'utf8');
 const output = [];
 const context = vm.createContext({
+  __nailongScriptInfo: { name: '本地测试源', version: '2.1.0', author: 'fixture' },
   crypto: webcrypto, TextEncoder, TextDecoder, Uint8Array, Promise, Date, Math,
   NailongJsBridge: { post: (action, raw) => output.push({ action, raw: String(raw) }), md5: () => 'md5-ok',
     aesEncrypt: () => '', rsaEncrypt: () => '' },
@@ -18,6 +19,10 @@ const context = vm.createContext({
 });
 vm.runInContext(source, context);
 assert.equal(context.lx.version, '2.0.0');
+assert.equal(context.lx.currentScriptInfo.name, '本地测试源');
+assert.equal(context.lx.currentScriptInfo.version, '2.1.0');
+assert.equal(context.lx.currentScriptInfo.author, 'fixture');
+assert.equal(context.__nailongScriptInfo, undefined);
 assert.equal(context.lx.utils.buffer.bufToString(context.lx.utils.buffer.from('奶龙')), '奶龙');
 assert.equal(context.lx.utils.crypto.md5('测试'), 'md5-ok');
 

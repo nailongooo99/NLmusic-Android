@@ -20,6 +20,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.Proxy
 import java.net.URL
 import java.security.MessageDigest
 
@@ -35,14 +36,14 @@ data class UpdateRelease(val message: String, val channels: List<UpdateChannel>,
 /** Only metadata read/download. Android's own package installer owns every install decision. */
 class UpdateManager(private val context: Context) {
     companion object {
-        const val VERSION_URL = "https://www.nailong.link/nlmusic/aaabanbenhao.md"
+        const val VERSION_URL = "https://www.nailong.link/nlmusic/banbenhao.md"
         const val RELEASE_URL = "https://www.nailong.link/nlmusic/gengxindizhi.json"
         val FOLDER = "${Environment.DIRECTORY_DOWNLOADS}/"
         private const val MAX_APK_BYTES = 500L * 1024 * 1024
     }
 
     private val prefs = context.getSharedPreferences("nailong_update", Context.MODE_PRIVATE)
-    private val currentVersion: String = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "3.1"
+    private val currentVersion: String = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: BuildConfig.VERSION_NAME
     val installedVersion: String get() = currentVersion
 
     var gate by mutableStateOf<VersionGate>(VersionGate.Checking)
@@ -132,10 +133,10 @@ class UpdateManager(private val context: Context) {
             val element = list.optJSONObject(i) ?: return@mapNotNull null
             val name = element.optString("name", "").trim().take(80)
             val url = element.optString("url", "").trim()
-            if (name.isNotBlank() && SafeNet.validHttps(url) && Uri.parse(url).path.orEmpty().endsWith(".apk", true))
+            if (name.isNotBlank() && SafeNet.validHttps(url))
                 UpdateChannel(name, url) else null
         }.distinctBy { it.url }.take(24)
-        if (channels.isEmpty()) throw IOException("没有有效的 HTTPS APK 下载地址")
+        if (channels.isEmpty()) throw IOException("没有有效的 HTTPS 下载地址")
         val checksum = item.optString("sha256", "").trim().lowercase()
             .takeIf { it.matches(Regex("[a-f0-9]{64}")) }
         if (item.optString("sha256").isNotBlank() && checksum == null &&
@@ -291,8 +292,20 @@ class UpdateManager(private val context: Context) {
     }
 }
 
-/** Shared bounded HTTPS transport, with redirect validation and no private-network/cleartext access. */
+/** Bounded HTTPS transport for official endpoints, with redirect and URL validation.
+ * Third-party script and media DNS restrictions are enforced by SourceTransport. */
 internal object SafeNet {
+    /** The official Nailong API is reached directly even when Android's global VPN/proxy is on.
+     * Other providers keep the system's normal routing and proxy behavior. */
+    internal fun openConnection(url: String): HttpURLConnection {
+        val parsed = URL(url)
+        val host = parsed.host.lowercase()
+        val connection = if (host == "www.nailong.link" || host == "nailong.link")
+            parsed.openConnection(Proxy.NO_PROXY)
+        else parsed.openConnection()
+        return connection as? HttpURLConnection ?: throw IOException("不支持的网络连接类型")
+    }
+
     fun validHttps(value: String): Boolean = try {
         val uri = Uri.parse(value)
         uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null &&
@@ -310,21 +323,14 @@ internal object SafeNet {
         (value.startsWith("http://", ignoreCase = true) &&
             validHttps("https://" + value.substring(7)))
 
-    /** Blocking worker-only preflight; URLConnection may resolve again, so this is not DNS pinning. */
+    @Volatile internal var protectionEnabled = false
+        private set
+    internal fun configureProtection(enabled: Boolean) { protectionEnabled = enabled }
+
+    /** Fixed HTTPS endpoints and user-selected proxies retain normal TLS validation.
+     * Untrusted source traffic uses SourceTransport's connection-time DNS policy. */
     internal fun requirePublicHost(value: String) {
-        if (!validAudio(value)) throw IOException("非公网 HTTP/HTTPS 地址")
-        val host = java.net.URI(value).host ?: throw IOException("无效域名")
-        val addresses = java.net.InetAddress.getAllByName(host)
-        if (addresses.isEmpty() || addresses.any { address ->
-                val raw = address.address
-                val first = raw[0].toInt() and 255
-                val second = raw[1].toInt() and 255
-                address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress ||
-                    address.isSiteLocalAddress || address.isMulticastAddress ||
-                    (raw.size == 4 && (first == 0 || first == 100 && second in 64..127 ||
-                        first == 198 && second in 18..19 || first >= 224)) ||
-                    (raw.size == 16 && (first and 0xfe) == 0xfc)
-            }) throw IOException("拒绝非公网 DNS 解析结果")
+        if (!validAudio(value)) throw IOException("无效 HTTP/HTTPS 地址")
     }
 
     fun connect(url: String, connectTimeoutMs: Int = 12_000, readTimeoutMs: Int = 30_000): HttpURLConnection {
@@ -333,7 +339,7 @@ internal object SafeNet {
         var target = url
         repeat(5) {
             requirePublicHost(target)
-            val conn = (URL(target).openConnection() as HttpURLConnection).apply {
+            val conn = openConnection(target).apply {
                 connectTimeout = connectTimeoutMs
                 readTimeout = readTimeoutMs
                 instanceFollowRedirects = false

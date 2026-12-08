@@ -51,8 +51,10 @@ checks = {
         'runCatching { store.getString("readHash", "") }.getOrNull()' in
             (src / "Announcement.kt").read_text(),
     "previous player state is restored only after asynchronous data load":
-        "LaunchedEffect(player, user, user.dataLoaded)" in main and
-        "if (user.dataLoaded) runCatching { player.restoreLastTrack" in main,
+        "LaunchedEffect(player, user, user.dataLoaded, introCompleted)" in main and
+        "if (user.dataLoaded && introCompleted)" in main and
+        "player.restoreLastTrack(user.recent.firstOrNull())" in main and
+        "val (savedTrack, savedQueue, savedShuffle) = withContext(Dispatchers.IO)" in (src / "AudioPlayer.kt").read_text(),
     "no zero-radius record-artwork shader":
         "if (radius <= 0f || !radius.isFinite()) return@Canvas" in screens,
 }

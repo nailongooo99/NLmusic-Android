@@ -25,6 +25,22 @@ class UpgradePolicyTest {
         assertEquals(listOf("a"), repeat.items)
     }
 
+    @Test fun playlistPaginationKeepsCursorOnTruncatedOrRepeatedPage() {
+        val initial = ResultPage((1..100).toList(), page = 1, hasMore = true, total = 240)
+        val repeated = initial.appendPage(ResultPage((1..100).toList(), page = 2, hasMore = true),
+            requireComplete = true) { it.toString() }
+        assertTrue(repeated.hasMore)
+        assertTrue(repeated.failed)
+        assertEquals(1, repeated.page)
+        val second = repeated.appendPage(ResultPage((101..200).toList(), page = 2, hasMore = true),
+            requireComplete = true) { it.toString() }
+        val last = second.appendPage(ResultPage((201..240).toList(), page = 3),
+            requireComplete = true) { it.toString() }
+        assertEquals((1..240).toList(), last.items)
+        assertEquals(240, last.total)
+        assertFalse(last.hasMore)
+    }
+
     @Test fun typedSpecialPlaylistLinks() {
         assertEquals("8165011414", PlaylistLinks.parse("https://i2.y.qq.com/n3/other/pages/details/playlist.html?id=8165011414", Platform.QQ)?.id)
         assertEquals("kg-code-123456", PlaylistLinks.parse("123456", Platform.KUGOU)?.id)

@@ -79,6 +79,9 @@ fun GlasmioColorPicker(
     onDismiss: () -> Unit,
     title: String,
     labels: GlasmioColorPickerLabels = GlasmioColorPickerLabels(),
+    modifier: Modifier = Modifier,
+    showOpacity: Boolean = true,
+    windowContent: @Composable () -> Unit = {},
 ) {
     var mode by remember { mutableIntStateOf(0) }
     var opacity by remember { mutableFloatStateOf(selectedColor.alpha) }
@@ -97,7 +100,9 @@ fun GlasmioColorPicker(
         onDismissRequest = onDismiss,
         fitContent = true,
         visible = visible,
+        modifier = modifier,
     ) {
+        windowContent()
         Column(
             Modifier
                 .fillMaxWidth()
@@ -143,29 +148,31 @@ fun GlasmioColorPicker(
                     1 -> SpectrumPicker(color) { next -> color = next.copy(alpha = opacity); onColorSelected(color) }
                     else -> SliderPicker(color) { next -> color = next.copy(alpha = opacity); onColorSelected(color) }
                 }
-                Spacer(Modifier.height(12.dp))
-                Text(labels.opacity.uppercase(), style = IosTypography.caption)
-                Row(
-                    Modifier.padding(bottom = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(11.dp),
-                ) {
-                    IosOpacitySlider(
-                        value = opacity,
-                        color = previewColor,
-                        onValueChange = { next ->
-                            opacity = next
-                            color = color.copy(alpha = next)
-                            onColorSelected(color)
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    Box(
-                        Modifier
-                            .background(LocalGlassColors.current.elevatedBackground, ContinuousRoundedRectangle(8.dp))
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                if (showOpacity) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(labels.opacity.uppercase(), style = IosTypography.caption)
+                    Row(
+                        Modifier.padding(bottom = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(11.dp),
                     ) {
-                        Text("${(opacity * 100).toInt()}%", style = IosTypography.headline)
+                        IosOpacitySlider(
+                            value = opacity,
+                            color = previewColor,
+                            onValueChange = { next ->
+                                opacity = next
+                                color = color.copy(alpha = next)
+                                onColorSelected(color)
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box(
+                            Modifier
+                                .background(LocalGlassColors.current.elevatedBackground, ContinuousRoundedRectangle(8.dp))
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                        ) {
+                            Text("${(opacity * 100).toInt()}%", style = IosTypography.headline)
+                        }
                     }
                 }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(LocalGlassColors.current.separator))

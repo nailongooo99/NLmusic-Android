@@ -2,6 +2,7 @@ package com.apple.android.music
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -14,6 +15,10 @@ import android.os.Looper
 import android.provider.Settings
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.TextUtils
+import android.text.style.RelativeSizeSpan
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.Choreographer
@@ -46,6 +51,36 @@ class DesktopLyricsOverlay(private val context: Context) {
     private var lastWindowHeight = -1
 
     private var lastWindowCheck = 0L
+    private var lastBackdropSample = 0L
+    private var sampledInk: Int? = null
+    private var backdropGeneration = 0L
+
+    private fun updateUnplayedInk(widget: DesktopTimedLyricView, now: Long, sample: Boolean) {
+        val choice = LyricDisplayPolicy.normalizeColor(prefs.unplayedColor)
+        if (choice != "auto") {
+            widget.setBaseInk(Color.parseColor(choice), false)
+            return
+        }
+        val dark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val canSample = DesktopLyricBackdrop.canSample(widget)
+        if (!canSample && sampledInk != null) {
+            sampledInk = null
+            backdropGeneration++
+        }
+        widget.setBaseInk(sampledInk ?: LyricDisplayPolicy.fallbackColor(dark), sampledInk == null)
+        if (!sample || !canSample || InteractionNetworkGate.isBusy() || now - lastBackdropSample < 900L) return
+        lastBackdropSample = now
+        val generation = backdropGeneration
+        DesktopLyricBackdrop.sample(widget, main, sampledInk) { ink ->
+            // A late PixelCopy callback must not recolor a replaced/disabled overlay or
+            // overwrite a newly selected explicit black/white setting.
+            if (view === widget && generation == backdropGeneration && prefs.unplayedColor == "auto") {
+                sampledInk = ink.takeIf { DesktopLyricBackdrop.canSample(widget) }
+                updateUnplayedInk(widget, android.os.SystemClock.elapsedRealtime(), sample = false)
+            }
+        }
+    }
     private val frameTicker = Choreographer.FrameCallback { tick() }
     private val idleTicker = Runnable { tick() }
 
@@ -62,6 +97,17 @@ class DesktopLyricsOverlay(private val context: Context) {
             lastWindowCheck = now
             val bounds = window.currentWindowMetrics.bounds
             if (bounds.width() != lastWindowWidth || bounds.height() != lastWindowHeight) applySettings(prefs)
+            view?.let { widget ->
+                val rate = MusicRuntime.user(context).settings.refreshRateHz
+                val active = MusicRuntime.player(context).playing
+                lp?.let { params ->
+                    runCatching {
+                        if (applyDesktopWindowFrameRate(params, widget, rate, active))
+                            window.updateViewLayout(widget, params)
+                    }
+                }
+                updateUnplayedInk(widget, now, sample = true)
+            }
         }
         val player = MusicRuntime.player(context)
         if (player.track != song) onTrackChanged(player.track)
@@ -97,6 +143,14 @@ class DesktopLyricsOverlay(private val context: Context) {
     }
 
     fun applySettings(next: DesktopLyricPreferences) {
+        if (prefs.unplayedColor != next.unplayedColor || prefs.offsetX != next.offsetX ||
+            prefs.offsetY != next.offsetY || prefs.widthPercent != next.widthPercent ||
+            prefs.fontSize != next.fontSize || prefs.maxLines != next.maxLines || prefs.singleLine != next.singleLine ||
+            prefs.horizontal != next.horizontal || prefs.vertical != next.vertical) {
+            sampledInk = null
+            lastBackdropSample = 0L
+            backdropGeneration++
+        }
         prefs = next
         if (!next.enabled || !Settings.canDrawOverlays(context)) { dismiss(); return }
         if (view == null) attach()
@@ -104,6 +158,11 @@ class DesktopLyricsOverlay(private val context: Context) {
         val params = lp ?: return
         val density = context.resources.displayMetrics.density
         val bounds = window.currentWindowMetrics.bounds
+        if (bounds.width() != lastWindowWidth || bounds.height() != lastWindowHeight) {
+            sampledInk = null
+            lastBackdropSample = 0L
+            backdropGeneration++
+        }
         lastWindowWidth = bounds.width()
         lastWindowHeight = bounds.height()
         val availableWidth = bounds.width().coerceAtLeast(1)
@@ -139,6 +198,7 @@ class DesktopLyricsOverlay(private val context: Context) {
         widget.setPadding((8 * density).toInt(), (10 * density).toInt(),
             (8 * density).toInt(), (10 * density).toInt())
         runCatching { window.updateViewLayout(widget, params) }
+        updateUnplayedInk(widget, android.os.SystemClock.elapsedRealtime(), sample = false)
         lastIndex = -2
         if (song == null || (lines.isEmpty() && lyricJob?.isActive != true))
             onTrackChanged(MusicRuntime.player(context).track)
@@ -149,10 +209,10 @@ class DesktopLyricsOverlay(private val context: Context) {
     private fun attach() {
         val density = context.resources.displayMetrics.density
         val widget = DesktopTimedLyricView(context).apply {
-            // Transparent text-only TYPE_APPLICATION_OVERLAY: no blur, border,
-            // filled background, drop-shadow or recursive glass sampling.
+            // Transparent text-only TYPE_APPLICATION_OVERLAY: no blur or filled background.
+            // Automatic contrast uses a tiny local-window sample or a legibility shadow.
             background = null
-            setTextColor(Color.WHITE)
+            setTextColor(LyricDisplayPolicy.fallbackColor((resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES))
             setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
             setSingleLine(false)
             isClickable = true
@@ -183,6 +243,10 @@ class DesktopLyricsOverlay(private val context: Context) {
                         .coerceIn(-bounds.width() / 2, bounds.width() / 2)
                     params.y = (initialY + event.rawY - downY).toInt()
                         .coerceIn(0, (bounds.height() - params.height).coerceAtLeast(0))
+                    sampledInk = null
+                    backdropGeneration++
+                    lastBackdropSample = android.os.SystemClock.elapsedRealtime()
+                    updateUnplayedInk(widget, lastBackdropSample, sample = false)
                     runCatching { window.updateViewLayout(widget, params) }
                     true
                 }
@@ -221,9 +285,17 @@ class DesktopLyricsOverlay(private val context: Context) {
             ?: if (lyricJob?.isActive == true) "正在加载歌词…" else "暂无可用逐字歌词"
         val allowed = if (prefs.singleLine) 1 else prefs.maxLines.coerceIn(1, 5)
         val following = if (allowed > 1 && index >= 0) (1 until allowed).mapNotNull { offset ->
-            lines.getOrNull(index + offset)?.text?.takeIf { it.isNotBlank() }
+            lines.getOrNull(index + offset)?.takeIf { it.text.isNotBlank() }
         } else emptyList()
-        val text = (listOf(primary) + following).joinToString("\n")
+        val groups = listOfNotNull(line?.takeIf { it.text.isNotBlank() }) + following
+        // LX passes original and translated cues together at the same media time.
+        // Keep the current translation ahead of any following original line.
+        val bilingual = line?.text?.isNotBlank() == true && groups.any { it.translation.isNotBlank() }
+        val display = if (bilingual) translatedCue(widget, groups, allowed)
+            else DesktopCue(SpannableStringBuilder((listOf(primary) + following.map { it.text }).joinToString("\n")),
+                primary.length, primary.length, allowed, false)
+        updateCueLayout(widget, display.rows, display.bilingual)
+        val text = display.text.toString()
         val timed = line?.takeIf { it.hasTimedWords && index >= 0 }
         val changedLine = index != lastIndex || text != rendered
         val color = runCatching { Color.parseColor(prefs.color) }.getOrDefault(Color.rgb(7, 197, 86))
@@ -231,20 +303,118 @@ class DesktopLyricsOverlay(private val context: Context) {
             val previous = lastIndex
             lastIndex = index
             rendered = text
-            val string = SpannableStringBuilder(text)
-            if (timed == null) string.setSpan(ForegroundColorSpan(color), 0, primary.length,
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            val string = display.text
+            if (timed == null && index >= 0 && line != null && display.primaryLength > 0)
+                string.setSpan(ForegroundColorSpan(color), 0, display.primaryLength, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             widget.animate().cancel()
             widget.alpha = prefs.opacityPercent.coerceIn(10, 100) / 100f
             // Commit the new line immediately, then animate its opacity. No delayed end action
             // can replace a newer line or be repeatedly cancelled by karaoke progress.
-            widget.setCue(string, timed, color)
+            widget.setCue(string, timed, color, display.timedLength)
             if (prefs.animate && previous >= 0 && previous != index) {
                 widget.alpha *= .45f
                 widget.animate().alpha(prefs.opacityPercent.coerceIn(10, 100) / 100f).setDuration(200L).start()
             }
         }
         widget.updateClock(position.toLong())
+    }
+
+    private data class DesktopCue(
+        val text: SpannableStringBuilder, val primaryLength: Int, val timedLength: Int,
+        val rows: Int, val bilingual: Boolean,
+    )
+
+    private fun overlayLineHeight(widget: TextView): Int {
+        val metrics = widget.paint.fontMetricsInt
+        return maxOf(1, widget.lineHeight, metrics.bottom - metrics.top)
+    }
+
+    /** Count wrapped rows using the same native TextView font and break policy. Ellipsize only
+     * when the window cannot fit the whole cue. Single-line mode means one original cue plus
+     * its translation, never a translation hidden behind the next lyric. */
+    private fun translatedCue(widget: TextView, groups: List<LyricLine>, allowed: Int): DesktopCue {
+        val width = ((lp?.width ?: widget.width) - widget.paddingLeft - widget.paddingRight - 2).coerceAtLeast(1)
+        val pad = widget.paddingTop + widget.paddingBottom
+        val lineHeight = overlayLineHeight(widget)
+        val availableHeight = lastWindowHeight.coerceAtLeast(1)
+        val firstRows = if (groups.first().translation.isNotBlank()) 2 else 1
+        val normalCap = (availableHeight * .36f).toInt()
+        val cap = maxOf(normalCap, pad + lineHeight * (firstRows + 1)).coerceAtMost(availableHeight)
+        val budget = ((cap - pad) / lineHeight - 1).coerceAtLeast(firstRows)
+        val primaryPaint = TextPaint(widget.paint)
+        val translationPaint = TextPaint(widget.paint).apply { textSize *= .75f }
+        fun clean(value: String) = value.replace('\r', ' ').replace('\n', ' ')
+        fun layout(value: String, paint: TextPaint, maxRows: Int = Int.MAX_VALUE): StaticLayout {
+            val builder = StaticLayout.Builder.obtain(value, 0, value.length, paint, width)
+                .setIncludePad(false)
+                .setBreakStrategy(widget.breakStrategy).setHyphenationFrequency(widget.hyphenationFrequency)
+            if (maxRows != Int.MAX_VALUE) builder.setMaxLines(maxRows).setEllipsize(TextUtils.TruncateAt.END)
+            return builder.build()
+        }
+        fun fit(value: String, paint: TextPaint, maxRows: Int): Pair<String, Int> {
+            val result = layout(value, paint, maxRows)
+            val last = result.lineCount - 1
+            val end = if (last >= 0 && result.getEllipsisCount(last) > 0)
+                result.getLineStart(last) + result.getEllipsisStart(last) else value.length
+            return (if (end < value.length) value.take(end) + "…" else value) to result.lineCount.coerceAtLeast(1)
+        }
+
+        val text = SpannableStringBuilder()
+        var rows = 0
+        var primaryLength = 0
+        var timedLength = 0
+        for ((index, group) in groups.take(allowed).withIndex()) {
+            val primary = clean(group.text)
+            val translation = clean(group.translation).trim()
+            val remaining = budget - rows
+            if (remaining < (if (translation.isNotBlank()) 2 else 1)) break
+            val translationRows = if (translation.isBlank()) 0 else
+                layout(translation, translationPaint, (remaining / 2).coerceAtLeast(1)).lineCount.coerceAtLeast(1)
+            val (original, originalRows) = fit(primary, primaryPaint,
+                if (prefs.singleLine) 1 else (remaining - translationRows).coerceAtLeast(1))
+            if (text.isNotEmpty()) text.append('\n')
+            text.append(original)
+            rows += originalRows
+            if (index == 0) {
+                primaryLength = original.length
+                // Never paint the separator, ellipsis or the translated text as timed words.
+                timedLength = if (original != primary && original.endsWith("…")) original.length - 1 else original.length
+            }
+            if (translation.isNotBlank()) {
+                val (translated, used) = fit(translation, translationPaint,
+                    if (prefs.singleLine) 1 else (budget - rows).coerceAtLeast(1))
+                text.append('\n')
+                val start = text.length
+                text.append(translated)
+                text.setSpan(RelativeSizeSpan(.75f), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                rows += used
+            }
+        }
+        return DesktopCue(text, primaryLength, timedLength, rows.coerceAtLeast(firstRows), true)
+    }
+
+    /** Window geometry changes only with cue/settings, not with the per-frame karaoke clock. */
+    private fun updateCueLayout(widget: DesktopTimedLyricView, rows: Int, bilingual: Boolean) {
+        val params = lp ?: return
+        val density = context.resources.displayMetrics.density
+        val availableHeight = lastWindowHeight.coerceAtLeast(1)
+        val originalRows = if (prefs.singleLine) 1 else prefs.maxLines.coerceIn(1, 5)
+        val originalHeight = (density * (40f + prefs.fontSize * .255f * originalRows)).toInt()
+            .coerceAtLeast((76 * density).toInt())
+            .coerceAtMost((availableHeight * .36f).toInt().coerceAtLeast(1))
+        val needed = if (bilingual) maxOf(originalHeight,
+            widget.paddingTop + widget.paddingBottom + overlayLineHeight(widget) * (rows + 1))
+            .coerceAtMost(availableHeight) else originalHeight
+        val visibleRows = if (bilingual) rows else originalRows
+        if (widget.maxLines != visibleRows) widget.maxLines = visibleRows
+        if (params.height == needed) return
+        params.height = needed
+        params.y = params.y.coerceIn(0, (availableHeight - needed).coerceAtLeast(0))
+        sampledInk = null
+        lastBackdropSample = 0L
+        backdropGeneration++
+        runCatching { window.updateViewLayout(widget, params) }
+        updateUnplayedInk(widget, android.os.SystemClock.elapsedRealtime(), sample = false)
     }
 
     private fun dismiss() {
@@ -255,6 +425,9 @@ class DesktopLyricsOverlay(private val context: Context) {
         lp = null
         lastWindowWidth = -1
         lastWindowHeight = -1
+        lastBackdropSample = 0L
+        sampledInk = null
+        backdropGeneration++
         rendered = ""
     }
 }
@@ -264,6 +437,7 @@ class DesktopLyricsOverlay(private val context: Context) {
 private class DesktopTimedLyricView(context: Context) : TextView(context) {
     private data class Run(val word: Int, val bounds: RectF, val rtl: Boolean, val before: Float)
     private var cue: LyricLine? = null
+    private var timedLength = 0
     private var ink = Color.WHITE
     private var clock = 0L
     private var cachedLayout: android.text.Layout? = null
@@ -271,9 +445,23 @@ private class DesktopTimedLyricView(context: Context) : TextView(context) {
     private var sweep: TimedLyricSweep? = null
     private var runs = emptyList<Run>()
     private val lit = Path()
+    private var contrastShadow = false
 
-    fun setCue(textValue: CharSequence, line: LyricLine?, color: Int) {
+    /** LX uses independent played/unplayed colors. TextView's base ink covers the
+     * unsung portion and following lines; the existing shader paints played words. */
+    fun setBaseInk(color: Int, outline: Boolean) {
+        if (currentTextColor == color && contrastShadow == outline) return
+        contrastShadow = outline
+        setTextColor(color)
+        val radius = if (outline) 1.6f * resources.displayMetrics.density else 0f
+        setShadowLayer(radius, 0f, 0f, if (!outline) Color.TRANSPARENT
+            else if (color == Color.BLACK) Color.WHITE else Color.BLACK)
+        invalidate()
+    }
+
+    fun setCue(textValue: CharSequence, line: LyricLine?, color: Int, primaryLength: Int) {
         cue = line
+        timedLength = primaryLength.coerceIn(0, textValue.length)
         ink = color
         cachedLayout = null
         text = textValue
@@ -291,7 +479,8 @@ private class DesktopTimedLyricView(context: Context) : TextView(context) {
         val result = mutableListOf<Run>()
         var offset = 0
         for ((index, word) in line.words.withIndex()) {
-            val end = (offset + word.text.length).coerceAtMost(paragraph.text.length)
+            if (offset >= timedLength) break
+            val end = (offset + word.text.length).coerceAtMost(minOf(timedLength, paragraph.text.length))
             var cursor = offset
             while (cursor < end) {
                 val row = paragraph.getLineForOffset(cursor)

@@ -17,7 +17,7 @@ checks = {
     'LX sources validated by advertised action and quality': 'actions.optString(it) == "musicUrl"' in engine and 'requested.lowercase() !in availableQualities' in engine,
     'actual HTTP(S) music URL is not rewritten': 'return mediaUrl.replace' not in js and 'url: mediaUrl' in js,
     'private/local music hosts rejected': 'fun validAudio' in safenet and 'localhost' in safenet and '.endsWith(".local"' in safenet,
-    'user-supplied JS evaluated before optional cloud candidates': 'user.customScriptUrls + cloud.sourceUrls' in engine,
+    'configured user/cloud group order': 'mode.groups(custom.isNotEmpty())' in engine,
     'cloud Markdown links and cached plain JS URLs both parsed': 'parseIndex(text: String)' in source and 'urls.findAll(line)' in source,
     'HTTPS-only source JS downloads': 'SafeNet.validHttps(value)' in source and 'SafeNet.read(link' in engine,
     'HTTP source API GET/POST form and multipart supported': 'options.optJSONObject("form")' in engine and 'options.optJSONObject("formData")' in engine,

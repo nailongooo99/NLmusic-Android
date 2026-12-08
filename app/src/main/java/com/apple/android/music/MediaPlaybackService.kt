@@ -12,7 +12,7 @@ import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
-import android.os.Build
+import androidx.core.app.ServiceCompat
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -128,16 +128,28 @@ class MediaPlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            player.pause()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        // Promote first so background transport commands do not request audio focus
+        // before the media foreground service is established (Android 15–17).
+        try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } catch (failure: RuntimeException) {
+            android.util.Log.e("NailongPlayback", "Media foreground promotion failed", failure)
+            player.pause()
+            player.showMessage("无法启动后台播放服务，请返回应用后重试")
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_TOGGLE -> player.toggle()
             ACTION_NEXT -> player.skip(1)
             ACTION_PREVIOUS -> player.skip(-1)
-            ACTION_STOP -> { player.pause(); stopSelf(); return START_NOT_STICKY }
         }
-        val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        } else startForeground(NOTIFICATION_ID, notification)
         publish()
         return START_NOT_STICKY
     }

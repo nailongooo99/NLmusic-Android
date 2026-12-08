@@ -3,6 +3,9 @@ package com.apple.android.music
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.Base64
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 
 class SongDownloadConfigTest {
     @Test fun defaultsAndAllQualities() {
@@ -14,6 +17,69 @@ class SongDownloadConfigTest {
             config.embedTranslation && config.embedRomanization && config.embedEnhanced)
         assertEquals(listOf("128k", "320k", "flac", "flac24bit", "atmos", "atmos_plus", "master"),
             DownloadQuality.entries.map { it.id })
+    }
+
+    @Test fun descendingQualityAttemptsRespectSelectionAndStopAfterSuccess() = runBlocking {
+        assertEquals(listOf("flac", "320k", "128k"),
+            DownloadQuality.LOSSLESS.candidates(true).map { it.id })
+        assertEquals(listOf("flac"), DownloadQuality.LOSSLESS.candidates(false).map { it.id })
+        assertEquals(listOf("master", "atmos_plus", "atmos", "flac24bit", "flac", "320k", "128k"),
+            DownloadQuality.MASTER.candidates(true).map { it.id })
+        for (quality in DownloadQuality.entries) {
+            val chain = quality.candidates(true)
+            assertEquals(quality, chain.first())
+            assertEquals(DownloadQuality.STANDARD, chain.last())
+            assertEquals(chain.size, chain.distinct().size)
+            assertTrue(chain.zipWithNext().all { (higher, lower) -> higher.ordinal > lower.ordinal })
+        }
+        val seen = mutableListOf<DownloadQuality>()
+        val config = DownloadPreferences(quality = DownloadQuality.LOSSLESS)
+        val result = config.tryQualities { quality, _ ->
+            seen += quality
+            if (quality == DownloadQuality.LOSSLESS) throw DownloadQualityUnavailable("fixture")
+            quality
+        }
+        assertEquals(DownloadQuality.HIGH, result)
+        assertEquals(listOf(DownloadQuality.LOSSLESS, DownloadQuality.HIGH), seen)
+        assertEquals(DownloadQuality.LOSSLESS, config.quality)
+    }
+
+    @Test fun noRetryOnCancellationStorageOrDisabledFallback() = runBlocking {
+        val config = DownloadPreferences(quality = DownloadQuality.LOSSLESS)
+        for (error in listOf(CancellationException("cancelled"), IOException("disk full"),
+            SecurityException("permission"))) {
+            var attempts = 0
+            val failure = runCatching { config.tryQualities<String> { _, _ -> attempts++; throw error } }.exceptionOrNull()
+            assertSame(error, failure)
+            assertEquals(1, attempts)
+        }
+        var strictAttempts = 0
+        val strict = runCatching {
+            config.copy(allowLowerQuality = false).tryQualities<String> { _, _ ->
+                strictAttempts++; throw DownloadQualityUnavailable("unsupported")
+            }
+        }.exceptionOrNull()
+        assertTrue(strict is DownloadQualityUnavailable)
+        assertEquals(1, strictAttempts)
+        var allAttempts = 0
+        val exhausted = runCatching {
+            config.tryQualities<String> { _, _ -> allAttempts++; throw DownloadQualityUnavailable("unsupported") }
+        }.exceptionOrNull()
+        assertTrue(exhausted is IOException)
+        assertEquals(3, allAttempts)
+    }
+
+    @Test fun id3OffsetAndPlayerLyricBounds() {
+        val tag = byteArrayOf(73, 68, 51, 4, 0, 0, 0, 0, 1, 0)
+        assertEquals(138L, DownloadRules.id3AudioOffset(tag))
+        tag[5] = 16
+        assertEquals(148L, DownloadRules.id3AudioOffset(tag))
+        tag[9] = 128.toByte()
+        assertNull(DownloadRules.id3AudioOffset(tag))
+        assertEquals(PlayerLyricPreferences(1, "#ABCDEF", "auto"),
+            PlayerLyricPreferences(-3, " #abcdef ", "invalid").normalized())
+        assertEquals(200, PlayerLyricPreferences(999).normalized().fontSize)
+        assertEquals(30, PlayerLyricPreferences().normalized().fontSize)
     }
 
     @Test fun scopedStoragePaths() {

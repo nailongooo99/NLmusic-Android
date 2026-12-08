@@ -19,8 +19,12 @@ checks = {
     'failed remote streams retry only on IO, parse and decode errors': 'error.errorCode in 2000..4999' in player,
     'song quality fallback and broken URI rejected': 'session.qualities(' in runtime and 'session.rejectedUrls' in runtime and 'session.rejectFailedStream(' in runtime,
     'cancelled old request does not erase new state': 'requestGeneration == generation' in runtime and 'request?.cancel()' in runtime,
-    'JS engine serializes overlapping initialization': 'resolveMutex.withLock' in source and 'disposeWebView()' in source,
-    'JS network/payload operations are bounded': 'withTimeout(18_000)' in source and 'withTimeout(8_000)' in source,
+    # [QA] P0-1 intentionally replaced the global resolveMutex with webMutex (WebView life
+    # cycle) + inFlight merging + Semaphore(3). Assert the new invariant, not the old field.
+    'JS engine serializes WebView lifecycle and merges in-flight resolutions':
+        'webMutex.withLock' in source and 'Semaphore(3)' in source and
+        'resolvePermits.withPermit' in source and 'inFlight' in source and 'disposeWebView()' in source,
+    'JS network/payload operations are bounded': 'withTimeout(if (custom.isNotEmpty()) 10_000L else 18_000L)' in source and 'withTimeout(8_000)' in source,
     'per-source timeout continues to next source': 'catch (timeout: TimeoutCancellationException)' in source and source.index('catch (timeout: TimeoutCancellationException)') < source.index('catch (cancel: CancellationException)'),
     'broken HTTPS Kugou host never used': 'https://mobilecdnbj.kugou.com' not in (api + adapters) and 'https://mobiles.kugou.com/api/v3/category/special' in api,
     'Kugou rank and songs use alternate HTTPS host': 'https://m.kugou.com/rank/list?json=true' in api and 'https://m.kugou.com/rank/info/' in adapters,
@@ -30,7 +34,7 @@ checks = {
     'native Glasmio GlassSurface used for capsule': screens.count('GlassSurface(') >= 2 and screens.count('shape = Capsule()') >= 2,
     'search landing page has hot search history and delete': 'if (query.isBlank())' in screens and '最近搜索' in screens and '清空' in screens,
     'landscape right rail and orientation transitions': 'GlasmioLandscapeNavigationRail(' in main and 'Alignment.CenterEnd' in main and 'slideInHorizontally' in main,
-    'hidden mandatory cloud JS source preserved': 'https://www.nailong.link/nlmusic/yinyuan.md' in remote and 'user.customScriptUrls + cloud.sourceUrls' in source,
+    'cloud index preserved and source policy applied': 'https://www.nailong.link/nlmusic/yinyuan.md' in remote and 'mode.groups(custom.isNotEmpty())' in source and 'if (isCloud) cloud.sourceUrls else custom' in source,
     'media3 dependencies declared': 'media3-exoplayer:1.11.1' in gradle and 'media3-exoplayer-hls:1.11.1' in gradle,
     'cloud index failure diagnosed without hiding HTTP 404': 'lastRefreshIssue' in remote and 'request.responseCode' in remote,
     'HTTP media response code surfaced': 'HttpDataSource.InvalidResponseCodeException' in player and 'httpStatus(error)' in player,

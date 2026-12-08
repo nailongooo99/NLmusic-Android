@@ -1,8 +1,314 @@
+# 本轮编译兼容修复
+
+详见 [Compose 1.13 / API 37.1 修复及验证记录](COMPOSE_1_13_API37_1_FIX.zh-CN.md)。本轮只修改编译兼容接口和相关构建配置；以下为原项目历史说明。
+
 # 奶龙音乐 Nailong Music
 
 ## 固定必看提示词
 
-请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！，如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包和构建出的apk安装包发我，其他地方别动，禁止修改其他任何代码！。
+
+## 本轮定向调整（账号清理与渲染优化）
+
+- 酷狗账号二维码登录、账号资料、私有歌单和历史同步已移除；升级时清理该平台旧账号记录及扫码设备偏好。保留酷狗公开音乐目录、歌曲播放和歌单导入。
+- 刷歌沉浸背景使用同一封面位图进行顶部/底部亮度估算；Glasmio、COUI 原有按钮按估算亮度选择明确的前景与底色，不改变其它页面的主题配色。
+- iOS 液态玻璃在滚动、转场和刷歌滑动期间临时使用 Glasmio 原有兼容材质，停止运动约 220ms 后恢复实时玻璃。播放器实时折射期间暂停封面背景位移动画；不改变用户保存的主题设置。
+- 汽水扫码按参考项目文档明确引导使用抖音 App。保留平台确认和真实账号资料验证；1049 服务端拒绝尚未通过真实授权联调，不宣称已修复。
+- 由 ChatGPT 辅助生成；完整 Android 编译及不同设备的渲染性能需要实际构建和真机验证。
+
+
+## Android 登录会话专项移植（ChatGPT 辅助开发）
+
+以上一版九项定向优化源码为基线，参考 Coda 的登录生命周期、独立浏览器会话、官方挑战承载及会话恢复设计，新增 Android 实现。只修改登录相关源码及说明，沿用原有包名、版本号、Android 13、Glasmio/COUI、Release R8 Full 和签名配置。
+
+- 汽水：官方验证页面使用不导出的独立 Activity 与独立 WebView 数据目录，保留原 QR 会话，在有效期内返回后由原平台接口重新确认。只接受经校验的官方 HTTPS 页面，不将用户返回当作验证成功。
+- QQ/微信/QQ音乐与酷狗：完善每次登录的请求取消、Cookie/临时凭证清理及连接释放，不增加模拟设备身份或改变平台授权条件。
+- **范围限制：** Coda 归档仅含 Swift/WebKit 代码和 React 依赖，没有可直接集成的官方 Android 验证 SDK。当前实现支持平台实际提供的官方验证页面；如平台只返回私有 SDK 资源，必须获得该平台授权的 Android 接入能力。完整私有签名和设备注册链路未移植，不保证 1049 或 0/10000/0 已消失。
+- 验证：实际运行生产 Java URL 策略与会话状态类的 31 项断言通过；完整 Android/Gradle 构建被网络和工具环境阻塞，未生成 APK。详细说明见 [Android 登录会话移植报告](ANDROID_PASSPORT_PORT.zh-CN.md)。
+
+Git 提交描述：`fix: 新增独立 Android 官方验证会话与原扫码恢复机制，完善 QQ 和酷狗登录会话清理`
+
+
+
+## 3.4 本轮九项定向优化（ChatGPT 辅助开发，待 Android 构建验证）
+
+- 保留实际构建配置 `com.apple.android.music`、`minSdk=33`（Android 13）、`versionName=3.4`、`versionCode=7`、R8 Full 和原签名配置。
+- 参考 Coda 的扫码状态与资料查询逻辑：汽水已扫码后的 1049 / 7 有限重试，QQ 加密 ID 与数字 ID 资料查询回退，酷狗嵌套响应解析；不绕过平台确认、账号验证及额外安全挑战。酷我仅删除登录入口与专用兼容代码。
+- 下载：保留原音源校验、音质降级设置和 scoped storage 发布机制，加入 UTF-8 LRC 同名文件、离线歌词索引、SAF 导入元数据与乱码容错。
+- 明暗外观与主题颜色分离；支持预设、自定义强调色、Monet 壁纸或自定义种子；主页/刷歌/我的/设置中部横滑；网络用量查询；刷歌模糊强度；共享按钮多行布局。仅删除蓝牙歌词描述中的指定短语，启用确认仍保留。
+- 本次源码修改未完成 Android 编译、运行和真实平台联调。详见 [九项定向优化验收及构建记录](NINE_TARGETED_FIXES.zh-CN.md)。
+
+Git 提交描述：`fix: 优化平台扫码验证、下载歌词与本地编码，新增主题配色、滑动切页、网络流量统计和刷歌模糊调节`
+
+
+
+## 3.4 本轮专项修复（ChatGPT 辅助开发）
+
+保留上传工程的 `versionName=3.4`、`versionCode=7`、`com.apple.android.music`、`minSdk=33`、
+Release R8 Full 与原签名配置。仅修改本轮需求涉及的文件，使用原有 Glasmio 与 COUI 组件。
+
+- 登录：QQ、微信、QQ 音乐 App 独立扫码通道；汽水区分服务端拒绝、网络超时、限流、过期和安全验证，保留服务端确认及本机加密保存要求。Coda 的官方设备会话初始化与 WebKit 安全验证 SDK 未完整移植；三种 QQ 渠道以及汽水真实登录尚未联调。
+- UI：COUI 弹窗使用真实缩放后的窗口宽度与公共自定义内容槽位，公告确认移至按钮栏；限制横屏迷你播放器高度；Glasmio 搜索入口顶部对齐并留出边距，弹窗宽度随窗口变化。
+- 播放：Media3 过滤 HTML/JSON 错误响应，QQ CDN 使用限定域名的 Referer；沿用现有解码器回退与标准音质优先的有限恢复逻辑。无授权流、加密文件或平台不提供的格式不会被强制解锁或解密。
+- 睡眠定时：15/30/45/60/90 分钟，进程内单调时钟与后台播放器进度检查，到时停止读取并取消待播放任务。
+- 下载：我的收藏与歌单多选、已加载项全选、批量入队；按歌曲记录状态，进度每两秒合并保存，重启恢复记录并将中断任务标记为可手动重试（不承诺断点续传）。
+- 本次 Gradle 构建在 Wrapper 下载时因 DNS 不可用而失败，未进入 Kotlin 编译；无 APK、无真机/模拟器测试结果。详细验收项目见 [本轮专项修复验收记录](3.4_TARGETED_FIX_REPORT.zh-CN.md)。
+
+Git 提交描述：`fix: 优化扫码登录与双主题布局，修复在线音源响应处理并新增睡眠定时和持久化批量下载`
+
+
+
+## 3.5 功能优化（ChatGPT 辅助开发）
+
+版本 `3.5` / versionCode `8`；包名 `com.apple.android.music`、最低 Android 13、现有 Glasmio/COUI 双主题、Release R8 Full 配置及签名方案沿用。
+
+- 奶龙官方 `www.nailong.link` HTTPS 请求经 `Proxy.NO_PROXY` 直连，系统 HTTP 代理不再拦截公告、更新、云端音源清单、统计与目录请求。Android VPNService 的设备级路由仍由系统控制。
+- ColorOS 的 COUI 弹窗重新使用官方自定义内容槽位，给正文统一内边距和段间距。竖屏/横屏及各 OEM 的实际居中效果仍需真机复核。
+- 播放器在元数据表明原曲更长时，将约 29–30 秒或 43–46 秒的实际流识别为试听，最多尝试三个其他平台；无可用长版本时继续播放原试听。
+- 底部与横屏导航在“首页”和“我的”之间新增“刷歌”。可读取网易云每日推荐（启用账号时使用账号会话，否则使用公开新歌接口）、已保存/本地歌单、受支持平台的歌单；封面提供沉浸模糊和封面卡片两种排版。
+- 播放页歌手名打开站内作品页，按平台搜索歌曲并显示专辑概览与分页结果。
+- “设置 → 账号设置”可在各平台官方网页登录并读取 Cookie。凭据独立使用 Android Keystore AES-GCM 加密，应用关闭云备份；目前只有启用的网易云会话接入每日推荐，其他平台凭据尚未接入各自的账号业务 API。
+- 汽水登录页只检查已知会话字段并本机加密保存。按上传的逆向报告，汽水账号播放/歌单业务接口需要服务端认可的 `X-Helios` / `X-Medusa` 签名；本版本没有官方 Android 签名器，因此不伪造签名、不声称账号验证通过，也不提供汽水账号推荐或解锁音质。
+
+源码接线检查、构建结果、未完成的真机验收与限制见 [3.5_TEST_REPORT.md](3.5_TEST_REPORT.md)。
+
+Git 提交描述：`feat: 升级奶龙音乐至 3.5，新增刷歌与歌手页并优化代理、试听回退和账号会话管理`
+
+
+## 3.4 功能优化（ChatGPT 辅助开发）
+
+基线：本轮上传的 `NailongMusic-3.3-Release签名兼容版-完整源码.zip`。应用标识 `com.apple.android.music`、最低 Android 13（API 33）不变；版本 `3.4` / versionCode `7`。原 Release R8 Full 默认优化及 Debug 证书复用、V1/V2/V3 签名配置不变。
+
+### 本轮变更
+
+1. 版本检查地址改为 `https://www.nailong.link/nlmusic/banbenhao.md`。
+2. 更新版本号；删除独立歌单页的路由、状态、加载逻辑、展示参数、底部及横屏导航入口。首页推荐、排行榜、歌单搜索和歌单详情、我的歌单、收藏与导入保留。
+3. 横屏两套主题保留固定搜索入口；主导航区域在极短高度时可滚动，避免挤占搜索位置。
+4. 完整歌词齿轮设置新增“歌词模糊虚化设置 → 未播放歌词虚化”，默认“滑动时不虚化”；另可选择“持续虚化”。浏览期间清除非当前行的 RenderEffect 模糊，返回当前歌词后恢复；保存时持久化，保留原有时间轴、逐字动画与光晕。
+5. 有自定义音源时显示“音源运行逻辑”。默认云端优先，可切换仅用户自定义源或自定义源优先；在每个候选音质内严格按组顺序尝试，健康提示仅调整组内顺序。每组最多尝试 12 条且有时间预算，避免主组超时占满全部时限。删除所有自定义源后恢复原平台直连。自定义源存在时不使用来源无法确认的旧在线 URL/旧音源索引缓存结果绕过优先级（云端清单缓存本身仍保留）；本地 SAF 文件不受影响。切换配置取消尚未完成的在线解析并清理预加载，不强制中止已播放音频。下载在有自定义源时按组解析所请求音质，没有自定义源仍保留 3.3 的单源下载；仍保留同歌曲、同平台、合法授权及下载失败/降档保护。新的源优先级生效后，需真实音源服务联调验证实际成功率。
+6. 未保存过的热门搜索偏好默认为关闭；已保存的开关值继续保留。新增默认搜索范围，默认搜索页所选平台；用户可在搜索页临时切换范围，重新进入时使用已保存默认值。
+7. 原来状态通知会被新状态替换，现使用独立事件队列。每条正常展示 3.5 秒，允许手动关闭；完整播放器展开期间暂停展示并保留待显示消息。无界面时播放器事件缓冲上限 64 条，异常高频事件可淘汰尚未展示的最旧记录。
+8. “我的歌单”“试听列表”“我的收藏”默认收起，可独立展开与收起，标题和数量仍可见。
+9. 在本地歌单编辑模式选择已授权的本地文件歌曲后，可批量“添加到试听列表”。仍沿用 3.3 的试听列表最多 100 首限制，按原曲目身份去重，一次保存；超过 100 首需分批整理，旧试听记录按既有容量限制淘汰，不改变原文件或歌单。
+
+### 参考源码与实现边界
+
+- LX Music Mobile：上传的 `src/core/apiSource.ts` 自定义音源生命周期、回退模式与原有 LX JS 桥接。
+- Pride-lee：`src/core/apiSource.ts`、`src/core/music/downloadInfo.ts`，保留其音质和下载行为的现有移植。
+- CurrentMusicX：`core/media/AudioSourceResolver.kt`、`data/settings/AppleMusicLyricsOptions.kt`、`feature/library/LocalFolderScanner.kt`，参考其音源、歌词展示与 SAF 本地文件机制。
+- Glasmio：`glasmio-preference/.../PreferenceDialogs.kt`、项目内既有 Glasmio 组件；保留原有玻璃材质及主题。
+- COUI 17：`coui-ui/.../basic/NavigationRail.kt`，复用 COUI 自身搜索图标按钮和可滚动导航区；所有新增 UI 使用项目已有双主题 AppButton/AppAlertDialog/AppListRow/AppSegmentedControl 等适配组件。
+
+### 构建与验收
+
+本环境实际执行过 `bash gradlew :app:assembleRelease :app:testDebugUnitTest --console=plain --no-daemon`，Gradle 9.6.0 下载发生 `UnknownHostException: services.gradle.org`，且没有 Android SDK、adb 或独立 Kotlin 编译器。因此本包**未完成 Android 编译、R8 实际执行、APK 签名验证与真机测试**，不是已验证可发布安装包。已执行的离线测试与未验证事项见 `3.4_TEST_REPORT.md`。
+
+在原来用于签名 3.3 的电脑，使用 JDK 21、项目要求的 Android SDK API 37.1，执行：
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :app:assembleRelease --console=plain
+```
+
+输出目标为 `app/build/outputs/apk/release/app-release.apk`。原签名配置复用当前电脑的 Debug keystore，不同电脑自动生成的 Debug 证书通常不同。必须使用与已安装 3.3 APK 相同的证书才能覆盖升级；请勿删除或更换原 keystore，也不要为了覆盖安装而卸载旧版。上传的 LX 参考项目 debug.keystore 不是本应用已验证的签名密钥。
+
+Git 提交描述：`feat: 升级奶龙音乐至 3.4，优化横屏搜索、歌词虚化、音源优先级、状态通知及本地试听管理`
+
+---
+
+
+## 3.3 歌词显示与下载音质专项优化（ChatGPT 辅助开发）
+
+基线为本轮上传的 `NailongMusic-3.3-Release自动签名-完整源码.zip`。仅修改本轮需求直接相关的应用源码、测试和本 README；不改变版本 3.3 / versionCode 6、应用包名 `com.apple.android.music`、最低 Android 13、音源接口协议、播放器引擎、数据结构的历史字段、权限、Gradle 依赖或发布配置。保留上轮滑动时持续展示双主题材质的修复。
+
+### 变更说明
+
+1. “设置 → 数据与软件 → 关于软件 → 软件信息 → 开发者”恢复为 `酷安@nailongooo`。
+2. 播放页的完整歌词面板在收藏之后增加齿轮设置入口，横竖屏均接入。字号可通过滑块或整数输入设置为 1–200 sp，默认 30 sp；支持已播放、未播放的独立 RGB 色、跟随主题、恢复默认。保存后即时应用并持久化，取消不改变原设置。完整歌词、翻译和罗马音字号同比例调整；不修改封面页短歌词预览或桌面歌词原有字号。过去的歌词与当前已唱文字使用已播放色，未唱文字与未来歌词使用未播放色，原有模糊、光晕、逐字渐变、运动节流、媒体时间轴保留。非当前行仍保留原有景深透明度。
+3. 桌面歌词使用已解析的 `LyricLine.translation`，当前原文下显示同一时间戳对应的翻译，独立于播放页翻译开关；没有翻译则沿用原显示。单行模式代表一组原文及其翻译；翻译用 75% 字号，优先于下一句。复用 Android TextView / StaticLayout 换行测量，按窗口宽度、高度、方向及原有行数限制安排内容；空间过小时允许省略，正常设置下优先预留原文和翻译。逐字着色严格限定于原文有效范围，避免把翻译当成歌词单词。继续使用原有 TYPE_APPLICATION_OVERLAY、悬浮窗授权、锁定及点击穿透机制，无新增权限。
+4. “下载设置 → 自动降低下载音质”新增持久化开关，默认开启，原默认下载音质及其他配置不变。按已选档位开始，最多尝试七档：master → atmos_plus → atmos → flac24bit → flac → 320k → 128k。选 FLAC 时只尝试 flac → 320k → 128k，关闭开关时只尝试所选档位。顺序沿用原项目七档定义，不保证各平台的臻品、母带等营销档位具有可直接比较的实际码率。固定同一下载任务的已配置音源、平台和歌曲，不自动跨音源、跨平台、跳过合法授权或破解保护。地址解析失败、音频连接/响应/内容校验失败可继续下一档；取消、本地 IO、磁盘空间不足、保存失败及 HTTP 429 停止降档。失败临时文件仍清理，成功后以实际成功的请求档位显示任务状态、应用命名模板和提示，不改变用户保存的默认音质。额外检查 ID3 前缀之后的实际 FLAC/AAC 容器头，避免误将普通 MP3 视为高阶音频；原有完整歌曲/码率校验和 MediaStore 原子发布继续保留。源端标注的 Hi-Res 位深、Atmos/母带真实性仍受实际媒体和设备解码能力限制。
+
+### 参考依据
+
+- 压缩包内 LX Music Mobile `reference/lx-music-mobile/src/core/music/utils.ts` 的 `TRY_QUALITYS_LIST` / `getPlayQuality`、`src/core/lyric.ts` / `src/core/desktopLyric.ts` 的原文与翻译同步传递、`src/screens/PlayDetail/components/SettingPopup/settings/SettingLyricProgress.tsx` 的播放器设置方式。
+- 已核对 Pride-lee 公开源码 `src/utils/download.ts` 的七档定义、Hi-Res 别名和命名逻辑，以及 `src/core/music/utils.ts` 的降档选择思路。链接：https://github.com/Pride-lee/lx-music-mobile
+- 复用基线现有 CurrentMusicX 风格逐字歌词渲染、Glasmio 模块、COUI 17 组件及已有的双主题颜色选择器/弹窗/滑块。CurrentMusicX 公开仓库可访问，但其本轮指定 ZIP 快照未上传且未取得其完整上游文件；其余单独参考 ZIP 也未重新上传。本次是基于现有代码的定向兼容实现，不声称逐文件复刻所有上游快照。
+
+### 实际验证（本轮）
+
+共选取 13 个 Python/Node 离线检查脚本，9 个通过，4 个原版已有失败，无新增失败。新增专项脚本 `tests/check_33_lyrics_download_fallback.py` 的 17 个静态接线检查全部通过。已新增实际 Kotlin JUnit 用例覆盖所有降档序列、成功即停止、禁止重复、开关关闭、取消/本地失败不降档、ID3 偏移和字号/颜色归一化；这些 JUnit 用例尚未运行。
+
+- `check_page_loading.py`：通过
+- `check_lyric_display_integration.py`：通过
+- `check_32_library_high_refresh.py`：通过
+- `check_coloros_chrome_geometry.py`：原版同样失败
+- `check_dual_ui_search_and_service.py`：通过
+- `check_startup_safety_source.py`：原版同样失败
+- `check_player_settings_regressions.py`：通过
+- `check_android_icu_download_startup.py`：通过
+- `check_download_ui_31.py`：原版同样失败
+- `check_lx_playback_pipeline.py`：原版同样失败
+- `check_33_lyrics_download_fallback.py`：通过
+- `check_user_api_bridge.js`：通过
+- `check_qrc_decoder.js`：通过
+
+实际尝试 `bash gradlew :app:assembleRelease :app:testDebugUnitTest --console=plain --no-daemon`，在 Gradle 9.6.0 下载阶段遇到 `UnknownHostException: services.gradle.org`；本环境也无 Android SDK、adb、Kotlin 编译器。未完成 Android/Kotlin 编译、R8 实际执行、APK 生成、签名验证、真机渲染或在线下载验证。上述离线接线检查不能替代设备验收。不修改原版无关测试失败。
+
+### 本机构建和验收
+
+Windows Android Studio 终端：
+
+```powershell
+.\gradlew.bat :app:assembleRelease
+```
+
+可选单元测试：`.\gradlew.bat :app:testDebugUnitTest`。保留原 `signingConfig = signingConfigs.getByName("debug")`，正常生成 `app/build/outputs/apk/release/app-release.apk`；原 `isMinifyEnabled = true` 与 R8 Full 默认模式不变。须使用和旧包相同的本地签名证书才能覆盖安装；保留原 keystore。Debug 证书仅用于兼容用户原有打包方式，并非推荐的长期正式发布密钥。
+
+真机重点检查：Glasmio、ColorOS 双主题及横竖屏，字号 1/30/200 与两种不同颜色、取消/保存/重启、逐字与普通歌词、长行及双向文字；桌面歌词有翻译/无翻译、单行/多行、大字号、锁定和系统悬浮窗授权；授权测试音源依次模拟 FLAC 不可用/高品成功、全部失败、关闭降档、取消、断网、磁盘不足、HTTP 429、错误容器与试听片段。各 OEM 的悬浮窗策略、字体缩放、系统资源限制和实际帧率仍须在 Android 13+ 真机验证。
+
+Git 提交描述：`feat: 优化播放页歌词自定义与桌面翻译，新增下载音质自动降档并恢复开发者署名`
+
+
+## 3.3 Release 自动签名补充（ChatGPT 辅助开发）
+
+本次仅在 `app/build.gradle.kts` 的 Release 配置中增加 `signingConfig = signingConfigs.getByName("debug")`，复用当前电脑的 Debug 签名配置。保留原有 R8 Full、代码优化、版本 3.3 / versionCode 6、包名、最低 Android 13 和所有业务/UI 源码。不额外启用资源裁剪或 ABI 拆包。
+
+Windows Android Studio 终端：
+
+```powershell
+.\gradlew.bat :app:signingReport
+.\gradlew.bat :app:assembleRelease
+```
+
+确认 Debug 和 Release 的签名指纹一致。可选的单元测试命令为 `.\gradlew.bat :app:testDebugUnitTest`；本项目的 `testReleaseUnitTest` 不存在，不应与构建命令一起执行。
+
+也可在 Build Variants 中选择 app 的 `release`，再使用 Build → Generate App Bundles or APKs → Generate APKs。正常输出为 `app/build/outputs/apk/release/app-release.apk`。实际路径以本机构建输出为准。
+
+仅当之前安装的 APK 使用相同证书，且版本兼容时，才能覆盖安装并保留数据。请保留原 Debug keystore，不要把签名私钥提交 Git。不同电脑和 CI 的默认 Debug keystore 可能不同；不要把 CI 自动签名的 APK 当作原证书的升级包。Debug 证书不适合作为长期正式公开发行签名。此次按用户原有 Generate APKs 打包方式兼容处理，未更改 CI 工作流或签名密钥，也未验证用户电脑原有 APK 的证书。
+
+已核对签名配置、R8 优化配置及 ZIP 内容差异；未在当前环境完成 Android 编译、APK 签名验证或真机安装。
+
+Git 提交描述：`build: 为 3.3 Release 复用 Debug 签名并保留 R8 Full 优化`
+
+## 3.3 材质持续展示与版本更新（ChatGPT 辅助开发）
+
+- 保留 Glasmio 与 COUI 原设计、原主题/模糊开关及 GPU 启动兼容保护。滚动、惯性滑动和底栏收缩时，前台可见主页面的模糊、液态玻璃、折射及共享背景采样不再受普通动画的 220ms 空闲节流限制；普通跑马灯、唱片动画、网络请求调度及隐藏页面保护继续沿用原逻辑。
+- 全屏歌词的手势浏览保留原逐字运动节流与浏览/回到播放位置逻辑，模糊、光晕、透明度不再因滚动关闭。系统动画关闭及原有主题安全限制仍有效。
+- 关于软件的开发者信息改为 `酷安@nailongooo、@刷过锅没有碗`。只改指定的开发者信息行，不改免责声明文字。更新检测地址改为 `https://www.nailong.link/nlmusic/aaabanbenhao.md`。
+- 版本 `3.3` / `versionCode=6`，运行时版本显示和上报回退统一使用 `BuildConfig.VERSION_NAME`；保留包名 `com.apple.android.music`、最低 Android 13（API 33）、目标 SDK 和原有发布配置。
+- 原工程包含 LX Music Mobile 参考目录及 Glasmio 模块；本次沿用这些现有实现及 COUI 依赖，不引入新 UI 库，不改音乐接口、播放器引擎、用户数据库或权限。未收到单独的 CurrentMusicX/Pride/Glasmio/COUI ZIP，不能声称已完整复刻其指定快照。
+- 现有 AGP 9.4.1 的 Release 已开启 `isMinifyEnabled = true` 并使用 `proguard-android-optimize.txt`，R8 Full 为默认模式，未设置关闭项；不改依赖版本或签名配置。官方说明：https://developer.android.com/topic/performance/app-optimization/full-mode
+
+### 本次实际检查
+
+- `check_page_loading.py`：通过
+- `check_lyric_display_integration.py`：通过
+- `check_32_library_high_refresh.py`：通过
+- `check_coloros_chrome_geometry.py`：失败（原版同样失败）
+- `check_dual_ui_search_and_service.py`：通过
+- `check_startup_safety_source.py`：失败（原版同样失败）
+- `check_player_settings_regressions.py`：通过
+- `check_user_api_bridge.js`：通过
+- `check_qrc_decoder.js`：通过
+- `check_android_icu_download_startup.py`：通过
+
+以上为离线脚本检查，并非 Android 编译、真机运行或帧率实测。实际执行 `bash gradlew :app:assembleRelease :app:testReleaseUnitTest --console=plain --no-daemon`，Gradle 9.6.0 下载报 `UnknownHostException: services.gradle.org`，环境缺少 Android SDK / adb，未产出 APK，未运行 Gradle/JVM Kotlin 单元测试。使用原发布签名构建 Release 后才能覆盖安装 3.2。请在正式发布时同步远端版本文件为 3.3，并核对下载链接。
+
+真机验收：分别在 Glasmio 与 ColorOS 主题开启模糊，在首页、歌单、我的、设置、搜索与全屏歌词连续拖动/惯性滑动；确认材质持续、开关仍有效、前后台及进入/退出播放器正常；用 Android 13 和更新系统、不同厂商与低端 GPU 设备检查兼容回退和实际帧率。持续实时材质可能增加 GPU 负载，尚无实测 FPS 或全品牌兼容结论。
+
+Git 提交描述：`fix: 发布奶龙音乐 3.3，保留滑动时双主题材质效果，更新开发者及版本检测地址`
+
+
+## 3.2 歌单缓存与全局高刷修复（ChatGPT 辅助开发）
+
+- 参考 LX Music Mobile 和 Pride 分支的歌单、排行榜及资源分离逻辑，并沿用 CurrentMusicX 的同键请求合并方式。歌单目录、排行榜和歌曲详情使用现有磁盘资料缓存。已缓存的页面先显示，在线目录可在后台更新，歌曲详情可用工具栏刷新。刷新失败时保留上次保存的歌曲，分页失败时可重试原页。
+- 导入歌单时保存已经验证的首屏，优先缓存“我的”歌单封面。本地新建和导入的歌单在数据库事务提交后立即准备内存快照。滚动接近列表末尾时提前请求下一页。浏览、导入和资料预取只保存封面与曲目信息，音频继续由播放流程管理。
+- 参考 CurrentMusicX 的同分辨率显示模式、前台窗口生命周期和 Android 15+ View / Compose 帧率请求。设置分别报告屏幕当前 Hz 和应用请求 Hz。COUI 保留原渐进模糊，复用页面绘制图层，并把顶部模糊透明度更新移到绘制阶段。Glasmio 继续使用原共享背景与弹窗材质。
+- 应用名为“奶龙音乐”，包名为 `com.apple.android.music`，最低系统为 Android 13。屏幕 Hz 由系统报告。滑动或动画的实际渲染帧率需要在真机测量。
+
+### 本次验证
+
+- 使用 JDK 21、Android SDK 37 和 Gradle 9.6.0 完成 `:app:assembleDebug` 与 `:app:testDebugUnitTest`，全部 42 项 Gradle 单元测试通过。
+- 使用离线测试数据验证了并发请求合并、缓存再读、断网回退、导入复用首屏，以及刷新成功或失败时的分页一致性。
+- 真机 FPS 和各平台在线接口表现尚待设备验证。解压后可使用 Android Studio 打开 `NailongMusic-3.2`，用 Android 13 或更高版本的设备安装调试版。查看窗口渲染耗时可用 `adb shell dumpsys gfxinfo com.apple.android.music framestats`。
+
+Git 提交描述：`perf(android): 缓存歌单资料并优化全局刷新率与模糊渲染`
+
+## 3.2 音乐库、本地音源、歌单与高刷专项优化（ChatGPT 辅助开发）
+
+本次基于上传的 `NailongMusic-3.2-Optimized.zip`，延续 Android 13+、包名 `com.apple.android.music`、versionName 3.2 和 versionCode 5，所有新增界面仍使用 Glasmio 与 COUI。
+
+| 功能 | 实现依据与行为 |
+| --- | --- |
+| 本地音乐 | 参考 CurrentMusicX 的 `LocalFolderScanner.kt` 与 `LocalMusicScreen.kt`，使用 Android SAF 文件夹授权，递归读取音频标签及内容 URI，批量合并到“我的 → 本地音乐”歌单。同一 URI 不重复导入，不申请全盘存储权限；本地歌单沿用已有 10000 首容量并在超限时明确提示。 |
+| 全局高刷 | 延续 CurrentMusicX `RefreshRateControl.kt` 的同分辨率物理模式、生命周期监听和 Android 15+ View/Compose 帧率投票。补齐页面、播放器、Glasmio 弹窗及独立菜单、桌面歌词窗口。前台退出或悬浮歌词暂停时释放对应刷新率请求，不改系统全局设置。 |
+| 模糊性能 | 按 Glasmio sample 的共享背景及 `layerBackdrop(reuseContent = true)` 实现复用实时采样；COUI 顶部与底部组件共享页面内容的背景，避免再录制带模糊顶部栏的完整 Scaffold。保留两套原有的材质与主题。 |
+| 音乐库刷新 | “我的”右上角刷新需先确认。参考 LX/Pride 的独立音频、封面、歌词链路，最多同时检查四首，共享正在进行的音频探测；原音源有效就不换源，资料缺失时单独补齐。原有录音匹配规则和重复合并确认继续有效；只修改本地可编辑列表，在线歌单不直接修改平台数据。 |
+| 本地 LX 音源 | “设置 → 数据与软件 → 音源与网络 → 自定义音源 → 用户自定义音源接口”可选择本地 `.js` 文件。参考 LX/Pride 的 UserApi v2、脚本头部信息和能力声明，读取/校验文件大小（1 MiB）、按 SHA-256 去重并复制到应用私有目录。运行时使用原有受限 WebView、超时及网络策略，不授予脚本额外文件权限。仅导入有权使用的可信音源；并非所有第三方脚本都实现相同协议。 |
+| 完整歌单 | 修正 QQ 旧接口将 100 首误认为全量的边界、网易云截断 ID 快照的复用；详情页滚动至底部自动请求下一页，显示已取得与平台报告总数，重复/错误分页保留已有内容并提示重试。仍受平台接口权限、有效数据、重复条目和现有最大 100 页限制影响。 |
+| 桌面歌词 | Glasmio ColorPicker / COUI ColorPicker 支持已播放与未播放独立 RGB 颜色，保留原预设与自动反色选项，删除未播放颜色的旧说明。颜色选择完成后才写入设置。 |
+| 导入歌单提示 | 使用本次指定的完整中文文案。 |
+
+### 本次实际验证与构建状态
+
+- 通过 `python3 tests/check_32_library_high_refresh.py` 的 14 项新增静态接线检查，及 `tests/check_lyric_display_integration.py` 的 12 项既有检查。
+- 通过两项 Node 行为测试：`node tests/check_user_api_bridge.js`（含 LX 脚本元数据与标准初始化）和 `node tests/check_qrc_decoder.js`（合成歌词样本）。
+- 既有 COUI 几何、双主题与服务、播放链路、播放器设置、启动安全、Android ICU 等回归检查通过。历史版本相关的失败断言在原始压缩包中亦存在；本次保持项目版本及原有功能不变。
+- 新增分页单元用例及 RGB 颜色策略用例。当前验收环境无法下载 Gradle 9.6.0（Network is unreachable），且无 Android SDK 和 Kotlin 编译器，故 **本次尚未完成 Android APK 编译、Gradle 单元测试执行和真机实际帧率测量**。不要将物理刷新率请求值当作实际渲染 FPS。
+
+### 本次真机验收建议
+
+1. 使用 JDK 21 与项目原有 Gradle/Android SDK 配置执行 `bash gradlew :app:assembleDebug :app:testDebugUnitTest`，Windows 执行 `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest`。
+2. 真机分别选择 60/90/120/144 Hz（以实际支持的档位为准），开启两套主题的模糊效果，滑动首页、歌单和“我的”，打开播放器、菜单、弹窗及桌面歌词。先运行 `adb shell dumpsys gfxinfo com.apple.android.music reset`，交互后执行 `adb shell dumpsys gfxinfo com.apple.android.music framestats`，对照 120 Hz 的 8.33 ms、144 Hz 的 6.94 ms 帧间隔分析渲染瓶颈。受系统省电、温控、OEM 刷新率管理和 GPU 能力限制，不承诺所有设备始终达到设置值。
+3. 测试含子文件夹的音乐目录、重复扫描、重启后播放本地歌曲、撤销授权、不支持的文件格式。Android 13+ 的系统文件选择器可能限制存储根目录、Android/data 等目录，改选有权访问的音乐文件夹即可。
+4. 用授权的 LX v2 测试脚本分别验证本地和 HTTPS 音源导入、重启、解析、删除及无效文件处理；用 100 首以上的公开歌单逐页核对数量。
+5. 用相同录音的跨平台条目检查换源、资料补齐及取消/确认去重；验证两类桌面歌词颜色切换后仍能正确保存。
+
+Git 提交描述：`feat: 优化全局高刷与模糊渲染，完善音乐库并发检测、本地导入、歌单分页及桌面歌词配色`
+
+## 3.2 逐字歌词、全局刷新率与音乐库刷新（ChatGPT 辅助开发）
+
+奶龙音乐的代码由 ChatGPT 辅助生成和维护。包名为 `com.apple.android.music`，最低支持 Android 13（API 33）。
+
+- **逐字歌词**参考 CurrentMusicX 的 `AppleMusicWordMotion`、`AppleMusicWordInk` 和 `AppleMusicLyricsRail`。播放页按 Media3 位置随显示帧推进渐变，支持分词间隙、重叠时间戳、换行和双向文字。逐字抬升与长音强调由歌曲时间决定，暂停与跳播会重新对齐。仅手势拖动和随后的惯性滚动清除模糊，滚动结束即恢复。随播放自动滚动时保留模糊。
+- **全局刷新率**参考 CurrentMusicX 的 `RefreshRateControl` 和 `RefreshRateSlider`。在“设置 → 显示与兼容性 → 刷新率”中可选当前分辨率支持的档位，默认请求当前分辨率可用的最高档。应用在前台窗口及独立弹窗请求对应的物理显示模式，Android 15 及以上同时设置 Compose 与原生视图的帧率提示。界面分别显示屏幕当前刷新率、请求值与支持档位。渲染帧率需另外测量，实际刷新率由硬件和 Android 的省电、温控与厂商策略决定。
+- **刷新音乐库**在“我的”页面右上角点“刷新”。应用检查收藏、试听、本地歌单和已导入的在线歌单，并按照 LX Music Mobile 与 Pride 版本分开处理播放地址、封面和歌词。只有原音源不可用时才匹配其他平台的音频。可用音源缺少封面或歌词时继续使用原音源，并从匹配歌曲补齐资料。在线检查依赖可访问的目录、媒体地址及现有音源配置，列表较长时可以停止检查。缺少可核对的歌手或时长信息时，保留原条目。
+- **确认合并**跨平台录音按歌名、歌手、时长和版本标签核对。优先推荐经检查通过的原平台音频，再按音质、封面和逐字歌词排序。选择“确认合并”后，收藏、试听和本地歌单各保留一个匹配来源，并保留歌曲所属列表。选择“全部保留”时只应用检查和补齐结果。在线歌单内容由原平台管理，刷新后的音源和资料可在奶龙音乐中使用。
+
+新增界面复用现有的 Glasmio 与 COUI 组件。
+
+### 本次验证
+
+- 已完成 Debug APK 构建，Gradle 运行的 41 项单元测试全部通过，其中 5 项覆盖音源响应识别、最佳来源选择、版本区别和未验证歌曲的保留逻辑。
+- 离线验证覆盖 39 项歌词解析断言、29 项显示策略断言、逐字动画曲线和 12 项歌词与刷新率接线检查。旧版 `check_coloros_style.py` 的两项历史断言在原始项目中同样失败。
+- 跨品牌真机的实际高刷、长时间渲染表现和线上平台的音源可用性需使用对应设备和音源验证。
+
+### 本地构建及验收
+
+1. 解压完整项目，在 Android Studio 打开包含 `settings.gradle.kts` 的 `NailongMusic-3.2` 目录。准备 JDK 21、Android SDK 37.0、Build-Tools 36.0.0、NDK `27.1.12297006` 和 CMake `3.22.1`。
+2. macOS/Linux 运行 `bash gradlew :app:assembleDebug :app:testDebugUnitTest`。Windows PowerShell 运行 `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest`。调试 APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。
+3. 在高刷真机打开逐字歌词播放页，分别检查自动跟词、手势拖动、惯性结束、暂停和向后跳播。在设置页记录屏幕报告刷新率，用 `adb shell dumpsys gfxinfo com.apple.android.music framestats` 另测应用渲染。切换两套主题，分别检查主页面、全屏播放器和弹窗。用同一录音的不同平台条目进入“我的”，分别试验“全部保留”和“确认合并”。
+
+Git 提交描述：`feat: 优化逐字歌词与全局高刷，新增音乐库换源、资料补齐和重复确认`
+
+## 3.2 歌词与刷新率专项优化（ChatGPT 辅助开发）
+
+以 `NailongMusic-3.2-Playlist-UI-Fix.zip` 为基准，保留奶龙音乐名称、包名、Android 13 最低要求、3.2 版本和 versionCode 5。手动滑动和浏览歌词时即时取消行模糊与发光；新增跟随设备最高可用刷新率的全局设置及手动档位；桌面歌词新增独立未播放颜色，应用内低频背景取色，跨应用时按系统明暗模式和反差阴影降级，不新增屏幕捕获权限。详见 [3.2_LYRICS_REFRESH_RATE_FIX_REPORT.md](3.2_LYRICS_REFRESH_RATE_FIX_REPORT.md)。离线逻辑及语法检查通过，完整 Android APK 编译与真机验证未完成。
+
+Git 提交描述：`feat: 优化歌词滑动清晰度，新增全局刷新率设置和桌面歌词自动对比色`
+
+## 3.2 歌单导入与双主题 UI 专项修复（ChatGPT 辅助开发）
+
+基于 `NailongMusic-3.2.zip` 定向修复，保留包名、Android 13 最低要求、versionName 3.2、versionCode 5 及原有功能。补全酷狗 GCID 签名转换、混合分享链及五平台导入兼容性，优化 Glasmio 图标语义、COUI 设置分割线与导入入口，修正下载说明。详见 [3.2_PLAYLIST_UI_HOTFIX_REPORT.md](3.2_PLAYLIST_UI_HOTFIX_REPORT.md)。离线核心 Kotlin 测试通过；完整 Android 构建及联网、真机验收尚未完成。
+
+Git 提交描述：`fix: 完善五平台歌单导入兼容性，修复酷狗GCID解析并优化双主题图标和设置分割线`
+
+## 3.2 版本更新（ChatGPT 辅助开发）
+
+基于 `NailongMusic-3.1-Startup-ICU-Fix.zip` 定向修改。应用名称、包名 `com.apple.android.music` 和 Android 13（API 33）最低要求保留；版本 3.2（versionCode 5）。继续使用原项目 Glasmio 与 COUI 双主题，参考上传的 LX Music Mobile 两个版本及 CurrentMusicX。
+
+本版包含可选第三方网络防护、公告固定高度与顶部确认、系统点按触感、有限试听换源、默认 90% 缩放、试听转收藏、歌单和榜单独立布局设置、交互稳定后延迟加载、更新地址和非 `.apk` 下载直链支持。详见 [3.2_TEST_REPORT.md](3.2_TEST_REPORT.md) 的离线检查结果、变更范围、设计边界与真机验收步骤。本版尚未完成 Android 构建/真机测试。
+
+Git 提交描述：`feat: 发布奶龙音乐 3.2，优化音源防护、试听回退、双主题布局、公告与启动性能`
 
 ## 3.1 专项修复：双主题界面、搜索、隐私政策和逐字歌词（ChatGPT 辅助开发）
 
@@ -174,7 +480,7 @@ bash tests/check_playback_retry.sh
 ### 给第一次接触 Android 开发的用户
 
 1. 解压整个项目 ZIP，安装最新版 Android Studio，在启动页选择 **Open**，选中包含 `settings.gradle.kts` 的项目根文件夹（不是一个 Kotlin 源码文件）。
-2. 在 Android Studio 的 **SDK Manager** 安装项目 `compileSdk` 所需的 Android SDK Platform（当前为 API 37），在 **Settings → Build Tools → Gradle** 使用 **JDK 21**，确保电脑联网后等待首次 Gradle 同步完成。
+2. 在 Android Studio 的 **SDK Manager** 安装项目 `compileSdk` 所需的 Android SDK Platform（当前为 API 37.1；minSdk 33、targetSdk 37 不变），在 **Settings → Build Tools → Gradle** 使用 **JDK 21**，确保电脑联网后等待首次 Gradle 同步完成。
 3. 使用 Android Studio 的 Run ▶ 启动 Android 13 或以上的模拟器；或在 Android 手机上打开 **开发者选项 → USB 调试**，连接电脑运行。命令行可执行 `gradlew.bat :app:assembleDebug :app:testDebugUnitTest`（Windows），成功生成的调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。
 4. 重点验收：歌单右上角收藏；歌单有封面/无封面场景；三种底栏模式的竖屏横屏排版；普通 LRC 和逐字歌词、长句换行、翻译开关；有/无听歌记录的海报与壁纸是否出现在相册；冷启动时正常首页和加载骨架屏的标题衔接；Android 13、14、15 以及手头设备支持的更新版本。
 5. 可以在工程根目录执行 `git init`（如果仓库尚未初始化）、`git add .`、`git commit -m "feat(android): 优化歌单收藏与封面、底栏标签、Apple歌词、唱片墙导出及开屏过渡"`。提交前先在真机安装成功，并核实许可证及所用音乐服务对音频/封面的授权要求。
@@ -489,3 +795,25 @@ Windows 将 `./gradlew` 改为 `gradlew.bat`。
 修复下载文件命名模板在 Android ICU 正则引擎下的静态初始化异常；下载设置延迟初始化，旧连续闪退设备允许一次兼容启动，保留音乐数据与双主题。首屏稳定后延迟启用玻璃效果，异常 COUI 模糊不自动重试；下载列表减少额外背景采样，唱片墙可视时限并发加载。完整定位、实际 ICU 测试和未完成的真机验证见 `docs/NAILONG_3_1_STARTUP_ICU_REPAIR_REPORT.md`。
 
 Git：`fix(android): 修复下载模板 ICU 初始化闪退并降低首屏及玻璃渲染负荷`
+
+
+## 3.2 开发必看提示词
+
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！，如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
+
+
+## 3.3 Release 签名兼容配置
+
+继续复用本机原 Debug 签名配置，不生成或更换 keystore。仅对 Release 显式启用 V1（JAR/META-INF 签名文件）、V2 和 V3，兼容只检查传统签名文件的 APK 检测工具，保留 R8 Full 优化和原有业务/UI 源码。V4 保持原默认行为。不同 APK 的签名文件内容不可能逐字节相同，覆盖安装需要相同的签名证书。
+
+Windows PowerShell：先执行 `.\gradlew.bat :app:signingReport`，比较 debug 和 release 的 Store、Alias、SHA-256；再执行 `.\gradlew.bat :app:assembleRelease`。使用 Android SDK Build-Tools 的 `apksigner verify --verbose --print-certs` 检查实际 APK 的签名方案及证书指纹。不要删除旧 debug.keystore，不要提交私钥文件至 Git。
+
+本次依据 AGP 9.4 ApplicationVariant.signingConfig 及 SigningConfig 签名方案属性进行最小配置修改。未取得用户实际 APK、报错原文和本机签名证书，无法确认原报错原因；当前仅验证源码差异、ZIP 和已有源码回归脚本，尚未进行 Android Release 构建及实际 APK 签名验证。
+
+## 汽水音乐 1049 专项诊断与会话边界修复（ChatGPT 辅助开发）
+
+- 继续使用原有平台授权链路；不新增未经平台认可的客户端身份、签名、验证绕过或凭证导出方式。
+- 修复验证分支错误码显示、失败/过期二维码清理和响应错误码格式检查。
+- 登录弹窗在会话终止后提供“复制本次登录诊断”，仅记录受限的状态枚举、错误码、相对时间和计数；不记录账号、二维码内容、Cookie、token、请求地址、设备标识或响应原文。
+- 当前仍未完成真实汽水账号授权联调，1049 尚未确认修复。本轮诊断用于确定失败阶段，不能证明服务端具体拒绝原因。
+- 参考本地 Coda、libresoda、sodam、qishui-api、qishui-reverse-report，以及公开的抖音 Android 授权文档；没有把通用 OAuth 授权模块冒充汽水登录实现。

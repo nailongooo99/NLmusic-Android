@@ -1,5 +1,7 @@
 package com.apple.android.music
 
+import org.json.JSONObject
+
 import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +31,17 @@ object MusicRuntime {
     fun onAudioFocusPreferenceChanged() { audio?.updateAudioFocusPreference() }
     fun onBluetoothDisconnectPreferenceChanged() { audio?.updateBluetoothDisconnectListener() }
     fun onNextTrackSettingsChanged() { audio?.updateNextTrackSettings() }
+    fun onSourceRunPolicyChanged() {
+        if (resolving) {
+            requestGeneration++
+            request?.cancel(); request = null
+            previewJob?.cancel(); previewJob = null
+            previewRecovery?.complete = true
+            resolving = false
+            audio?.showMessage("音源运行逻辑已更新，请重新选择歌曲")
+        }
+        audio?.updateNextTrackSettings()
+    }
     private var data: UserData? = null
     private var audio: AudioPlayer? = null
     private var cloud: RemoteSources? = null
@@ -56,7 +69,7 @@ object MusicRuntime {
             val unmetered = runCatching { !connection.isActiveNetworkMetered }.getOrDefault(false)
             if (!unmetered || power.isPowerSaveMode) return@launch
             // Cloud source index and adjacent cover assets are not fetched on the visible UI thread.
-            remote(app).refresh()
+            if (user(app).allowsCloudAudioSources) remote(app).refresh()
             if (isForeground) return@launch
             val candidates = (listOfNotNull(music.track) + music.upcoming().take(1))
                 .distinctBy { "${it.platform.key}:${it.id}" }
@@ -69,10 +82,35 @@ object MusicRuntime {
             }
         }
     }
+    internal fun cancelPendingPlaybackForSleep() {
+        backgroundWarmup?.cancel(); backgroundWarmup = null
+        requestGeneration++
+        request?.cancel(); request = null
+        previewJob?.cancel(); previewJob = null
+        previewRecovery?.complete = true
+        activeSession = null
+        pendingPreferred = null
+        resolving = false
+    }
     private var requestGeneration = 0L
     private var activeSession: PlaybackRecoverySession? = null
     private var preferredOrigin: MusicTrack? = null
     private var pendingPreferred: Pair<MusicTrack, MusicTrack>? = null
+    private class PreviewRecovery(val origin: MusicTrack) {
+        val tried = linkedSetOf<Platform>()
+        var firstSample: MusicTrack? = null
+        var candidate: MusicTrack? = null
+        var complete = false
+        var attempt = 0L
+    }
+    private var previewRecovery: PreviewRecovery? = null
+    private var previewJob: Job? = null
+
+    private fun resetPreview(origin: MusicTrack) {
+        previewJob?.cancel(); previewJob = null
+        previewRecovery = PreviewRecovery(origin)
+    }
+
 
     var resolving by mutableStateOf(false)
         private set
@@ -96,18 +134,6 @@ object MusicRuntime {
     fun syncExistingPlayerVolume() { runCatching { audio?.syncVolume() } }
     fun persistExistingPlayerProgress() { runCatching { audio?.persistExitProgress() } }
 
-    // Keep a service-retained UserData in sync without constructing the player at startup.
-    private var couiLaunchInitialized = false
-
-    @Synchronized internal fun restoreCouiBlurForLaunch(context: Context, freshActivity: Boolean) {
-        if (!freshActivity && couiLaunchInitialized) return
-        couiLaunchInitialized = true
-        val existing = data
-        if (existing != null) existing.restoreCouiBlurForLaunch()
-        else context.applicationContext.getSharedPreferences("nailong_music_v1", Context.MODE_PRIVATE)
-            .edit().putBoolean("couiBlurEnabled", true).apply()
-    }
-
     @Synchronized fun user(context: Context): UserData =
         data ?: UserData(context.applicationContext).also { data = it; appContext = context.applicationContext }
 
@@ -129,9 +155,47 @@ object MusicRuntime {
                     request?.cancel(); request = null
                     activeSession = PlaybackRecoverySession("${song.platform.key}:${song.id}")
                     preferredOrigin = null; pendingPreferred = null
+                    resetPreview(song)
                     resolving = false
                 }
+                onPreviewReady = onPreviewReady@{ ready, actual ->
+                    if (ready.platform == Platform.QISHUI) {
+                        // The public H5 route is a preview; never try to turn it into a full track
+                        // by bypassing the provider's authorization.
+                        val kind = runCatching { JSONObject(ready.extra).optString("qishuiStreamKind") }.getOrDefault("")
+                        if (kind == "public-preview" || PreviewDurationPolicy.isPreview(actual, ready.duration))
+                            showMessage("汽水音乐 · 平台公开试听")
+                        return@onPreviewReady false
+                    }
+                    val preview = previewRecovery
+                    if (preview != null && !preview.complete &&
+                        activeSession?.trackKey == "${ready.platform.key}:${ready.id}" &&
+                        PreviewDurationPolicy.isPreview(actual, preview.origin.duration) &&
+                        SafeNet.validAudio(ready.playableUri)) {
+                        if (preview.firstSample?.playableUri == ready.playableUri && preview.candidate == null && previewJob?.isActive == true) return@onPreviewReady true
+                        if (preview.firstSample == null) preview.firstSample = ready
+                        preview.tried.add(ready.platform)
+                        preview.candidate = null
+                        pendingPreferred = null
+                        tryAnotherPreviewPlatform(context.applicationContext, this, preview)
+                        true
+                    } else false
+                }
+                onPreviewInterrupted = {
+                    // An explicit play/pause during a lookup must not start a new stream behind the user's back.
+                    previewRecovery?.let { if (it.firstSample != null && !it.complete) it.complete = true }
+                    if (previewJob != null) { previewJob?.cancel(); previewJob = null; resolving = false }
+                }
                 onPlaybackReady = { ready ->
+                    previewRecovery?.let { preview ->
+                        if (preview.firstSample != null && !preview.complete && preview.candidate?.sameSong(ready) == true) {
+                            preview.complete = true
+                            preview.candidate = null
+                            if (preview.origin.platform != ready.platform)
+                                user(context).rememberPreferredSource(preview.origin, ready)
+                            showMessage("已匹配${ready.platform.title}的可用播放版本")
+                        }
+                    }
                     pendingPreferred?.let { (origin, candidate) ->
                         if (candidate.sameSong(ready)) user(context).rememberPreferredSource(origin, candidate)
                         pendingPreferred = null
@@ -140,6 +204,12 @@ object MusicRuntime {
                 onRemotePlaybackFailure = { failed, diagnostic ->
                     // Only the currently selected track may continue a recovery chain.
                     // A newer selection invalidates all previous callbacks and coroutines.
+                    val preview = previewRecovery
+                    if (preview != null && !preview.complete && preview.firstSample != null &&
+                        preview.candidate?.sameSong(failed) == true && preview.candidate?.playableUri == failed.playableUri) {
+                        preview.candidate = null
+                        tryAnotherPreviewPlatform(context.applicationContext, this, preview)
+                    } else {
                     val session = activeSession
                     if (session != null && session.trackKey == "${failed.platform.key}:${failed.id}") {
                         if (session.rejectFailedStream(failed.playableUri, position)) {
@@ -150,17 +220,23 @@ object MusicRuntime {
                             showMessage("$diagnostic；已达到有限重试次数或音源重复返回失效链接，请检查音源服务")
                         }
                     }
+                    }
                 }
             }
 
     /** Background resolver shares CurrentMusicX's one-next-track policy and existing LX sources.
      * Do not mutate playback state, queue, recovery sessions or a user's source priority. */
     private suspend fun resolveForNextTrack(context: Context, song: MusicTrack): MusicTrack? {
-        if (song.playableUri.startsWith("content://") || SafeNet.validAudio(song.playableUri)) return song
+        if (song.playableUri.startsWith("content://") || (song.platform != Platform.QISHUI &&
+                !user(context).hasCustomAudioSources && SafeNet.validAudio(song.playableUri))) return song
         if (!NextTrackPolicy.canPreload(context, user(context).settings.preloadOnMetered)) return null
         InteractionNetworkGate.awaitIdle()
+        if (song.platform == Platform.QISHUI) return withContext(Dispatchers.IO) {
+            // Preload only public preview data; private account streams must be freshly authorized.
+            if (MusicAccountVault.qishuiSession() != null) null else QishuiProvider.publicPreview(song)
+        }
         val pref = user(context).settings
-        if (pref.musicSource == "Current平台直连" && song.platform == Platform.NETEASE) {
+        if (!user(context).hasCustomAudioSources && pref.musicSource == "Current平台直连" && song.platform == Platform.NETEASE) {
             for (quality in listOf(pref.quality, "320K", "128K").distinct()) {
                 try { return CurrentMusicServices.resolveNetEase(song, quality) }
                 catch (cancel: CancellationException) { throw cancel }
@@ -168,7 +244,6 @@ object MusicRuntime {
             }
         }
         try {
-            if (remote(context).sourceUrls.isEmpty()) remote(context).refresh()
             for (quality in listOf(pref.quality, "320K", "128K").distinct()) {
                 try {
                     sources(context).resolve(song.copy(playableUri = ""), quality)?.let { return it }
@@ -212,10 +287,15 @@ object MusicRuntime {
     fun playOrResolve(context: Context, song: MusicTrack) {
         // Successful verified fallback is user-owned persistent data; try that platform
         // *first* on future plays, without replaying any old expiring HTTPS URL.
-        val preferred = user(context).preferredFor(song)?.takeIf { verifiedVersionMatch(song, it) }
-        val selected = preferred ?: song
-        preferredOrigin = song
+        val library = user(context)
+        val original = library.withLibraryCover(song)
+        val preferred = library.preferredFor(original)?.takeIf { verifiedVersionMatch(original, it) }
+        val selected = preferred?.let { track ->
+            library.withLibraryCover(track).let { it.copy(cover = original.cover.ifBlank { it.cover }) }
+        } ?: original
+        preferredOrigin = original
         pendingPreferred = null
+        resetPreview(original)
         val session = PlaybackRecoverySession("${selected.platform.key}:${selected.id}")
         activeSession = session
         resolveInternal(context.applicationContext, selected, session)
@@ -229,7 +309,8 @@ object MusicRuntime {
         val generation = requestGeneration
         request?.cancel()
         request = null
-        if (song.playableUri.isNotBlank()) {
+        if (song.playableUri.isNotBlank() && (song.playableUri.startsWith("content://") ||
+                (song.platform != Platform.QISHUI && !user(app).hasCustomAudioSources))) {
             resolving = false
             if (music.play(song, queueOrigin = origin)) return // Existing local files or previously cached online links.
             if (song.playableUri.startsWith("content://")) return
@@ -240,27 +321,37 @@ object MusicRuntime {
         request = scope.launch {
             try {
                 withTimeout(120_000L) {
+                if (song.platform == Platform.QISHUI) {
+                    val cookie = MusicAccountVault.qishuiSession()
+                    val preview = withContext(Dispatchers.IO) {
+                        QishuiProvider.stream(song, cookie, user(app).settings.quality)
+                    }
+                    if (requestGeneration != generation || activeSession !== session ||
+                        MusicAccountVault.qishuiSession() != cookie) return@withTimeout
+                    if (preview == null || preview.playableUri in session.rejectedUrls ||
+                        !music.play(preview, session.resumePositionMs.takeIf { it > 0 }, queueOrigin = origin)) {
+                        music.showMessage("汽水音乐未提供可播放的授权音频，请检查账号、网络或平台授权")
+                    } else {
+                        val kind = runCatching { JSONObject(preview.extra).optString("qishuiStreamKind") }.getOrDefault("")
+                        music.showMessage(if (kind == "entitled-clear") "汽水音乐 · 平台授权音频" else "汽水音乐 · 平台公开试听")
+                    }
+                    return@withTimeout
+                }
                 val settings = user(app).settings
-                val cached = withContext(Dispatchers.IO) {
+                val cached = if (user(app).hasCustomAudioSources) null else withContext(Dispatchers.IO) {
                     MusicResourceCache.cachedTrack(app, song, settings.quality, settings.musicSource)
                 }
                 if (cached != null && cached.playableUri !in session.rejectedUrls &&
-                    music.play(cached, session.resumePositionMs.takeIf { it > 0 }, queueOrigin = origin)) return@withTimeout
+                    music.play(cached.copy(cover = song.cover.ifBlank { cached.cover }),
+                        session.resumePositionMs.takeIf { it > 0 }, queueOrigin = origin)) return@withTimeout
                 val remote = remote(app)
                 var failure = remote.lastRefreshIssue.ifBlank { "音源没有返回有效的播放链接" }
-                var sourceIndexChecked = remote.sourceUrls.isNotEmpty()
-                suspend fun resolveNailong(candidate: MusicTrack, quality: String): MusicTrack? {
-                    if (!sourceIndexChecked) {
-                        // Try an explicit user source without blocking on a down cloud index.
-                        // If that source fails, the bounded stale-index retry below fetches it.
-                        if (user(app).customScriptUrls.isEmpty() &&
-                            session.shouldRefreshIndex(remote.sourceUrls.isEmpty())) remote.refresh()
-                        sourceIndexChecked = true
+                suspend fun resolveNailong(candidate: MusicTrack, quality: String): MusicTrack? =
+                    withTimeoutOrNull(if (user(app).hasCustomAudioSources) 50_000L else 12_000L) {
+                        sources(app).resolve(candidate.copy(playableUri = ""), quality, session.rejectedUrls)
                     }
-                    return withTimeoutOrNull(12_000L) { sources(app).resolve(candidate.copy(playableUri = ""), quality, session.rejectedUrls) }
-                }
                 for (quality in session.qualities(user(app).settings.quality)) {
-                    if (user(app).settings.musicSource == "Current平台直连" && song.platform == Platform.NETEASE) {
+                    if (!user(app).hasCustomAudioSources && user(app).settings.musicSource == "Current平台直连" && song.platform == Platform.NETEASE) {
                         try {
                             val current = CurrentMusicServices.resolveNetEase(song, quality)
                             if (requestGeneration != generation || activeSession !== session) return@withTimeout
@@ -284,14 +375,13 @@ object MusicRuntime {
                 // LX refreshes stale media URLs before giving up. A cached cloud
                 // source index can also become outdated without any CDN playback
                 // failure; refresh it ONCE after source resolution itself fails.
-                if (requestGeneration == generation && activeSession === session &&
+                if (requestGeneration == generation && activeSession === session && user(app).allowsCloudAudioSources &&
                     session.shouldRefreshIndex(indexIsEmpty = true)) {
                     val oldUrls = remote.sourceUrls
                     if (remote.refresh() && remote.sourceUrls != oldUrls) {
                         for (quality in session.qualities(user(app).settings.quality).take(1)) {
                             try {
-                                val resolved = withTimeoutOrNull(12_000L) { sources(app).resolve(song.copy(playableUri = ""),
-                                    quality, session.rejectedUrls) }
+                                val resolved = resolveNailong(song, quality)
                                 if (resolved != null) {
                                     if (requestGeneration != generation || activeSession !== session) return@withTimeout
                                     if (music.play(resolved, session.resumePositionMs.takeIf { it > 0 }, queueOrigin = origin))
@@ -316,9 +406,7 @@ object MusicRuntime {
                         var alternativeFailure = "没有返回可播放链接"
                         for (quality in session.qualities(user(app).settings.quality)) {
                             try {
-                                val resolved = withTimeoutOrNull(12_000L) {
-                                    resolveNailong(alternative, quality)
-                                } ?: continue
+                                val resolved = resolveNailong(alternative, quality) ?: continue
                                 if (requestGeneration != generation || activeSession !== session) return@withTimeout
                                 session.adoptAlternative(alternative)
                                 pendingPreferred = if (alternative.platform != origin.platform) origin to alternative else null
@@ -354,6 +442,67 @@ object MusicRuntime {
         }
     }
 
+    /** Called only after Media3 reports actual duration. Never infer preview length
+     * from a URL, byte count, or catalog metadata alone. The original sample stays
+     * available until a verified alternate is actually READY. */
+    private fun tryAnotherPreviewPlatform(context: Context, music: AudioPlayer, preview: PreviewRecovery) {
+        previewJob?.cancel()
+        val generation = requestGeneration
+        val attempt = ++preview.attempt
+        previewJob = scope.launch {
+            // Do not release ExoPlayer synchronously inside its own READY/error callback.
+            kotlinx.coroutines.yield()
+            if (previewRecovery !== preview || preview.complete || generation != requestGeneration) return@launch
+            resolving = true
+            music.showMessage("检测到约30秒或44秒试听，正在尝试其他平台的相同歌曲…")
+            try {
+                val first = preview.firstSample ?: return@launch
+                val platforms = (listOf(Platform.QQ) + Platform.entries).distinct()
+                    .filterNot { it in preview.tried || it == first.platform }
+                for (platform in platforms) {
+                    // Original platform + at most three alternate platform attempts.
+                    if (preview.tried.size - 1 >= PreviewDurationPolicy.MAX_OTHER_PLATFORMS) break
+                    preview.tried.add(platform)
+                    InteractionNetworkGate.awaitIdle()
+                    val resolved = try {
+                        withTimeoutOrNull(if (user(context).hasCustomAudioSources) 50_000L else 16_000L) {
+                            val alternative = MusicApi.search(platform, "${preview.origin.title} ${preview.origin.artist}", 1)
+                                .items.firstOrNull { verifiedVersionMatch(preview.origin, it) ||
+                                    it.sameSong(preview.origin) && it.duration > 31_000L } ?: return@withTimeoutOrNull null
+                            val settings = user(context).settings
+                            val result = sources(context).resolve(alternative.copy(playableUri = ""),
+                                settings.quality.lowercase(Locale.ROOT), setOf(first.playableUri))
+                            result
+                        }
+                    } catch (cancel: CancellationException) { throw cancel }
+                    catch (_: Exception) { null }
+                    if (previewRecovery !== preview || preview.complete || generation != requestGeneration) return@launch
+                    if (resolved != null) {
+                        preview.candidate = resolved
+                        activeSession = PlaybackRecoverySession("${resolved.platform.key}:${resolved.id}")
+                        if (music.play(resolved, 0, queueOrigin = preview.origin)) return@launch
+                        preview.candidate = null
+                    }
+                }
+                if (previewRecovery === preview && !preview.complete && generation == requestGeneration) {
+                    preview.complete = true
+                    pendingPreferred = null
+                    activeSession = PlaybackRecoverySession("${first.platform.key}:${first.id}")
+                    if (music.track?.sameSong(first) == true && music.track?.playableUri == first.playableUri) {
+                        previewJob = null
+                        music.playCurrent()
+                    } else music.play(first, 0, queueOrigin = preview.origin)
+                    music.showMessage("其他音源未找到更长的可用版本，继续播放原试听音频")
+                }
+            } finally {
+                if (previewRecovery === preview && generation == requestGeneration && preview.attempt == attempt) {
+                    resolving = false
+                    previewJob = null
+                }
+            }
+        }
+    }
+
     private fun normalizeMatchText(value: String): String = value.lowercase(Locale.ROOT)
         .replace(Regex("[\\s\\p{Punct}，。！？…·・、：；“”‘’（）【】《》〈〉—]+"), "")
 
@@ -361,12 +510,14 @@ object MusicRuntime {
         .split(Regex("(?i)\\s*(?:、|,|，|/|&|\\+|;|；|\\||\\bfeat\\.?\\b|\\bft\\.?\\b)\\s*"))
         .map(::normalizeMatchText).filter(String::isNotBlank).distinct().sorted()
 
-    private fun verifiedVersionMatch(original: MusicTrack, candidate: MusicTrack): Boolean {
-        if (candidate.platform == original.platform || normalizeMatchText(original.title).isBlank() ||
-            normalizeMatchText(original.title) != normalizeMatchText(candidate.title)) return false
-        val originalArtists = normalizedArtists(original.artist)
-        val candidateArtists = normalizedArtists(candidate.artist)
-        if (originalArtists.isEmpty() || originalArtists != candidateArtists) return false
+    internal fun recordingKey(track: MusicTrack): Pair<String, List<String>> =
+        normalizeMatchText(track.title) to normalizedArtists(track.artist)
+
+    internal fun verifiedVersionMatch(original: MusicTrack, candidate: MusicTrack): Boolean {
+        if (candidate.platform == original.platform || original.playableUri.startsWith("content://") ||
+            candidate.playableUri.startsWith("content://")) return false
+        val identity = recordingKey(original)
+        if (identity.first.isBlank() || identity.second.isEmpty() || identity != recordingKey(candidate)) return false
         if (original.duration <= 0 || candidate.duration <= 0) return false
         val tolerance = maxOf(2500L, (original.duration * 0.03).toLong())
         if (kotlin.math.abs(original.duration - candidate.duration) > tolerance) return false
@@ -383,6 +534,9 @@ object MusicRuntime {
         val matches = mutableListOf<MusicTrack>()
         // A remembered alternate may be stale. Always allow the original source again.
         if (!attempted.sameSong(original)) matches.add(original.copy(playableUri = ""))
+        val (title, artists) = recordingKey(original)
+        if (title.isEmpty() || artists.isEmpty() || original.duration <= 0 ||
+            original.playableUri.startsWith("content://")) return matches
         for (platform in Platform.entries.filterNot { it == original.platform || it == attempted.platform }) {
             try {
                 val candidates = withTimeoutOrNull(6_000L) {

@@ -76,7 +76,7 @@ checks = {
         'if (notificationIdentity != notificationKey)' in service and
         'requestBluetoothLyrics(track)' in service and 'bluetoothLine(track)' in service,
     'playlist, favorites, playback and settings remain in source':
-        all(x in screens for x in ('fun HomeScreen(', 'fun PlaylistScreen(', 'fun SettingsScreen(')) and
+        all(x in screens for x in ('fun HomeScreen(', 'fun CollectionScreen(', 'fun SettingsScreen(')) and
         all(x in player for x in ('fun changeVolume(', 'fun setMode(', 'fun pause(', 'fun seekTo(', 'fun skip(')),
     'large user JSON loads on IO before publishing a single ready state':
         'CoroutineScope(SupervisorJob() + Dispatchers.IO)' in models and
@@ -110,7 +110,10 @@ checks = {
     'artwork single-flight and budget tracking keep cache work off the UI lock':
         'lockFor(url).withLock' in screens and 'ArtworkCache.load(track.cover)' in service and
         'synchronized(metadataLock)' in cache and 'if (estimated > budget) trim(directory, budget)' in cache and
-        'withContext(Dispatchers.IO)' in lyric_repo,
+        # [QA] P0-4 moved lyric disk/network/JSON work into an IO-scoped single-flight coroutine;
+        # the old textual marker (withContext(Dispatchers.IO) in lyric_repo) no longer applies.
+        'CoroutineScope(SupervisorJob() + Dispatchers.IO)' in lyric_repo and
+        'registryMutex.withLock' in lyric_repo and 'withTimeoutOrNull(TOTAL_TIMEOUT_MS)' in lyric_repo,
     'navigation animation does not read fractional progress in root composition':
         'showMainNavigation by remember(searchProgress)' in main and
         'val searchMorph = searchProgress.value' in main and

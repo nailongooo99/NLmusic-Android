@@ -13,9 +13,10 @@ internal object LocalArtwork {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
 
-    fun load(context: Context, uri: String): Bitmap? {
+    fun load(context: Context, uri: String, thumbnailPx: Int = 360): Bitmap? {
         if (!uri.startsWith("content://")) return null
-        synchronized(cache) { cache.get(uri)?.let { return it } }
+        val key = "$thumbnailPx:$uri"
+        synchronized(cache) { (cache.get(key) ?: if (thumbnailPx < 360) cache.get("360:$uri") else null)?.let { return it } }
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(context, Uri.parse(uri))
@@ -25,12 +26,12 @@ internal object LocalArtwork {
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
             if (options.outWidth <= 0 || options.outHeight <= 0) return null
             var downscale = 1
-            while (options.outWidth / downscale > 360 || options.outHeight / downscale > 360)
+            while (options.outWidth / downscale > thumbnailPx || options.outHeight / downscale > thumbnailPx)
                 downscale *= 2
             options.inJustDecodeBounds = false
             options.inSampleSize = downscale
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.also {
-                synchronized(cache) { cache.put(uri, it) }
+                synchronized(cache) { cache.put(key, it) }
             }
         } catch (_: Exception) { null }
         finally { runCatching { retriever.release() } }

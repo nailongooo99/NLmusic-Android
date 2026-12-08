@@ -40,9 +40,11 @@ internal fun formatDuration(ms: Long): String {
 }
 
 @Composable
-fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
-                             padding: PaddingValues, collapse: () -> Float, refresh: Int) {
+internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
+                             padding: PaddingValues, collapse: () -> Float, refresh: Int,
+                             remoteLibrary: NeteaseAccountLibrary = NeteaseAccountLibrary()) {
     var snapshot by remember { mutableStateOf<ListeningSnapshot?>(null) }
+    var remoteHistoryExpanded by remember { mutableStateOf(false) }
     var selected by remember { mutableIntStateOf(13) }
     var wallCovers by remember(refresh) { mutableStateOf<List<android.graphics.Bitmap>>(emptyList()) }
     var loadingCovers by remember(refresh) { mutableStateOf(true) }
@@ -85,6 +87,31 @@ fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
         item {
             Text("每一首，都留下聆听的痕迹", style = AppTypography.subheadline,
                 color = LocalGlassColors.current.secondaryContent)
+        }
+        if (remoteLibrary.status.isNotBlank() || remoteLibrary.history.isNotEmpty()) {
+            item(key = "cloud-history-title") { AppPreferenceGroupTitle("平台收听记录") }
+            item(key = "cloud-history-status") {
+                AppListRow("近期平台记录", subtitle = "${remoteLibrary.status} · ${remoteLibrary.history.size} 条",
+                    detail = if (remoteHistoryExpanded) "收起" else "展开",
+                    onClick = { remoteHistoryExpanded = !remoteHistoryExpanded }, showTopSeparator = false)
+                if (remoteHistoryExpanded) InfoNote("平台未提供实际听歌时长，避免与本机记录重复计时。")
+            }
+            if (remoteHistoryExpanded) items(remoteLibrary.history.take(100), key = { "provider-history:${it.track.platform.key}:${it.track.id}:${it.playedAtMs}" }) { entry ->
+                val playedAt = java.time.Instant.ofEpochMilli(entry.playedAtMs)
+                    .atZone(java.time.ZoneId.systemDefault())
+                    .format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm"))
+                AppListRow(entry.track.title, subtitle = "${entry.track.artist} · ${entry.track.platform.title}", detail = playedAt,
+                    showTopSeparator = false,
+                    leading = { Artwork(entry.track.cover, entry.track.platform, entry.track.title, Modifier.size(40.dp), track = entry.track) })
+            }
+        }
+        if (remoteLibrary.ranks.isNotEmpty()) {
+            item(key = "provider-rank-title") { AppPreferenceGroupTitle("平台听歌排行 · QQ音乐（次数）") }
+            items(remoteLibrary.ranks.take(30), key = { "rank:${it.track.platform.key}:${it.track.id}" }) { rank ->
+                AppListRow(rank.track.title, subtitle = rank.track.artist, detail = "${rank.count} 次",
+                    showTopSeparator = false,
+                    leading = { Artwork(rank.track.cover, rank.track.platform, rank.track.title, Modifier.size(40.dp), track = rank.track) })
+            }
         }
         if (stats == null) {
             item { Text("正在读取本地听歌记录…", style = AppTypography.subheadline) }

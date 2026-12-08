@@ -77,11 +77,15 @@
     NailongJsBridge.post('http', JSON.stringify({ requestKey: key, url, options: options || {} }));
     return () => { pending.delete(key); NailongJsBridge.post('cancel', key); };
   };
+  const scriptInfo = globalThis.__nailongScriptInfo || {};
+  delete globalThis.__nailongScriptInfo;
   Object.defineProperty(globalThis, 'lx', {
     value: Object.freeze({
       EVENT_NAMES, request, send, on, utils,
       version: '2.0.0', env: 'mobile',
-      currentScriptInfo: Object.freeze({ name: '奶龙音乐自定义源', version: '1.0' }),
+      currentScriptInfo: Object.freeze({ name: scriptInfo.name || '奶龙音乐自定义源',
+        version: scriptInfo.version || '1.0', description: scriptInfo.description || '',
+        author: scriptInfo.author || '', homepage: scriptInfo.homepage || '' }),
     }),
     configurable: false, writable: false,
   });

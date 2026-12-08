@@ -113,10 +113,12 @@ internal object ActivityAnalytics {
             .put("model", Build.MODEL.take(80)).put("brand", Build.MANUFACTURER.take(60))
             .put("soc", Build.SOC_MODEL.take(80)).put("soc_vendor", Build.SOC_MANUFACTURER.take(60))
             .put("os", Build.VERSION.RELEASE.take(30)).put("sdk", Build.VERSION.SDK_INT)
-            .put("app", runCatching { visit.context.packageManager.getPackageInfo(visit.context.packageName, 0).versionName }.getOrNull() ?: "3.1")
+            .put("app", runCatching { visit.context.packageManager.getPackageInfo(visit.context.packageName, 0).versionName }.getOrNull() ?: BuildConfig.VERSION_NAME)
         var connection: HttpURLConnection? = null
         try {
-            val c = (URL(ENDPOINT).openConnection() as HttpURLConnection).also { connection = it }
+            InteractionNetworkGate.awaitIdleOnWorker()
+            if (report.generation != generation) return
+            val c = SafeNet.openConnection(ENDPOINT).also { connection = it }
             c.requestMethod = "POST"
             c.instanceFollowRedirects = false
             c.connectTimeout = 5000

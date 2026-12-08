@@ -168,8 +168,9 @@ private fun openSafeLink(context: Context, value: String) {
 fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Float,
                 onDisclaimer: () -> Unit, onLicense: () -> Unit, onPrivacy: () -> Unit) {
     val context = LocalContext.current
+    val refreshRate = LocalAppFrameRate.current
     val version = remember(context) {
-        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "3.1"
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: BuildConfig.VERSION_NAME
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -179,7 +180,7 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 AndroidView(factory = { c ->
                     android.widget.ImageView(c).apply { setImageResource(R.drawable.ic_launcher); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER }
-                }, modifier = Modifier.size(80.dp))
+                }, update = { applyNativeFrameRate(it, refreshRate) }, modifier = Modifier.size(80.dp))
                 Text("奶龙音乐", style = AppTypography.title1, fontWeight = FontWeight.SemiBold)
                 Text("版本 $version", style = AppTypography.subheadline, color = LocalGlassColors.current.secondaryContent)
                 Text("全网音乐 · 用心聆听", style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
@@ -221,7 +222,7 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
  */
 @Composable
 internal fun MarkdownContent(markdown: String, baseUrl: String = DISCLAIMER_URL,
-                             onDocumentReady: ((Boolean) -> Unit)? = null) {
+                             onDocumentReady: ((Boolean) -> Unit)? = null, selectable: Boolean = true) {
     val context = LocalContext.current
     val colors = LocalGlassColors.current
     val density = LocalDensity.current
@@ -276,13 +277,15 @@ internal fun MarkdownContent(markdown: String, baseUrl: String = DISCLAIMER_URL,
         }
     }
     LaunchedEffect(spanned) { onDocumentReady?.invoke(spanned != null) }
+    val refreshRate = LocalAppFrameRate.current
     AndroidView(factory = { c -> TextView(c).apply {
-        setTextIsSelectable(true)
+        setTextIsSelectable(selectable)
         setLineSpacing(4f, 1.15f)
         setIncludeFontPadding(false)
         layoutParams = android.view.ViewGroup.LayoutParams(
             android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
     } }, update = { view ->
+        applyNativeFrameRate(view, refreshRate)
         view.setTextColor(foreground)
         view.setLinkTextColor(accent)
         view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textPx)

@@ -122,7 +122,7 @@ internal fun NailongLaunchAnimation(enabled: Boolean, targetBounds: Rect?,
 
     val radius = LaunchAnimationMath.gradientRadius(rootSize.width, rootSize.height)
     Box(
-        Modifier.fillMaxSize().zIndex(200f)
+        Modifier.fillMaxSize().appFrameRate(LocalAppFrameRate.current).zIndex(200f)
             .onGloballyPositioned { coordinates ->
                 if (rootSize != coordinates.size) rootSize = coordinates.size
                 val origin = coordinates.boundsInRoot().topLeft

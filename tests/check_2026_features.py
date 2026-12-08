@@ -57,7 +57,7 @@ checks = {
         'items(visible' in statsui and 'selected = emptySet()' in statsui and
         'MusicResourceCache.clearEntries(context, targets)' in statsui,
     '8 close affordance on status popup':
-        'dismissedBubble = statusMessage' in main and 'SfSymbol.Close' in main,
+        'notices.removeAt(0)' in main and 'SfSymbol.Close' in main,
     '9 new vector dragon icon and proper package':
         (root/'app/src/main/res/drawable/ic_launcher.xml').exists() and
         'applicationId = "com.apple.android.music"' in (root/'app/build.gradle.kts').read_text(),

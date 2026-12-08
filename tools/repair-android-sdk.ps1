@@ -14,7 +14,7 @@ param(
 $ErrorActionPreference = "Stop"
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $localProperties = Join-Path $projectRoot "local.properties"
-$ndkVersion = "27.1.12297006"
+$ndkVersion = "30.0.16248370"
 $cmakeVersion = "3.22.1"
 
 function Test-AndroidSdkDirectory([string]$Candidate) {
@@ -70,19 +70,16 @@ Write-Host "SDK: $selected"
 
 $ndkOk = Test-Path -LiteralPath (Join-Path $selected "ndk/$ndkVersion/source.properties")
 $cmakeOk = Test-Path -LiteralPath (Join-Path $selected "cmake/$cmakeVersion/source.properties")
-$platformOk = (
-    (Test-Path -LiteralPath (Join-Path $selected "platforms/android-37/source.properties")) -or
-    (Test-Path -LiteralPath (Join-Path $selected "platforms/android-37.0/source.properties"))
-)
+$platformOk = (Test-Path -LiteralPath (Join-Path $selected "platforms/android-37.1/android.jar")) -and (Test-Path -LiteralPath (Join-Path $selected "platforms/android-37.1/source.properties"))
 
 Write-Host "NDK ${ndkVersion}: $(if ($ndkOk) {'installed'} else {'MISSING'})"
 Write-Host "CMake ${cmakeVersion}: $(if ($cmakeOk) {'installed'} else {'MISSING'})"
-Write-Host "Android SDK Platform 37: $(if ($platformOk) {'installed'} else {'MISSING'})"
+Write-Host "Android SDK Platform 37.1: $(if ($platformOk) {'installed'} else {'MISSING'})"
 
 $missing = @()
 if (-not $ndkOk) { $missing += "ndk;$ndkVersion" }
 if (-not $cmakeOk) { $missing += "cmake;$cmakeVersion" }
-if (-not $platformOk) { $missing += "platforms;android-37.0" }
+if (-not $platformOk) { $missing += "platforms;android-37.1" }
 
 if ($missing.Count -gt 0 -and $InstallMissing) {
     $manager = Join-Path $selected "cmdline-tools/latest/bin/sdkmanager.bat"
@@ -102,15 +99,12 @@ if ($missing.Count -gt 0 -and $InstallMissing) {
     }
     $ndkOk = Test-Path -LiteralPath (Join-Path $selected "ndk/$ndkVersion/source.properties")
     $cmakeOk = Test-Path -LiteralPath (Join-Path $selected "cmake/$cmakeVersion/source.properties")
-    $platformOk = (
-        (Test-Path -LiteralPath (Join-Path $selected "platforms/android-37/source.properties")) -or
-        (Test-Path -LiteralPath (Join-Path $selected "platforms/android-37.0/source.properties"))
-    )
+    $platformOk = (Test-Path -LiteralPath (Join-Path $selected "platforms/android-37.1/android.jar")) -and (Test-Path -LiteralPath (Join-Path $selected "platforms/android-37.1/source.properties"))
 }
 
 if (-not ($ndkOk -and $cmakeOk -and $platformOk)) {
     Write-Warning "Some build dependencies are still missing."
-    Write-Host "Install SDK Platform 37, NDK (Side by side) $ndkVersion and CMake $cmakeVersion."
+    Write-Host "Install SDK Platform 37.1, NDK (Side by side) $ndkVersion and CMake $cmakeVersion."
     Write-Host "In Android Studio > Tools > SDK Manager > SDK Tools, enable 'Show Package Details'."
     Write-Host "You can rerun with -InstallMissing if SDK Command-line Tools are installed."
     if ($BuildDebug) {

@@ -1,10 +1,21 @@
 package com.apple.android.music
 
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PageSize
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.draw.drawWithContent
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.collect
+
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import android.os.SystemClock
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.animateFloatAsState
@@ -29,6 +40,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
@@ -48,6 +60,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,6 +85,8 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -103,6 +118,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.menu.OverlayIconDropdownMenu
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -115,18 +133,64 @@ private fun platformAccent(p: Platform): Color = when (p) {
     Platform.KUGOU -> Color(0xFF3F96D7)
     Platform.KUWO -> Color(0xFFEFAC45)
     Platform.MIGU -> Color(0xFFDF4C8B)
+    Platform.QISHUI -> Color(0xFF2CCF8A)
 }
 
 /** Bounded thumbnail decoding + 24 MiB in-memory cache. No external image/UI library. */
 internal object ArtworkCache {
-    private val slots = Semaphore(4)
+    private val slots = Semaphore(2)
     private val requestLocks = Array(32) { Mutex() }
     private val failures = LruCache<String, Long>(500)
+    private val warmLock = Any()
+    private val pending = LinkedHashMap<String, Boolean>()
+    private val warmSignal = Channel<Unit>(Channel.CONFLATED)
+    private val warmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var warming: String? = null
+    private val warmWorker = warmScope.launch(start = CoroutineStart.LAZY) {
+        for (signal in warmSignal) {
+            while (true) {
+                InteractionNetworkGate.awaitIdle()
+                val url = synchronized(warmLock) {
+                    val next = pending.entries.firstOrNull { it.value } ?: pending.entries.firstOrNull()
+                    next?.key?.also { pending.remove(it); warming = it }
+                } ?: break
+                try {
+                    load(url, cacheOnly = true)
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    // Optional artwork must never stop the metadata worker.
+                } finally {
+                    synchronized(warmLock) { warming = null }
+                }
+            }
+        }
+    }
+
+    // LX separates image resources from audio. A single idle worker leaves the other
+    // download slot available for visible rows; saved playlists jump ahead of discovery pages.
+    fun warm(urls: Sequence<String>, priority: Boolean = false) {
+        synchronized(warmLock) {
+            urls.filter { it.startsWith("https://") && it.length <= 2048 }.distinct().take(320).forEach { url ->
+                if (url == warming || images.get(url) != null || images.get(imageKey(url, 192)) != null) return@forEach
+                pending[url] = priority || pending[url] == true
+                if (pending.size > 320) {
+                    val oldest = pending.entries.firstOrNull { !it.value } ?: pending.entries.first()
+                    pending.remove(oldest.key)
+                }
+            }
+            if (pending.isEmpty()) return
+        }
+        warmWorker.start()
+        warmSignal.trySend(Unit)
+    }
+
     val images = object : LruCache<String, Bitmap>(24 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
 
     fun clearMemory() {
+        synchronized(warmLock) { pending.clear() }
         images.evictAll()
         failures.evictAll()
     }
@@ -138,36 +202,44 @@ internal object ArtworkCache {
         lockFor(key).withLock { slots.withPermit { MusicCatalogAdapters.resolveSongCover(song) } }
     }
 
-    suspend fun load(url: String, label: String = ""): Bitmap? {
+    private fun imageKey(url: String, thumbnailPx: Int) = if (thumbnailPx == 360) url else "$thumbnailPx:$url"
+    fun cached(url: String, thumbnailPx: Int): Bitmap? = images.get(imageKey(url, thumbnailPx))
+        ?: if (thumbnailPx < 360) images.get(url) else null
+
+    suspend fun load(url: String, label: String = "", thumbnailPx: Int = 360): Bitmap? =
+        load(url, label, cacheOnly = false, thumbnailPx = thumbnailPx)
+
+    private suspend fun load(url: String, label: String = "", cacheOnly: Boolean, thumbnailPx: Int = 360): Bitmap? {
         if (!url.startsWith("https://") || url.length > 2048) return null
         val context = MusicRuntime.appContext ?: return null
         return withContext(Dispatchers.IO) {
             lockFor(url).withLock {
-                images.get(url)?.let {
+                cached(url, thumbnailPx)?.let {
                     if (label.isNotBlank()) MusicResourceCache.label(context, "artworks", url, label)
                     return@withLock it
                 }
+                if (cacheOnly && MusicResourceCache.hasArtwork(context, url)) return@withLock null
                 if ((failures.get(url) ?: 0L) > SystemClock.elapsedRealtime()) return@withLock null
                 slots.withPermit {
                     val disk = MusicResourceCache.read(context, "artworks", url)
-                    val bitmap = disk?.let(::decodeThumbnail) ?: download(context, url, label)
+                    val bitmap = disk?.let { decodeThumbnail(it, thumbnailPx) } ?: download(context, url, label, thumbnailPx)
                     if (disk != null && label.isNotBlank()) MusicResourceCache.label(context, "artworks", url, label)
-                    if (bitmap != null) images.put(url, bitmap)
-                    else failures.put(url, SystemClock.elapsedRealtime() + 5 * 60_000L)
+                    if (bitmap != null && !cacheOnly) images.put(imageKey(url, thumbnailPx), bitmap)
+                    if (bitmap == null) failures.put(url, SystemClock.elapsedRealtime() + 5 * 60_000L)
                     bitmap
                 }
             }
         }
     }
 
-    private fun decodeThumbnail(bytes: ByteArray): Bitmap? {
+    private fun decodeThumbnail(bytes: ByteArray, thumbnailPx: Int): Bitmap? {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
         if (options.outWidth <= 0 || options.outHeight <= 0) return null
         // Reject abnormal image dimensions before the native decoder allocates pixels.
         if (options.outWidth > 32_768 || options.outHeight > 32_768) return null
         var sample = 1
-        while (options.outWidth / sample > 360 || options.outHeight / sample > 360) sample *= 2
+        while (options.outWidth / sample > thumbnailPx || options.outHeight / sample > thumbnailPx) sample *= 2
         options.inJustDecodeBounds = false
         options.inSampleSize = sample
         return try { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) }
@@ -179,39 +251,37 @@ internal object ArtworkCache {
         }
     }
 
-    private fun download(context: Context, url: String, label: String): Bitmap? {
-        val conn = runCatching { SafeNet.connect(url, connectTimeoutMs = 5_000, readTimeoutMs = 8_000) }
-            .getOrNull() ?: return null
+    private fun download(context: Context, url: String, label: String, thumbnailPx: Int): Bitmap? {
+        if (!SafeNet.validHttps(url)) return null
         return try {
-            if (conn.responseCode !in 200..299 ||
-                (conn.contentType?.contains("image", ignoreCase = true) == false)) return null
-            val bytes = conn.inputStream.use { InteractionNetworkGate.readLimited(it, 1500000) }
-            if (bytes.size > 1500000) return null
-            decodeThumbnail(bytes)?.also { MusicResourceCache.write(context, "artworks", url, bytes, label) }
-        } catch (_: Exception) {
-            null
-        } finally {
-            conn.disconnect()
-        }
+            InteractionNetworkGate.awaitIdleOnWorker()
+            val request = okhttp3.Request.Builder().url(url).build()
+            SourceTransport.client(5_000, 8_000, redirects = true).newCall(request).execute().use { response ->
+                if (!response.isSuccessful || response.header("Content-Type")?.contains("image", ignoreCase = true) == false) return null
+                val bytes = response.body?.byteStream()?.use { InteractionNetworkGate.readLimited(it, 1500000) } ?: return null
+                if (bytes.size > 1500000) return null
+                decodeThumbnail(bytes, thumbnailPx)?.also { MusicResourceCache.write(context, "artworks", url, bytes, label) }
+            }
+        } catch (_: Exception) { null }
     }
 }
 
 @Composable
-internal fun rememberArtworkBitmap(url: String, track: MusicTrack? = null, label: String = ""): Bitmap? {
+internal fun rememberArtworkBitmap(url: String, track: MusicTrack? = null, label: String = "", thumbnailPx: Int = 360): Bitmap? {
     val context = LocalContext.current.applicationContext
     val localUri = track?.playableUri?.takeIf { it.startsWith("content://") }
     // Expiring streaming URLs are unrelated to cover identity and should never flash a placeholder.
-    val bitmap = remember(context, url, track?.platform, track?.id, localUri) {
-        mutableStateOf(if (localUri == null) ArtworkCache.images.get(url) else null)
+    val bitmap = remember(context, url, track?.platform, track?.id, localUri, thumbnailPx) {
+        mutableStateOf(if (localUri == null) ArtworkCache.cached(url, thumbnailPx) else null)
     }
     LaunchedEffect(bitmap) {
         if (bitmap.value != null) return@LaunchedEffect
         bitmap.value = when {
-            localUri != null -> withContext(Dispatchers.IO) { LocalArtwork.load(context, localUri) }
+            localUri != null -> withContext(Dispatchers.IO) { LocalArtwork.load(context, localUri, thumbnailPx) }
             else -> {
-                ArtworkCache.load(url, track?.let { "${it.title} · ${it.artist}" } ?: label) ?: track?.let { song ->
+                ArtworkCache.load(url, track?.let { "${it.title} · ${it.artist}" } ?: label, thumbnailPx) ?: track?.let { song ->
                     val alternate = ArtworkCache.coverFor(song.copy(cover = ""))
-                    if (alternate.isNotBlank() && alternate != url) ArtworkCache.load(alternate, "${song.title} · ${song.artist}") else null
+                    if (alternate.isNotBlank() && alternate != url) ArtworkCache.load(alternate, "${song.title} · ${song.artist}", thumbnailPx) else null
                 }
             }
         }
@@ -220,19 +290,23 @@ internal fun rememberArtworkBitmap(url: String, track: MusicTrack? = null, label
 }
 
 @Composable
+internal fun rememberArtworkSource(url: String, track: MusicTrack?): String = remember(url, track?.extra) {
+    MusicApi.artworkUrl(url).ifBlank {
+        track?.let { song -> runCatching {
+            MusicApi.artworkUrl(org.json.JSONObject(song.extra).optString("img"))
+        }.getOrDefault("") }.orEmpty()
+    }
+}
+
+@Composable
 internal fun Artwork(
     url: String, platform: Platform, fallback: String,
-    modifier: Modifier = Modifier, circular: Boolean = false, track: MusicTrack? = null
+    modifier: Modifier = Modifier, circular: Boolean = false, track: MusicTrack? = null, thumbnailPx: Int = 360,
+    edgeToEdge: Boolean = false
 ) {
-    val artworkUrl = remember(url, track?.extra) {
-        MusicApi.artworkUrl(url).ifBlank {
-            track?.let { song -> runCatching {
-                MusicApi.artworkUrl(org.json.JSONObject(song.extra).optString("img"))
-            }.getOrDefault("") }.orEmpty()
-        }
-    }
-    val bitmap = rememberArtworkBitmap(artworkUrl, track, fallback)
-    val shape = if (circular) CircleShape else RoundedCornerShape(12.dp)
+    val artworkUrl = rememberArtworkSource(url, track)
+    val bitmap = rememberArtworkBitmap(artworkUrl, track, fallback, thumbnailPx)
+    val shape = if (edgeToEdge) androidx.compose.ui.graphics.RectangleShape else if (circular) CircleShape else RoundedCornerShape(12.dp)
     val colorOs = LocalColorOsFluidStyle.current
     val colorOsPlaceholder = if (colorOs) COUITheme.colorScheme.container8 else Color.Transparent
     val ink = if (!colorOs) remember(platform) {
@@ -295,7 +369,7 @@ private fun FavoriteButton(song: MusicTrack, user: UserData) {
 @Composable
 private fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> Unit,
                     favorite: Boolean = true, onRemove: (() -> Unit)? = null, showAlbum: Boolean = false, searchResult: Boolean = false,
-                    allowDownload: Boolean = true) {
+                    allowDownload: Boolean = true, onMoveFavorite: (() -> Unit)? = null) {
     // Match the uploaded Glasmio IosLists grouped row (68dp / 16dp spacing),
     // but render a rich subtitle so the source prefix can really be bold.
     val badge = when {
@@ -306,6 +380,7 @@ private fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> Un
             Platform.KUGOU -> "KG"
             Platform.KUWO -> "KW"
             Platform.MIGU -> "MG"
+            Platform.QISHUI -> "QS"
         }
         song.platform == Platform.QQ -> "QQ"
         song.platform == Platform.NETEASE -> "网易云"
@@ -313,23 +388,30 @@ private fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> Un
         song.platform == Platform.KUWO -> "酷我"
         else -> "咪咕"
     }
+    val displayed by remember(user, song) { derivedStateOf { user.withLibraryCover(song) } }
+    val alternate by remember(user, song) { derivedStateOf {
+        user.libraryAudioSource(song)?.takeIf { MusicRuntime.verifiedVersionMatch(song, it) }
+    } }
+    val source = alternate?.let { "$badge → ${it.platform.title}" } ?: badge
     val colors = LocalGlassColors.current
+    val feedback = rememberTapFeedback()
     val rowBackground = if (LocalColorOsFluidStyle.current) {
         val shape = colorOsSurfaceShape(CardDefaults.CornerRadius, COUIRoundCorner.Normal.Weight)
         Modifier.clip(shape).background(COUITheme.colorScheme.card, shape)
     } else appStandaloneRowBackground()
     Row(Modifier.fillMaxWidth().heightIn(min = if (showAlbum) 84.dp else 68.dp)
         .then(rowBackground)
-        .clickable { onSong(song) }
+        .clickable { feedback(); onSong(song) }
         .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Artwork(song.cover, song.platform, song.title, Modifier.size(48.dp), track = song)
+        val thumbnailPx = with(LocalDensity.current) { if (48.dp.toPx() <= 192f) 192 else 360 }
+        Artwork(displayed.cover, song.platform, song.title, Modifier.size(48.dp), track = displayed, thumbnailPx = thumbnailPx)
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
             Text(song.title, modifier = Modifier.fillMaxWidth().appTextMarquee(), style = AppTypography.body, color = colors.content,
                 maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
             Text(buildAnnotatedString {
                 withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = colors.content)) {
-                    append(badge)
+                    append(source)
                 }
                 append("  ")
                 if (showAlbum) append("歌手：")
@@ -339,6 +421,9 @@ private fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> Un
             if (showAlbum) Text("专辑：${song.albumName.ifBlank { "未知专辑" }}",
                 modifier = Modifier.fillMaxWidth().appTextMarquee(), style = AppTypography.caption1, color = colors.secondaryContent,
                 maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
+        }
+        if (onMoveFavorite != null) AppIconButton(onClick = onMoveFavorite, size = 44.dp, sampleBackdrop = false) {
+            AppIcon("heart", "收藏 ${song.title}", tint = colors.secondaryContent, size = 21.dp)
         }
         if (allowDownload && !song.playableUri.startsWith("content://") && !song.playableUri.startsWith("file://")) {
             val context = LocalContext.current
@@ -362,6 +447,7 @@ private fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> Un
 
 @Composable
 fun PlatformSelector(selected: Platform, onSelect: (Platform) -> Unit) {
+    val feedback = rememberTapFeedback()
     if (LocalColorOsFluidStyle.current) {
         val entry = remember(selected, onSelect) {
             DropdownEntry(
@@ -369,7 +455,7 @@ fun PlatformSelector(selected: Platform, onSelect: (Platform) -> Unit) {
                     DropdownItem(
                         text = platform.title,
                         selected = platform == selected,
-                        onClick = { onSelect(platform) },
+                        onClick = { feedback(); onSelect(platform) },
                         icon = { modifier -> Artwork(platform.logoUrl, platform, platform.title,
                             modifier.size(24.dp), circular = true) },
                     )
@@ -397,7 +483,7 @@ fun PlatformSelector(selected: Platform, onSelect: (Platform) -> Unit) {
                         title = platform.title,
                         icon = { Artwork(platform.logoUrl, platform, platform.title,
                             Modifier.size(24.dp), circular = true) },
-                        onClick = { onSelect(platform); menu = false }
+                        onClick = { feedback(); onSelect(platform); menu = false }
                     )
                 },
                 title = "音乐平台",
@@ -414,8 +500,9 @@ private fun GlasmioCascadeChoiceRow(
     title: String, value: String, choices: List<String>,
     showTopSeparator: Boolean = true, onSelect: (String) -> Unit,
 ) {
+    val feedback = rememberTapFeedback()
     if (LocalColorOsFluidStyle.current) {
-        ColorOsChoice(title, value, choices, onSelect)
+        ColorOsChoice(title, value, choices, showTopSeparator, onSelect)
     } else {
         var open by remember { mutableStateOf(false) }
         var anchor by remember { mutableStateOf<Rect?>(null) }
@@ -433,7 +520,7 @@ private fun GlasmioCascadeChoiceRow(
                         if (choice == value) AppIcon("checkmark", "已选择", size = 17.dp)
                         else Spacer(Modifier.size(17.dp))
                     },
-                    onClick = { onSelect(choice); open = false },
+                    onClick = { feedback(); onSelect(choice); open = false },
                 ) },
                 title = title,
                 expandedDescription = "选择$title",
@@ -441,6 +528,43 @@ private fun GlasmioCascadeChoiceRow(
                 onDismiss = { open = false },
             )
         }
+    }
+}
+
+/** COUI grouped dropdown and Glasmio nested menu share the same independent page preferences. */
+@Composable
+internal fun CollectionDisplayMenu(user: UserData) {
+    val feedback = rememberTapFeedback()
+    val settings = user.settings
+    val columns = settings.columns
+    val grid = settings.homeGrid
+    fun setColumns(value: Int) { feedback(); user.updateSettings(user.settings.copy(columns = value)) }
+    fun setGrid(value: Boolean) { feedback(); user.updateSettings(user.settings.copy(homeGrid = value)) }
+    if (LocalColorOsFluidStyle.current) {
+        OverlayIconDropdownMenu(entries = listOf(
+            DropdownEntry(title = "展示列数（宫格）", items = (2..4).map { n ->
+                DropdownItem(text = "${n}列", selected = n == columns, onClick = { setColumns(n) }) }),
+            DropdownEntry(title = "列表样式", items = listOf(false, true).map { value ->
+                DropdownItem(text = if (value) "宫格" else "列表", selected = grid == value,
+                    onClick = { setGrid(value) }) })
+        )) { AppIcon("square.grid.2x2", "展示设置", size = 20.dp) }
+        return
+    }
+    var open by remember { mutableStateOf(false) }
+    var anchor by remember { mutableStateOf<Rect?>(null) }
+    Box(Modifier.onGloballyPositioned { anchor = it.boundsInWindow() }) {
+        AppToolbarIconButton(onClick = { open = true }) { AppIcon("square.grid.2x2", "展示设置", size = 20.dp) }
+        if (open) GlasmioCascadingMenu(anchorBounds = anchor, title = "展示设置",
+            expandedDescription = "展示设置", collapsedDescription = "关闭展示设置", onDismiss = { open = false },
+            items = listOf(
+                GlasmioCascadingMenuItem(title = "展示列数", subtitle = "${columns}列（宫格）",
+                    children = (2..4).map { n -> GlasmioCascadingMenuItem(title = "${n}列",
+                        systemName = if (n == columns) "checkmark" else null, onClick = { setColumns(n) }) }),
+                GlasmioCascadingMenuItem(title = "列表样式", subtitle = if (grid) "宫格" else "列表",
+                    children = listOf(false, true).map { value -> GlasmioCascadingMenuItem(
+                        title = if (value) "宫格" else "列表", systemName = if (grid == value) "checkmark" else null,
+                        onClick = { setGrid(value) }) })
+            ))
     }
 }
 
@@ -488,9 +612,18 @@ internal fun LargeTitle(title: String, collapse: () -> Float, onBoundsChanged: (
 }
 
 @Composable
-private fun SectionHeader(title: String, detail: String = "") {
+private fun SectionHeader(title: String, detail: String = "", expanded: Boolean? = null, onToggle: (() -> Unit)? = null) {
     Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 2.dp)) {
-        Text(title, style = AppTypography.title2, fontWeight = FontWeight.SemiBold)
+        if (expanded == null || onToggle == null) {
+            Text(title, style = AppTypography.title2, fontWeight = FontWeight.SemiBold)
+        } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, modifier = Modifier.weight(1f), style = AppTypography.title2, fontWeight = FontWeight.SemiBold)
+            AppButton(onClick = onToggle, size = GlasmioButtonSize.Small) {
+                Text(if (expanded) "收起" else "展开")
+                Spacer(Modifier.width(4.dp))
+                AppIcon(if (expanded) "chevron.up" else "chevron.down", null, size = 14.dp)
+            }
+        }
         if (detail.isNotBlank()) Text(detail, style = AppTypography.subheadline,
             color = LocalGlassColors.current.secondaryContent)
     }
@@ -617,10 +750,32 @@ private fun CollectionCard(card: MusicCollection, onClick: () -> Unit, modifier:
 }
 
 private fun LazyListScope.collectionGrid(
-    keyPrefix: String, cards: List<MusicCollection>, columns: Int,
+    keyPrefix: String, cards: List<MusicCollection>, columns: Int, grid: Boolean,
     isSaved: (MusicCollection) -> Boolean, onSave: (MusicCollection) -> Unit,
     onOpen: (MusicCollection) -> Unit,
 ) {
+    if (!grid) {
+        items(cards.size, key = { i -> "$keyPrefix-list-${cards[i].platform.key}-${cards[i].id}-$i" }) { i ->
+            val card = cards[i]
+            AppCard(Modifier.fillMaxWidth(), onClick = { onOpen(card) }) {
+                Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Artwork(card.cover, card.platform, card.name, Modifier.size(56.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(card.name, style = AppTypography.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (card.subtitle.isNotBlank()) Text(card.subtitle, style = AppTypography.caption1,
+                            color = LocalGlassColors.current.secondaryContent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    val saved = isSaved(card)
+                    AppIconButton(onClick = { onSave(card) }, size = 40.dp, sampleBackdrop = false) {
+                        AppIcon(if (saved) "heart.fill" else "heart", if (saved) "取消收藏" else "收藏",
+                            tint = if (saved) Color(0xFFEA394B) else LocalGlassColors.current.content, size = 20.dp)
+                    }
+                }
+            }
+        }
+        return
+    }
     val rows = cards.chunked(columns.coerceIn(2, 4))
     items(rows.size, key = { i -> "$keyPrefix-$i" }) { i ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -637,14 +792,15 @@ private fun LazyListScope.collectionGrid(
 @Composable
 fun HomeScreen(
     charts: ResultPage<MusicCollection>, featured: ResultPage<MusicCollection>, loading: Boolean,
-    state: LazyListState, padding: PaddingValues, collapse: () -> Float, columns: Int,
+    state: LazyListState, padding: PaddingValues, collapse: () -> Float, columns: Int, grid: Boolean,
     daily: ResultPage<MusicTrack>, dailyLoading: Boolean, currentTrack: MusicTrack?, playing: Boolean,
+    dailyPlatform: Platform, onDailyPlatform: (Platform) -> Unit,
     onDailyPlay: (List<MusicTrack>, Int) -> Unit, onDailyRetry: () -> Unit,
     onHomeTitleBounds: ((Rect) -> Unit)? = null,
     chartPage: Int, onChartPage: (Int) -> Unit,
     featuredPage: Int, onFeaturedPrev: () -> Unit, onFeaturedNext: () -> Unit,
     isSaved: (MusicCollection) -> Boolean, onSave: (MusicCollection) -> Unit,
-    onOpen: (MusicCollection) -> Unit, onLists: () -> Unit,
+    onOpen: (MusicCollection) -> Unit,
     loadingMoreFeatured: Boolean,
     hideHomeTitle: Boolean = false,
     homeTitleAlpha: () -> Float = { 1f },
@@ -668,11 +824,14 @@ fun HomeScreen(
             }
         }
         item(key = "daily-recommendations") {
-            DailyRecommendationHero(daily, dailyLoading, currentTrack, playing, onDailyPlay, onDailyRetry)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PlatformSelector(dailyPlatform, onDailyPlatform)
+                DailyRecommendationHero(daily, dailyLoading, currentTrack, playing, onDailyPlay, onDailyRetry, dailyPlatform)
+            }
         }
         item(key = "board-heading") { SectionHeader("音乐排行榜") }
         if (charts.note.isNotBlank()) item(key = "board-note") { InfoNote(charts.note) }
-        collectionGrid("charts-$currentChartPage-$columns", chartCards, columns, isSaved, onSave, onOpen)
+        collectionGrid("charts-$currentChartPage-$columns", chartCards, columns, grid, isSaved, onSave, onOpen)
         if (charts.items.isNotEmpty()) item(key = "board-pagination") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
@@ -687,13 +846,13 @@ fun HomeScreen(
         if (featured.note.isNotBlank()) item(key = "featured-note") { InfoNote(featured.note) }
         if (featured.items.isEmpty()) {
             item(key = "featured-empty") {
-                AppCard(Modifier.fillMaxWidth(), onClick = onLists) {
-                    Text(if (loading) "正在加载热门歌单…" else "歌单不可用，点击前往歌单页",
+                AppCard(Modifier.fillMaxWidth()) {
+                    Text(if (loading) "正在加载热门歌单…" else "暂无可用热门歌单，可通过搜索查找歌单",
                         Modifier.padding(20.dp), style = AppTypography.subheadline)
                 }
             }
         } else {
-            collectionGrid("featured-$currentFeaturedPage-$columns", featuredCards, columns, isSaved, onSave, onOpen)
+            collectionGrid("featured-$currentFeaturedPage-$columns", featuredCards, columns, grid, isSaved, onSave, onOpen)
             item(key = "featured-pagination") {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
@@ -716,6 +875,7 @@ fun HomeScreen(
 private fun DailyRecommendationHero(
     page: ResultPage<MusicTrack>, loading: Boolean, currentTrack: MusicTrack?, playing: Boolean,
     onPlay: (List<MusicTrack>, Int) -> Unit, onRetry: () -> Unit,
+    platform: Platform,
 ) {
     val tracks = page.items
     var selectedId by remember { mutableStateOf<String?>(null) }
@@ -730,7 +890,7 @@ private fun DailyRecommendationHero(
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("每日推荐", style = AppTypography.title2, fontWeight = FontWeight.SemiBold)
-                Text("网易云音乐·每日推荐歌单", style = AppTypography.caption1,
+                Text("${platform.title} · ${if (platform == Platform.NETEASE || page.note.contains("账号")) "推荐歌单" else "公开榜单推荐"}", style = AppTypography.caption1,
                     color = LocalGlassColors.current.secondaryContent)
             }
             AppButton(onClick = { if (tracks.isNotEmpty()) onPlay(tracks, 0) },
@@ -830,8 +990,9 @@ private fun RecommendationCoverFlow(
     val recordReveal by animateFloatAsState(if (showRecord) 1f else 0f,
         spring(dampingRatio = .94f, stiffness = 115f), label = "daily vinyl reveal")
     val rotation = remember { Animatable(0f) }
-    LaunchedEffect(showRecord, tracks.getOrNull(selected)?.id, MusicRuntime.isForeground) {
-        if (!showRecord || !MusicRuntime.isForeground) return@LaunchedEffect
+    val renderActive = LocalPageMotionAllowed.current && MusicRuntime.isForeground
+    LaunchedEffect(showRecord, tracks.getOrNull(selected)?.id, renderActive) {
+        if (!showRecord || !renderActive) return@LaunchedEffect
         while (true) {
             rotation.animateTo(rotation.value + 360f, tween(6_000, easing = LinearEasing))
             if (rotation.value > 720f) rotation.snapTo(rotation.value % 360f)
@@ -947,33 +1108,10 @@ private fun RecordArtwork(track: MusicTrack, modifier: Modifier = Modifier) {
     }
 }
 
-@Composable
-fun PlaylistScreen(
-    platform: Platform, page: ResultPage<MusicCollection>, loading: Boolean,
-    currentSort: SortType, onSort: (SortType) -> Unit,
-    state: LazyListState, padding: PaddingValues, collapse: () -> Float, columns: Int,
-    isSaved: (MusicCollection) -> Boolean, onSave: (MusicCollection) -> Unit,
-    onOpen: (MusicCollection) -> Unit, onLoadMore: () -> Unit, loadingMore: Boolean,
-) {
-    LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
-        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item(key = "title") { LargeTitle("歌单", collapse) }
-        item(key = "sort") {
-            // Glasmio's original segmented-control API; it scrolls as one capsule.
-            AppSegmentedControl(items = platform.availableSorts().map { it to it.label },
-                selected = currentSort, onSelected = onSort)
-        }
-        if (page.note.isNotBlank()) item(key = "note") { InfoNote(page.note) }
-        if (loading) item(key = "busy") { Text("正在获取歌单…", style = AppTypography.subheadline) }
-        if (page.items.isEmpty() && !loading && page.note.isBlank())
-            item(key = "empty") { InfoNote("此筛选暂无歌单") }
-        collectionGrid("playlist-${currentSort.name}-${columns}", page.items, columns, isSaved, onSave, onOpen)
-        if (page.hasMore) item(key = "playlist-more") {
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = onLoadMore) {
-                Text(if (loadingMore) "正在加载下一页…" else "加载更多歌单")
-            }
-        }
-    }
+private fun LazyListState.isNearListEnd(remaining: Int): Boolean {
+    val layout = layoutInfo
+    val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: return false
+    return lastVisible >= layout.totalItemsCount - remaining - 1
 }
 
 /** The cover is the single artwork source for the detail hero and its softened background. */
@@ -983,8 +1121,15 @@ fun CollectionScreen(
     state: LazyListState, padding: PaddingValues, collapse: () -> Float,
     onSong: (MusicTrack) -> Unit, user: UserData,
     collection: MusicCollection, onLoadMore: () -> Unit, loadingMore: Boolean,
+    pageActive: Boolean = true,
     onLocalSnapshot: suspend () -> Unit = {}, onLocalChanged: () -> Unit = {},
 ) {
+    if (pageActive && page.hasMore && !page.failed && !loadingMore) {
+        LaunchedEffect(collection.id, collection.kind, collection.platform, page.page, state) {
+            snapshotFlow { state.isNearListEnd(8) }.first { it }
+            onLoadMore()
+        }
+    }
     val scope = rememberCoroutineScope()
     var localBusy by remember(collection.id) { mutableStateOf(false) }
     var localMessage by remember(collection.id) { mutableStateOf("") }
@@ -992,6 +1137,9 @@ fun CollectionScreen(
     var editMode by remember(collection.id) { mutableStateOf(false) }
     var selectedKeys by remember(collection.id) { mutableStateOf<Set<String>>(emptySet()) }
     var destinationDialog by remember(collection.id) { mutableStateOf(false) }
+    var batchMode by remember(collection.platform, collection.id) { mutableStateOf(false) }
+    var batchKeys by remember(collection.platform, collection.id) { mutableStateOf<Set<String>>(emptySet()) }
+    val batchContext = LocalContext.current.applicationContext
     fun songKey(song: MusicTrack) = "${song.platform.key}:${song.id}"
     fun editLocal(songs: List<MusicTrack>) {
         if (localBusy) return
@@ -1006,6 +1154,7 @@ fun CollectionScreen(
             finally { localBusy = false }
         }
     }
+    val landscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val coverUrl = collection.cover.ifBlank { page.items.firstOrNull()?.cover.orEmpty() }
     val cover = rememberArtworkBitmap(coverUrl)
     // Same bounded raster blur as FullPlayer; generate it off the UI thread when artwork changes.
@@ -1024,9 +1173,9 @@ fun CollectionScreen(
             ))))
         }
         LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
-            contentPadding = padding, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            contentPadding = padding, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             item(key = "detail-title") { LargeTitle(title, collapse) }
-            item(key = "detail-cover") {
+            if (!landscape) item(key = "detail-cover") {
                 Column(Modifier.fillMaxWidth().padding(vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1050,7 +1199,32 @@ fun CollectionScreen(
                     }
                 }) { Text(if (localBusy) "正在保存…" else "导入为本地歌单（仅歌曲信息）") }
             }
-            if (collection.isLocalPlaylist) item(key = "local-tools") {
+            if (page.items.any(SongDownloads::canDownload)) item(key = "batch-download-tools") {
+                val candidates = page.items.filter(SongDownloads::canDownload)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                        batchMode = !batchMode
+                        batchKeys = emptySet()
+                        if (batchMode) editMode = false
+                    }) { Text(if (batchMode) "退出批量下载" else "批量下载") }
+                    if (batchMode) {
+                        AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                            val all = candidates.map(::songKey).toSet()
+                            batchKeys = if (all.all { it in batchKeys }) emptySet() else all
+                        }) { Text("全选已加载歌曲 / 取消全选（${batchKeys.size}）") }
+                        AppButton(modifier = Modifier.fillMaxWidth(), enabled = batchKeys.isNotEmpty(),
+                            onClick = {
+                                val count = SongDownloads.startBatch(batchContext,
+                                    candidates.filter { songKey(it) in batchKeys }, user.downloadSettings)
+                                localMessage = "已加入 $count 首下载任务；可在下载设置查看"
+                                batchMode = false
+                                batchKeys = emptySet()
+                            }) { Text("加入待下载列表（${batchKeys.size}）") }
+                        if (page.hasMore) InfoNote("可先加载更多歌曲，再继续选择。")
+                    }
+                }
+            }
+            if (collection.isLocalPlaylist && !batchMode) item(key = "local-tools") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     AppTextField(value = localQuery, onValueChange = { localQuery = it }, placeholder = "在歌单内搜索")
                     AppButton(modifier = Modifier.fillMaxWidth(), onClick = { editMode = !editMode; selectedKeys = emptySet() }) {
@@ -1063,6 +1237,15 @@ fun CollectionScreen(
                         AppButton(modifier = Modifier.fillMaxWidth(), enabled = !localBusy, onClick = {
                             selectedKeys = if (selectedKeys.size == page.items.size) emptySet() else page.items.map(::songKey).toSet()
                         }) { Text("全选 / 取消全选（已选 ${selectedKeys.size}）") }
+                        val selectedLocal = page.items.filter { songKey(it) in selectedKeys && it.playableUri.startsWith("content://") }
+                        if (page.items.any { it.playableUri.startsWith("content://") }) {
+                            if (selectedLocal.size > 100) InfoNote("试听列表最多保留 100 首，请减少本次选择数量")
+                            AppButton(modifier = Modifier.fillMaxWidth(), enabled = !localBusy && selectedLocal.size in 1..100,
+                                onClick = {
+                                    val added = user.addRecentBatch(selectedLocal)
+                                    localMessage = "已添加 $added 首到试听列表（最多保留 100 首）"
+                                }) { Text("添加到试听列表") }
+                        }
                         AppButton(modifier = Modifier.fillMaxWidth(), enabled = !localBusy && selectedKeys.isNotEmpty(),
                             onClick = { editLocal(page.items.filterNot { songKey(it) in selectedKeys }) }) { Text("删除选中歌曲") }
                         AppButton(modifier = Modifier.fillMaxWidth(), enabled = !localBusy && selectedKeys.isNotEmpty() &&
@@ -1074,9 +1257,20 @@ fun CollectionScreen(
             val visibleSongs = if (collection.isLocalPlaylist && localQuery.isNotBlank()) page.items.filter {
                 it.title.contains(localQuery, true) || it.artist.contains(localQuery, true) || it.albumName.contains(localQuery, true)
             } else page.items
-            if (page.items.isNotEmpty()) item(key = "detail-header") { SectionHeader("歌曲列表", "${visibleSongs.size} / ${page.items.size} 首") }
-            items(visibleSongs, key = { "${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
-                if (collection.isLocalPlaylist && editMode) {
+            if (page.items.isNotEmpty()) item(key = "detail-header") {
+                SectionHeader("歌曲列表", "${visibleSongs.size} / ${maxOf(page.items.size, page.total)} 首")
+            }
+            if (landscape && !editMode && !batchMode && visibleSongs.isNotEmpty()) item(key = "detail-coverflow") {
+                LandscapeCoverFlow(visibleSongs, { "${it.platform.key}:${it.id}" }, { it.title }, { it.artist },
+                    { item, modifier -> Artwork(item.cover, item.platform, item.title, modifier, track = item) }, onSong)
+            }
+            if (!landscape || editMode || batchMode) items(visibleSongs, key = { "${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
+                if (batchMode) {
+                    val key = songKey(song)
+                    BatchDownloadRow(song, key in batchKeys) {
+                        batchKeys = if (key in batchKeys) batchKeys - key else batchKeys + key
+                    }
+                } else if (collection.isLocalPlaylist && editMode) {
                     Column {
                         SongRow(song, user, { selectedKeys = if (songKey(it) in selectedKeys) selectedKeys - songKey(it) else selectedKeys + songKey(it) }, favorite = false, allowDownload = false)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1098,8 +1292,8 @@ fun CollectionScreen(
                 } else SongRow(song, user, onSong)
             }
             if (page.hasMore) item(key = "detail-more") {
-                AppButton(modifier = Modifier.fillMaxWidth(), onClick = onLoadMore) {
-                    Text(if (loadingMore) "正在加载更多歌曲…" else "加载更多歌曲")
+                AppButton(modifier = Modifier.fillMaxWidth(), enabled = !loadingMore, onClick = onLoadMore) {
+                    Text(if (loadingMore) "正在加载更多歌曲…" else if (page.failed) "重试加载下一页" else "加载更多歌曲")
                 }
             }
         }
@@ -1125,14 +1319,79 @@ fun CollectionScreen(
     }
 }
 
+/** Adapted from Coda CoverFlowView/PhoneCoverFlow: centered plane, perspective and a faded mirror. */
 @Composable
-fun MineScreen(
+private fun <T> LandscapeCoverFlow(items: List<T>, itemKey: (T) -> String,
+                                  title: (T) -> String, subtitle: (T) -> String,
+                                  artwork: @Composable (T, Modifier) -> Unit, onOpen: (T) -> Unit) {
+    if (items.isEmpty()) return
+    val pager = rememberPagerState(pageCount = { items.size })
+    val scope = rememberCoroutineScope()
+    val feedback = rememberTapFeedback()
+    val height = LocalConfiguration.current.screenHeightDp.dp
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.currentPage }.drop(1).collect { feedback() }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val side = minOf((height * .36f).coerceIn(88.dp, 220.dp), maxWidth * .55f)
+        val reflection = side * .42f
+        HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth().height(side + reflection + 56.dp),
+            pageSize = PageSize.Fixed(side), pageSpacing = -side * .24f,
+            contentPadding = PaddingValues(horizontal = ((maxWidth - side) / 2).coerceAtLeast(0.dp)),
+            beyondViewportPageCount = 3, key = { itemKey(items[it]) }) { index ->
+            val item = items[index]
+            val selected = pager.currentPage == index
+            Column(Modifier.width(side).graphicsLayer {
+                val offset = (index - pager.currentPage - pager.currentPageOffsetFraction).coerceIn(-4f, 4f)
+                val depth = abs(offset)
+                rotationY = (-offset * 38f).coerceIn(-65f, 65f)
+                cameraDistance = 14f * density
+                scaleX = (1f - depth * .055f).coerceAtLeast(.76f)
+                scaleY = scaleX
+                alpha = (1f - depth * .11f).coerceAtLeast(.45f)
+            }.clickable(role = Role.Button, onClickLabel = if (selected) "打开${title(item)}" else "浏览${title(item)}") {
+                if (selected) onOpen(item) else scope.launch { pager.animateScrollToPage(index) }
+            }, horizontalAlignment = Alignment.CenterHorizontally) {
+                artwork(item, Modifier.size(side).clip(RoundedCornerShape(3.dp)))
+                // Clip the flipped image to the top 42%; apply its alpha mask in a private layer.
+                Box(Modifier.width(side).height(reflection).clip(RoundedCornerShape(2.dp))
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = .34f), Color.Transparent)),
+                            blendMode = BlendMode.DstIn)
+                    }, contentAlignment = Alignment.TopCenter) {
+                    Box(Modifier.requiredSize(side).graphicsLayer {
+                        scaleY = -1f
+                        translationY = (size.height - reflection.toPx()) / 2
+                    }) { artwork(item, Modifier.fillMaxSize()) }
+                }
+                if (selected) {
+                    Text(title(item), style = AppTypography.headline, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(subtitle(item), style = AppTypography.caption1, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = LocalGlassColors.current.secondaryContent)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MineScreen(
     user: UserData, player: AudioPlayer,
     state: LazyListState, padding: PaddingValues, collapse: () -> Float,
-    onImport: () -> Unit, onSong: (MusicTrack) -> Unit,
+    onImport: () -> Unit, onImportFolder: () -> Unit, folderScanning: Boolean, onSong: (MusicTrack) -> Unit,
     onOpenPlaylist: (MusicCollection) -> Unit,
     onRefreshPlaylist: (MusicCollection) -> Unit,
+    libraryStatus: State<String>, refreshingLibrary: Boolean, onStopLibraryRefresh: () -> Unit,
+    remoteLibrary: NeteaseAccountLibrary = NeteaseAccountLibrary(),
 ) {
+    var playlistsExpanded by remember(user) { mutableStateOf(user.mineSectionExpanded("playlists")) }
+    var recentExpanded by remember(user) { mutableStateOf(user.mineSectionExpanded("recent")) }
+    var favoritesExpanded by remember(user) { mutableStateOf(user.mineSectionExpanded("favorites")) }
+    var favoriteBatch by remember(user) { mutableStateOf(false) }
+    var favoriteKeys by remember(user) { mutableStateOf<Set<String>>(emptySet()) }
+    val batchContext = LocalContext.current.applicationContext
     var actionsFor by remember { mutableStateOf<MusicCollection?>(null) }
     var renameFor by remember { mutableStateOf<MusicCollection?>(null) }
     var renameValue by remember { mutableStateOf("") }
@@ -1149,9 +1408,30 @@ fun MineScreen(
             catch (e: Exception) { localStatus = "删除失败：${e.message.orEmpty().take(80)}" }
         }
     }
+    val hasRefreshStatus by remember(libraryStatus) { derivedStateOf { libraryStatus.value.isNotBlank() } }
+    val landscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val libraryItems = (user.localPlaylists + user.importedPlaylists + remoteLibrary.playlists)
+        .distinctBy { "${it.platform.key}:${it.kind}:${it.id}" }
+    var remoteExpanded by remember(user) { mutableStateOf(user.mineSectionExpanded("remote", true)) }
+    val remoteOptions = listOf("all" to "全部平台",
+        Platform.NETEASE.key to Platform.NETEASE.title, Platform.QQ.key to Platform.QQ.title,
+        Platform.QISHUI.key to Platform.QISHUI.title)
+    var remotePlatform by rememberSaveable { mutableStateOf("all") }
+    var remotePicker by remember { mutableStateOf(false) }
+    val selectedRemote = remoteOptions.firstOrNull { it.first == remotePlatform } ?: remoteOptions.first()
+    val remoteLabel = selectedRemote.second
+    val filteredRemote = remoteLibrary.playlists.filter {
+        AccountPlaylistFilter.matches(selectedRemote.first, it.platform.key)
+    }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        item(key = "mine-title") { LargeTitle("我的", collapse) }
+        item(key = "mine-title") { LargeTitle(if (landscape) "音乐库" else "我的", collapse) }
+        if (landscape) item(key = "landscape-library") {
+            if (libraryItems.isEmpty()) InfoNote("收藏或导入歌单后，将在此显示封面流")
+            else LandscapeCoverFlow(libraryItems, { "${it.platform.key}:${it.kind}:${it.id}" }, { it.name },
+                { it.subtitle.ifBlank { it.platform.title } },
+                { item, modifier -> Artwork(item.cover, item.platform, item.name, modifier) }, onOpenPlaylist)
+        }
         item(key = "local-import") {
             AppButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
                 AppIcon(SfSymbol.Download, "选择本地音频")
@@ -1162,34 +1442,136 @@ fun MineScreen(
         item(key = "create-local-playlist") {
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = { createLocal = true }) { Text("新建本地歌单") }
         }
+        item(key = "local-folder-import") {
+            AppButton(onClick = onImportFolder, enabled = !folderScanning && !refreshingLibrary, modifier = Modifier.fillMaxWidth()) {
+                Text(if (folderScanning) "正在扫描本地文件夹…" else "扫描本地文件夹并批量导入")
+            }
+        }
+        if (hasRefreshStatus || refreshingLibrary) item(key = "library-refresh-status") {
+            val status = libraryStatus.value
+            if (status.isNotBlank()) InfoNote(status)
+            if (refreshingLibrary) AppButton(onClick = onStopLibraryRefresh, modifier = Modifier.fillMaxWidth()) {
+                Text("停止检查")
+            }
+        }
         if (localStatus.isNotBlank()) item(key = "local-status") { InfoNote(localStatus) }
-        item(key = "imported-heading") { SectionHeader("我的歌单", "${user.importedPlaylists.size + user.localPlaylists.size} 个") }
-        if (user.importedPlaylists.isEmpty() && user.localPlaylists.isEmpty()) item(key = "imported-empty") {
-            InfoNote("收藏歌单或排行榜后，会显示在这里")
+        if (!landscape) item(key = "imported-heading") { SectionHeader("我的歌单", "${user.importedPlaylists.size + user.localPlaylists.size} 个", playlistsExpanded) { playlistsExpanded = !playlistsExpanded; user.saveMineSectionExpanded("playlists", playlistsExpanded) } }
+        if (!landscape && playlistsExpanded) {
+            if (user.importedPlaylists.isEmpty() && user.localPlaylists.isEmpty()) item(key = "imported-empty") {
+                InfoNote("收藏歌单或排行榜后，会显示在这里")
+            }
+            items(user.localPlaylists + user.importedPlaylists, key = { "import:${it.platform.key}:${it.id}:${it.kind}" }) { list ->
+                AppListRow(list.name, subtitle = list.subtitle,
+                    modifier = appStandaloneRowBackground().combinedClickable(
+                        interactionSource = null, indication = null,
+                        onClick = { onOpenPlaylist(list) }, onLongClick = { actionsFor = list }),
+                    showTopSeparator = false,
+                    leading = { Artwork(list.cover, list.platform, list.name, Modifier.size(48.dp)) },
+                    trailing = {
+                        AppIconButton(onClick = { deletePlaylist(list) }, size = 42.dp) {
+                            AppIcon("trash", "移除歌单", size = 20.dp)
+                        }
+                    })
+            }
         }
-        items(user.localPlaylists + user.importedPlaylists, key = { "import:${it.platform.key}:${it.id}:${it.kind}" }) { list ->
-            AppListRow(list.name, subtitle = list.subtitle,
-                modifier = appStandaloneRowBackground().combinedClickable(
-                    interactionSource = null, indication = null,
-                    onClick = { onOpenPlaylist(list) }, onLongClick = { actionsFor = list }),
-                showTopSeparator = false,
-                leading = { Artwork(list.cover, list.platform, list.name, Modifier.size(48.dp)) },
-                trailing = {
-                    AppIconButton(onClick = { deletePlaylist(list) }, size = 42.dp) {
-                        AppIcon("trash", "移除歌单", size = 20.dp)
+        if (remoteLibrary.status.isNotBlank()) item(key = "remote-status") { InfoNote(remoteLibrary.status) }
+        item(key = "remote-heading") {
+            Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val stacked = maxWidth < 300.dp || LocalDensity.current.fontScale >= 1.3f
+                    val selector: @Composable () -> Unit = {
+                        AppButton(onClick = { remotePicker = true },
+                            modifier = if (stacked) Modifier.fillMaxWidth() else Modifier.widthIn(max = maxWidth * .48f),
+                            size = GlasmioButtonSize.Small) {
+                            Text(remoteLabel, modifier = Modifier.weight(1f, fill = false),
+                                textAlign = TextAlign.Center, softWrap = true)
+                            AppIcon("chevron.down", "选择音乐平台", size = 14.dp)
+                        }
                     }
-                })
+                    if (stacked) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("音乐平台账号歌单", style = AppTypography.title2, fontWeight = FontWeight.SemiBold)
+                        selector()
+                    } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("音乐平台账号歌单", modifier = Modifier.weight(1f),
+                            style = AppTypography.title2, fontWeight = FontWeight.SemiBold, softWrap = true)
+                        selector()
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${filteredRemote.size} 个歌单", modifier = Modifier.weight(1f),
+                        style = AppTypography.subheadline, color = LocalGlassColors.current.secondaryContent)
+                    AppButton(onClick = {
+                        remoteExpanded = !remoteExpanded
+                        user.saveMineSectionExpanded("remote", remoteExpanded)
+                    }, size = GlasmioButtonSize.Small) {
+                        Text(if (remoteExpanded) "收起" else "展开")
+                        AppIcon(if (remoteExpanded) "chevron.up" else "chevron.down", null, size = 14.dp)
+                    }
+                }
+            }
         }
-        item(key = "recent-heading") { SectionHeader("试听列表", "${user.recent.size} 首") }
-        if (user.recent.isEmpty()) item(key = "recent-empty") { InfoNote("暂无试听记录") }
-        items(user.recent, key = { "recent:${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
-            SongRow(song, user, onSong, favorite = false, onRemove = { user.removeRecent(song) })
+        if (remoteExpanded) {
+            if (filteredRemote.isEmpty()) item(key = "remote-empty") {
+                InfoNote(if (selectedRemote.first == "all") "暂无账号歌单，请登录并启用音乐平台账号后同步"
+                    else "$remoteLabel 暂无账号歌单，请检查账号登录状态及同步结果")
+            }
+            items(filteredRemote, key = { "remote:${it.platform.key}:${it.id}:${it.kind}" }) { list ->
+                AppListRow(list.name, subtitle = list.subtitle, showTopSeparator = false,
+                    onClick = { onOpenPlaylist(list) },
+                    leading = { Artwork(list.cover, list.platform, list.name, Modifier.size(48.dp)) })
+            }
         }
-        item(key = "favorite-heading") { SectionHeader("我的收藏", "${user.favorites.size} 首") }
-        if (user.favorites.isEmpty()) item(key = "favorite-empty") { InfoNote("暂无收藏歌曲") }
-        items(user.favorites, key = { "fav:${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
-            SongRow(song, user, onSong, favorite = false, onRemove = { user.removeFavorite(song) })
+        item(key = "recent-heading") { SectionHeader("试听列表", "${user.recent.size} 首", recentExpanded) { recentExpanded = !recentExpanded; user.saveMineSectionExpanded("recent", recentExpanded) } }
+        if (recentExpanded) {
+            if (user.recent.isEmpty()) item(key = "recent-empty") { InfoNote("暂无试听记录") }
+            items(user.recent, key = { "recent:${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
+                SongRow(song, user, onSong, favorite = false, onRemove = { user.removeRecent(song) },
+                    onMoveFavorite = { user.moveRecentToFavorites(song) })
+            }
         }
+        item(key = "favorite-heading") { SectionHeader("我的收藏", "${user.favorites.size} 首", favoritesExpanded) { favoritesExpanded = !favoritesExpanded; user.saveMineSectionExpanded("favorites", favoritesExpanded) } }
+        if (favoritesExpanded) {
+            if (user.favorites.isEmpty()) item(key = "favorite-empty") { InfoNote("暂无收藏歌曲") }
+            if (user.favorites.any(SongDownloads::canDownload)) item(key = "favorite-batch") {
+                val candidates = user.favorites.filter(SongDownloads::canDownload)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                        favoriteBatch = !favoriteBatch; favoriteKeys = emptySet()
+                    }) { Text(if (favoriteBatch) "退出批量下载" else "批量下载收藏歌曲") }
+                    if (favoriteBatch) {
+                        AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                            val all = candidates.map(SongDownloads::key).toSet()
+                            favoriteKeys = if (all.all { it in favoriteKeys }) emptySet() else all
+                        }) { Text("全选 / 取消全选（${favoriteKeys.size}）") }
+                        AppButton(modifier = Modifier.fillMaxWidth(), enabled = favoriteKeys.isNotEmpty(), onClick = {
+                            SongDownloads.startBatch(batchContext,
+                                candidates.filter { SongDownloads.key(it) in favoriteKeys }, user.downloadSettings)
+                            favoriteBatch = false; favoriteKeys = emptySet()
+                        }) { Text("加入待下载列表（${favoriteKeys.size}）") }
+                    }
+                }
+            }
+            items(user.favorites, key = { "fav:${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
+                if (favoriteBatch) {
+                    val key = SongDownloads.key(song)
+                    BatchDownloadRow(song, key in favoriteKeys) {
+                        favoriteKeys = if (key in favoriteKeys) favoriteKeys - key else favoriteKeys + key
+                    }
+                } else SongRow(song, user, onSong, favorite = false, onRemove = { user.removeFavorite(song) })
+            }
+        }
+    }
+    if (remotePicker) AppAlertDialog(onDismissRequest = { remotePicker = false }, title = "音乐平台账号歌单") {
+        AppWrappingChoices(remoteOptions, selectedRemote.first, onSelected = {
+            remotePlatform = it
+            remoteExpanded = true
+            user.saveMineSectionExpanded("remote", true)
+            remotePicker = false
+        }, modifier = Modifier.fillMaxWidth())
+        AppButton(onClick = { remotePicker = false }, modifier = Modifier.fillMaxWidth()) { Text("取消") }
     }
     actionsFor?.let { item ->
         AppAlertDialog(onDismissRequest = { actionsFor = null }, title = item.name,
@@ -1247,11 +1629,35 @@ fun MineScreen(
 }
 
 @Composable
+internal fun LibraryDuplicateDialog(duplicates: List<LibraryDuplicate>, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    val maxListHeight = (LocalConfiguration.current.screenHeightDp * .32f).dp
+    AppAlertDialog(onDismissRequest = onDismiss, title = "合并重复歌曲？",
+        message = "发现 ${duplicates.size} 组跨平台的同一录音。确认后在收藏、试听和本地歌单中统一使用下列来源，每个列表保留一条。在线歌单仍按原平台内容显示。") {
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = maxListHeight),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(duplicates) { group ->
+                val selected = group.keep
+                AppListRow(title = "${selected.song.title} · ${selected.song.artist}",
+                    subtitle = "保留 ${selected.playable?.platform?.title ?: selected.song.platform.title} · " +
+                        group.tracks.joinToString("、") { it.platform.title },
+                    showTopSeparator = false)
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("全部保留") }
+            AppButton(onClick = onConfirm, modifier = Modifier.weight(1f)) { Text("确认合并") }
+        }
+    }
+}
+
+@Composable
 fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues, collapse: () -> Float,
-                   onAnnouncement: () -> Unit, onBackup: () -> Unit,
-                   onStorage: () -> Unit, onDownloads: () -> Unit, onAbout: () -> Unit, onNetwork: () -> Unit) {
+                   onAnnouncement: () -> Unit, onAccounts: () -> Unit, onBackup: () -> Unit,
+                   onStorage: () -> Unit, onDownloads: () -> Unit, onAbout: () -> Unit, onNetwork: () -> Unit,
+                   onNetworkUsage: () -> Unit) {
     var picker by remember { mutableStateOf<String?>(null) }
-    var scaleDraft by remember { mutableFloatStateOf(100f) }
+    var scaleDraft by remember { mutableFloatStateOf(90f) }
+    var refreshDraft by remember { mutableIntStateOf(0) }
     var bluetoothWarning by remember { mutableStateOf(false) }
     var clearHistoryConfirmation by remember { mutableStateOf(false) }
     var safeRecoveryMessage by remember { mutableStateOf("") }
@@ -1270,6 +1676,15 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
             }
         }
+        item { AppPreferenceGroupTitle("账号设置") }
+        item {
+            AppGroupedList {
+                AppListRow("音乐平台账号", subtitle = "网易云音乐、QQ音乐、汽水音乐",
+                    showTopSeparator = false, onClick = onAccounts,
+                    leading = { AppIcon("person.crop.circle", "账号设置") },
+                    trailing = { AppIcon("chevron.right", null, size = 14.dp) })
+            }
+        }
         item { AppPreferenceGroupTitle("主题设置") }
         item {
             AppGroupedList {
@@ -1277,14 +1692,15 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                     listOf("iOS液态玻璃", "ColorOS流体"), showTopSeparator = false) {
                     user.updateSettings(user.settings.copy(uiStyle = it))
                 }
-                GlasmioCascadeChoiceRow("主题颜色", s.theme, listOf("跟随系统", "亮色", "暗色"),
+                GlasmioCascadeChoiceRow("明暗外观", s.theme, listOf("跟随系统", "亮色", "暗色"),
                     showTopSeparator = true) { user.updateSettings(user.settings.copy(theme = it)) }
+                AppListRow("主题颜色", detail = if (s.monetEnabled) "Monet" else s.themeColor,
+                    onClick = { picker = "themeColor" })
+                AppSwitchPreference(title = { Text("点按震动触感反馈") }, checked = s.tapHaptics,
+                    onCheckedChange = { user.updateSettings(user.settings.copy(tapHaptics = it)) })
                 GlasmioCascadeChoiceRow("悬浮底栏标签显示方式", s.floatingBarLabelMode,
                     listOf("图标+文本", "仅图标", "仅文本")) {
                     user.updateSettings(user.settings.copy(floatingBarLabelMode = it))
-                }
-                GlasmioCascadeChoiceRow("歌单／排行榜展示列数", s.columns.toString(), listOf("2", "3", "4")) {
-                    user.updateSettings(user.settings.copy(columns = it.toInt()))
                 }
                 AppListRow("全局界面缩放设置", detail = "${s.uiScalePercent}%",
                     onClick = { scaleDraft = s.uiScalePercent.toFloat(); picker = "scale" })
@@ -1293,16 +1709,23 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
         item { AppPreferenceGroupTitle("显示与兼容性") }
         item {
             AppGroupedList {
+                AppListRow("刷新率", detail = if (s.refreshRateHz == 0) "跟随系统" else "${s.refreshRateHz} Hz",
+                    showTopSeparator = false,
+                    onClick = { refreshDraft = s.refreshRateHz; picker = "refreshRate" },
+                    trailing = { AppIcon("chevron.right", null, size = 14.dp) })
                 if (LocalColorOsFluidStyle.current) {
                     val supported = io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported()
                     AppSwitchPreference(title = { Text("COUI模糊效果") },
                         checked = s.couiBlurEnabled && !MusicRuntime.couiCompatibilityFallback &&
                             !MusicRuntime.startupCompatibilityFallback,
                         isEnabled = supported && !MusicRuntime.startupCompatibilityFallback,
-                        showTopSeparator = false,
+                        showTopSeparator = true,
                         onCheckedChange = { enabled ->
                             user.updateSettings(user.settings.copy(couiBlurEnabled = enabled), retryCoui = enabled)
                         })
+                    if (s.couiBlurEnabled && !MusicRuntime.couiCompatibilityFallback && !MusicRuntime.startupCompatibilityFallback) {
+                        InfoNote("滚动与页面切换期间临时使用轻量材质，停止操作后自动恢复实时模糊。")
+                    }
                     if (MusicRuntime.couiCompatibilityFallback && !MusicRuntime.startupCompatibilityFallback) {
                         InfoNote("检测到 COUI 模糊可能异常退出，已切换原生兼容材质；不会自动重试，需要时请手动开启。")
                     }
@@ -1320,7 +1743,7 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                     checked = s.liquidGlassEnabled && !MusicRuntime.glassCompatibilityFallback &&
                         !MusicRuntime.startupCompatibilityFallback,
                     isEnabled = !MusicRuntime.startupCompatibilityFallback,
-                    showTopSeparator = false,
+                    showTopSeparator = true,
                     onCheckedChange = {
                         if (!MusicRuntime.startupCompatibilityFallback)
                             user.updateSettings(s.copy(liquidGlassEnabled = it), retryGlass = it)
@@ -1382,7 +1805,7 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                     checked = s.lyricRomanization,
                     onCheckedChange = { user.updateSettings(s.copy(lyricRomanization = it)) })
                 AppSwitchPreference(title = { Text("显示蓝牙歌词（完整）") },
-                    description = "部分蓝牙设备/车机支持滚动歌词元数据；启用前请阅读安全提醒",
+                    description = "部分蓝牙设备/车机支持滚动歌词元数据",
                     checked = s.bluetoothFullLyrics,
                     isEnabled = !bluetoothWarning,
                     onCheckedChange = { requested ->
@@ -1402,6 +1825,10 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                     val mode = SongTransition.entries.first { it.label == label }
                     user.updateSettings(user.settings.copy(transitionMode = mode))
                 }
+                AppSwitchPreference(title = { Text("位于播放页时屏幕常亮") },
+                    description = "仅在完整播放页显示时阻止自动熄屏",
+                    checked = s.keepPlayerScreenOn,
+                    onCheckedChange = { user.updateSettings(user.settings.copy(keepPlayerScreenOn = it)) })
                 AppSwitchPreference(title = { Text("预加载下一首") },
                     checked = s.preloadNext,
                     onCheckedChange = { user.updateSettings(user.settings.copy(preloadNext = it)) })
@@ -1422,6 +1849,11 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                     checked = s.hotSearch,
                     showTopSeparator = false,
                     onCheckedChange = { user.updateSettings(s.copy(hotSearch = it)) })
+                GlasmioCascadeChoiceRow("默认搜索范围",
+                    if (s.defaultSearchAllPlatforms) "全部平台" else "搜索页右上角选择的音乐平台",
+                    listOf("搜索页右上角选择的音乐平台", "全部平台"), showTopSeparator = true) {
+                    user.updateSettings(user.settings.copy(defaultSearchAllPlatforms = it == "全部平台"))
+                }
                 AppSwitchPreference(title = { Text("显示历史搜索记录") },
                     checked = s.searchHistory,
                     onCheckedChange = { user.updateSettings(s.copy(searchHistory = it)) })
@@ -1438,10 +1870,13 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                 AppListRow("存储空间管理",
                     onClick = onStorage, leading = { AppIcon("externaldrive", null) },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
+                AppListRow("网络用量统计", subtitle = "Wi-Fi 与移动数据", onClick = onNetworkUsage,
+                    leading = { AppIcon("antenna.radiowaves.left.and.right", null) },
+                    trailing = { AppIcon("chevron.right", null, size = 14.dp) })
                 AppListRow("下载设置", onClick = onDownloads,
                     leading = { AppIcon(SfSymbol.Download, null) },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
-                AppListRow("关于软件", detail = "3.1", onClick = onAbout,
+                AppListRow("关于软件", detail = BuildConfig.VERSION_NAME, onClick = onAbout,
                     leading = { AppIcon(SfSymbol.InfoCircle, null) },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
             }
@@ -1472,6 +1907,16 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
             }
         }
     }
+    if (picker == "themeColor") ThemeColorDialog(user) { picker = null }
+    if (picker == "refreshRate") {
+        AppAlertDialog(onDismissRequest = { picker = null }, title = "刷新率") {
+            RefreshRatePreferenceRow(refreshDraft) { refreshDraft = it }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                user.updateSettings(user.settings.copy(refreshRateHz = refreshDraft))
+                picker = null
+            }) { Text("应用刷新率") }
+        }
+    }
     if (picker == "scale") {
         AppAlertDialog(onDismissRequest = { picker = null }, title = "全局界面缩放设置",
             message = "调整软件全局的文本、卡片、按钮和列表尺寸；范围 60%—120%。") {
@@ -1496,9 +1941,23 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
 fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues, collapse: () -> Float) {
     var sourceDialog by remember { mutableStateOf(false) }
     var inputUrl by remember { mutableStateOf("") }
+    var sourceRunModeDialog by remember { mutableStateOf(false) }
     var sourceError by remember { mutableStateOf("") }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var importingScript by remember { mutableStateOf(false) }
+    val sourcePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && !importingScript) {
+            importingScript = true
+            scope.launch {
+                try {
+                    sourceError = if (user.importCustomScript(uri)) "已导入本地 LX 音源，播放时验证接口兼容性" else "该音源已存在"
+                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (e: Exception) { sourceError = e.message.orEmpty().ifBlank { "导入失败，请重新选择文件" } }
+                finally { importingScript = false }
+            }
+        }
+    }
     val settings = user.settings
     var refreshGeneration by remember { mutableIntStateOf(0) }
     // Each setting change/refresh owns a new state. A cancelled slow probe must
@@ -1577,13 +2036,42 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
                     showTopSeparator = false, onClick = { sourceDialog = true },
                     leading = { AppIcon("curlybraces", "用户自定义音源接口") },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
+                if (user.customScriptUrls.isNotEmpty()) {
+                    AppListRow("音源运行逻辑", subtitle = settings.sourceRunMode.label,
+                        onClick = { sourceRunModeDialog = true })
+                }
+                AppSwitchPreference(title = { Text("第三方音源网络防护") },
+                    description = "限制第三方脚本访问本机与内网；系统代理和 VPN 为受信任网络边界。",
+                    checked = settings.thirdPartyNetworkProtection && user.customScriptUrls.isNotEmpty(),
+                    isEnabled = user.dataLoaded && user.customScriptUrls.isNotEmpty(),
+                    onCheckedChange = { enabled ->
+                        if (user.customScriptUrls.isNotEmpty()) user.updateSettings(user.settings.copy(thirdPartyNetworkProtection = enabled))
+                    })
+            }
+        }
+    }
+    if (sourceRunModeDialog && user.customScriptUrls.isNotEmpty()) {
+        AppAlertDialog(onDismissRequest = { sourceRunModeDialog = false }, title = "音源运行逻辑",
+            message = "添加自定义音源后，播放和下载解析优先遵循此处设置；删除全部自定义音源后恢复原平台直连逻辑。") {
+            Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SourceRunMode.entries.forEach { mode ->
+                    AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                        user.updateSettings(user.settings.copy(sourceRunMode = mode))
+                        sourceRunModeDialog = false
+                    }) {
+                        Text(mode.label, modifier = Modifier.weight(1f), style = AppTypography.subheadline)
+                        if (mode == user.settings.sourceRunMode) AppIcon("checkmark", "已选择", size = 18.dp)
+                    }
+                }
+                AppButton(modifier = Modifier.fillMaxWidth(), onClick = { sourceRunModeDialog = false }) { Text("取消") }
             }
         }
     }
     if (sourceDialog) {
         AppAlertDialog(onDismissRequest = { sourceDialog = false },
             title = "用户自定义音源",
-            message = "可以添加 HTTPS .js 音源。请只使用可信脚本，它们会在受限运行环境中请求音频地址。") {
+            message = "可以添加 HTTPS .js 链接或导入本地 LX .js 音源文件。请只使用可信且有权使用的脚本，它们会在受限运行环境中请求音频地址。") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 AppTextField(value = inputUrl, onValueChange = { inputUrl = it },
                     placeholder = "https://example.com/source.js")
@@ -1591,9 +2079,13 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
                     if (user.addCustomScript(inputUrl.trim())) { inputUrl = ""; sourceError = "" }
                     else sourceError = "地址无效或已存在，仅接受 HTTPS .js 链接"
                 }) { Text("添加") }
+                AppButton(modifier = Modifier.fillMaxWidth(), enabled = !importingScript,
+                    onClick = { sourcePicker.launch(arrayOf("*/*")) }) {
+                    Text(if (importingScript) "正在导入…" else "导入本地 .js 音源")
+                }
                 if (sourceError.isNotBlank()) InfoNote(sourceError)
                 user.customScriptUrls.forEach { url ->
-                    AppListRow(url, onClick = { user.deleteCustomScript(url) },
+                    AppListRow(user.customScriptLabel(url), onClick = { user.deleteCustomScript(url) },
                         trailing = { AppIcon("trash", "删除音源") })
                 }
             }
@@ -1607,7 +2099,7 @@ fun SearchOverlay(
     query: String,
     platform: Platform, onPlatform: (Platform) -> Unit,
     kind: SearchKind, onKind: (SearchKind) -> Unit,
-    allPlatforms: Boolean = true, onAllPlatforms: (Boolean) -> Unit = {},
+    allPlatforms: Boolean = false, onAllPlatforms: (Boolean) -> Unit = {},
     results: ResultPage<MusicTrack>, playlists: ResultPage<MusicCollection>,
     hotWords: ResultPage<String>, loading: Boolean, loadingMore: Boolean,
     user: UserData, contentPadding: PaddingValues,
@@ -1742,7 +2234,7 @@ fun MiniPlayer(player: AudioPlayer, compact: Boolean, onExpand: () -> Unit,
                collapseProgress: Float = if (compact) 1f else 0f,
                colorOsBackdrop: CouiLayerBackdrop? = null) {
     if (LocalColorOsFluidStyle.current) {
-        ColorOsMiniPlayer(player, compact, collapseProgress, onExpand, onPrevious, onNext,
+        ColorOsMiniPlayer(player, compact, rememberUpdatedState(collapseProgress), onExpand, onPrevious, onNext,
             onArtworkBoundsChanged, hideArtwork, modifier, colorOsBackdrop = colorOsBackdrop)
         return
     }
@@ -1834,7 +2326,7 @@ fun MiniPlayer(player: AudioPlayer, compact: Boolean, onExpand: () -> Unit,
 internal fun ColorOsMiniPlayer(
     player: AudioPlayer,
     compact: Boolean,
-    collapseProgress: Float,
+    collapseProgress: State<Float>,
     onExpand: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -1846,7 +2338,7 @@ internal fun ColorOsMiniPlayer(
 ) {
     val song = player.track
     val pointerKey = song?.let { "${it.platform.key}:${it.id}" } ?: "welcome"
-    val fraction = collapseProgress.coerceIn(0f, 1f)
+    val fraction = collapseProgress.value.coerceIn(0f, 1f)
     var drag by remember(pointerKey) { mutableFloatStateOf(0f) }
     val expandNow by rememberUpdatedState(onExpand)
     val nextNow by rememberUpdatedState(onNext)
@@ -1950,32 +2442,33 @@ internal fun ColorOsMiniPlayer(
                             modifier = Modifier.size(20.dp - 2.dp * fraction))
                     }
                 }
-                if (!compact) {
-                    val duration = player.duration.coerceAtLeast(0)
-                    IntentSlider(
-                        value = if (duration > 0) (player.position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
-                        onValueChange = {},
-                        modifier = Modifier.fillMaxWidth().height(16.dp),
-                        enabled = false,
-                        showThumb = false,
-                        materialBackdrop = false,
-                        playbackState = if (player.playing) IntentSliderPlaybackState.Playing
-                            else IntentSliderPlaybackState.Paused,
-                        size = IntentSliderSize.Small,
-                        horizontalPadding = 2.dp,
-                    )
-                } else {
-                    val progress = if (player.duration > 0)
-                        (player.position.toFloat() / player.duration).coerceIn(0f, 1f) else 0f
-                    val trackColor = COUITheme.colorScheme.divider
-                    val progressColor = COUITheme.colorScheme.primary
-                    Canvas(Modifier.fillMaxWidth().height(2.dp).clip(CircleShape)) {
-                        drawRect(trackColor)
-                        drawRect(progressColor,
-                            size = androidx.compose.ui.geometry.Size(size.width * progress, size.height))
-                    }
-                }
+                ColorOsMiniProgress(player, compact)
             }
+        }
+    }
+}
+
+/** Preserve the original native slider, but transport ticks only invalidate this leaf.
+ * The compact progress reads its state exclusively during drawing. */
+@Composable
+private fun ColorOsMiniProgress(player: AudioPlayer, compact: Boolean) {
+    if (!compact) {
+        val duration = player.duration.coerceAtLeast(0)
+        IntentSlider(
+            value = if (duration > 0) (player.position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
+            onValueChange = {}, modifier = Modifier.fillMaxWidth().height(16.dp), enabled = false,
+            showThumb = false, materialBackdrop = false,
+            playbackState = if (player.playing) IntentSliderPlaybackState.Playing else IntentSliderPlaybackState.Paused,
+            size = IntentSliderSize.Small, horizontalPadding = 2.dp,
+        )
+    } else {
+        val trackColor = COUITheme.colorScheme.divider
+        val progressColor = COUITheme.colorScheme.primary
+        Canvas(Modifier.fillMaxWidth().height(2.dp).clip(CircleShape)) {
+            val duration = player.duration
+            val progress = if (duration > 0) (player.position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+            drawRect(trackColor)
+            drawRect(progressColor, size = androidx.compose.ui.geometry.Size(size.width * progress, size.height))
         }
     }
 }
@@ -1992,23 +2485,23 @@ fun GlasmioLandscapeNavigationRail(
     val colors = LocalGlassColors.current
     val entries = listOf(
         Triple("home", "首页", SfSymbol.House),
-        Triple("playlists", "歌单", SfSymbol.MusicNoteList),
-        Triple("mine", "我的", SfSymbol.Heart),
+        Triple("brush", "刷歌", SfSymbol.MusicNote),
+        Triple("mine", "我的", SfSymbol.PersonFilled),
         Triple("settings", "设置", SfSymbol.Gearshape),
     )
     BoxWithConstraints(modifier.width(72.dp)) {
-        val rowHeight = ((maxHeight - 82.dp) / 4).coerceIn(30.dp, 56.dp)
-        val searchSize = rowHeight.coerceIn(36.dp, 52.dp)
+        val searchSize = maxHeight.coerceIn(1.dp, 48.dp)
+        val rowHeight = ((maxHeight - searchSize - 28.dp) / entries.size).coerceIn(30.dp, 56.dp)
         val selectedIndex = entries.indexOfFirst { it.first == selectedKey }
         val selectedOffset by animateDpAsState(
             targetValue = (rowHeight + 3.dp) * selectedIndex.coerceAtLeast(0),
             animationSpec = spring(), label = "sideSelection")
-        Column(horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            GlassSurface(modifier = Modifier.fillMaxWidth(),
+        Column(Modifier.heightIn(max = maxHeight), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (maxHeight >= 80.dp) 8.dp else 0.dp)) {
+            GlassSurface(modifier = Modifier.weight(1f, fill = false).fillMaxWidth(),
                 backdrop = backdrop, shape = Capsule(), style = GlassSurfaceStyle.Navigation,
                 material = NavigationGlassMaterial.RegularLarge, sampleBackdrop = true) {
-                Box(Modifier.fillMaxWidth().padding(vertical = 7.dp, horizontal = 5.dp)) {
+                Box(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 7.dp, horizontal = 5.dp)) {
                     if (selectedIndex >= 0) Box(Modifier.fillMaxWidth().offset(y = selectedOffset)
                         .height(rowHeight).clip(Capsule()).background(colors.accent.copy(alpha = .19f)))
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -2050,7 +2543,8 @@ private fun appStandaloneRowBackground(): Modifier =
 
 /** Overflow-only scrolling. COUI MarqueeText and GlasmioToolbarTitle supply the two timing profiles. */
 @Composable
-internal fun Modifier.appTextMarquee(): Modifier = if (LocalColorOsFluidStyle.current) {
+internal fun Modifier.appTextMarquee(): Modifier = if (!LocalPageMotionAllowed.current || !MusicRuntime.isForeground) this
+else if (LocalColorOsFluidStyle.current) {
     basicMarquee(iterations = Int.MAX_VALUE, repeatDelayMillis = 0, initialDelayMillis = 1000,
         spacing = MarqueeSpacing(80.dp), velocity = 25.dp)
 } else basicMarquee(iterations = Int.MAX_VALUE, repeatDelayMillis = 1800, initialDelayMillis = 650)
@@ -2058,9 +2552,27 @@ internal fun Modifier.appTextMarquee(): Modifier = if (LocalColorOsFluidStyle.cu
 
 /** Pride-lee settings/Download port, rendered exclusively with existing Glasmio / COUI controls. */
 @Composable
+private fun BatchDownloadRow(song: MusicTrack, selected: Boolean, onToggle: () -> Unit) {
+    val eligible = SongDownloads.canDownload(song)
+    AppListRow(song.title, subtitle = song.artist + if (!eligible) " · 已是本地文件" else "",
+        modifier = appStandaloneRowBackground().semantics {
+            stateDescription = if (!eligible) "不可下载" else if (selected) "已选择" else "未选择"
+        },
+        showTopSeparator = false, showDisclosure = false,
+        leading = { Artwork(song.cover, song.platform, song.title, Modifier.size(42.dp), track = song) },
+        trailing = {
+            AppButton(onClick = onToggle, enabled = eligible, size = GlasmioButtonSize.Small) {
+                Text(if (!eligible) "本地" else if (selected) "已选" else "选择")
+            }
+        }, onClick = { if (eligible) onToggle() })
+}
+
+@Composable
 internal fun DownloadSettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                                     collapse: () -> Float) {
     val settings = user.downloadSettings
+    val context = LocalContext.current.applicationContext
+    LaunchedEffect(context) { SongDownloads.restore(context) }
     var editing by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf("") }
     var issue by remember { mutableStateOf("") }
@@ -2078,13 +2590,17 @@ internal fun DownloadSettingsScreen(user: UserData, state: LazyListState, paddin
                     val quality = DownloadQuality.entries.first { it.label == label }
                     user.updateDownloadSettings(user.downloadSettings.copy(quality = quality))
                 }
+                AppSwitchPreference(title = { Text("自动降低下载音质") },
+                    description = "所选音质不可用时，依次尝试更低音质",
+                    checked = settings.allowLowerQuality,
+                    onCheckedChange = { user.updateDownloadSettings(user.downloadSettings.copy(allowLowerQuality = it)) })
                 AppListRow("文件命名格式", subtitle = settings.template,
                     onClick = { editing = "template"; draft = settings.template; issue = "" },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
             }
         }
         item {
-            InfoNote("Android 13 及以上使用系统下载目录（Download）及其子目录。仅下载拥有授权的音频；下载使用当前已配置的 LX 音源和所选音质，音源不支持时不会自动切换音源或降低音质。")
+            InfoNote("Android 13 及以上使用系统下载目录（Download）及其子目录。仅下载拥有授权的音频；开启自动降低下载音质后，仅在本次任务内依次尝试更低档位，不更改默认音质或切换音源。关闭时严格使用所选音质。")
         }
         item { AppPreferenceGroupTitle("附加选项") }
         item {
@@ -2125,14 +2641,21 @@ internal fun DownloadSettingsScreen(user: UserData, state: LazyListState, paddin
                         DownloadStatus.COMPLETED -> "已完成"
                         DownloadStatus.ERROR -> "下载失败"
                         DownloadStatus.CANCELLED -> "已取消"
+                        DownloadStatus.INTERRUPTED -> "已中断 · 可重试"
                     }
                     AppListRow(task.title, subtitle = "${task.quality.label} · $status\n${task.message}",
                         showTopSeparator = index != 0,
                         trailing = {
-                            AppIconButton(onClick = { if (task.active) SongDownloads.cancel(key) else SongDownloads.dismiss(key) },
-                                size = 36.dp) {
-                                AppIcon(if (task.active) "xmark" else "trash",
-                                    if (task.active) "取消下载" else "移除任务记录", size = 16.dp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (task.status in setOf(DownloadStatus.INTERRUPTED, DownloadStatus.ERROR, DownloadStatus.CANCELLED))
+                                    AppIconButton(onClick = { SongDownloads.retry(context, key) }, size = 36.dp) {
+                                        AppIcon("arrow.clockwise", "重试下载", size = 16.dp)
+                                    }
+                                AppIconButton(onClick = { if (task.active) SongDownloads.cancel(key) else SongDownloads.dismiss(key) },
+                                    size = 36.dp) {
+                                    AppIcon(if (task.active) "xmark" else "trash",
+                                        if (task.active) "取消下载" else "移除任务记录", size = 16.dp)
+                                }
                             }
                         })
                 }

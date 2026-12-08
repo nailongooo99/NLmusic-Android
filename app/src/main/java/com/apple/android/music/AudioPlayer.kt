@@ -14,6 +14,9 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +29,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.util.Log
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -46,6 +50,9 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 
+// [PERF-P0-3] Coalesce window for playback-queue persistence; writes never run on a media callback.
+private const val QUEUE_PERSIST_DELAY_MS = 6_000L
+
 /**
  * The LX Mobile playback chain uses react-native-track-player (Android: ExoPlayer), not
  * android.media.MediaPlayer. Keep local SAF URIs and HTTPS media in the same buffered player,
@@ -59,6 +66,32 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     // do not catch a server that connects but keeps the player buffering indefinitely.
     private val bufferingHandler = Handler(Looper.getMainLooper())
     private var bufferingTimeout: Runnable? = null
+    // Monotonic deadline, shared by the UI, player and background media-service tick.
+    var sleepDeadline by mutableLongStateOf(0L)
+        private set
+    private val sleepTimerCallback = Runnable { checkSleepTimer() }
+    fun scheduleSleepTimer(minutes: Int) {
+        require(minutes in 1..180)
+        cancelSleepTimer()
+        sleepDeadline = SystemClock.elapsedRealtime() + minutes * 60_000L
+        bufferingHandler.postDelayed(sleepTimerCallback, minutes * 60_000L)
+    }
+    fun cancelSleepTimer() {
+        bufferingHandler.removeCallbacks(sleepTimerCallback)
+        sleepDeadline = 0L
+    }
+    internal fun checkSleepTimer() {
+        if (sleepDeadline == 0L || SystemClock.elapsedRealtime() < sleepDeadline) return
+        cancelSleepTimer()
+        MusicRuntime.cancelPendingPlaybackForSleep()
+        clearPreload()
+        discardStage()
+        pause()
+        // Stop further reads while retaining Media3's position for an explicit resume.
+        engine?.stop()
+        showMessage("睡眠定时已结束，已停止播放")
+        MediaPlaybackService.notifyPlayerChanged()
+    }
     private fun clearBufferingTimeout() {
         bufferingTimeout?.let(bufferingHandler::removeCallbacks)
         bufferingTimeout = null
@@ -71,10 +104,40 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     internal var queueGeneration: Long = 0L
         private set
     private fun markQueueChanged() { queueRevision++ }
+    // [PERF-P0-3] Queue mutations only bump a dirty revision. Full JSON serialization and the
+    // SharedPreferences write are coalesced by a main-looper debounce and executed on IO, so a
+    // media listener callback never pays the O(n) cost of a long queue.
+    private data class QueueSnapshot(
+        val items: List<MusicTrack>, val current: MusicTrack?,
+        val history: List<MusicTrack>, val pending: List<MusicTrack>, val revision: Long
+    )
+    private val queuePersistHandler = Handler(Looper.getMainLooper())
+    private val queuePersistRunnable = Runnable { flushQueuePersist() }
+    private var queuePersistScheduled = false
+    private val queuePersistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     private fun persistQueueIfChanged() {
+        if (persistedQueueRevision == queueRevision || queuePersistScheduled) return
+        queuePersistScheduled = true
+        queuePersistHandler.removeCallbacks(queuePersistRunnable)
+        queuePersistHandler.postDelayed(queuePersistRunnable, QUEUE_PERSIST_DELAY_MS)
+    }
+
+    /** Called on the main looper; captures a cheap snapshot, then serializes on IO. */
+    private fun flushQueuePersist(final: Boolean = false) {
+        queuePersistScheduled = false
+        queuePersistHandler.removeCallbacks(queuePersistRunnable)
         if (persistedQueueRevision == queueRevision) return
-        library.savePlaybackQueue(queue, queueIdentity ?: track, shuffleHistory.toList(), shufflePending)
-        persistedQueueRevision = queueRevision
+        val snapshot = QueueSnapshot(queue.toList(), queueIdentity ?: track,
+            shuffleHistory.toList(), shufflePending, queueRevision)
+        queuePersistScope.launch {
+            val ok = runCatching {
+                library.savePlaybackQueue(snapshot.items, snapshot.current, snapshot.history, snapshot.pending)
+            }.isSuccess
+            if (ok && !final) withContext(Dispatchers.Main.immediate) {
+                if (persistedQueueRevision < snapshot.revision) persistedQueueRevision = snapshot.revision
+            }
+        }
     }
     internal fun extendQueue(items: List<MusicTrack>) {
         val added = items.filterNot { song -> queue.any { it.sameSong(song) } }.distinctBy { "${it.platform.key}:${it.id}" }
@@ -218,6 +281,8 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     var onTrackRequest: ((MusicTrack) -> Unit)? = null
     var onRemotePlaybackFailure: ((MusicTrack, String) -> Unit)? = null
     var onPlaybackReady: ((MusicTrack) -> Unit)? = null
+    var onPreviewReady: ((MusicTrack, Long) -> Boolean)? = null
+    var onPreviewInterrupted: (() -> Unit)? = null
     var onResolveNextTrack: (suspend (MusicTrack) -> MusicTrack?)? = null
     var onTransitionPromoted: ((MusicTrack) -> Unit)? = null
 
@@ -270,8 +335,12 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         if (justInTime && settings.transitionMode == SongTransition.NONE) return
         val candidate = upcoming().firstOrNull()?.takeUnless { it.sameSong(current) } ?: return
         val local = candidate.playableUri.startsWith("content://")
+        // A repaired source is resolved against the original queue identity at handoff.
+        if (!local && library.libraryAudioSource(candidate)?.let {
+                MusicRuntime.verifiedVersionMatch(candidate, it)
+            } == true) return
         if (!local && !NextTrackPolicy.canPreload(context, settings.preloadOnMetered)) return
-        val identity = "${current.platform.key}:${current.id}/${candidate.platform.key}:${candidate.id}/${settings.quality}/${settings.musicSource}"
+        val identity = "${current.platform.key}:${current.id}/${candidate.platform.key}:${candidate.id}/${settings.quality}/${settings.musicSource}/${settings.sourceRunMode.name}/${library.customScriptUrls.toList().hashCode()}"
         if (preloadKey == identity) return
         clearPreload()
         preloadKey = identity
@@ -279,7 +348,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         preloadJob = nextScope.launch {
             try {
                 // Resolve on the existing LX/CurrentMusic service chain; never change queue.
-                val resolved = if (local || SafeNet.validAudio(candidate.playableUri)) candidate
+                val resolved = if (local || (!library.hasCustomAudioSources && SafeNet.validAudio(candidate.playableUri))) candidate
                     else resolver?.invoke(candidate) ?: return@launch
                 currentCoroutineContext().ensureActive()
                 if (preloadKey != identity || track?.sameSong(current) != true ||
@@ -287,7 +356,8 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                 preloadedTrack = resolved
                 if (settings.preloadNext && SafeNet.validHttps(resolved.playableUri)) {
                     withContext(Dispatchers.IO) {
-                        MusicResourceCache.registerAudio(context, resolved, settings.quality, settings.musicSource)
+                        if (!library.hasCustomAudioSources)
+                            MusicResourceCache.registerAudio(context, resolved, settings.quality, settings.musicSource)
                     }
                     MusicResourceCache.prefetch(context, resolved.playableUri, settings.preloadOnMetered)
                 }
@@ -297,7 +367,9 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     private fun preloaded(candidate: MusicTrack): MusicTrack =
-        preloadedTrack?.takeIf { it.sameSong(candidate) } ?: candidate
+        library.withLibraryCover(preloadedTrack?.takeIf { it.sameSong(candidate) } ?:
+            if (library.hasCustomAudioSources && !candidate.playableUri.startsWith("content://"))
+                candidate.copy(playableUri = "") else candidate)
 
     /** A staged decoder can safely overlap only after Media3 declares it READY. */
     private fun tickTransition() {
@@ -307,7 +379,9 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         if (mode == SongTransition.NONE || this.mode == PlaybackMode.REPEAT_ONE ||
             !playing || current.playbackState != Player.STATE_READY) { discardStage(); return }
         val upcoming = upcoming().firstOrNull()?.takeUnless { it.sameSong(track ?: return) }
-        if (upcoming == null) { discardStage(); return }
+        if (upcoming == null || library.libraryAudioSource(upcoming)?.let {
+                MusicRuntime.verifiedVersionMatch(upcoming, it)
+            } == true) { discardStage(); return }
         if (staged != null && staged?.song?.sameSong(upcoming) != true) discardStage()
         val remaining = current.duration - current.currentPosition
         if (current.duration <= 2000L || remaining > 14_000L || remaining <= 0L) return
@@ -333,7 +407,14 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         staged = next
         secondary.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
-                if (staged === next && state == Player.STATE_READY) next.ready = true
+                if (staged === next && state == Player.STATE_READY) {
+                    // A preview must go through the regular fallback path instead of crossfade promotion.
+                    if (!song.playableUri.startsWith("content://") &&
+                        PreviewDurationPolicy.isPreview(secondary.duration, song.duration)) {
+                        failedStageKey = stageKey(song)
+                        nextScope.launch { if (staged === next) discardStage() }
+                    } else next.ready = true
+                }
             }
             override fun onPlayerError(error: PlaybackException) {
                 if (staged === next) {
@@ -452,10 +533,21 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         private set
     var position by mutableIntStateOf(0)
         private set
+    // Visual clock invalidation only; never affects Media3 or the playback queue.
+    internal var lyricClockRevision by mutableLongStateOf(0L)
+        private set
     var duration by mutableIntStateOf(0)
         private set
-    var message by mutableStateOf("")
-        private set
+    private var messageState by mutableStateOf("")
+    // A burst of messages before the next Compose frame must not overwrite visible notices.
+    private val statusEvents = Channel<String>(capacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    internal val statusMessages = statusEvents.receiveAsFlow()
+    var message: String
+        get() = messageState
+        private set(value) {
+            messageState = value
+            if (value.isNotBlank()) statusEvents.trySend(value)
+        }
 
     fun setQueue(items: List<MusicTrack>) {
         queueGeneration++
@@ -467,16 +559,22 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     /** Restore only the compact player state; the last song never starts playing by itself. */
-    fun restoreLastTrack(song: MusicTrack?) {
+    suspend fun restoreLastTrack(song: MusicTrack?) {
         if (track != null) return
-        val restored = library.restoredQueueCurrent() ?: song ?: return
-        queueState = library.restoredQueue().ifEmpty { library.recent.toList().ifEmpty { listOf(restored) } }
+        val recentSnapshot = library.recent.toList()
+        val (savedTrack, savedQueue, savedShuffle) = withContext(Dispatchers.IO) {
+            Triple(library.restoredQueueCurrent(), library.restoredQueue(),
+                library.restoredShuffleHistory() to library.restoredShufflePending())
+        }
+        if (track != null) return
+        val restored = savedTrack ?: song ?: return
+        queueState = savedQueue.ifEmpty { recentSnapshot.ifEmpty { listOf(restored) } }
             .distinctBy { "${it.platform.key}:${it.id}" }
         track = restored
         queueIdentity = restored
         shuffleHistory.clear()
-        shuffleHistory.addAll(library.restoredShuffleHistory())
-        shufflePending = library.restoredShufflePending()
+        shuffleHistory.addAll(savedShuffle.first)
+        shufflePending = savedShuffle.second
         restoredTrackKey = "${restored.platform.key}:${restored.id}"
         restoredPositionMs = library.savedPosition(restored).coerceAtMost(restored.duration
             .takeIf { it > 0 }?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt() ?: Int.MAX_VALUE)
@@ -560,14 +658,9 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     private fun createEngine(song: MusicTrack, requestAudioFocus: Boolean,
                              speculative: Boolean = false, stageGate: StageGate = StageGate()): ExoPlayer {
         val local = song.playableUri.startsWith("content://")
-        // LX Mobile's TrackPlayer sends a mobile User-Agent, not a forced platform
-            // Referer. Third-party audio CDNs may reject a mismatched Referer with 403.
-        val http = DefaultHttpDataSource.Factory()
-                .setUserAgent("Mozilla/5.0 (Linux; Android 10; Pixel 3) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/79.0.3945.79 Mobile Safari/537.36")
-                .setConnectTimeoutMs(10_000)
-                .setReadTimeoutMs(25_000)
-                .setAllowCrossProtocolRedirects(false) // Never silently downgrade HTTPS.
-                .setDefaultRequestProperties(if (local) emptyMap() else mapOf("Accept" to "*/*"))
+        // LX's mobile User-Agent plus the existing download route's QQ referer,
+        // scoped to QQ-owned CDN hosts only, not arbitrary configured sources.
+        val http = SourceTransport.mediaFactory(10_000, 25_000, song.platform)
         // Only speculative streaming is throttled on gestures. The active player
         // must NEVER block inside a media read: that would make audio stutter.
         val upstream: DataSource.Factory = if (speculative) DataSource.Factory {
@@ -617,10 +710,15 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                     else clearBufferingTimeout()
                     when (state) {
                         Player.STATE_READY -> {
-                            onPlaybackReady?.invoke(song)
-                            schedulePreload()
                             val available = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
                             if (available != null) duration = available.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                            if (available != null && !local && onPreviewReady?.invoke(song, available) == true) {
+                                player.playWhenReady = false
+                                MediaPlaybackService.notifyPlayerChanged()
+                                return
+                            }
+                            onPlaybackReady?.invoke(song)
+                            schedulePreload()
                             if (resumePending) {
                                 resumePending = false
                                 val safeResume = savedPosition.toLong().coerceAtMost(
@@ -650,8 +748,17 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                     else clearBufferingTimeout()
                 }
 
+                override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                    if (engine === player) lyricClockRevision++
+                }
+
+                override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
+                    if (engine === player) lyricClockRevision++
+                }
+
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (engine !== player) return
+                    lyricClockRevision++
                     if (playing != isPlaying) {
                         // Account for the final audible fraction on pause, focus loss
                         // or buffering without waiting for the next service tick.
@@ -689,7 +796,8 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         if (SafeNet.validAudio(song.playableUri)) {
             val quality = library.settings.quality
             val source = library.settings.musicSource
-            nextScope.launch(Dispatchers.IO) { MusicResourceCache.registerAudio(context, song, quality, source) }
+            if (!library.hasCustomAudioSources)
+                    nextScope.launch(Dispatchers.IO) { MusicResourceCache.registerAudio(context, song, quality, source) }
         }
         return MediaItem.Builder().setUri(Uri.parse(song.playableUri)).apply {
                 if (!song.playableUri.startsWith("content://") && Uri.parse(song.playableUri).path.orEmpty().endsWith(".m3u8", ignoreCase = true))
@@ -729,11 +837,11 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             attachActiveListener(player, song, savedPosition)
             val item = mediaItem(song)
             player.setMediaItem(item)
+            MediaPlaybackService.start(context)
             player.prepare()
             player.playWhenReady = true
             library.addRecent(song)
             persistQueueIfChanged()
-            MediaPlaybackService.start(context)
             MediaPlaybackService.notifyPlayerChanged()
             true
         } catch (error: Exception) {
@@ -746,14 +854,19 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
 
     private fun describeFailure(error: PlaybackException, local: Boolean): String {
         val contextText = if (local) "本地文件" else "在线音源"
-        val reason = when (error.errorCode) {
+        val nonAudio = generateSequence<Throwable>(error) { it.cause }.take(8)
+            .any { it is NonAudioResponseException }
+        val reason = if (!local && nonAudio) "音源返回登录、授权或错误页面，并非音频文件"
+            else when (error.errorCode) {
             PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "服务器拒绝请求或音源链接已过期"
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "网络连接中断或超时"
             PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> if (local) "文件已移动或读取授权失效" else "音频链接不存在"
             PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
             PlaybackException.ERROR_CODE_DECODING_FAILED,
-            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED -> "该文件的封装格式或解码器在当前设备上不可用"
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED -> if (local)
+                "该文件的封装格式或解码器在当前设备上不可用"
+                else "音源封装或编码不可用，将优先尝试标准音质与其他已配置音源"
             else -> "音频格式、读取权限或数据流异常"
         }
         val status = httpStatus(error)?.let { "；HTTP $it" }.orEmpty()
@@ -774,6 +887,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     fun showMessage(text: String) { message = text }
 
     fun playCurrent() {
+        onPreviewInterrupted?.invoke()
         val player = engine ?: return
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
         if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
@@ -795,6 +909,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     fun pause() {
+        onPreviewInterrupted?.invoke()
         persistExitProgress()
         library.statistics.finish()
         engine?.pause()
@@ -809,6 +924,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     /** The foreground media service is the only recurring caller of this method.
      * Explicit seek, pause and lifecycle saves may also request an immediate sample. */
     fun refreshProgress() {
+        checkSleepTimer()
         engine?.let { player ->
             if (player.playbackState != Player.STATE_IDLE) {
                 val sampled = when {
@@ -839,10 +955,17 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
 
     /** Side-effect-free clock for the optional desktop lyric window. Never posts UI state. */
     fun positionForLyrics(): Int = engine?.let { player ->
-        if (player.playbackState != Player.STATE_IDLE && player.currentPosition >= 0L)
-            player.currentPosition.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        else position
+        val sample = if (player.playbackState != Player.STATE_IDLE) player.currentPosition else -1L
+        if (sample >= 0L) sample.coerceAtMost(Int.MAX_VALUE.toLong()).toInt() else position
     } ?: position
+
+    /** Sample on the application looper at a low frequency; rendering interpolates locally. */
+    internal fun lyricClockAnchor(nowMs: Long): PlaybackUiAnchor {
+        val current = engine
+        return PlaybackUiAnchor(positionForLyrics().toLong(), nowMs,
+            current?.isPlaying == true, current?.playbackParameters?.speed ?: 1f,
+            duration.toLong(), lyricClockRevision)
+    }
 
     fun updateAudioFocusPreference() {
         engine?.setAudioAttributes(AudioAttributes.Builder()
@@ -854,6 +977,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         val target = if (duration > 0) ms.coerceIn(0, duration) else ms.coerceAtLeast(0)
         discardStage()
         engine?.seekTo(target.toLong())
+        lyricClockRevision++
         position = target
         MediaPlaybackService.notifyPlayerChanged()
     }
@@ -884,7 +1008,11 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     fun release() {
+        cancelSleepTimer()
         persistExitProgress()
+        // [PERF-P0-3] onStop/onDestroy final flush: cancel the debounce and write the last
+        // revision on IO so no queue change is lost when the player is torn down.
+        flushQueuePersist(final = true)
         library.statistics.finish()
         MusicRuntime.desktopLyrics(context).onTrackChanged(null)
         releaseEngine()
@@ -896,6 +1024,8 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         onTrackRequest = null
         onRemotePlaybackFailure = null
         onPlaybackReady = null
+        onPreviewReady = null
+        onPreviewInterrupted = null
         onResolveNextTrack = null
         onTransitionPromoted = null
     }

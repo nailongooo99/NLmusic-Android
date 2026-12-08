@@ -135,4 +135,16 @@ class PlaylistLinksTest {
         val url = "https://future.a.y.qq.com/n3/other/pages/details/playlist.html?id=8956954060"
         assertEquals("8956954060", PlaylistLinks.resolve(url, Platform.NETEASE)?.id)
     }
+    @Test fun exactKugouGcidShareAndMixedIds() = kotlinx.coroutines.runBlocking {
+        val url = "https://m.kugou.com/songlist/gcid_3zm51j3qz1z08c/?src_cid=3zm51j3qz1z08c&uid=1163050656&chl=message&iszlist=1"
+        val c = PlaylistLinks.resolve(url, Platform.NETEASE)
+        assertEquals(Platform.KUGOU, c?.platform)
+        assertEquals("kg-gcid-3zm51j3qz1z08c", c?.id)
+        assertEquals("https://m.kugou.com/songlist/gcid_3zm51j3qz1z08c/", c?.officialUrl)
+        val mixed = PlaylistLinks.parse("https://m3ws.kugou.com/zlist.html?global_collection_id=abc&chain=def", Platform.QQ)
+        assertEquals("kg-mix-abc.def", mixed?.id)
+        assertEquals("https://m3ws.kugou.com/share/index.php?global_collection_id=abc&chain=def", mixed?.officialUrl)
+        assertNull(PlaylistLinks.parse("https://m.kugou.com.evil.test/songlist/gcid_abc/", Platform.QQ))
+        assertNull(PlaylistLinks.parse("https://music.163.com/song?id=123", Platform.NETEASE))
+    }
 }

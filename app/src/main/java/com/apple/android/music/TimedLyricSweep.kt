@@ -44,3 +44,27 @@ internal class TimedLyricSweep(private val words: List<LyricWord>, private val w
         if (overlap) fraction(now, words[wordIndex]) * (widths[wordIndex] + 2f * feather) - 2f * feather
         else lineEdge - offsets[wordIndex]
 }
+
+/** Media-time lift and sustained emphasis, following CurrentMusicX's word-motion envelope. */
+internal object TimedWordMotion {
+    private fun smooth(x: Float): Float = x * x * (3f - 2f * x)
+
+    fun envelope(now: Long, word: LyricWord): Float {
+        if (word.durationMs <= 0 || now <= word.startMs) return 0f
+        val elapsed = now - word.startMs
+        val rise = (word.durationMs * .45f).coerceIn(60f, 460f)
+        val release = (word.durationMs * .22f).coerceIn(100f, 280f)
+        if (elapsed >= word.durationMs + release) return 0f
+        return smooth((elapsed / rise).coerceIn(0f, 1f)) *
+            (1f - smooth(((elapsed - word.durationMs) / release).coerceIn(0f, 1f)))
+    }
+
+    fun emphasis(word: LyricWord): Float {
+        if (word.durationMs < 1000 || word.text.isBlank()) return 0f
+        val count = word.text.codePointCount(0, word.text.length)
+        return if (word.text.any { it in '\u3400'..'\u9fff' || it in '\u3040'..'\u30ff' ||
+                it in '\uac00'..'\ud7af' } || count in 2..7) {
+            (word.durationMs / 2200f).coerceAtMost(1f) * .055f
+        } else 0f
+    }
+}

@@ -1,6 +1,7 @@
 package com.apple.android.music
 
 import android.content.Context
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -30,7 +31,8 @@ enum class Platform(val key: String, val title: String, val logoUrl: String, val
         "https://www.kuwo.cn/"),
     MIGU("mg", "咪咕音乐",
         "https://app-center.cdn.bcebos.com/appcenter/sts/pcfile/1627791583/68381a3d88067f17dc369c8ac271c32a.png",
-        "https://music.migu.cn/");
+        "https://music.migu.cn/"),
+    QISHUI("qs", "汽水音乐", "", "https://music.douyin.com/");
 }
 
 enum class SortType(val label: String) { RECOMMEND("推荐"), HOT("最热"), NEW("最新"), COLLECT("热藏"), RISE("飙升") }
@@ -53,6 +55,7 @@ fun Platform.availableSorts(): List<SortType> = when (this) {
     Platform.KUGOU -> SortType.entries
     Platform.KUWO -> listOf(SortType.HOT, SortType.NEW)
     Platform.MIGU -> listOf(SortType.RECOMMEND)
+    Platform.QISHUI -> listOf(SortType.RECOMMEND)
 }
 
 /** CurrentMusicX transition choices; OFF never starts a second decoder. */
@@ -78,21 +81,28 @@ data class MusicCollection(
             Platform.KUGOU -> "https://www.kugou.com/yy/rank/home/1-$id.html"
             Platform.KUWO -> "https://www.kuwo.cn/rankList"
             Platform.MIGU -> "https://music.migu.cn/v3/music/top/"
+            Platform.QISHUI -> "https://music.douyin.com/playlist/$id"
         }
         CollectionKind.PLAYLIST -> when (platform) {
             Platform.QQ -> "https://y.qq.com/n/ryqq/playlist/$id"
             Platform.NETEASE -> "https://music.163.com/#/playlist?id=$id"
             Platform.KUGOU -> when {
+                id.startsWith("kg-gcid-") -> "https://m.kugou.com/songlist/gcid_${id.removePrefix("kg-gcid-")}/"
+                id.startsWith("kg-mix-") -> PlaylistLinks.mixedParts(id)?.let { (global, chain) ->
+                    "https://m3ws.kugou.com/share/index.php?global_collection_id=$global&chain=$chain"
+                }.orEmpty()
                 id.startsWith("kg-chain-") -> "https://m.kugou.com/share/?chain=${id.removePrefix("kg-chain-")}"
                 id.startsWith("kg-global-") -> "https://m3ws.kugou.com/share/index.php?global_collection_id=${id.removePrefix("kg-global-")}"
+                id.startsWith("kg-account-") -> ""
                 id.startsWith("kg-code-") -> "https://www.kugou.com/"
                 else -> "https://www.kugou.com/yy/special/single/$id.html"
             }
             Platform.KUWO -> if (id.startsWith("kw-bd-")) {
                 val parts = id.removePrefix("kw-bd-").split('-', limit = 2)
                 "https://h5app.kuwo.cn/m/bodian/collection.html?source=${parts.first()}&playlistId=${parts.last()}"
-            } else "https://www.kuwo.cn/playlist_detail/$id"
+            } else "https://www.kuwo.cn/playlist_detail/${id.substringAfterLast("__")}"
             Platform.MIGU -> "https://music.migu.cn/v3/music/playlist/$id"
+            Platform.QISHUI -> "https://music.douyin.com/playlist/$id"
         }
     }
 }
@@ -104,7 +114,8 @@ data class MusicTrack(
 ) {
     fun toJson() = JSONObject().put("id", id).put("title", title).put("artist", artist)
         .put("platform", platform.key).put("cover", cover)
-        .put("playableUri", playableUri).put("duration", duration).put("extra", extra)
+        .put("playableUri", if (platform == Platform.QISHUI && !playableUri.startsWith("content://")) "" else playableUri)
+        .put("duration", duration).put("extra", extra)
     companion object {
         fun fromJson(j: JSONObject): MusicTrack = MusicTrack(
             id = j.optString("id"), title = j.optString("title"),
@@ -132,12 +143,35 @@ data class DesktopLyricPreferences(
     val vertical: String = "top",
     val offsetX: Int = 0,
     val offsetY: Int = 90,
+    val unplayedColor: String = "auto",
 )
+
+/** Full-screen lyric appearance; "auto" retains the existing theme-native ink. */
+data class PlayerLyricPreferences(
+    val fontSize: Int = 30,
+    val playedColor: String = "auto",
+    val unplayedColor: String = "auto",
+    val clearBlurWhileBrowsing: Boolean = true,
+) {
+    internal fun normalized() = copy(
+        fontSize = LyricDisplayPolicy.normalizePlayerFontSize(fontSize),
+        playedColor = LyricDisplayPolicy.normalizeColor(playedColor),
+        unplayedColor = LyricDisplayPolicy.normalizeColor(unplayedColor),
+    )
+}
 
 data class Preferences(
     val theme: String = "跟随系统",
+    val themeColor: String = "默认白色",
+    val monetEnabled: Boolean = false,
+    val monetWallpaper: Boolean = true,
+    val customAccent: String = "#0088FF",
+    val brushBlurStrength: Int = 3,
     val uiStyle: String = "ColorOS流体",
     val columns: Int = 3,
+    val homeGrid: Boolean = false,
+    val thirdPartyNetworkProtection: Boolean = false,
+    val tapHaptics: Boolean = true,
     val floatingBarLabelMode: String = "图标+文本",
     val liquidGlassEnabled: Boolean = false,
     val couiBlurEnabled: Boolean = true,
@@ -150,6 +184,7 @@ data class Preferences(
     val pauseOnBluetoothDisconnect: Boolean = true,
     val transitionMode: SongTransition = SongTransition.NONE,
     val preloadNext: Boolean = true,
+    val keepPlayerScreenOn: Boolean = true,
     val preloadOnMetered: Boolean = false,
     val rememberProgress: Boolean = true,
     val simultaneousPlayback: Boolean = true,
@@ -158,9 +193,13 @@ data class Preferences(
     val bluetoothFullLyrics: Boolean = false,
     val desktop: DesktopLyricPreferences = DesktopLyricPreferences(),
     val quality: String = "FLAC",
-    val hotSearch: Boolean = true,
+    val hotSearch: Boolean = false,
+    val defaultSearchAllPlatforms: Boolean = false,
+    val sourceRunMode: SourceRunMode = SourceRunMode.CLOUD_FIRST,
     val searchHistory: Boolean = true,
-    val uiScalePercent: Int = 100
+    val uiScalePercent: Int = 90,
+    val refreshRateHz: Int = 0, // 0 follows the system frame-rate policy.
+    val playerLyrics: PlayerLyricPreferences = PlayerLyricPreferences(),
 )
 
 /** Only app-owned preferences and track metadata are saved; cloud scripts never go into UI state. */
@@ -182,6 +221,7 @@ class UserData(context: Context) {
             embedTranslation = boolPreference("download.translation", true),
             embedRomanization = boolPreference("download.romanization", true),
             embedEnhanced = boolPreference("download.enhanced", true),
+            allowLowerQuality = boolPreference("download.allowLowerQuality", true),
         ))
     }
     internal val downloadSettings: DownloadPreferences get() = downloadSettingsState.value
@@ -198,7 +238,8 @@ class UserData(context: Context) {
             .putBoolean("download.lyrics", saved.embedLyrics)
             .putBoolean("download.translation", saved.embedTranslation)
             .putBoolean("download.romanization", saved.embedRomanization)
-            .putBoolean("download.enhanced", saved.embedEnhanced).apply()
+            .putBoolean("download.enhanced", saved.embedEnhanced)
+            .putBoolean("download.allowLowerQuality", saved.allowLowerQuality).apply()
         downloadSettingsState.value = saved
     }
     private val localStore = LocalPlaylistStore(appContext)
@@ -246,9 +287,17 @@ class UserData(context: Context) {
     var settings by mutableStateOf(
         Preferences(
             theme = stringPreference("theme", "跟随系统"),
+            themeColor = stringPreference("themeColor", "默认白色").takeIf { it in ThemeColors.presets } ?: "默认白色",
+            monetEnabled = boolPreference("monetEnabled", false),
+            monetWallpaper = boolPreference("monetWallpaper", true),
+            customAccent = ThemeColors.normalize(stringPreference("customAccent", "#0088FF")),
+            brushBlurStrength = intPreference("brushBlurStrength", 3).coerceIn(0, 100),
             uiStyle = stringPreference("uiStyle", "ColorOS流体")
                 .takeIf { it in setOf("iOS液态玻璃", "ColorOS流体") } ?: "ColorOS流体",
             columns = intPreference("columns", 3).coerceIn(2, 4),
+            homeGrid = boolPreference("homeGrid", false),
+            thirdPartyNetworkProtection = boolPreference("thirdPartyNetworkProtection", false),
+            tapHaptics = boolPreference("tapHaptics", true),
             floatingBarLabelMode = stringPreference("floatingBarLabelMode", "图标+文本")
                 .takeIf { it in setOf("图标+文本", "仅图标", "仅文本") } ?: "图标+文本",
             liquidGlassEnabled = safeGlassPreference(),
@@ -266,11 +315,18 @@ class UserData(context: Context) {
                 it.name == stringPreference("transitionMode", SongTransition.NONE.name)
             } ?: SongTransition.NONE,
             preloadNext = boolPreference("preloadNext", true),
+            keepPlayerScreenOn = boolPreference("keepPlayerScreenOn", true),
             preloadOnMetered = boolPreference("preloadOnMetered", false),
             rememberProgress = boolPreference("rememberProgress", true),
             simultaneousPlayback = boolPreference("simultaneousPlayback", true),
             lyricTranslation = boolPreference("lyricTranslation", true),
             lyricRomanization = boolPreference("lyricRomanization", true),
+            playerLyrics = PlayerLyricPreferences(
+                fontSize = intPreference("playerLyric.fontSize", 30),
+                playedColor = stringPreference("playerLyric.playedColor", "auto"),
+                unplayedColor = stringPreference("playerLyric.unplayedColor", "auto"),
+            clearBlurWhileBrowsing = boolPreference("playerLyric.clearBlurWhileBrowsing", true),
+            ).normalized(),
             bluetoothFullLyrics = boolPreference("bluetoothFullLyrics", false),
             desktop = DesktopLyricPreferences(
                 enabled = boolPreference("desktopLyric.enabled", false),
@@ -286,22 +342,33 @@ class UserData(context: Context) {
                 vertical = stringPreference("desktopLyric.vertical", "top"),
                 offsetX = intPreference("desktopLyric.offsetX", 0),
                 offsetY = intPreference("desktopLyric.offsetY", 90),
+                unplayedColor = LyricDisplayPolicy.normalizeColor(stringPreference("desktopLyric.unplayedColor", "auto")),
             ),
             quality = stringPreference("quality", "FLAC"),
-            hotSearch = boolPreference("hotSearch", true),
+            hotSearch = boolPreference("hotSearch", false),
+        defaultSearchAllPlatforms = boolPreference("defaultSearchAllPlatforms", false),
+        sourceRunMode = SourceRunMode.fromStored(stringPreference("sourceRunMode", SourceRunMode.CLOUD_FIRST.name)),
             searchHistory = boolPreference("searchHistory", true),
-            uiScalePercent = intPreference("uiScalePercent", 100).coerceIn(60, 120),
+            uiScalePercent = intPreference("uiScalePercent", 90).coerceIn(60, 120),
+            refreshRateHz = LyricDisplayPolicy.normalizeRate(intPreference("refreshRateHz", 0)),
         )
     )
         private set
     val favorites = mutableStateListOf<MusicTrack>()
+    // One snapshot-derived index covers every mutation path (restore, merge, toggle, import).
+    private val favoriteKeys by derivedStateOf { favorites.mapTo(HashSet()) { it.platform to it.id } }
     val recent = mutableStateListOf<MusicTrack>()
     val searches = mutableStateListOf<String>()
     val customScriptUrls = mutableStateListOf<String>()
+    val hasCustomAudioSources: Boolean get() = customScriptUrls.isNotEmpty()
+    val allowsCloudAudioSources: Boolean get() =
+        !hasCustomAudioSources || settings.sourceRunMode != SourceRunMode.CUSTOM_ONLY
     val importedPlaylists = mutableStateListOf<MusicCollection>()
     val preferredSources = mutableStateMapOf<String, MusicTrack>()
+    private var libraryMetadata by mutableStateOf<Map<String, LibraryMetadata>>(emptyMap())
 
     init {
+        SafeNet.configureProtection(settings.thirdPartyNetworkProtection)
         // Large preference JSON is decoded away from the first Compose frame. Publish each
         // collection in one state-list transaction so startup does not recompose per item.
         loadScope.launch {
@@ -312,31 +379,38 @@ class UserData(context: Context) {
             val loadedCollections = loadCollections()
             val loadedLocal = runCatching { localStore.collections() }.getOrDefault(emptyList())
             val loadedPreferred = loadPreferredSources()
+            val loadedMetadata = loadLibraryMetadata()
             withContext(Dispatchers.Main.immediate) {
                 favorites.addAll(loadedFavorites)
                 recent.addAll(loadedRecent)
                 searches.addAll(loadedSearches)
                 customScriptUrls.addAll(loadedSources)
+                if (customScriptUrls.isEmpty() && settings.thirdPartyNetworkProtection)
+                    updateSettings(settings.copy(thirdPartyNetworkProtection = false))
+                SafeNet.configureProtection(settings.thirdPartyNetworkProtection && customScriptUrls.isNotEmpty())
                 importedPlaylists.addAll(loadedCollections)
                 localPlaylists.addAll(loadedLocal)
                 loadedPreferred.forEach { preferredSources[it.originalKey] = it.track }
+                libraryMetadata = loadedMetadata
                 dataLoaded = true
             }
         }
-    }
-
-    /** Only reset the COUI preference at a fresh Activity launch, not on recomposition. */
-    internal fun restoreCouiBlurForLaunch() {
-        if (!settings.couiBlurEnabled) settings = settings.copy(couiBlurEnabled = true)
-        prefs.edit().putBoolean("couiBlurEnabled", true).apply()
     }
 
     fun updateSettings(next: Preferences, retryGlass: Boolean = false, retryCoui: Boolean = false) {
         val previous = settings
         val editor = prefs.edit()
             .putString("theme", next.theme)
+            .putString("themeColor", next.themeColor)
+            .putBoolean("monetEnabled", next.monetEnabled)
+            .putBoolean("monetWallpaper", next.monetWallpaper)
+            .putString("customAccent", ThemeColors.normalize(next.customAccent))
+            .putInt("brushBlurStrength", next.brushBlurStrength.coerceIn(0, 100))
             .putString("uiStyle", next.uiStyle.takeIf { it in setOf("iOS液态玻璃", "ColorOS流体") } ?: "ColorOS流体")
             .putInt("columns", next.columns)
+            .putBoolean("homeGrid", next.homeGrid)
+            .putBoolean("thirdPartyNetworkProtection", next.thirdPartyNetworkProtection && (customScriptUrls.isNotEmpty() || !dataLoaded))
+            .putBoolean("tapHaptics", next.tapHaptics)
             .putString("floatingBarLabelMode", next.floatingBarLabelMode
                 .takeIf { it in setOf("图标+文本", "仅图标", "仅文本") } ?: "图标+文本")
             .putBoolean("liquidGlassEnabled", next.liquidGlassEnabled)
@@ -350,17 +424,23 @@ class UserData(context: Context) {
             .putBoolean("pauseOnBluetoothDisconnect", next.pauseOnBluetoothDisconnect)
             .putString("transitionMode", next.transitionMode.name)
             .putBoolean("preloadNext", next.preloadNext)
+            .putBoolean("keepPlayerScreenOn", next.keepPlayerScreenOn)
             .putBoolean("preloadOnMetered", next.preloadOnMetered)
             .putBoolean("rememberProgress", next.rememberProgress)
             .putBoolean("simultaneousPlayback", next.simultaneousPlayback)
             .putBoolean("lyricTranslation", next.lyricTranslation)
             .putBoolean("lyricRomanization", next.lyricRomanization)
+            .putInt("playerLyric.fontSize", LyricDisplayPolicy.normalizePlayerFontSize(next.playerLyrics.fontSize))
+            .putString("playerLyric.playedColor", LyricDisplayPolicy.normalizeColor(next.playerLyrics.playedColor))
+            .putString("playerLyric.unplayedColor", LyricDisplayPolicy.normalizeColor(next.playerLyrics.unplayedColor))
+            .putBoolean("playerLyric.clearBlurWhileBrowsing", next.playerLyrics.clearBlurWhileBrowsing)
             .putBoolean("bluetoothFullLyrics", next.bluetoothFullLyrics)
             .putBoolean("desktopLyric.enabled", next.desktop.enabled)
             .putBoolean("desktopLyric.locked", next.desktop.locked)
             .putBoolean("desktopLyric.animate", next.desktop.animate)
             .putBoolean("desktopLyric.singleLine", next.desktop.singleLine)
             .putString("desktopLyric.color", next.desktop.color)
+            .putString("desktopLyric.unplayedColor", LyricDisplayPolicy.normalizeColor(next.desktop.unplayedColor))
             .putInt("desktopLyric.fontSize", next.desktop.fontSize.coerceIn(70, 240))
             .putInt("desktopLyric.width", next.desktop.widthPercent.coerceIn(30, 100))
             .putInt("desktopLyric.maxLines", next.desktop.maxLines.coerceIn(1, 5))
@@ -371,8 +451,11 @@ class UserData(context: Context) {
             .putInt("desktopLyric.offsetY", next.desktop.offsetY)
             .putString("quality", next.quality)
             .putBoolean("hotSearch", next.hotSearch)
+            .putBoolean("defaultSearchAllPlatforms", next.defaultSearchAllPlatforms)
+            .putString("sourceRunMode", next.sourceRunMode.name)
             .putBoolean("searchHistory", next.searchHistory)
             .putInt("uiScalePercent", next.uiScalePercent.coerceIn(60, 120))
+            .putInt("refreshRateHz", LyricDisplayPolicy.normalizeRate(next.refreshRateHz))
 
         // The switch can read OFF while the saved preference is still ON in safe mode.
         // Manual re-enable must therefore arm the same durable guard even when the
@@ -392,7 +475,11 @@ class UserData(context: Context) {
                 .remove(GlassStartupGuard.COMPATIBILITY_LOCK).remove("glass_retry_started_at")
             editor.apply()
         }
-        settings = next
+        settings = next.copy(thirdPartyNetworkProtection = next.thirdPartyNetworkProtection && (customScriptUrls.isNotEmpty() || !dataLoaded),
+            refreshRateHz = LyricDisplayPolicy.normalizeRate(next.refreshRateHz),
+            playerLyrics = next.playerLyrics.normalized(),
+            desktop = next.desktop.copy(unplayedColor = LyricDisplayPolicy.normalizeColor(next.desktop.unplayedColor)))
+        SafeNet.configureProtection(settings.thirdPartyNetworkProtection)
         if (!next.couiBlurEnabled) {
             MusicRuntime.couiBlurReady = false
             GlassStartupGuard.finishNormalSession(couiGuardStore(appContext))
@@ -412,12 +499,13 @@ class UserData(context: Context) {
             MusicRuntime.glassStartupReady = false
             MusicRuntime.glassCompatibilityFallback = false
         }
-        if (previous.desktop != next.desktop) MusicRuntime.desktopLyrics(appContext).applySettings(next.desktop)
+        if (previous.desktop != settings.desktop) MusicRuntime.desktopLyrics(appContext).applySettings(settings.desktop)
         if (previous.simultaneousPlayback != next.simultaneousPlayback)
             MusicRuntime.onAudioFocusPreferenceChanged()
         if (previous.pauseOnBluetoothDisconnect != next.pauseOnBluetoothDisconnect)
             MusicRuntime.onBluetoothDisconnectPreferenceChanged()
-        if (previous.transitionMode != next.transitionMode || previous.preloadNext != next.preloadNext ||
+        if (previous.sourceRunMode != next.sourceRunMode) MusicRuntime.onSourceRunPolicyChanged()
+        else if (previous.transitionMode != next.transitionMode || previous.preloadNext != next.preloadNext ||
             previous.preloadOnMetered != next.preloadOnMetered || previous.quality != next.quality ||
             previous.musicSource != next.musicSource)
             MusicRuntime.onNextTrackSettingsChanged()
@@ -435,18 +523,32 @@ class UserData(context: Context) {
         saveTracks("favorites", favorites)
     }
 
-    fun isFavorite(song: MusicTrack) = favorites.any { it.id == song.id && it.platform == song.platform }
+    fun isFavorite(song: MusicTrack) = (song.platform to song.id) in favoriteKeys
+
+    fun moveRecentToFavorites(song: MusicTrack) {
+        if (!isFavorite(song)) favorites.add(0, song)
+        recent.removeAll { it.id == song.id && it.platform == song.platform }
+        fun json(tracks: List<MusicTrack>) = JSONArray().apply { tracks.forEach { put(it.toJson()) } }.toString()
+        prefs.edit().putString("favorites", json(favorites)).putString("recent", json(recent)).apply()
+    }
 
     fun removeFavorite(song: MusicTrack) {
         favorites.removeAll { it.id == song.id && it.platform == song.platform }
         saveTracks("favorites", favorites)
     }
 
-    fun addRecent(song: MusicTrack) {
-        recent.removeAll { it.id == song.id && it.platform == song.platform }
-        recent.add(0, song)
-        while (recent.size > 100) recent.removeAt(recent.lastIndex)
+    fun addRecent(song: MusicTrack) { addRecentBatch(listOf(song)) }
+
+    /** Batch edit is atomic from the user's perspective, reusing the existing recent list limit. */
+    fun addRecentBatch(songs: List<MusicTrack>): Int {
+        val selected = songs.distinctBy { it.libraryKey }.take(100)
+        if (selected.isEmpty()) return 0
+        val keys = selected.map { it.libraryKey }.toSet()
+        val merged = (selected + recent.filterNot { it.libraryKey in keys }).take(100)
+        recent.clear()
+        recent.addAll(merged)
         saveTracks("recent", recent)
+        return selected.size
     }
 
     fun removeRecent(song: MusicTrack) {
@@ -469,17 +571,38 @@ class UserData(context: Context) {
         if (!RemoteSources.isValidJsUrl(url) || customScriptUrls.contains(url)) return false
         customScriptUrls.add(url)
         saveStrings("userSources", customScriptUrls)
+        MusicRuntime.onSourceRunPolicyChanged()
         return true
     }
+    suspend fun importCustomScript(uri: android.net.Uri): Boolean {
+        val imported = LocalSourceScripts.importFile(appContext, uri)
+        val key = imported.key
+        if (key in customScriptUrls) return false
+        customScriptUrls.add(key)
+        prefs.edit().putString("userSourceLabel.$key", imported.label).apply()
+        saveStrings("userSources", customScriptUrls)
+        MusicRuntime.onSourceRunPolicyChanged()
+        return true
+    }
+    fun customScriptLabel(key: String): String = if (LocalSourceScripts.isLocal(key))
+        "本地 · " + stringPreference("userSourceLabel.$key", key.takeLast(10) + ".js") else key
     fun deleteCustomScript(url: String) {
         customScriptUrls.remove(url)
         saveStrings("userSources", customScriptUrls)
+        MusicRuntime.onSourceRunPolicyChanged()
+        if (LocalSourceScripts.isLocal(url)) {
+            LocalSourceScripts.remove(appContext, url)
+            prefs.edit().remove("userSourceLabel.$url").apply()
+        }
+        if (customScriptUrls.isEmpty() && settings.thirdPartyNetworkProtection)
+            updateSettings(settings.copy(thirdPartyNetworkProtection = false))
     }
 
-    private fun sourceKey(song: MusicTrack) = "${song.platform.key}:${song.id}"
+    private fun sourceKey(song: MusicTrack) = song.libraryKey
 
     fun preferredFor(song: MusicTrack): MusicTrack? {
-        val stored = preferredSources[sourceKey(song)] ?: return null
+        val key = sourceKey(song)
+        val stored = preferredSources[key] ?: libraryMetadata[key]?.audioSource ?: return null
         // Original provider metadata often differs in punctuation/spacing. The key already
         // binds this verified alternative to the exact original provider + song ID.
         if (song.playableUri.startsWith("content://") || stored.platform == song.platform) return null
@@ -513,6 +636,102 @@ class UserData(context: Context) {
         prefs.edit().putString("preferredSources", arr.toString()).apply()
     }
 
+    internal fun withLibraryCover(song: MusicTrack): MusicTrack {
+        val cover = libraryMetadata[sourceKey(song)]?.cover.orEmpty()
+        return if (cover.isEmpty() || cover == song.cover) song else song.copy(cover = cover)
+    }
+
+    internal fun libraryLyricSource(song: MusicTrack): MusicTrack? =
+        libraryMetadata[sourceKey(song)]?.lyricSource
+
+    internal fun libraryAudioSource(song: MusicTrack): MusicTrack? =
+        libraryMetadata[sourceKey(song)]?.audioSource?.let { preferredFor(song) }
+
+    private fun loadLibraryMetadata(): Map<String, LibraryMetadata> = runCatching {
+        val root = JSONObject(stringPreference("libraryMetadata", "{}"))
+        root.keys().asSequence().mapNotNull { key ->
+            val entry = root.optJSONObject(key) ?: return@mapNotNull null
+            key to LibraryMetadata(entry.optString("cover").takeIf(SafeNet::validHttps).orEmpty(),
+                entry.optJSONObject("lyrics")?.let(MusicTrack::fromJson)?.copy(playableUri = ""),
+                entry.optJSONObject("audio")?.let(MusicTrack::fromJson)?.copy(playableUri = ""))
+        }.toMap()
+    }.getOrDefault(emptyMap())
+
+    internal suspend fun applyLibraryChecks(checks: List<LibraryTrackCheck>, previousPreferred: Map<String, MusicTrack>) {
+        if (checks.isEmpty()) return
+        val existing = libraryMetadata
+        val (repaired, payload) = withContext(Dispatchers.Default) {
+            val updated = existing.toMutableMap()
+            for (check in checks) {
+                val key = check.song.libraryKey
+                val previous = updated[key]
+                val cover = check.cover.ifBlank { previous?.cover.orEmpty() }
+                val lyricSource = if (check.lyrics.lines.isNotEmpty()) check.lyrics.alternate else previous?.lyricSource
+                val audioSource = if (check.playable == null) previous?.audioSource
+                    else check.playable.takeUnless { it.sameSong(check.song) }?.copy(playableUri = "")
+                if (cover.isEmpty() && lyricSource == null && audioSource == null) updated.remove(key)
+                else updated[key] = LibraryMetadata(cover, lyricSource, audioSource)
+            }
+            updated to JSONObject().apply {
+                for ((key, repair) in updated) put(key, JSONObject().apply {
+                    put("cover", repair.cover)
+                    repair.lyricSource?.let { put("lyrics", it.copy(playableUri = "").toJson()) }
+                    repair.audioSource?.let { put("audio", it.toJson()) }
+                })
+            }.toString()
+        }
+        val rechecked = checks.asSequence().filter { it.playable != null }.map { it.song.libraryKey }.toSet()
+        val remainingPreferred = preferredSources.filter { (key, value) ->
+            key !in rechecked || previousPreferred[key] != value
+        }
+        val editor = prefs.edit().putString("libraryMetadata", payload)
+        if (remainingPreferred.size != preferredSources.size) {
+            editor.putString("preferredSources", BackupCodec.preferredJson(remainingPreferred.map {
+                PreferredSourceEntry(it.key, it.value)
+            }).toString())
+            preferredSources.keys.retainAll(remainingPreferred.keys)
+        }
+        editor.apply()
+        libraryMetadata = repaired
+    }
+
+    internal suspend fun localPlaylistSnapshots(): List<LocalPlaylistSnapshot> =
+        withContext(Dispatchers.IO) { localStore.snapshots() }
+
+    /** Compare each affected list with the scan snapshot before applying an approved merge. */
+    internal suspend fun mergeLibraryDuplicates(scan: LibraryScan): Int {
+        val replacements = buildMap {
+            for (group in scan.duplicates) {
+                val checked = group.keep
+                val source = requireNotNull(checked.playable)
+                val original = source.takeUnless { it.sameSong(checked.song) } ?: checked.song
+                val keep = withLibraryCover(original).copy(playableUri = "",
+                    cover = checked.cover.ifBlank { original.cover })
+                group.tracks.filterNot { it.sameSong(keep) }.forEach { put(it.libraryKey, keep) }
+            }
+        }
+        var skipped = withContext(Dispatchers.IO) { localStore.mergeDuplicates(scan.local, replacements) }
+        val editor = prefs.edit()
+        fun merge(key: String, list: androidx.compose.runtime.snapshots.SnapshotStateList<MusicTrack>,
+                  expected: List<MusicTrack>) {
+            if (expected.none { it.libraryKey in replacements }) return
+            if (list.toList() != expected) {
+                skipped++
+                return
+            }
+            val songs = expected.map { replacements[it.libraryKey] ?: it }.distinctBy { it.libraryKey }
+            editor.putString(key, JSONArray().apply { songs.forEach { put(it.toJson()) } }.toString())
+            androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+                list.clear()
+                list.addAll(songs)
+            }
+        }
+        merge("favorites", favorites, scan.favorites)
+        merge("recent", recent, scan.recent)
+        editor.apply()
+        return skipped
+    }
+
     internal suspend fun localSongs(collection: MusicCollection): List<MusicTrack> =
         withContext(Dispatchers.IO) { localStore.songs(collection.id) }
 
@@ -524,7 +743,10 @@ class UserData(context: Context) {
     }
 
     internal suspend fun saveLocalPlaylist(collection: MusicCollection, songs: List<MusicTrack>) {
-        withContext(Dispatchers.IO) { localStore.save(collection, songs) }
+        withContext(Dispatchers.IO) {
+            localStore.save(collection, songs)
+            ArtworkCache.warm(sequenceOf(collection.cover) + songs.asSequence().map(MusicTrack::cover), priority = true)
+        }
         val index = localPlaylists.indexOfFirst { it.id == collection.id }
         if (index < 0) localPlaylists.add(0, collection) else localPlaylists[index] = collection
     }
@@ -538,6 +760,7 @@ class UserData(context: Context) {
         importedPlaylists.removeAll { it.id == collection.id && it.platform == collection.platform && it.kind == collection.kind }
         importedPlaylists.add(0, collection)
         persistCollections()
+        ArtworkCache.warm(sequenceOf(collection.cover), priority = true)
     }
 
     fun isCollectionSaved(collection: MusicCollection): Boolean = importedPlaylists.any {
@@ -567,7 +790,9 @@ class UserData(context: Context) {
             val j = arr.optJSONObject(index) ?: return@mapNotNull null
             val platform = Platform.entries.firstOrNull { it.key == j.optString("platform") }
                 ?: return@mapNotNull null
-            val id = j.optString("id").takeIf { it.matches(Regex("[a-zA-Z0-9_-]{1,96}")) }
+            val id = j.optString("id").takeIf {
+                it.matches(Regex("[a-zA-Z0-9_-]{1,96}")) || (platform == Platform.KUGOU && PlaylistLinks.isMixedId(it))
+            }
                 ?: return@mapNotNull null
             val kind = runCatching { CollectionKind.valueOf(j.optString("kind", CollectionKind.PLAYLIST.name)) }
                 .getOrDefault(CollectionKind.PLAYLIST)
@@ -585,6 +810,13 @@ class UserData(context: Context) {
                 .put("subtitle", collection.subtitle))
         }
         prefs.edit().putString("importedPlaylists", arr.toString()).apply()
+    }
+
+    internal fun mineSectionExpanded(section: String, default: Boolean = false): Boolean =
+        boolPreference("mineExpanded_$section", default)
+
+    internal fun saveMineSectionExpanded(section: String, expanded: Boolean) {
+        prefs.edit().putBoolean("mineExpanded_$section", expanded).apply()
     }
 
     fun playMode(): PlaybackMode = PlaybackMode.entries.firstOrNull {
@@ -649,6 +881,9 @@ class UserData(context: Context) {
         editor.apply()
     }
 
+    // [PERF-P0-3] Called only from AudioPlayer's debounced IO worker (or its final teardown
+    // flush), never from a media callback on the main thread. The full-field format is kept
+    // so restoreLastTrack() can rebuild every queued song, including per-source metadata.
     internal fun savePlaybackQueue(items: List<MusicTrack>, current: MusicTrack?,
                                    history: List<MusicTrack>, pending: List<MusicTrack>) {
         fun stable(song: MusicTrack) = if (song.playableUri.startsWith("content://")) song else song.copy(playableUri = "")

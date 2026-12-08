@@ -170,7 +170,7 @@ fun GlasmioToolbarTitle(
                 overflow = TextOverflow.Clip,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (overflowing) Modifier.basicMarquee(
+                    .then(if (overflowing && io.github.neoruaa.glasmio.core.LocalGlasmioMotionAllowed.current) Modifier.basicMarquee(
                         iterations = Int.MAX_VALUE,
                         repeatDelayMillis = 1_800,
                         initialDelayMillis = 650,

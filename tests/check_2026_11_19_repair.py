@@ -23,7 +23,7 @@ checks = {
        ':sample:' not in (r/'.github/workflows/build.yml').read_text() and
        ':sample:' not in (r/'.github/workflows/release.yml').read_text(),
     '3 per-screen foreground loading, only visible home feature':
-       'tab != "home"' in M and 'tab != "playlists"' in M and
+       'tab != "home"' in M and 'tab != "playlists"' not in M and
        'featuredVisible' in M and 'visibleItemsInfo.any' in M and
        'MusicRuntime.isForeground' in M,
     '3.1 cached precalculated blur, not real-time 60dp blur':

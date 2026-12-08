@@ -98,7 +98,8 @@ internal object BackupCodec {
         val collections = (0 until playlists.length()).map { i ->
             val j = playlists.getJSONObject(i)
             val id = j.getString("id")
-            require(id.matches(Regex("[a-zA-Z0-9_-]{1,96}"))) { "歌单编号无效" }
+            require(id.matches(Regex("[a-zA-Z0-9_-]{1,96}")) ||
+                (platform(j) == Platform.KUGOU && PlaylistLinks.isMixedId(id))) { "歌单编号无效" }
             val name = j.getString("name")
             require(name.isNotBlank() && name.length <= 2048) { "歌单名称无效" }
             val kind = runCatching { CollectionKind.valueOf(j.optString("kind", CollectionKind.PLAYLIST.name)) }

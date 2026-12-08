@@ -128,6 +128,7 @@ fun GlasmioFloatingSearch(
     sourceBoundsInWindow: Rect? = null,
     results: @Composable BoxScope.(PaddingValues) -> Unit = {},
     showEmptyResults: Boolean = false,
+    preferTopAlignment: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val density = LocalDensity.current
@@ -173,6 +174,7 @@ fun GlasmioFloatingSearch(
     val navigationInsets = WindowInsets.navigationBars
     val imeInsets = WindowInsets.ime
     val topTabs = LocalGlasmioNavigationLayout.current == GlasmioNavigationLayout.TopTabs
+    val topAligned = topTabs || preferTopAlignment
     val topInsets = WindowInsets.systemBars.only(WindowInsetsSides.Top)
     val bottomControlInsets = remember(navigationInsets, extraBottomSpacing) {
         navigationInsets.only(WindowInsetsSides.Bottom)
@@ -185,16 +187,26 @@ fun GlasmioFloatingSearch(
         ).only(WindowInsetsSides.Bottom)
     }
     val horizontalInsets = glasmioPageHorizontalInsets()
-    val toolbarPadding = remember(searchBottomInsets, topInsets, density, topTabs) {
-        if (topTabs) topInsets
+    val toolbarPadding = remember(searchBottomInsets, topInsets, density, topAligned, preferTopAlignment, horizontalInsets) {
+        if (preferTopAlignment) topInsets.add(horizontalInsets)
+            .add(WindowInsets(left = 8.dp, right = 8.dp,
+                top = GlasmioAdaptiveNavigationDefaults.SearchTopPadding))
+            .asPaddingValues(density)
+        else if (topAligned) topInsets
             .add(WindowInsets(top = GlasmioAdaptiveNavigationDefaults.SearchTopPadding))
             .asPaddingValues(density)
         else searchBottomInsets.asPaddingValues(density)
     }
     val resultsHeaderInset = if (topTabs) topInsets.asPaddingValues(density).calculateTopPadding() +
         GlasmioAdaptiveNavigationDefaults.TopBarHeight else 0.dp
-    val resultsPadding = remember(topInsets, searchBottomInsets, resultsBottomSpacing, navigationInsets, imeInsets, horizontalInsets, density, topTabs) {
-        if (topTabs) horizontalInsets.add(navigationInsets.union(imeInsets).only(WindowInsetsSides.Bottom))
+    val resultsPadding = remember(topInsets, searchBottomInsets, resultsBottomSpacing, navigationInsets, imeInsets, horizontalInsets, density, topTabs, preferTopAlignment, extraBottomSpacing) {
+        if (preferTopAlignment && !topTabs) topInsets.add(horizontalInsets)
+            .add(navigationInsets.union(imeInsets).only(WindowInsetsSides.Bottom))
+            .add(WindowInsets(left = 16.dp, right = 16.dp,
+                top = GlasmioAdaptiveNavigationDefaults.SearchTopPadding + 60.dp,
+                bottom = resultsBottomSpacing + extraBottomSpacing))
+            .asPaddingValues(density)
+        else if (topTabs) horizontalInsets.add(navigationInsets.union(imeInsets).only(WindowInsetsSides.Bottom))
             .add(WindowInsets(top = GlasmioAdaptiveNavigationDefaults.SearchTopPadding + 56.dp - GlasmioAdaptiveNavigationDefaults.TopBarHeight))
             .asPaddingValues(density)
         else topInsets.add(searchBottomInsets).add(horizontalInsets)
@@ -262,7 +274,7 @@ fun GlasmioFloatingSearch(
             placeholder = placeholder,
             autoFocus = active && autoFocus,
             sourceBoundsInWindow = openingSourceBounds,
-            topAligned = topTabs,
+            topAligned = topAligned,
         )
     }
 }
