@@ -1,5 +1,6 @@
 package com.apple.android.music
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -212,7 +213,7 @@ class MediaPlaybackService : Service() {
             .joinToString("\u0000")
         if (notificationIdentity != notificationKey) {
             notificationIdentity = notificationKey
-            notificationManager.notify(NOTIFICATION_ID, buildNotification())
+            updateMediaNotification()
         }
         if (coverChanged && track != null) {
             // Use the same LX-based artwork fallback as visible song rows.
@@ -235,6 +236,14 @@ class MediaPlaybackService : Service() {
                 }
             }
         }
+    }
+
+    // MediaSession notifications are exempt from POST_NOTIFICATIONS on Android 13+.
+    // Keep this suppression restricted to the MediaStyle notification with our session token.
+    // https://developer.android.com/develop/ui/compose/notifications/notification-permission#exemptions
+    @SuppressLint("NotificationPermission")
+    private fun updateMediaNotification() {
+        notificationManager.notify(NOTIFICATION_ID, buildNotification())
     }
 
     private fun buildNotification(): Notification {
