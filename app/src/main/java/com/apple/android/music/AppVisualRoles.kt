@@ -70,6 +70,8 @@ internal fun colorOsIcon(systemName: String): ImageVector = when (systemName) {
     "music.note" -> COUIIcons.Music
     "music.note.square.stack.fill" -> COUIIcons.Playlist
     "person.fill" -> COUIIcons.Contacts
+    "person.crop.circle" -> COUIIcons.ContactsCircle
+    "play.circle" -> ColorOsPlaybackIcons.playCircle
     "heart" -> COUIIcons.Favorites
     "heart.fill" -> COUIIcons.FavoritesFill
     "arrow.down.circle" -> COUIIcons.Download
@@ -90,14 +92,15 @@ internal fun colorOsIcon(systemName: String): ImageVector = when (systemName) {
     "checkmark" -> COUIIcons.Ok
     "trash" -> COUIIcons.Delete
     "megaphone" -> COUIIcons.Promotions
-    "externaldrive" -> COUIIcons.File
+    "externaldrive" -> ColorOsPlaybackIcons.storage
     "antenna.radiowaves.left.and.right" -> COUIIcons.Carrier
-    "curlybraces" -> COUIIcons.File
-    "chart.bar.xaxis", "square.grid.2x2" -> COUIIcons.ListView
+    "curlybraces" -> ColorOsPlaybackIcons.script
+    "chart.bar.xaxis" -> ColorOsPlaybackIcons.chart
+    "square.grid.2x2" -> ColorOsPlaybackIcons.grid
     "waveform" -> COUIIcons.Recording
     "square.and.arrow.up" -> COUIIcons.UploadCloud
     "square.and.arrow.down" -> COUIIcons.Download
-    "text.badge.plus" -> COUIIcons.Link
+    "text.badge.plus" -> ColorOsPlaybackIcons.addList
     "speaker.fill" -> COUIIcons.VolumeOff
     "speaker.wave.2.fill" -> COUIIcons.VolumeUp
     "shuffle" -> ColorOsPlaybackIcons.shuffle
@@ -125,7 +128,8 @@ internal fun colorOsIcon(systemName: String): ImageVector = when (systemName) {
     "gear" -> COUIIcons.Settings
     "icloud.fill" -> COUIIcons.CloudFill
     "arrow.down.circle.fill" -> COUIIcons.Download
-    "clock", "clock.fill", "timer" -> COUIIcons.Recent
+    "clock", "clock.fill" -> COUIIcons.Recent
+    "timer" -> COUIIcons.Timer
     "mic" -> COUIIcons.Mic
     "square.3.layers.3d" -> COUIIcons.Layers
     "dot.radiowaves.left.and.right", "radio.fill" -> COUIIcons.Carrier
@@ -150,6 +154,12 @@ private object ColorOsPlaybackIcons {
                 strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
         }.build()
 
+    val playCircle by lazy { outline("COUIPlayCircle", "M12,2A10,10 0 1,0 12,22A10,10 0 1,0 12,2M10,8L16,12L10,16Z") }
+    val storage by lazy { outline("COUIStorage", "M4,6H20L22,15V19H2V15ZM2,15H22M17,17H19") }
+    val script by lazy { outline("COUIScript", "M8,3H6Q4,3 4,5V9Q4,12 2,12Q4,12 4,15V19Q4,21 6,21H8M16,3H18Q20,3 20,5V9Q20,12 22,12Q20,12 20,15V19Q20,21 18,21H16") }
+    val chart by lazy { outline("COUIChart", "M3,3V21H21M7,17V12M12,17V6M17,17V9") }
+    val grid by lazy { outline("COUIGrid", "M3,3H10V10H3ZM14,3H21V10H14ZM3,14H10V21H3ZM14,14H21V21H14Z") }
+    val addList by lazy { outline("COUIAddList", "M3,5H21M3,10H21M3,15H12M3,20H12M18,14V22M14,18H22") }
     val next by lazy { fill("COUITransportNext", "M5,5v14l11,-7zM18,5h2v14h-2z") }
     val previous by lazy { fill("COUITransportPrevious", "M19,5v14L8,12zM4,5h2v14H4z") }
     val shuffle by lazy { outline("COUIShuffle",

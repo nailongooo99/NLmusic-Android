@@ -651,6 +651,8 @@ data class StageColors(
     val onCoverVibrant: Color,
     val coverMuted: Color,
     val onCoverMuted: Color,
+    val customText: Boolean = false,
+    val customDim: Boolean = false,
 )
 
 /** 舞台配色，宿主和缩略图共用：播放页配色 [scheme] 加封面量化色 [cover]（还没取到时为 null）。 */

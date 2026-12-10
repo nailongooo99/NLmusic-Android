@@ -481,6 +481,7 @@ internal fun AccountSettingsScreen(
 ) {
     var loginProvider by remember { mutableStateOf<MusicAccountProvider?>(null) }
     var qishuiSignerChoice by remember { mutableStateOf<Boolean?>(null) }
+    var showWelfare by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
     var removeProvider by remember { mutableStateOf<MusicAccountProvider?>(null) }
     var confirmDeviceReset by remember { mutableStateOf(false) }
@@ -548,6 +549,8 @@ internal fun AccountSettingsScreen(
                     checked = account.enabled, isEnabled = account.hasSession,
                     onCheckedChange = { vault.setEnabled(account.provider, it) })
                 if (account.provider == MusicAccountProvider.QISHUI) {
+                    AppListRow("汽水天天送会员", subtitle = "查看平台活动状态及领取资格",
+                        onClick = { showWelfare = true })
                     AppListRow("汽水播放签名器", subtitle = if (vault.signerEnabled() && account.enabled)
                         "已启用 · " + (if (vault.signerEndpoint() == QishuiSignerConfig.PUBLIC_ENDPOINT)
                             "SodaM 公共签名服务" else "自定义签名服务")
@@ -577,6 +580,7 @@ internal fun AccountSettingsScreen(
         if (vault.combinedLibrary.status.isNotBlank()) item { InfoNote(vault.combinedLibrary.status) }
         if (notice.isNotBlank()) item { InfoNote(notice) }
     }
+    if (showWelfare) QishuiWelfareDialog { showWelfare = false }
     if (showSignerInfo) {
         AppAlertDialog(onDismissRequest = { signerToken = ""; showSignerInfo = false }, title = "汽水播放签名器",
             message = "默认地址为 SodaM 公共签名服务，可更换为 HTTPS 自建服务。签名服务会接收本次请求的汽水账号 Cookie、歌曲标识及设备标识；公共服务使用明文 HTTP，网络第三方也可能读取这些信息。仅在你已获服务授权且同意此风险时启用。") {

@@ -108,7 +108,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
     // with per-request in-flight merging + bounded concurrency; the registry Mutex only guards
     // the map registration, never a network call or WebView script.
     private data class ResolutionKey(
-        val track: MusicTrack, val quality: String, val rejected: Set<String>,
+        val track: MusicTrack, val qualities: List<String>, val rejected: Set<String>,
         val download: Boolean, val downloadSource: String?, val mode: SourceRunMode,
         val custom: List<String>, val cloudRevision: Long,
     )
@@ -138,10 +138,12 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
 
     /** Try groups in configured order; a preferred/cooling script can only reorder its own group. */
     suspend fun resolve(track: MusicTrack, quality: String, rejectedUrls: Set<String> = emptySet(),
-                        downloadOnly: Boolean = false, downloadSource: String? = null): MusicTrack? {
+                        downloadOnly: Boolean = false, downloadSource: String? = null,
+                        fallbackQualities: List<String> = emptyList()): MusicTrack? {
         if (closed) return null
         val (custom, mode) = onMain { user.customScriptUrls.toList() to user.settings.sourceRunMode }
-        val normalized = SourceResolutionPolicy.normalizedQuality(quality)
+        val normalized = (listOf(quality) + if (downloadOnly) emptyList() else fallbackQualities)
+            .map(SourceResolutionPolicy::normalizedQuality).distinct().take(4)
         val rejected = rejectedUrls.toSet()
         val key = ResolutionKey(track.copy(playableUri = ""), normalized, rejected, downloadOnly,
             downloadSource, mode, custom, cloud.revision)
@@ -173,7 +175,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
     private suspend fun <T> onMain(block: suspend CoroutineScope.() -> T): T =
         withContext(Dispatchers.Main.immediate, block)
 
-    private suspend fun doResolve(track: MusicTrack, quality: String, rejectedUrls: Set<String>,
+    private suspend fun doResolve(track: MusicTrack, qualities: List<String>, rejectedUrls: Set<String>,
                                   downloadOnly: Boolean, downloadSource: String?,
                                   custom: List<String>, mode: SourceRunMode): MusicTrack? = withContext(Dispatchers.IO) {
         // Foreground playback is not discretionary artwork/prefetch I/O. A finger
@@ -231,13 +233,16 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                                     withTimeout(SourceResolutionPolicy.INIT_MS) { initialize(link, bundle, revision) }
                                 phase = "能力匹配"
                                 val availableQualities = supported[track.platform.key]
-                                val requested = availableQualities?.let { SourceResolutionPolicy.offeredQuality(quality, it) }
-                                if (requested == null ||
+                                val requests = availableQualities?.let { offered ->
+                                    qualities.mapNotNull { SourceResolutionPolicy.offeredQuality(it, offered) }.distinct()
+                                }.orEmpty()
+                                if (requests.isEmpty() ||
                                     (downloadOnly && track.platform.key !in explicitlyDeclared)) {
-                                    lastFailure = "音源不支持${track.platform.title}的 $quality 音质"
+                                    lastFailure = "音源不支持${track.platform.title}请求的音质"
                                     return@withLock
                                 }
-                                phase = "播放地址解析"
+                                for (requested in requests) {
+                                phase = "播放地址解析 ($requested)"
                                 val id = "music-${System.nanoTime()}"
                                 val deferredUrl = CompletableDeferred<String>()
                                 pending[id] = deferredUrl
@@ -261,7 +266,17 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                                         failureCooldown.remove(link)
                                     }
                                     return@group track.copy(playableUri = uri)
+                                } catch (timeout: TimeoutCancellationException) {
+                                    // An unresponsive script is a source failure, not a reason to
+                                    // consume the entire playback budget on its remaining qualities.
+                                    throw timeout
+                                } catch (cancel: CancellationException) {
+                                    throw cancel
+                                } catch (error: Exception) {
+                                    lastFailure = "$phase：${SourceResolutionPolicy.safeDiagnostic(error.message)}"
+                                    if (closed || web == null) throw error
                                 } finally { pending.remove(id) }
+                                }
                             } catch (error: Exception) {
                                 // Clean the WebView before releasing ownership, never a later request's instance.
                                 withContext(NonCancellable) { onMain { if (!closed) disposeWebView() } }

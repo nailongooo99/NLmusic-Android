@@ -811,6 +811,8 @@ fun HomeScreen(
     loadingMoreFeatured: Boolean,
     hideHomeTitle: Boolean = false,
     homeTitleAlpha: () -> Float = { 1f },
+    qishuiMode: String = "default",
+    onQishuiMode: (String) -> Unit = {},
 ) {
     // Only nine cards of each category enter the Glasmio lazy grid on a page.
     // The next featured API batch is fetched when the next nine are not yet cached.
@@ -833,6 +835,10 @@ fun HomeScreen(
         item(key = "daily-recommendations") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PlatformSelector(dailyPlatform, onDailyPlatform)
+                if (dailyPlatform == Platform.QISHUI) {
+                    AppWrappingChoices(QISHUI_FEED_MODES, qishuiMode, onSelected = onQishuiMode,
+                        modifier = Modifier.fillMaxWidth())
+                }
                 DailyRecommendationHero(daily, dailyLoading, currentTrack, playing, onDailyPlay, onDailyRetry, dailyPlatform)
             }
         }
@@ -1423,7 +1429,7 @@ internal fun MineScreen(
     val remoteOptions = listOf("all" to "全部平台",
         Platform.NETEASE.key to Platform.NETEASE.title, Platform.QQ.key to Platform.QQ.title,
         Platform.QISHUI.key to Platform.QISHUI.title)
-    var remotePlatform by rememberSaveable { mutableStateOf("all") }
+    var remotePlatform by remember(user) { mutableStateOf(user.minePlaylistPlatform()) }
     var remotePicker by remember { mutableStateOf(false) }
     val selectedRemote = remoteOptions.firstOrNull { it.first == remotePlatform } ?: remoteOptions.first()
     val remoteLabel = selectedRemote.second
@@ -1574,6 +1580,7 @@ internal fun MineScreen(
     if (remotePicker) AppAlertDialog(onDismissRequest = { remotePicker = false }, title = "音乐平台账号歌单") {
         AppWrappingChoices(remoteOptions, selectedRemote.first, onSelected = {
             remotePlatform = it
+            user.saveMinePlaylistPlatform(it)
             remoteExpanded = true
             user.saveMineSectionExpanded("remote", true)
             remotePicker = false

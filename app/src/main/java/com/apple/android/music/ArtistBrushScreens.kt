@@ -86,21 +86,33 @@ internal fun BrushScreen(
     pageActive: Boolean = true,
     onPagerMoving: (Boolean) -> Unit = {},
 ) {
-    var source by rememberSaveable { mutableStateOf(BrushSource.DAILY.key) }
-    var coverStyle by rememberSaveable { mutableStateOf("blur") }
-    var platform by rememberSaveable { mutableStateOf(Platform.NETEASE) }
-    var chosen by remember { mutableStateOf<MusicCollection?>(null) }
-    var sort by rememberSaveable(platform) { mutableStateOf(platform.availableSorts().firstOrNull() ?: SortType.HOT) }
+    var source by remember(user) { mutableStateOf(user.brushChoice("source", "daily")
+        .takeIf { value -> BrushSource.entries.any { it.key == value } } ?: "daily") }
+    var coverStyle by remember(user) { mutableStateOf(user.brushChoice("style", "blur")
+        .takeIf { it in setOf("blur", "cover") } ?: "blur") }
+    var platform by remember(user) { mutableStateOf(Platform.entries.firstOrNull {
+        it.key == user.brushChoice("platform", Platform.NETEASE.key)
+    } ?: Platform.NETEASE) }
+    var chosen by remember(user) { mutableStateOf(user.brushCollection()) }
+    var sort by remember(user, platform) { mutableStateOf(platform.availableSorts().firstOrNull {
+        it.name == user.brushChoice("sort_${platform.key}", "")
+    } ?: platform.availableSorts().firstOrNull() ?: SortType.HOT) }
+    var brushAnimation by remember(user) { mutableStateOf(LyricAnimation.fromStored(
+        user.brushChoice("animation", user.settings.playerLyrics.animation.name))) }
+    var animationDialog by remember { mutableStateOf(false) }
+    var qishuiMode by remember(user) { mutableStateOf(normalizeQishuiFeedMode(
+        user.brushChoice("qishuiMode", "default"))) }
+    fun chooseCollection(item: MusicCollection?) { chosen = item; user.saveBrushCollection(item) }
     var availableCollections by remember(platform, sort) { mutableStateOf(ResultPage<MusicCollection>(emptyList(), "", false)) }
     var collectionsLoading by remember { mutableStateOf(false) }
     var modeDialog by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
-    var feed by remember { mutableStateOf(ResultPage<MusicTrack>(emptyList(), "", false)) }
-    var loading by remember { mutableStateOf(true) }
+    val effectivePlatform = if (source == BrushSource.QISHUI.key) Platform.QISHUI
+        else if (source in setOf(BrushSource.SAVED.key, BrushSource.PLATFORM.key)) chosen?.platform ?: platform else platform
     val cookie = when {
-        source == BrushSource.QISHUI.key || platform == Platform.QISHUI -> MusicAccountVault.qishuiSession()
-        platform == Platform.NETEASE -> vault.sessionCookie(MusicAccountProvider.NETEASE)
-        platform == Platform.QQ -> vault.accounts().firstOrNull {
+        effectivePlatform == Platform.QISHUI -> MusicAccountVault.qishuiSession()
+        effectivePlatform == Platform.NETEASE -> vault.sessionCookie(MusicAccountProvider.NETEASE)
+        effectivePlatform == Platform.QQ -> vault.accounts().firstOrNull {
             it.provider == MusicAccountProvider.QQ && it.enabled && it.neteaseProfile != null
         }?.let { vault.sessionCookie(MusicAccountProvider.QQ) }
         else -> null
@@ -109,13 +121,34 @@ internal fun BrushScreen(
     val foreground = MusicRuntime.isForeground
     val scope = rememberCoroutineScope()
     val feedback = rememberTapFeedback()
-    val sourceKey = "${source}:${platform.key}:${chosen?.id.orEmpty()}:${refresh}:${accountKey}"
+    val personalizedQishui = effectivePlatform == Platform.QISHUI &&
+        source in setOf(BrushSource.DAILY.key, BrushSource.QISHUI.key) && !cookie.isNullOrBlank()
+    val feedKey = "${source}:${platform.key}:${chosen?.platform?.key.orEmpty()}:${chosen?.kind}:${chosen?.id.orEmpty()}:${accountKey}:${if (personalizedQishui) qishuiMode else ""}"
+    val sourceKey = "$feedKey:$refresh"
+    var feed by remember(sourceKey) { mutableStateOf(
+        (if (refresh == 0) user.brushFeedMemory.feed(feedKey) else null)
+            ?: ResultPage<MusicTrack>(emptyList(), "", false)) }
+    var loading by remember(sourceKey) { mutableStateOf(feed.items.isEmpty()) }
+    var loadingMoreFeed by remember(sourceKey) { mutableStateOf(false) }
+    var moreRetry by remember(sourceKey) { mutableIntStateOf(0) }
+    val qishuiFeedSession = remember(sourceKey) {
+        if (personalizedQishui) (if (refresh == 0) user.brushFeedMemory.session(feedKey) else null)
+            ?: QishuiFeedSession(qishuiMode) else null
+    }
     LaunchedEffect(sourceKey, pageActive, foreground) {
         if (!pageActive || !foreground) return@LaunchedEffect
+        if (feed.items.isNotEmpty()) { loading = false; return@LaunchedEffect }
+        if (refresh == 0) user.brushFeedMemory.feed(feedKey)?.let {
+            feed = it
+            loading = false
+            return@LaunchedEffect
+        }
         loading = true
         feed = ResultPage(emptyList(), "", false)
         try {
-            feed = when (source) {
+            val loaded = if (qishuiFeedSession != null && cookie != null) {
+                withContext(Dispatchers.IO) { QishuiProvider.continueFeed(cookie, qishuiFeedSession) }
+            } else when (source) {
                 BrushSource.DAILY.key -> MusicApi.dailyRecommendations(platform, force = refresh > 0,
                     accountCookie = cookie)
                 BrushSource.SAVED.key, BrushSource.PLATFORM.key -> chosen?.let {
@@ -124,7 +157,13 @@ internal fun BrushScreen(
                 BrushSource.QISHUI.key -> MusicApi.dailyRecommendations(Platform.QISHUI, force = refresh > 0, accountCookie = cookie)
                 else -> ResultPage(emptyList(), "请选择刷歌来源", false)
             }
-        } finally { loading = false }
+            val previous = if (refresh == 0) user.brushFeedMemory.feed(feedKey) else null
+            feed = if (loaded.items.isEmpty() && previous != null) previous.copy(
+                note = "显示同一账号上次推荐；${loaded.note}") else loaded
+            user.brushFeedMemory.save(feedKey, feed, qishuiFeedSession)
+        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (_: Exception) { feed = ResultPage(emptyList(), "推荐加载失败，请重试", false, failed = true) }
+        finally { loading = false }
     }
     LaunchedEffect(modeDialog, source, platform, sort, foreground) {
         if (modeDialog && source == BrushSource.PLATFORM.key && foreground) {
@@ -134,8 +173,12 @@ internal fun BrushScreen(
         }
     }
     val tracks = feed.items
-    androidx.compose.runtime.key(sourceKey, tracks.map { "${it.platform.key}:${it.id}" }) {
-        val pager = rememberPagerState(pageCount = { tracks.size.coerceAtLeast(1) })
+    androidx.compose.runtime.key(sourceKey, tracks.firstOrNull()?.libraryKey) {
+        val restoredIndex = tracks.indexOfFirst { player.queueOriginTrack?.sameSong(it) == true }
+            .takeIf { it >= 0 } ?: tracks.indexOfFirst {
+                it.libraryKey == user.brushFeedMemory.selected(feedKey)
+            }.coerceAtLeast(0)
+        val pager = rememberPagerState(initialPage = restoredIndex, pageCount = { tracks.size.coerceAtLeast(1) })
         val reportPagerMotion by rememberUpdatedState(onPagerMoving)
         LaunchedEffect(pager, pageActive, foreground) {
             if (!pageActive || !foreground) return@LaunchedEffect
@@ -179,6 +222,9 @@ internal fun BrushScreen(
                         color = if (immersive) artworkColors.top.surface else LocalGlassColors.current.secondaryContent,
                         textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     CompositionLocalProvider(LocalBrushControlColors provides artworkColors.top) {
+                        AppIconButton(onClick = { animationDialog = true }, size = 40.dp, sampleBackdrop = false) {
+                            AppIcon("gearshape", "刷歌歌词动画设置", tint = artworkColors.top.content)
+                        }
                         AppIconButton(onClick = { refresh++ }, size = 40.dp, sampleBackdrop = false) {
                             AppIcon("arrow.clockwise", "刷新", tint = artworkColors.top.content)
                         }
@@ -189,26 +235,61 @@ internal fun BrushScreen(
                         val active by rememberUpdatedState(pageActive && foreground)
                         // Do not reset the queue on each swipe: doing so discards the already
                         // resolved/preloaded next track in AudioPlayer.
+                        val currentTracks by rememberUpdatedState(tracks)
                         LaunchedEffect(pager, active) {
                             if (!active) return@LaunchedEffect
                             if (player.queue.map { "${it.platform.key}:${it.id}" } !=
                                 tracks.map { "${it.platform.key}:${it.id}" }) player.setQueue(tracks)
+                            val existingIndex = tracks.indexOfFirst { player.queueOriginTrack?.sameSong(it) == true }
+                            if (existingIndex >= 0 && existingIndex != pager.settledPage)
+                                pager.scrollToPage(existingIndex)
                             var first = true
                             snapshotFlow { pager.settledPage }.collect { index ->
-                                val track = tracks.getOrNull(index) ?: return@collect
+                                val track = currentTracks.getOrNull(index) ?: return@collect
                                 if (!first) feedback()
                                 first = false
-                                if (player.track?.sameSong(track) != true) player.requestTrack(track)
+                                user.brushFeedMemory.select(feedKey, track)
+                                if (player.queueOriginTrack?.sameSong(track) != true) player.requestTrack(track)
                             }
+                        }
+                        // Auto-next from the media player should advance the pager, rather than
+                        // leaving a stale card selected and restarting it when re-entering.
+                        val playingKey = player.queueOriginTrack?.libraryKey
+                        LaunchedEffect(playingKey, active) {
+                            if (!active || pager.isScrollInProgress) return@LaunchedEffect
+                            val index = tracks.indexOfFirst { it.libraryKey == playingKey }
+                            if (index >= 0 && index != pager.settledPage) pager.scrollToPage(index)
+                        }
+                        val nearEnd = pager.settledPage >= (tracks.lastIndex - 2).coerceAtLeast(0)
+                        LaunchedEffect(nearEnd, moreRetry, active, sourceKey) {
+                            if (!active || !nearEnd || !feed.hasMore || qishuiFeedSession == null ||
+                                cookie == null || loadingMoreFeed) return@LaunchedEffect
+                            loadingMoreFeed = true
+                            try {
+                                val previous = feed.items
+                                val added = withContext(Dispatchers.IO) {
+                                    QishuiProvider.continueFeed(cookie, qishuiFeedSession,
+                                        previous.map { it.id }.toSet(), target = 12, maxRequests = 3)
+                                }
+                                if (MusicAccountVault.qishuiSession() != cookie) return@LaunchedEffect
+                                val all = (previous + added.items).distinctBy { it.libraryKey }
+                                feed = feed.copy(items = all, hasMore = added.hasMore,
+                                    note = added.note.ifBlank { feed.note })
+                                user.brushFeedMemory.save(feedKey, feed, qishuiFeedSession)
+                                if (player.queue.map { it.libraryKey } == previous.map { it.libraryKey })
+                                    player.extendQueue(added.items)
+                            } finally { loadingMoreFeed = false }
                         }
                         VerticalPager(state = pager, modifier = Modifier.fillMaxWidth().weight(1f),
                             beyondViewportPageCount = 1,
                             key = { index -> "${tracks[index].platform.key}:${tracks[index].id}" }) { index ->
                             val track = tracks[index]
-                            BrushHero(track, coverStyle,
-                                playing = player.track?.sameSong(track) == true && player.playing,
+                            BrushHero(track, coverStyle, player, user,
+                                showLyrics = index == pager.settledPage && pageActive && foreground,
+                                lyricAnimation = brushAnimation,
+                                playing = player.queueOriginTrack?.sameSong(track) == true && player.playing,
                                 onPlay = {
-                                    if (player.track?.sameSong(track) == true) player.toggle()
+                                    if (player.queueOriginTrack?.sameSong(track) == true) player.toggle()
                                     else player.requestTrack(track)
                                 },
                                 onNext = {
@@ -223,6 +304,10 @@ internal fun BrushScreen(
                             Modifier.fillMaxWidth().padding(bottom = 4.dp), style = AppTypography.caption2,
                             textAlign = TextAlign.Center, color = if (immersive) Color.White.copy(alpha = .85f)
                             else LocalGlassColors.current.secondaryContent)
+                        if (loadingMoreFeed) Text("正在获取更多推荐…", style = AppTypography.caption2,
+                            color = if (immersive) Color.White else LocalGlassColors.current.secondaryContent)
+                        else if (nearEnd && feed.hasMore && qishuiFeedSession != null)
+                            AppButton(onClick = { moreRetry++ }, size = GlasmioButtonSize.Small, sampleBackdrop = false) { Text("加载更多推荐") }
                         if (feed.note.isNotBlank()) Text(feed.note, style = AppTypography.caption2,
                             color = if (immersive) Color.White.copy(alpha = .85f) else LocalGlassColors.current.secondaryContent, maxLines = 2,
                             overflow = TextOverflow.Ellipsis)
@@ -241,12 +326,25 @@ internal fun BrushScreen(
             }
         }
     }
+    if (animationDialog) AppAlertDialog(onDismissRequest = { animationDialog = false }, title = "刷歌歌词动画") {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            AppWrappingChoices(LyricAnimation.entries.map { it.name to it.label }, brushAnimation.name,
+                onSelected = {
+                    brushAnimation = LyricAnimation.fromStored(it)
+                    user.saveBrushChoice("animation", brushAnimation.name)
+                })
+            Text("字号、歌词颜色和翻译设置沿用播放页；刷歌动画单独保存。", style = AppTypography.footnote)
+            AppButton(onClick = { animationDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("完成") }
+        }
+    }
     if (modeDialog) AppAlertDialog(onDismissRequest = { modeDialog = false }, title = "刷歌模式") {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             AppWrappingChoices(items = BrushSource.entries.map { it.key to it.label },
-                selected = source, onSelected = { source = it; chosen = null }, modifier = Modifier.fillMaxWidth())
+                selected = source, onSelected = {
+                    if (source != it) { source = it; user.saveBrushChoice("source", it); chooseCollection(null) }
+                }, modifier = Modifier.fillMaxWidth())
             AppWrappingChoices(items = listOf("blur" to "沉浸模糊", "cover" to "封面卡片"),
-                selected = coverStyle, onSelected = { coverStyle = it }, modifier = Modifier.fillMaxWidth())
+                selected = coverStyle, onSelected = { coverStyle = it; user.saveBrushChoice("style", it) }, modifier = Modifier.fillMaxWidth())
             if (coverStyle == "blur") {
                 var strength by remember { mutableFloatStateOf(user.settings.brushBlurStrength.toFloat()) }
                 Text("模糊强度 · ${strength.toInt()}%", style = AppTypography.subheadline)
@@ -261,11 +359,18 @@ internal fun BrushScreen(
                     user.updateSettings(user.settings.copy(brushBlurStrength = 3))
                 }, modifier = Modifier.fillMaxWidth()) { Text("恢复默认模糊强度（3%）", textAlign = TextAlign.Center) }
             }
+            if (source == BrushSource.QISHUI.key || (source == BrushSource.DAILY.key && platform == Platform.QISHUI))
+                AppWrappingChoices(QISHUI_FEED_MODES, qishuiMode, onSelected = {
+                    qishuiMode = normalizeQishuiFeedMode(it)
+                    user.saveBrushChoice("qishuiMode", qishuiMode)
+                }, modifier = Modifier.fillMaxWidth())
             if (source == BrushSource.DAILY.key || source == BrushSource.PLATFORM.key)
-                PlatformSelector(platform) { platform = it; chosen = null }
+                PlatformSelector(platform) {
+                    if (platform != it) { platform = it; user.saveBrushChoice("platform", it.key); chooseCollection(null) }
+                }
             if (source == BrushSource.PLATFORM.key) {
                 AppWrappingChoices(items = platform.availableSorts().map { it to it.label }, selected = sort,
-                    onSelected = { sort = it; chosen = null }, modifier = Modifier.fillMaxWidth())
+                    onSelected = { sort = it; user.saveBrushChoice("sort_${platform.key}", it.name); chooseCollection(null) }, modifier = Modifier.fillMaxWidth())
                 if (collectionsLoading) LoadingNote("正在读取平台歌单…")
                 else if (availableCollections.items.isEmpty()) InfoNote(availableCollections.note.ifBlank { "暂无歌单" })
             }
@@ -277,7 +382,7 @@ internal fun BrushScreen(
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 180.dp)) {
                     items(collections, key = { "${it.platform.key}:${it.kind}:${it.id}" }) { item ->
                         AppListRow(item.name, detail = if (chosen == item) "已选择" else item.platform.title,
-                            showTopSeparator = false, onClick = { chosen = item; modeDialog = false })
+                            showTopSeparator = false, onClick = { chooseCollection(item); modeDialog = false })
                     }
                 }
             }
@@ -307,6 +412,10 @@ private fun BrushImmersiveBackdrop(bitmap: android.graphics.Bitmap?, blurStrengt
 private fun BrushHero(
     song: MusicTrack,
     style: String,
+    player: AudioPlayer,
+    user: UserData,
+    showLyrics: Boolean,
+    lyricAnimation: LyricAnimation,
     playing: Boolean,
     onPlay: () -> Unit,
     onNext: () -> Unit,
@@ -319,33 +428,32 @@ private fun BrushHero(
             .background(LocalGlassColors.current.groupedBackground))) {
         val width = maxWidth
         val height = maxHeight
-        if (style == "blur") {
-            Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 28.dp),
-                verticalArrangement = Arrangement.Bottom, horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("正在刷歌", style = AppTypography.caption1, color = Color.White.copy(alpha = .72f))
-                Spacer(Modifier.height(10.dp))
-                Text(song.title, style = AppTypography.title2, fontWeight = FontWeight.Bold,
-                    color = Color.White, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(song.artist, style = AppTypography.subheadline, color = Color.White.copy(alpha = .78f),
-                    textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(24.dp))
-                BrushControls(playing, favorite, onPlay, onNext, onFavorite, controlColors)
+        val ink = if (style == "blur") Color.White else LocalGlassColors.current.content
+        val compact = height < 300.dp
+        Column(Modifier.fillMaxSize().padding(horizontal = if (compact) 12.dp else 20.dp,
+            vertical = if (compact) 4.dp else 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (style == "cover") {
+                    val size = minOf(width * .22f, height * .20f, 86.dp).coerceAtLeast(32.dp)
+                    Artwork(song.cover, song.platform, song.title,
+                        Modifier.size(size).clip(RoundedCornerShape(12.dp)), track = song)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(song.title, style = AppTypography.headline, color = ink,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(song.artist, style = AppTypography.caption1, color = ink.copy(alpha = .8f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
-        } else {
-            Column(Modifier.fillMaxSize().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center) {
-                val size = minOf((width - 40.dp).coerceAtLeast(64.dp), (height - 170.dp).coerceAtLeast(64.dp), 320.dp)
-                Artwork(song.cover, song.platform, song.title,
-                    Modifier.size(size).clip(RoundedCornerShape(22.dp)), track = song)
-                Spacer(Modifier.height(18.dp))
-                Text(song.title, style = AppTypography.title2, fontWeight = FontWeight.Bold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(song.artist, style = AppTypography.subheadline,
-                    color = LocalGlassColors.current.secondaryContent,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(14.dp))
-                BrushControls(playing, favorite, onPlay, onNext, onFavorite, controlColors)
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                if (showLyrics && player.queueOriginTrack?.sameSong(song) == true) {
+                    BrushLyrics(player, user, player.track ?: song, lyricAnimation, ink)
+                } else Text("歌词将在播放后显示", color = ink.copy(alpha = .75f),
+                    style = AppTypography.footnote)
             }
+            BrushControls(playing, favorite, onPlay, onNext, onFavorite, controlColors)
         }
     }
 }

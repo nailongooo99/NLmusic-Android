@@ -16,6 +16,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,18 +65,22 @@ internal suspend fun loadListeningWallCovers(tracks: List<MusicTrack>): List<Bit
 
 @Composable
 internal fun ListeningRecordWall(covers: List<Bitmap>, songCount: Int,
-                                 exporting: Boolean, loading: Boolean, onExport: (ListeningWallKind) -> Unit) {
+                                 exporting: Boolean, loading: Boolean,
+                                 onExport: (ListeningWallKind, ListeningWallLayout) -> Unit) {
+    var layout by remember { mutableStateOf(ListeningWallLayout.MOSAIC) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (covers.isNotEmpty()) Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))) {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                repeat(3) { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        repeat(3) { column ->
-                            val cover = covers[(row * 3 + column) % covers.size]
-                            Image(cover.asImageBitmap(), contentDescription = "专辑封面",
-                                modifier = Modifier.weight(1f).aspectRatio(1f), contentScale = ContentScale.Crop)
-                        }
-                    }
+        if (covers.isNotEmpty()) AppWrappingChoices(
+            ListeningWallLayout.entries.map { it to it.label }, layout,
+            onSelected = { layout = it }, modifier = Modifier.fillMaxWidth())
+        if (covers.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))) {
+            val tiles = remember(covers.size, layout) { WallTiles.build(covers.size, layout) }
+            val unit = maxWidth / WallTiles.WIDTH
+            Box(Modifier.fillMaxWidth().height(unit * WallTiles.height(tiles))) {
+                tiles.forEachIndexed { index, tile ->
+                    Image(covers[index].asImageBitmap(), contentDescription = "专辑封面",
+                        modifier = Modifier.offset(x = unit * tile.x, y = unit * tile.y)
+                            .size(unit * tile.side).padding(2.dp).clip(RoundedCornerShape(8.dp)),
+                        contentScale = ContentScale.Crop)
                 }
             }
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(
@@ -89,11 +97,11 @@ internal fun ListeningRecordWall(covers: List<Bitmap>, songCount: Int,
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            AppButton(onClick = { onExport(ListeningWallKind.POSTER) },
+            AppButton(onClick = { onExport(ListeningWallKind.POSTER, layout) },
                 enabled = covers.isNotEmpty() && !exporting && !loading, modifier = Modifier.weight(1f)) {
                 Text(if (exporting) "生成中…" else "生成海报")
             }
-            AppButton(onClick = { onExport(ListeningWallKind.WALLPAPER) },
+            AppButton(onClick = { onExport(ListeningWallKind.WALLPAPER, layout) },
                 enabled = covers.isNotEmpty() && !exporting && !loading, modifier = Modifier.weight(1f)) {
                 Text(if (exporting) "生成中…" else "生成壁纸")
             }
@@ -110,14 +118,14 @@ internal object ListeningWallExporter {
     private const val WALLPAPER_HEIGHT = 2436
 
     suspend fun save(context: Context, covers: List<Bitmap>, kind: ListeningWallKind,
-                     totalSongs: Int): Uri = withContext(Dispatchers.IO) {
+                     totalSongs: Int, layout: ListeningWallLayout = ListeningWallLayout.MOSAIC): Uri = withContext(Dispatchers.IO) {
         require(covers.isNotEmpty()) { "暂无可生成的唱片封面" }
         val height = if (kind == ListeningWallKind.POSTER) POSTER_HEIGHT else WALLPAPER_HEIGHT
         coroutineContext.ensureActive()
         val bitmap = Bitmap.createBitmap(OUTPUT_WIDTH, height, Bitmap.Config.ARGB_8888)
         try {
             val canvas = Canvas(bitmap)
-            drawWall(canvas, covers, height, kind, totalSongs)
+            drawWall(canvas, covers, height, kind, totalSongs, layout)
             canvas.setBitmap(null)
             coroutineContext.ensureActive()
             val now = System.currentTimeMillis()
@@ -146,7 +154,7 @@ internal object ListeningWallExporter {
     }
 
     private fun drawWall(canvas: Canvas, covers: List<Bitmap>,
-                         height: Int, kind: ListeningWallKind, totalSongs: Int) {
+                         height: Int, kind: ListeningWallKind, totalSongs: Int, layout: ListeningWallLayout) {
         // Grid and paper typography follow CurrentMusicX's 1125x2106/2436 structure,
         // while the softened ink/ivory colors follow this project's Glasmio look.
         val ink = android.graphics.Color.rgb(30, 58, 66)
@@ -172,30 +180,28 @@ internal object ListeningWallExporter {
         canvas.drawText("${totalSongs} 首珍藏 · ${if (kind == ListeningWallKind.POSTER) "聆听海报" else "手机壁纸"}",
             82f, if (kind == ListeningWallKind.POSTER) 455f else 540f, info)
         val startY = if (kind == ListeningWallKind.POSTER) 565f else 600f
-        val count = if (kind == ListeningWallKind.POSTER) 12 else 15
-        val tile = 337f
-        val gap = 12f
-        repeat(count) { index ->
-            val col = index % 3
-            val row = index / 3
-            val x = 45f + col * (tile + gap)
-            val y = startY + row * (tile + gap)
-            val square = RectF(x, y, x + tile, y + tile)
-            paint.color = android.graphics.Color.rgb(205, 218, 211)
-            canvas.drawRoundRect(square, 14f, 14f, paint)
-            run {
-                val source = covers[index % covers.size]
-                val side = minOf(source.width, source.height)
-                val src = Rect((source.width - side) / 2, (source.height - side) / 2,
-                    (source.width + side) / 2, (source.height + side) / 2)
-                canvas.save()
-                val clip = android.graphics.Path().apply { addRoundRect(square, 14f, 14f,
-                    android.graphics.Path.Direction.CW) }
-                canvas.clipPath(clip)
-                paint.color = android.graphics.Color.WHITE
-                canvas.drawBitmap(source, src, square, paint)
-                canvas.restore()
+        val count = minOf(covers.size, if (kind == ListeningWallKind.POSTER) 12 else 15)
+        val tiles = WallTiles.build(count, layout)
+        val gridHeight = WallTiles.height(tiles)
+        val scale = minOf(1035f / WallTiles.WIDTH, (height - startY - 125f) / gridHeight)
+        val startX = (1125f - WallTiles.WIDTH * scale) / 2f
+        tiles.forEachIndexed { index, tile ->
+            val gap = 6f
+            val square = RectF(startX + tile.x * scale + gap, startY + tile.y * scale + gap,
+                startX + (tile.x + tile.side) * scale - gap,
+                startY + (tile.y + tile.side) * scale - gap)
+            val source = covers[index]
+            val side = minOf(source.width, source.height)
+            val src = Rect((source.width - side) / 2, (source.height - side) / 2,
+                (source.width + side) / 2, (source.height + side) / 2)
+            canvas.save()
+            val clip = android.graphics.Path().apply {
+                addRoundRect(square, 14f, 14f, android.graphics.Path.Direction.CW)
             }
+            canvas.clipPath(clip)
+            paint.color = android.graphics.Color.WHITE
+            canvas.drawBitmap(source, src, square, paint)
+            canvas.restore()
         }
         val footer = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ink

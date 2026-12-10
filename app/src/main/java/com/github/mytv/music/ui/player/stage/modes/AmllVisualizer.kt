@@ -108,7 +108,8 @@ object AmllVisualizer : LyricVisualizer {
     override fun Stage(ctx: LyricStageContext, modifier: Modifier) {
         val look = remember(ctx.settings) { amllLook(ctx.settings) }
         // 各种背景都是深底，字一律白色（react-full 的歌词是白字）
-        AmllLyrics(ctx, look, WHITE_TEXT, modifier)
+        AmllLyrics(ctx, look, androidx.compose.runtime.rememberUpdatedState(
+            if (ctx.colors.customText) ctx.colors.text else Color.White), modifier)
     }
 }
 

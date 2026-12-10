@@ -44,6 +44,7 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
                              padding: PaddingValues, collapse: () -> Float, refresh: Int,
                              remoteLibrary: NeteaseAccountLibrary = NeteaseAccountLibrary()) {
     var snapshot by remember { mutableStateOf<ListeningSnapshot?>(null) }
+    var mergedSongs by remember { mutableStateOf<List<UnifiedListening.Song>>(emptyList()) }
     var remoteHistoryExpanded by remember { mutableStateOf(false) }
     var selected by remember { mutableIntStateOf(13) }
     var wallCovers by remember(refresh) { mutableStateOf<List<android.graphics.Bitmap>>(emptyList()) }
@@ -57,21 +58,18 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
     var exportMessage by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    LaunchedEffect(user, refresh) {
+    LaunchedEffect(user, refresh, remoteLibrary.history, remoteLibrary.ranks) {
         wallCandidates = null
         loadingCovers = true
         wallCovers = emptyList()
         wallLoaded = false
+        val known = (user.recent.toList() + user.favorites.toList() + remoteLibrary.history.map { it.track })
         val report = withContext(Dispatchers.IO) {
-            user.statistics.snapshot() to user.statistics.topListenedTracks()
+            user.statistics.snapshot() to UnifiedListening.merge(user.statistics.records(), remoteLibrary, known)
         }
         snapshot = report.first
-        // The statistics table intentionally stores no artwork URLs. Resolve matching
-        // private collection covers first; otherwise use the existing LX cover adapter.
-        val known = (user.recent + user.favorites).associateBy { "${it.platform.key}:${it.id}" }
-        wallCandidates = report.second.map { track ->
-            known["${track.platform.key}:${track.id}"]?.takeIf { it.cover.isNotBlank() } ?: track
-        }
+        mergedSongs = report.second
+        wallCandidates = mergedSongs.take(30).map { it.track }
     }
     LaunchedEffect(refresh, wallCandidates, wallVisible) {
         val candidates = wallCandidates ?: return@LaunchedEffect
@@ -88,35 +86,31 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
             Text("每一首，都留下聆听的痕迹", style = AppTypography.subheadline,
                 color = LocalGlassColors.current.secondaryContent)
         }
-        if (remoteLibrary.status.isNotBlank() || remoteLibrary.history.isNotEmpty()) {
-            item(key = "cloud-history-title") { AppPreferenceGroupTitle("平台收听记录") }
-            item(key = "cloud-history-status") {
-                AppListRow("近期平台记录", subtitle = "${remoteLibrary.status} · ${remoteLibrary.history.size} 条",
+        item(key = "unified-history-summary") {
+            AppGroupedList {
+                AppListRow("全平台听歌记录", subtitle = "${mergedSongs.size} 首去重歌曲 · ${mergedSongs.sumOf { it.cloudRecords }} 条已同步云端记录",
                     detail = if (remoteHistoryExpanded) "收起" else "展开",
-                    onClick = { remoteHistoryExpanded = !remoteHistoryExpanded }, showTopSeparator = false)
-                if (remoteHistoryExpanded) InfoNote("平台未提供实际听歌时长，避免与本机记录重复计时。")
-            }
-            if (remoteHistoryExpanded) items(remoteLibrary.history.take(100), key = { "provider-history:${it.track.platform.key}:${it.track.id}:${it.playedAtMs}" }) { entry ->
-                val playedAt = java.time.Instant.ofEpochMilli(entry.playedAtMs)
-                    .atZone(java.time.ZoneId.systemDefault())
-                    .format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm"))
-                AppListRow(entry.track.title, subtitle = "${entry.track.artist} · ${entry.track.platform.title}", detail = playedAt,
-                    showTopSeparator = false,
-                    leading = { Artwork(entry.track.cover, entry.track.platform, entry.track.title, Modifier.size(40.dp), track = entry.track) })
+                    showTopSeparator = false, onClick = { remoteHistoryExpanded = !remoteHistoryExpanded })
+                if (remoteLibrary.status.isNotBlank()) InfoNote(remoteLibrary.status)
+                InfoNote("本机时长为实际收听；云端近期记录、排行次数单独标注，不重复相加。平台未提供的历史与时长不会编造。")
             }
         }
-        if (remoteLibrary.ranks.isNotEmpty()) {
-            item(key = "provider-rank-title") { AppPreferenceGroupTitle("平台听歌排行 · QQ音乐（次数）") }
-            items(remoteLibrary.ranks.take(30), key = { "rank:${it.track.platform.key}:${it.track.id}" }) { rank ->
-                AppListRow(rank.track.title, subtitle = rank.track.artist, detail = "${rank.count} 次",
-                    showTopSeparator = false,
-                    leading = { Artwork(rank.track.cover, rank.track.platform, rank.track.title, Modifier.size(40.dp), track = rank.track) })
-            }
+        if (remoteHistoryExpanded) items(mergedSongs.take(150), key = { "unified:${it.identity}" }) { entry ->
+            val counts = buildList {
+                if (entry.localPlays > 0L) add("本机 ${entry.localPlays} 次")
+                if (entry.cloudRecords > 0) add("云端 ${entry.cloudRecords} 条")
+                entry.providerCounts.forEach { (platform, count) -> add("${platform.title}排行 $count 次") }
+            }.joinToString(" · ")
+            AppListRow(entry.track.title,
+                subtitle = "${entry.track.artist} · ${entry.platforms.joinToString(" / ") { it.title }}",
+                detail = counts, showTopSeparator = false,
+                leading = { Artwork(entry.track.cover, entry.track.platform, entry.track.title,
+                    Modifier.size(40.dp), track = entry.track) })
         }
         if (stats == null) {
             item { Text("正在读取本地听歌记录…", style = AppTypography.subheadline) }
         } else {
-            item { AppPreferenceGroupTitle("累计听歌时长") }
+            item { AppPreferenceGroupTitle("本机实际累计听歌时长") }
             item {
                 AppGroupedList {
                     Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -209,8 +203,8 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
             }
             item(key = "wall-heading") { AppPreferenceGroupTitle("唱片墙") }
             item(key = "wall-content") {
-                ListeningRecordWall(wallCovers, stats.uniqueSongs, exportInProgress, loadingCovers,
-                    onExport = { kind ->
+                ListeningRecordWall(wallCovers, mergedSongs.size, exportInProgress, loadingCovers,
+                    onExport = { kind, layout ->
                         if (!exportInProgress && wallCovers.isNotEmpty()) {
                             exportInProgress = true
                             exportMessage = "正在生成${if (kind == ListeningWallKind.POSTER) "海报" else "壁纸"}…"
@@ -218,7 +212,7 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
                             scope.launch {
                                 try {
                                     val result = ListeningWallExporter.save(context.applicationContext,
-                                        exportCovers, kind, stats.uniqueSongs)
+                                        exportCovers, kind, mergedSongs.size, layout)
                                     exportMessage = "已保存到相册：${result.lastPathSegment.orEmpty()}"
                                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                     throw cancelled
@@ -232,17 +226,18 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
             if (exportMessage.isNotBlank()) item(key = "wall-export-message") {
                 InfoNote(exportMessage)
             }
-            item { AppPreferenceGroupTitle("最爱歌曲榜 · TOP 10") }
+            item { AppPreferenceGroupTitle("全平台听歌记录排行 · TOP 10") }
             item {
                 AppGroupedList {
-                    if (stats.songs.isEmpty()) AppListRow("还没有有效播放记录", showTopSeparator = false)
-                    stats.songs.forEachIndexed { idx, song ->
-                        AppListRow("${idx + 1}. ${song.label}", subtitle = song.subtitle,
-                            detail = "${song.plays} 次 · ${formatDuration(song.millis)}", showTopSeparator = idx != 0)
+                    if (mergedSongs.isEmpty()) AppListRow("还没有有效播放记录", showTopSeparator = false)
+                    mergedSongs.take(10).forEachIndexed { idx, song ->
+                        AppListRow("${idx + 1}. ${song.track.title}", subtitle = song.track.artist,
+                            detail = "本机 ${song.localPlays} 次 · 云端 ${song.cloudRecords} 条",
+                            showTopSeparator = idx != 0)
                     }
                 }
             }
-            item { AppPreferenceGroupTitle("最爱歌手榜 · TOP 10") }
+            item { AppPreferenceGroupTitle("本机最爱歌手榜 · TOP 10") }
             item {
                 AppGroupedList {
                     if (stats.artists.isEmpty()) AppListRow("暂时没有记录", showTopSeparator = false)
@@ -417,7 +412,8 @@ fun StorageManagerScreen(state: LazyListState, padding: PaddingValues, collapse:
         items(visible, key = { "${it.category}:${it.id}" }) { entry ->
             AppGroupedList {
                 AppSwitchPreference(title = { Text(entry.label) },
-                    description = formatBytes(entry.bytes), checked = entry in selected,
+                    description = listOf(formatBytes(entry.bytes), entry.detail).filter { it.isNotBlank() }.joinToString(" · "),
+                    checked = entry in selected,
                     showTopSeparator = false, onCheckedChange = { checked ->
                         if (!clearing && !listing)
                             selected = if (checked) selected + entry else selected - entry
@@ -425,7 +421,7 @@ fun StorageManagerScreen(state: LazyListState, padding: PaddingValues, collapse:
             }
         }
         item {
-            Text("已缓存的网络歌曲、歌单、封面与歌词按最近使用情况自动淘汰。只删除所选资源；旧版本未记录曲名的缓存以短标识展示。Android 系统可能主动回收缓存。本地导入、收藏、备份及听歌记录不受影响。",
+            Text("已缓存的网络歌曲、歌单、封面与歌词按最近使用情况自动淘汰。音频按歌曲归组，保留不同编码/链接的实际字节边界；历史未识别片段集中展示。选中一组会删除该组已列出的资源。Android 系统可能主动回收缓存。本地导入、收藏、备份及听歌记录不受影响。",
                 style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
         }
         if (clearing || message.isNotEmpty()) item {

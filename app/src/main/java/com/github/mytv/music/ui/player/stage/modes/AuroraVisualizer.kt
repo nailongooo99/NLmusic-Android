@@ -80,7 +80,8 @@ object AuroraVisualizer : LyricVisualizer {
                     for (g in glyphs) {
                         val t = if (still) 1f else g.char.progress(ms)
                         val hue = (((g.char.startMs / 1000f) % 4f) * 70f + t * 40f) % 360f
-                        val color = if (t <= 0f) ctx.colors.dim else Color.hsl(hue, 0.9f, (58f + t * 14f) / 100f)
+                        val color = if (t <= 0f) ctx.colors.dim else if (ctx.colors.customText) ctx.colors.text
+                        else Color.hsl(hue, 0.9f, (58f + t * 14f) / 100f)
                         val singing = t > 0f && t < 1f
                         val shadow = if (singing) {
                             Shadow(Color.hsl(hue, 0.9f, 0.65f, 0.65f), Offset.Zero, (8f + t * 14f) * scale)

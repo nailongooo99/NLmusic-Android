@@ -1,3 +1,9 @@
+import java.io.File
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.type.ArtifactTypeDefinition
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -130,17 +136,150 @@ dependencies {
     implementation("io.github.suqi8.coui.kmp:coui-blur-android:2.1.0")
     // Android-native tag writer, aligned with CurrentMusicX (LGPL-3.0 option).
     implementation("net.jthink:jaudiotagger:3.0.1")
-    // COUI 17 (2.1.0) was compiled against Material Color Utilities 5.0.0.
-    // The myMusic renderers only need the existing HCT and Color extensions.
-    // Use the legacy 5.x artifact, and reject incompatible engine upgrades.
-    implementation("com.materialkolor:material-kolor:5.0.0") {
-        version { strictly("5.0.0") }
+    // COUI 17 expects the 5.x DynamicScheme ABI. Keep the Compose extensions
+    // from the explicit Android artifact; use ONE shared pure JVM color engine.
+    // Do not allow the multiplatform metadata or Android engine to re-enter
+    // the dependency graph through COUI or MaterialKolor's transitive dependencies.
+    implementation("com.materialkolor:material-kolor-android:5.0.1") {
+        version { strictly("5.0.1") }
     }
-    implementation("com.materialkolor:material-color-utilities:5.0.0") {
-        version { strictly("5.0.0") }
+    implementation("com.materialkolor:material-color-utilities-jvm:5.0.1") {
+        version { strictly("5.0.1") }
     }
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:core-ktx:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
+}
+
+// The color engine is platform-independent Kotlin. Route BOTH engine coordinates
+// to the same JVM binary for compile and runtime, instead of mixing AAR/JAR
+// variants or relying on a constraint on the common metadata module.
+configurations.configureEach {
+    resolutionStrategy.dependencySubstitution {
+        substitute(module("com.materialkolor:material-color-utilities"))
+            .using(module("com.materialkolor:material-color-utilities-jvm:5.0.1"))
+            .because("COUI 17 requires one consistent 5.x color-engine ABI")
+        substitute(module("com.materialkolor:material-color-utilities-android"))
+            .using(module("com.materialkolor:material-color-utilities-jvm:5.0.1"))
+            .because("Avoid the Android engine AAR; use the pure JVM engine")
+        substitute(module("com.materialkolor:material-kolor"))
+            .using(module("com.materialkolor:material-kolor-android:5.0.1"))
+            .because("Use the explicit Android Compose extensions")
+    }
+}
+
+// Inspect the actual archives, not just declared Gradle versions. Also inspect
+// the class JARs after AGP's AAR-to-classes transform. Missing or duplicate
+// definitions are fatal; never mask them with -dontwarn or disable R8.
+fun materialKolorClassEntries(file: File): List<String> {
+    if (file.isDirectory) {
+        return file.walkTopDown().filter { it.isFile }.flatMap { child ->
+            when {
+                child.extension == "jar" -> materialKolorClassEntries(child).asSequence()
+                child.extension == "class" ->
+                    sequenceOf(child.relativeTo(file).invariantSeparatorsPath)
+                else -> emptySequence()
+            }
+        }.toList()
+    }
+    if (file.extension !in setOf("jar", "aar", "zip")) return emptyList()
+    return buildList {
+        ZipFile(file).use { archive ->
+            val entries = archive.entries()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (entry.isDirectory) continue
+                if (entry.name.endsWith(".class")) {
+                    add(entry.name)
+                } else if (file.extension == "aar" &&
+                    (entry.name == "classes.jar" ||
+                        (entry.name.startsWith("libs/") && entry.name.endsWith(".jar")))) {
+                    ZipInputStream(archive.getInputStream(entry)).use { nested ->
+                        while (true) {
+                            val member = nested.nextEntry ?: break
+                            if (!member.isDirectory && member.name.endsWith(".class")) add(member.name)
+                            nested.closeEntry()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+val materialKolorPreflight = tasks.register("verifyMaterialKolorReleaseClasspath") {
+    group = "verification"
+    description = "Verify COUI 17 color engine ABI on Release classpaths before R8"
+    notCompatibleWithConfigurationCache("Inspects resolved Gradle artifacts at execution time")
+    doLast {
+        val required = listOf(
+            "com/materialkolor/scheme/DynamicScheme.class",
+            "com/materialkolor/scheme/DynamicScheme\$Platform.class",
+            "com/materialkolor/dynamiccolor/ColorSpec\$SpecVersion.class",
+            "com/materialkolor/hct/Hct.class",
+            "com/materialkolor/scheme/SchemeContent.class",
+            "com/materialkolor/scheme/SchemeExpressive.class",
+            "com/materialkolor/scheme/SchemeFidelity.class",
+            "com/materialkolor/scheme/SchemeFruitSalad.class",
+            "com/materialkolor/scheme/SchemeMonochrome.class",
+            "com/materialkolor/scheme/SchemeNeutral.class",
+            "com/materialkolor/scheme/SchemeRainbow.class",
+            "com/materialkolor/scheme/SchemeTonalSpot.class",
+            "com/materialkolor/scheme/SchemeVibrant.class",
+        )
+        val expectedModules = setOf(
+            "material-kolor-android",
+            "material-color-utilities-jvm",
+        )
+        for (configurationName in listOf("releaseCompileClasspath", "releaseRuntimeClasspath")) {
+            val configuration = configurations.getByName(configurationName)
+            val selected = configuration.incoming.resolutionResult.allComponents
+                .mapNotNull { it.id as? ModuleComponentIdentifier }
+                .filter { it.group == "com.materialkolor" }
+            println("[MaterialKolor] $configurationName resolved: " +
+                selected.joinToString { "${it.group}:${it.module}:${it.version}" })
+            check(selected.map { it.module }.toSet() == expectedModules &&
+                selected.all { it.version == "5.0.1" }) {
+                "[MaterialKolor] Unexpected resolved modules in $configurationName: $selected"
+            }
+
+            for (transformed in listOf(false, true)) {
+                val stage = if (transformed) "AGP class JARs" else "original archives"
+                val artifacts = configuration.incoming.artifactView {
+                    componentFilter { id ->
+                        id is ModuleComponentIdentifier && id.group == "com.materialkolor"
+                    }
+                    if (transformed) {
+                        attributes.attribute(
+                            ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, "android-classes-jar"
+                        )
+                    }
+                }.artifacts.artifacts
+                val owners = mutableMapOf<String, MutableList<String>>()
+                for (artifact in artifacts) {
+                    val owner = "${artifact.id.componentIdentifier.displayName} [${artifact.file.name}]"
+                    println("[MaterialKolor] $configurationName / $stage: $owner")
+                    for (entry in materialKolorClassEntries(artifact.file)) {
+                        if (entry.startsWith("com/materialkolor/")) {
+                            owners.getOrPut(entry) { mutableListOf() }.add(owner)
+                        }
+                    }
+                }
+                val missing = required.filter { owners[it].isNullOrEmpty() }
+                val duplicates = owners.filterValues { it.size > 1 }
+                check(missing.isEmpty() && duplicates.isEmpty()) {
+                    "[MaterialKolor] $configurationName / $stage ABI verification failed. " +
+                        "Missing: $missing; duplicates: $duplicates"
+                }
+                required.forEach { println("[MaterialKolor] verified $it -> ${owners.getValue(it).single()}") }
+            }
+        }
+        println("[MaterialKolor] PASS: Release compile/runtime archives and AGP class JARs")
+    }
+}
+
+// Local Release builds must run the same check, even outside GitHub Actions.
+tasks.matching { it.name == "minifyReleaseWithR8" }.configureEach {
+    dependsOn(materialKolorPreflight)
 }

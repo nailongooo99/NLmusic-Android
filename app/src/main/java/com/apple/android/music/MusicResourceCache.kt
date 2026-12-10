@@ -174,7 +174,8 @@ internal object MusicResourceCache {
 
     // CurrentMusicX AudioCache uses one process owner + track metadata index; keep
     // existing URL keys rather than mixing bytes from different CDN encodings.
-    data class Entry(val category: String, val id: String, val label: String, val bytes: Long)
+    data class Entry(val category: String, val id: String, val label: String, val bytes: Long,
+                     val resourceIds: Set<String> = setOf(id), val detail: String = "")
 
     private fun indexDirectory(context: Context, category: String) =
         File(folder(context, "index"), category).apply { mkdirs() }
@@ -222,15 +223,22 @@ internal object MusicResourceCache {
     private fun lookupKey(track: MusicTrack, quality: String, source: String) =
         "${track.platform.key}:${track.id}:$quality:$source"
 
-    fun registerAudio(context: Context, track: MusicTrack, quality: String, source: String) {
+    fun canCacheAudio(track: MusicTrack): Boolean = SafeNet.validAudio(track.playableUri) &&
+        !track.playableUri.substringBefore('?').endsWith(".m3u8", true) &&
+        !(track.platform == Platform.QISHUI && MusicAccountVault.qishuiSession() != null)
+
+    fun registerAudio(context: Context, track: MusicTrack, quality: String, source: String,
+                      reusable: Boolean = true) {
         val url = track.playableUri
-        if (!SafeNet.validAudio(url) || url.substringBefore('?').endsWith(".m3u8", true)) return
+        if (!canCacheAudio(track)) return
         synchronized(metadataLock) {
             val label = "${track.title} · ${track.artist} · ${track.platform.title}"
             val descriptor = JSONObject().put("key", url).put("label", label.take(300))
+                .put("trackKey", track.libraryKey)
             saveIndex(context, "audio", url, descriptor)
-            saveIndex(context, "lookup", lookupKey(track, quality, source),
-                JSONObject().put("track", track.toJson()).put("url", url))
+            if (reusable && track.platform != Platform.QISHUI)
+                saveIndex(context, "lookup", lookupKey(track, quality, source),
+                    JSONObject().put("track", track.toJson()).put("url", url))
         }
     }
 
@@ -253,11 +261,36 @@ internal object MusicResourceCache {
 
     fun entries(context: Context): List<Entry> {
         val cache = audioCache(context)
-        val audioEntries = cache.keys.mapNotNull { key ->
-            val bytes = cache.getCachedSpans(key).sumOf { it.length }
-            if (bytes <= 0) null else {
-                val label = synchronized(metadataLock) { readIndex(context, "audio", digest(key))?.optString("label") }
-                Entry("audio", key, label?.takeIf { it.isNotBlank() } ?: "旧音频片段 · ${digest(key).take(10)}", bytes)
+        // Recover old entries when a validated lookup descriptor still exists.
+        // Completely unidentifiable historical bytes remain labeled as such.
+        val rawKeys = cache.keys.toSet()
+        val audioEntries = synchronized(metadataLock) {
+            val reverse = mutableMapOf<String, MusicTrack>()
+            indexDirectory(context, "lookup").listFiles().orEmpty().forEach { entry ->
+                val stored = readIndex(context, "lookup", entry.name) ?: return@forEach
+                val url = stored.optString("url")
+                if (url in rawKeys) runCatching {
+                    MusicTrack.fromJson(stored.getJSONObject("track")).takeIf { it.id.isNotBlank() }
+                }.getOrNull()?.let { reverse[url] = it }
+            }
+            data class Segment(val group: String, val url: String, val label: String, val bytes: Long, val complete: Boolean)
+            rawKeys.mapNotNull { url ->
+                val bytes = cache.getCachedSpans(url).sumOf { it.length }
+                if (bytes <= 0) return@mapNotNull null
+                val descriptor = readIndex(context, "audio", digest(url))
+                val track = reverse[url]
+                val label = descriptor?.optString("label")?.takeIf { it.isNotBlank() }
+                    ?: track?.let { "${it.title} · ${it.artist} · ${it.platform.title}" }
+                val trackKey = descriptor?.optString("trackKey")?.takeIf { it.isNotBlank() } ?: track?.libraryKey
+                val group = trackKey?.let { "song:$it" } ?: label?.let { "label:${digest(it)}" } ?: "legacy"
+                val length = ContentMetadata.getContentLength(cache.getContentMetadata(url))
+                Segment(group, url, label ?: "历史未识别音频缓存", bytes,
+                    length > 0 && cache.isCached(url, 0, length))
+            }.groupBy { it.group }.map { (group, segments) ->
+                val complete = segments.count { it.complete }
+                Entry("audio", group, segments.first().label, segments.sumOf { it.bytes },
+                    segments.map { it.url }.toSet(),
+                    "${segments.size} 个缓存资源 · $complete 个完整 · ${segments.size - complete} 个片段")
             }
         }
         val metadata = synchronized(metadataLock) {
@@ -277,12 +310,12 @@ internal object MusicResourceCache {
     /** Only exact IDs chosen from the snapshot are deleted. Never use a path from the UI. */
     fun clearEntries(context: Context, selected: Set<Entry>) {
         val cache = audioCache(context)
-        selected.filter { it.category == "audio" }.forEach { item ->
-            if (item.id in cache.keys) cache.removeResource(item.id)
-            synchronized(metadataLock) { indexFile(context, "audio", digest(item.id)).delete() }
+        val removedUrls = selected.filter { it.category == "audio" }.flatMap { it.resourceIds }.toSet()
+        removedUrls.forEach { url ->
+            if (url in cache.keys) cache.removeResource(url)
+            synchronized(metadataLock) { indexFile(context, "audio", digest(url)).delete() }
         }
         synchronized(metadataLock) {
-            val removedUrls = selected.filter { it.category == "audio" }.map { it.id }.toSet()
             if (removedUrls.isNotEmpty()) {
                 indexDirectory(context, "lookup").listFiles().orEmpty().forEach { entry ->
                     if (readIndex(context, "lookup", entry.name)?.optString("url") in removedUrls) entry.delete()

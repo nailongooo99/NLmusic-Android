@@ -107,9 +107,12 @@ private fun timeString(ms: Int): String {
     return "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
 }
 
+internal val LocalLyricInk = compositionLocalOf<Color?> { null }
+
 @Composable
 private fun playerTextColor(alpha: Float = 1f): Color {
-    val color = if (LocalColorOsFluidStyle.current) COUITheme.colorScheme.labelPrimary else Color.White
+    val color = LocalLyricInk.current ?: if (LocalColorOsFluidStyle.current)
+        COUITheme.colorScheme.labelPrimary else Color.White
     return color.copy(alpha = alpha)
 }
 
@@ -149,7 +152,7 @@ internal fun blurArtwork(source: Bitmap): Bitmap {
     return Bitmap.createBitmap(pixels, 64, 64, Bitmap.Config.ARGB_8888)
 }
 
-private fun sampledColor(bitmap: Bitmap?): Color {
+internal fun sampledColor(bitmap: Bitmap?): Color {
     if (bitmap == null || bitmap.width < 1 || bitmap.height < 1) return Color(0xFF55535D)
     var red = 0; var green = 0; var blue = 0; var count = 0
     for (x in 1..7) for (y in 1..7) {
@@ -269,7 +272,32 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
             fluidPhase.floatValue = (fluidPhase.floatValue + .014f) % (2f * kotlin.math.PI.toFloat())
         }
     }
+    // The upstream effects are authored for a full-window canvas. Measure the
+    // actual lyrics rail in root coordinates; do not size a second panel from
+    // portrait assumptions. Only the text's safe area is constrained.
+    var lyricRail by remember { mutableStateOf<Rect?>(null) }
+    val lyricMode = com.github.mytv.music.ui.player.stage.LyricVisualizers.byId(
+        user.settings.playerLyrics.animation.upstreamId)
+    val lyricDensity = LocalDensity.current
+    val useFullStage = pane == PlayerPane.LYRICS &&
+        user.settings.playerLyrics.animation != LyricAnimation.CLASSIC &&
+        (lines.isNotEmpty() || lyricMode.drawsWithoutLyrics) &&
+        (lyricRail?.height ?: 0f) >= with(lyricDensity) { lyricMode.minTextHeight.toPx() }
+    val railModifier = if (pane == PlayerPane.LYRICS) Modifier.onGloballyPositioned {
+        val measured = it.boundsInRoot()
+        if (lyricRail != measured) lyricRail = measured
+    } else Modifier
     val playerContent: @Composable (Backdrop) -> Unit = { backdrop ->
+        Box(Modifier.fillMaxSize()) {
+            if (useFullStage) {
+                val position = rememberLyricPosition(player, lines, stageFrames = true)
+                key(song.platform, song.id, lyricMode.id) {
+                    UpstreamLyricStage(player, song, lines, position,
+                        user.settings.lyricTranslation, user.settings.lyricRomanization,
+                        user.settings.playerLyrics, bitmap, base, LocalPageMotionAllowed.current,
+                        player::seekTo, Modifier.matchParentSize(), safeBoundsInRoot = lyricRail)
+                }
+            }
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 22.dp)) {
             // Capture the BoxWithConstraints receiver before entering Row/Column/Box scopes.
             val availableWidth = maxWidth
@@ -304,7 +332,9 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                             PlayerLyricsPreview(player, lines, user.settings.lyricTranslation,
                                 user.settings.lyricRomanization, lyricMessage, { lyricRetry++ }, Modifier.height(76.dp))
                         } else PlayerPaneBody(pane, player, user, song, lines, lyricMessage,
-                            { lyricRetry++ }, backdrop, bitmap, Modifier.weight(1f).fillMaxWidth())
+                            { lyricRetry++ }, backdrop, bitmap,
+                            Modifier.weight(1f).fillMaxWidth().then(railModifier), useFullStage,
+                            classicOnly = pane == PlayerPane.LYRICS)
                     }
                 }
             } else {
@@ -318,13 +348,16 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                         hideArtwork = artworkTransitionActive,
                         onLyricSettings = if (pane == PlayerPane.LYRICS) ({ lyricSettingsDialog = true }) else null)
                     PlayerPaneBody(pane, player, user, song, lines, lyricMessage,
-                        { lyricRetry++ }, backdrop, bitmap, Modifier.weight(1f).fillMaxWidth())
+                        { lyricRetry++ }, backdrop, bitmap,
+                            Modifier.weight(1f).fillMaxWidth().then(railModifier), useFullStage,
+                            classicOnly = pane == PlayerPane.LYRICS)
                     PlayerControls(player, backdrop, compact = small)
                     PlayerPaneButtons(pane, { pane = it }, { desktopDialog = true }, { sleepDialog = true },
                             player.sleepDeadline > 0L, backdrop, compact = small)
                     Spacer(Modifier.height(if (small) 8.dp else 20.dp))
                 }
             }
+        }
         }
     }
     val useArtworkBackground = pane != PlayerPane.LYRICS || user.settings.playerLyrics.coverBackground
@@ -561,15 +594,19 @@ private fun PlayerHeader(song: MusicTrack, user: UserData, bitmap: Bitmap?, expa
 @Composable
 private fun PlayerPaneBody(pane: PlayerPane, player: AudioPlayer, user: UserData, song: MusicTrack,
                            lines: List<LyricLine>, message: String, retry: () -> Unit,
-                           backdrop: Backdrop, artwork: Bitmap?, modifier: Modifier = Modifier) {
+                           backdrop: Backdrop, artwork: Bitmap?, modifier: Modifier = Modifier,
+                           advancedHosted: Boolean = false, classicOnly: Boolean = false) {
     Box(modifier, contentAlignment = Alignment.Center) {
         when (pane) {
             PlayerPane.COVER -> PlayerLyricsPreview(player, lines, user.settings.lyricTranslation,
                 user.settings.lyricRomanization, message, retry,
                 Modifier.fillMaxWidth())
-            PlayerPane.LYRICS -> PlayerFullLyrics(player, lines, user.settings.lyricTranslation,
-                user.settings.lyricRomanization, message, retry, player::seekTo, user.settings.playerLyrics,
-                song, artwork, remember(artwork) { sampledColor(artwork) })
+            PlayerPane.LYRICS -> if (!advancedHosted) {
+                PlayerFullLyrics(player, lines, user.settings.lyricTranslation,
+                    user.settings.lyricRomanization, message, retry, player::seekTo,
+                    if (classicOnly) user.settings.playerLyrics.copy(animation = LyricAnimation.CLASSIC)
+                    else user.settings.playerLyrics, song, artwork, remember(artwork) { sampledColor(artwork) })
+            }
             PlayerPane.COMMENTS -> CommentPane(song, backdrop)
             PlayerPane.QUEUE -> QueuePane(player, backdrop)
         }
@@ -621,10 +658,10 @@ private fun PlayerLyricsPreview(player: AudioPlayer, lines: List<LyricLine>,
 }
 
 @Composable
-private fun PlayerFullLyrics(player: AudioPlayer, lines: List<LyricLine>,
+internal fun PlayerFullLyrics(player: AudioPlayer, lines: List<LyricLine>,
                               translated: Boolean, roman: Boolean, message: String,
                               retry: () -> Unit, seek: (Int) -> Unit, appearance: PlayerLyricPreferences,
-                              song: MusicTrack, artwork: Bitmap?, coverTone: Color) {
+                              song: MusicTrack, artwork: Bitmap?, coverTone: Color, browseEnabled: Boolean = true) {
     val motion = LocalPageMotionAllowed.current
     val position = rememberLyricPosition(player, lines,
         motion && appearance.animation != LyricAnimation.CLASSIC)
@@ -632,7 +669,7 @@ private fun PlayerFullLyrics(player: AudioPlayer, lines: List<LyricLine>,
         val mode = com.github.mytv.music.ui.player.stage.LyricVisualizers.byId(appearance.animation.upstreamId)
         if (appearance.animation == LyricAnimation.CLASSIC || maxHeight < mode.minTextHeight ||
             (lines.isEmpty() && !mode.drawsWithoutLyrics)) {
-            FullLyrics(lines, position, translated, roman, message, retry, seek, appearance)
+            FullLyrics(lines, position, translated, roman, message, retry, seek, appearance, browseEnabled)
         } else {
             key(song.platform, song.id, mode.id) {
                 UpstreamLyricStage(player, song, lines, position, translated, roman,
@@ -808,7 +845,7 @@ private object AppleLyricsPreset {
 @Composable
 private fun FullLyrics(lines: List<LyricLine>, position: State<Int>, translated: Boolean,
                        roman: Boolean, message: String, retry: () -> Unit, seek: (Int) -> Unit,
-                       appearance: PlayerLyricPreferences) {
+                       appearance: PlayerLyricPreferences, browseEnabled: Boolean = true) {
     if (lines.isEmpty()) {
         LyricsPreview(lines, position, translated, roman, message, retry)
         return
@@ -877,7 +914,7 @@ private fun FullLyrics(lines: List<LyricLine>, position: State<Int>, translated:
             (fontSize * AppleLyricsPreset.lineSpacing / 2f).sp.toDp()
         }
         LazyColumn(state = list, modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(vertical = centerInset)) {
+            userScrollEnabled = browseEnabled, contentPadding = PaddingValues(vertical = centerInset)) {
             items(lines.size, key = { i -> "${lines[i].startMs}:$i" }) { i ->
                 val line = lines[i]
                 val groupActive = active >= 0 && line.startMs == lines[active].startMs
@@ -968,7 +1005,9 @@ private fun AppleMusicLyricRow(line: LyricLine, position: State<Int>?, active: B
             TextAlign.Center else TextAlign.Start,
         color = rowInk)
     Column(modifier.graphicsLayer {
-        alpha = opacity
+        // Explicit user colors are rendered as selected; only automatic ink uses
+        // distance-based alpha. Blur remains a separate user preference.
+        alpha = if ((if (active || past) appearance.playedColor else appearance.unplayedColor) != "auto") 1f else opacity
         scaleX = focus
         scaleY = focus
         if (mode == LyricAnimation.JUMP && active && motion && appearance.stageDecoration && position != null) {

@@ -844,6 +844,37 @@ class UserData(context: Context) {
         prefs.edit().putString("importedPlaylists", arr.toString()).apply()
     }
 
+    // These are page choices, not ephemeral Compose saved-state entries. They survive
+    // removal from navigation composition and process recreation.
+    internal fun minePlaylistPlatform(): String =
+        stringPreference("minePlaylistPlatform", "all").takeIf {
+            it == "all" || Platform.entries.any { p -> p.key == it }
+        } ?: "all"
+    internal fun saveMinePlaylistPlatform(value: String) {
+        prefs.edit().putString("minePlaylistPlatform", value).apply()
+    }
+    internal fun brushChoice(key: String, default: String): String =
+        stringPreference("brushChoice_$key", default)
+    internal fun saveBrushChoice(key: String, value: String) {
+        prefs.edit().putString("brushChoice_$key", value).apply()
+    }
+    internal fun brushCollection(): MusicCollection? = runCatching {
+        val data = JSONObject(brushChoice("collection", ""))
+        val platform = Platform.entries.first { it.key == data.getString("platform") }
+        MusicCollection(data.getString("id"), data.getString("name"), platform,
+            CollectionKind.valueOf(data.getString("kind")), data.optString("cover"),
+            data.optString("subtitle")).takeIf { it.id.isNotBlank() }
+    }.getOrNull()
+    internal fun saveBrushCollection(item: MusicCollection?) {
+        saveBrushChoice("collection", item?.let {
+            JSONObject().put("id", it.id).put("name", it.name)
+                .put("platform", it.platform.key).put("kind", it.kind.name)
+                .put("cover", it.cover).put("subtitle", it.subtitle).toString()
+        }.orEmpty())
+    }
+    // Only memory, never store account credentials or private recommendation lists on disk.
+    internal val brushFeedMemory = BrushFeedMemory()
+
     internal fun mineSectionExpanded(section: String, default: Boolean = false): Boolean =
         boolPreference("mineExpanded_$section", default)
 

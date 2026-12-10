@@ -16,6 +16,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.ensureActive
 import java.io.IOException
 import java.security.SecureRandom
 import java.security.MessageDigest
@@ -150,8 +151,14 @@ internal object QishuiProvider {
             val source = response.body?.source() ?: fail("汽水接口返回空响应")
             if (source.request(2L * 1024 * 1024 + 1)) fail("汽水接口响应过大")
             val data = JSONObject(source.readUtf8())
-            if (businessCheck && data.has("status_code") && data.optInt("status_code", -1) != 0)
-                fail("汽水平台拒绝请求（${data.optInt("status_code", -1)}），请检查登录及播放授权")
+            if (businessCheck && data.has("status_code") && data.optInt("status_code", -1) != 0) {
+                val code = data.optInt("status_code", -1)
+                fail(when (code) {
+                    1000003 -> "汽水平台返回未登录（1000003），请在账号设置检查会话"
+                    1000005 -> "汽水接口拒绝本次请求（1000005）；登录成功不代表该接口已授权。请检查现有签名授权或稍后重试"
+                    else -> "汽水平台拒绝请求（$code），请检查登录及接口授权"
+                })
+            }
             data
         }
     }
@@ -269,24 +276,82 @@ internal object QishuiProvider {
         if (items.isEmpty()) return@result ResultPage(baselineCharts(), "推荐暂不可用，显示已知公开榜单", false)
         ResultPage(items, isLive = true)
     }
-    fun daily(cookie: String? = null): ResultPage<MusicTrack> {
-        if (!cookie.isNullOrBlank()) {
-            val personalized = try {
-                val data = body(request("/luna/pc/feed/song-tab",
-                    payload = JSONObject().put("played_media", JSONArray())
-                        .put("did_first_use_time", System.currentTimeMillis() / 1000L)
-                        .put("is_first_request", true).put("is_did_first_request", true)
-                        .put("feed_counts", JSONObject().put("mix_session_count", 1)),
-                    cookie = cookie))
-                data.rows("items").mapNotNull(::track).distinctBy { it.id }
+    /**
+     * Coda's feed/song-tab session semantics: request counters increase within a
+     * session; later pages are not mislabeled as first launch. Do not invent
+     * played_media or retry a rejected authorization request.
+     */
+    suspend fun continueFeed(cookie: String, session: QishuiFeedSession,
+                             excluded: Set<String> = emptySet(), target: Int = 24,
+                             maxRequests: Int = 4): ResultPage<MusicTrack> {
+        val seen = excluded.toMutableSet()
+        val result = mutableListOf<MusicTrack>()
+        val label = QISHUI_FEED_MODES.first { it.first == session.mode }.second
+        var failure = ""
+        for (attempt in 0 until maxRequests.coerceIn(1, 4)) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (!session.hasMore || result.size >= target || MusicAccountVault.qishuiSession() != cookie) break
+            val first = session.requests == 0
+            val payload = JSONObject().put("played_media", JSONArray())
+                .put("did_first_use_time", session.startedAt)
+                .put("is_first_request", first).put("is_did_first_request", first)
+                .put("feed_counts", JSONObject().put("mix_session_count", session.requests + 1))
+            if (session.mode != "default") payload.put("feed_preference",
+                JSONObject().put("preference_mode", session.mode))
+            try {
+                val data = body(request("/luna/pc/feed/song-tab", payload = payload, cookie = cookie))
+                if (MusicAccountVault.qishuiSession() != cookie) return ResultPage(
+                    emptyList(), "汽水账号已变化，请重新加载", false, failed = true)
+                session.requests++
+                session.hasMore = if (data.has("has_more")) data.flag("has_more") else true
+                val batch = data.rows("items").mapNotNull(::track)
+                result.addAll(batch.filter { seen.add(it.id) })
+                if (batch.isEmpty()) { session.hasMore = false; break }
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-            catch (_: Exception) { emptyList() }
-            if (personalized.isNotEmpty()) return ResultPage(personalized, "汽水音乐 · 账号推荐", true)
+            catch (error: Exception) {
+                failure = SourceResolutionPolicy.safeDiagnostic(error.message)
+                break
+            }
         }
-        // Without an approved feed response, never mislabel a public chart as a personalized feed.
+        val note = if (result.isNotEmpty()) "汽水音乐 · $label · 账号推荐" else
+            failure.ifBlank { "汽水账号推荐暂未返回新的歌曲" }
+        return ResultPage(result, if (failure.isNotBlank() && result.isNotEmpty()) "$note；后续批次：$failure" else note,
+            result.isNotEmpty(), hasMore = session.hasMore && failure.isBlank(),
+            failed = result.isEmpty() && failure.isNotBlank())
+    }
+
+    suspend fun daily(cookie: String? = null, mode: String = "default"): ResultPage<MusicTrack> {
+        if (!cookie.isNullOrBlank()) {
+            // A failed personalized feed must not silently switch to a public
+            // chart or imply that the previously verified account was logged out.
+            return continueFeed(cookie, QishuiFeedSession(mode))
+        }
         val result = tracks(baselineCharts()[1], 1, null)
-        return result.copy(note = listOf("汽水音乐 · 公开新歌榜（非账号个性化日推）", result.note)
+        return result.copy(note = listOf("汽水音乐 · 公开新歌榜（未启用账号个性化推荐）", result.note)
             .filter(String::isNotBlank).joinToString("；"))
+    }
+
+    internal fun welfareInfo(cookie: String): QishuiWelfareStatus {
+        check(MusicAccountVault.qishuiSession() == cookie) { "汽水账号授权已变化" }
+        val response = body(request("/luna/commerce/v2/commerce_info",
+            payload = JSONObject().put("includes", JSONArray(listOf("treasure", "play_entitlements", "activity_free_vip", "membership"))),
+            cookie = cookie, transport = client.newBuilder().retryOnConnectionFailure(false).build()))
+        check(MusicAccountVault.qishuiSession() == cookie) { "汽水账号授权已变化" }
+        return QishuiWelfareStatus.parse(response)
+    }
+
+    internal fun claimWelfare(cookie: String): String {
+        // Re-read current server eligibility before the one user-authorized write.
+        check(welfareInfo(cookie).canClaim) { "平台未返回有效领取资格" }
+        check(MusicAccountVault.qishuiSession() == cookie) { "汽水账号授权已变化" }
+        val response = body(request("/luna/commerce/v2/apply_free_vip", payload = JSONObject(),
+            cookie = cookie, transport = client.newBuilder().retryOnConnectionFailure(false).build()))
+        return when (response.optInt("apply_status", -1)) {
+            0 -> "平台确认领取成功，请刷新状态"
+            3 -> "平台显示已经领取"
+            13 -> "平台显示活动已结束"
+            else -> "平台未确认领取成功，请使用官方客户端查看"
+        }
     }
 
     fun cover(song: MusicTrack): String = body(seo(song)).obj("seo_track")?.let(::track)?.cover.orEmpty()

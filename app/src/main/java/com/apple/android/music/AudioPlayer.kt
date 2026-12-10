@@ -101,6 +101,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
     private var queueState by mutableStateOf<List<MusicTrack>>(emptyList())
     private var queueIdentity: MusicTrack? = null
+    internal val queueOriginTrack: MusicTrack? get() = queueIdentity ?: track
     private var lastProgressWrite = 0L
     private var queueRevision = 0L
     private var persistedQueueRevision = -1L
@@ -357,10 +358,10 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                 if (preloadKey != identity || track?.sameSong(current) != true ||
                     upcoming().firstOrNull()?.sameSong(candidate) != true) return@launch
                 preloadedTrack = resolved
-                if (settings.preloadNext && SafeNet.validHttps(resolved.playableUri)) {
+                if (settings.preloadNext && MusicResourceCache.canCacheAudio(resolved) && SafeNet.validHttps(resolved.playableUri)) {
                     withContext(Dispatchers.IO) {
-                        if (!library.hasCustomAudioSources)
-                            MusicResourceCache.registerAudio(context, resolved, settings.quality, settings.musicSource)
+                        MusicResourceCache.registerAudio(context, resolved, settings.quality, settings.musicSource,
+                            reusable = !library.hasCustomAudioSources)
                     }
                     MusicResourceCache.prefetch(context, resolved.playableUri, settings.preloadOnMetered)
                 }
@@ -674,7 +675,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             InteractionGatedDataSource(http.createDataSource(), stageGate)
         } else http
         val data = DefaultDataSource.Factory(context, upstream)
-        val cachedData: DataSource.Factory = if (local) data else CacheDataSource.Factory()
+        val cachedData: DataSource.Factory = if (local || !MusicResourceCache.canCacheAudio(song)) data else CacheDataSource.Factory()
                 .setCache(MusicResourceCache.audioCache(context))
                 .setUpstreamDataSourceFactory(data)
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
@@ -805,11 +806,11 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     private fun mediaItem(song: MusicTrack): MediaItem {
-        if (SafeNet.validAudio(song.playableUri)) {
+        if (MusicResourceCache.canCacheAudio(song)) {
             val quality = library.settings.quality
             val source = library.settings.musicSource
-            if (!library.hasCustomAudioSources)
-                    nextScope.launch(Dispatchers.IO) { MusicResourceCache.registerAudio(context, song, quality, source) }
+            val reusable = !library.hasCustomAudioSources
+            nextScope.launch(Dispatchers.IO) { MusicResourceCache.registerAudio(context, song, quality, source, reusable) }
         }
         return MediaItem.Builder().setUri(Uri.parse(song.playableUri)).apply {
                 if (!song.playableUri.startsWith("content://") && Uri.parse(song.playableUri).path.orEmpty().endsWith(".m3u8", ignoreCase = true))

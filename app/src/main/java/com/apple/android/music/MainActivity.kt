@@ -768,7 +768,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
 
     var charts by remember(platform) { mutableStateOf(ResultPage(MusicApi.baselineCharts(platform), "正在更新封面…", false)) }
     var dailyPlatform by rememberSaveable { mutableStateOf(Platform.NETEASE) }
-    var daily by remember(dailyPlatform) { mutableStateOf(ResultPage<MusicTrack>(emptyList(), "正在读取每日推荐…", false)) }
+    var dailyQishuiMode by remember(user) { mutableStateOf(normalizeQishuiFeedMode(
+        user.brushChoice("homeQishuiMode", "default"))) }
     var dailyBusy by remember { mutableStateOf(true) }
     var dailyLoaded by remember { mutableStateOf(false) }
     var dailyLoadedAccountKey by remember { mutableStateOf("") }
@@ -779,7 +780,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         Platform.QQ -> qqAccountCookie
         else -> null
     }
-    val dailyAccountKey = "${dailyPlatform.key}:${dailyCookie?.hashCode() ?: 0}"
+    val dailyAccountKey = "${dailyPlatform.key}:${dailyCookie?.hashCode() ?: 0}:${if (dailyPlatform == Platform.QISHUI) dailyQishuiMode else ""}"
+    var daily by remember(dailyAccountKey) { mutableStateOf(ResultPage<MusicTrack>(emptyList(), "正在读取每日推荐…", false)) }
     var recentPlaylists by remember(platform) { mutableStateOf(ResultPage<MusicCollection>(emptyList(), "正在加载…", false)) }
     var detailTracks by remember(collection, collectionRefreshGeneration) { mutableStateOf(ResultPage<MusicTrack>(emptyList(), "正在加载…", false)) }
     var searchResults by remember { mutableStateOf(ResultPage<MusicTrack>(emptyList())) }
@@ -847,9 +849,10 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         dailyBusy = true
         try {
             daily = MusicApi.dailyRecommendations(dailyPlatform, force = dailyRefreshGeneration > 0,
-                accountCookie = dailyCookie)
-            dailyLoaded = true
+                accountCookie = dailyCookie, qishuiMode = dailyQishuiMode)
+            dailyLoaded = !daily.failed
             dailyLoadedAccountKey = dailyAccountKey
+            if (!daily.failed) dailyRefreshGeneration = 0
         } finally { dailyBusy = false }
     }
     // The home page displays charts first; never fetch the offscreen featured section
@@ -1470,6 +1473,10 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 padding, collapse, user.settings.columns, user.settings.homeGrid,
                                 daily = daily, dailyLoading = dailyBusy, currentTrack = player.track,
                                 dailyPlatform = dailyPlatform, onDailyPlatform = { dailyPlatform = it },
+                                qishuiMode = dailyQishuiMode, onQishuiMode = {
+                                    dailyQishuiMode = normalizeQishuiFeedMode(it)
+                                    user.saveBrushChoice("homeQishuiMode", dailyQishuiMode)
+                                },
                                 playing = player.playing,
                                 onDailyPlay = { tracks, index ->
                                     tracks.getOrNull(index)?.let { song ->

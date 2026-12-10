@@ -349,34 +349,37 @@ object MusicRuntime {
                         session.resumePositionMs.takeIf { it > 0 }, queueOrigin = origin)) return@withTimeout
                 val remote = remote(app)
                 var failure = remote.lastRefreshIssue.ifBlank { "音源没有返回有效的播放链接" }
+                val qualities = session.qualities(settings.quality, settings.preferHighQuality)
                 suspend fun resolveNailong(candidate: MusicTrack, quality: String): MusicTrack? =
                     withTimeoutOrNull(SourceResolutionPolicy.LOOKUP_MS) {
-                        sources(app).resolve(candidate.copy(playableUri = ""), quality, session.rejectedUrls)
+                        sources(app).resolve(candidate.copy(playableUri = ""), quality, session.rejectedUrls,
+                            fallbackQualities = qualities.filterNot { it == quality })
                     }.also {
                         if (it == null) failure = "本轮音源解析超时或没有返回可用地址"
                     }
-                for (quality in session.qualities(user(app).settings.quality, user(app).settings.preferHighQuality)) {
-                    if (!user(app).hasCustomAudioSources && user(app).settings.musicSource == "Current平台直连" && song.platform == Platform.NETEASE) {
+                if (!user(app).hasCustomAudioSources && settings.musicSource == "Current平台直连" &&
+                    song.platform == Platform.NETEASE) {
+                    for (quality in qualities) {
                         try {
-                            val current = CurrentMusicServices.resolveNetEase(song, quality)
+                            val current = withTimeoutOrNull(12_000L) { CurrentMusicServices.resolveNetEase(song, quality) }
                             if (requestGeneration != generation || activeSession !== session) return@withTimeout
-                            if (current.playableUri !in session.rejectedUrls &&
+                            if (current != null && current.playableUri !in session.rejectedUrls &&
                                 music.play(current, session.resumePositionMs.takeIf { it > 0 }, queueOrigin = origin)) return@withTimeout
                             failure = music.message.ifBlank { "Current 平台直连音源不可用" }
                         } catch (cancel: CancellationException) { throw cancel }
-                        catch (error: Exception) { failure = error.message.orEmpty().take(190) }
+                        catch (error: Exception) { failure = SourceResolutionPolicy.safeDiagnostic(error.message) }
                     }
-                    try {
-                        val resolved = resolveNailong(song, quality)
-                        if (resolved != null) {
-                            if (requestGeneration != generation || activeSession !== session) return@withTimeout
-                            if (music.play(resolved, session.resumePositionMs.takeIf { it > 0 }, queueOrigin = origin)) return@withTimeout
-                            failure = music.message
-                            if (!session.rejectFailedStream(resolved.playableUri, music.position)) break
-                        }
-                    } catch (cancel: CancellationException) { throw cancel }
-                    catch (error: Exception) { failure = error.message.orEmpty().take(190) }
                 }
+                try {
+                    val resolved = resolveNailong(song, qualities.first())
+                    if (resolved != null) {
+                        if (requestGeneration != generation || activeSession !== session) return@withTimeout
+                        if (music.play(resolved, session.resumePositionMs.takeIf { it > 0 }, queueOrigin = origin)) return@withTimeout
+                        failure = music.message
+                        session.rejectFailedStream(resolved.playableUri, music.position)
+                    }
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (error: Exception) { failure = SourceResolutionPolicy.safeDiagnostic(error.message) }
                 // LX refreshes stale media URLs before giving up. A cached cloud
                 // source index can also become outdated without any CDN playback
                 // failure; refresh it ONCE after source resolution itself fails.
@@ -403,13 +406,13 @@ object MusicRuntime {
                 }
                 if (requestGeneration == generation && activeSession === session &&
                     session.beginCrossPlatformFallback()) {
-                    music.showMessage("原平台音源暂不可用，正在核对其他平台的歌手与时长…")
+                    music.showMessage("原平台解析未成功：${SourceResolutionPolicy.safeDiagnostic(failure)}；正在核对其他平台的歌曲版本…")
                     val alternatives = findVerifiedAlternatives(origin, song)
                     if (alternatives.isEmpty()) failure = "$failure；未找到歌名、歌手及有效时长均匹配的其他平台版本"
                     for (alternative in alternatives) {
                         if (requestGeneration != generation || activeSession !== session) return@withTimeout
                         var alternativeFailure = "没有返回可播放链接"
-                        for (quality in session.qualities(user(app).settings.quality, user(app).settings.preferHighQuality)) {
+                        for (quality in qualities.take(1)) {
                             try {
                                 val resolved = resolveNailong(alternative, quality) ?: continue
                                 if (requestGeneration != generation || activeSession !== session) return@withTimeout

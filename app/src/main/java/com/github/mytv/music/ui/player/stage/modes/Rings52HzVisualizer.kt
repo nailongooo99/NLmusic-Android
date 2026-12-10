@@ -294,7 +294,8 @@ private class RingsStage {
                 rotate(Math.toDegrees(g.glyph.rotation.toDouble()).toFloat(), Offset.Zero)
                 scale(scale, scale, Offset.Zero)
             }) {
-                drawText(g.text, text, half, alpha = DIM_ALPHA * alpha, shadow = Shadow.None)
+                drawText(g.text, if (ctx.colors.customDim) ctx.colors.dim else text, half,
+                    alpha = if (ctx.colors.customDim) alpha else DIM_ALPHA * alpha, shadow = Shadow.None)
                 if (lit > 0f) drawText(g.text, text, half, alpha = lit * alpha, shadow = glow)
             }
         }

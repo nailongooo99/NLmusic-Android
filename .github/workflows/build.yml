@@ -25,6 +25,7 @@ jobs:
           node tests/check_user_api_bridge.js
           node tests/check_lx_bridge_refresh.js
           python3 -S tests/check_lx_playback_pipeline.py
+          python3 -S tests/check_targeted_update.py
       - name: Offline release orchestration regression tests
         run: python3 -S tests/check_github_release.py
       - name: NLmusic playback and QR trace regression tests
@@ -41,6 +42,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: sdkmanager 'platforms;android-37.1' 'build-tools;36.0.0' 'ndk;30.0.16248370' 'cmake;3.22.1'
       - run: chmod +x gradlew
+      - name: Verify MaterialKolor Release binary classpath
+        run: bash ./gradlew :app:verifyMaterialKolorReleaseClasspath --console=plain --no-configuration-cache
       - name: Enforce independent library boundary
         run: '! rg "com\.ljyh\.mei" glasmio-*/src'
       - run: ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --console=plain

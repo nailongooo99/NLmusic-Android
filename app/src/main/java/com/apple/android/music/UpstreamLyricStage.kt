@@ -10,6 +10,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -33,6 +36,7 @@ internal fun UpstreamLyricStage(
     translated: Boolean, roman: Boolean, prefs: PlayerLyricPreferences,
     artwork: Bitmap?, coverTone: Color, motionAllowed: Boolean, seek: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    safeBoundsInRoot: Rect? = null,
 ) {
     val context = LocalContext.current
     StageDevice.resolve(context)
@@ -109,18 +113,38 @@ internal fun UpstreamLyricStage(
             Color(artwork.getPixel(artwork.width * 3 / 4, artwork.height / 4)),
             Color(artwork.getPixel(artwork.width / 2, artwork.height * 3 / 4)))
     }
-    val colors = remember(scheme, palette, prefs.coverBackground, glass.content) {
+    val defaultInk = LocalLyricInk.current ?: if (prefs.coverBackground) Color.White else glass.content
+    val colors = remember(scheme, palette, prefs.coverBackground, defaultInk, prefs.playedColor, prefs.unplayedColor) {
         val original = stageColors(scheme, palette)
-        if (prefs.coverBackground) original.copy(text = Color.White, dim = Color.White.copy(alpha = .28f))
-        else original.copy(text = glass.content, dim = glass.content.copy(alpha = .28f))
+        val text = lyricColor(prefs.playedColor, defaultInk)
+        val dim = lyricColor(prefs.unplayedColor, defaultInk.copy(alpha = .28f))
+        original.copy(text = text, dim = dim,
+            onCoverVibrant = if (prefs.playedColor == "auto") original.onCoverVibrant else text,
+            onCoverMuted = if (prefs.playedColor == "auto") original.onCoverMuted else text,
+            customText = prefs.playedColor != "auto", customDim = prefs.unplayedColor != "auto")
     }
     val insets = remember { StageInsets() }
+    var stageBounds by remember { mutableStateOf<Rect?>(null) }
+    SideEffect {
+        val outer = stageBounds
+        val safe = safeBoundsInRoot
+        if (outer != null && safe != null) {
+            val left = (safe.left - outer.left).coerceIn(0f, outer.width)
+            val right = (safe.right - outer.left).coerceIn(left, outer.width)
+            val top = (safe.top - outer.top).coerceIn(0f, outer.height)
+            val bottom = (safe.bottom - outer.top).coerceIn(top, outer.height)
+            insets.set(top, outer.height - bottom, left, outer.width - right)
+        } else insets.set(0f, 0f, 0f, 0f)
+    }
     val subline = when {
         translated && roman -> LyricSubline.Both
         roman -> LyricSubline.Romanization
         else -> LyricSubline.Translation
     }
-    BoxWithConstraints(modifier.clipToBounds()) {
+    BoxWithConstraints(modifier.clipToBounds().onGloballyPositioned {
+        val measured = it.boundsInRoot()
+        if (stageBounds != measured) stageBounds = measured
+    }) {
         val display = remember(maxWidth, maxHeight, prefs.fontSize, reduce, tv, mode) {
             StageDisplay(prefs.fontSize.toFloat(), reduce, tv, maxWidth > maxHeight,
                 insets, touch = mode.interactive && !tv)

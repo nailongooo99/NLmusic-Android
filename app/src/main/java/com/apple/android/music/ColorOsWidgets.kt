@@ -271,6 +271,7 @@ internal fun AppAlertDialog(
     titleContent: (@Composable () -> Unit)? = null,
     visible: Boolean = true,
     headerContent: (@Composable () -> Unit)? = null,
+    fixedHeader: Boolean = false,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
     val feedback = rememberTapFeedback()
@@ -305,7 +306,8 @@ internal fun AppAlertDialog(
     val panelWidth = (windowWidth - margin * 2).coerceIn(1.dp, 360.dp)
     val innerMargin = if (panelWidth < 280.dp) 12.dp else 20.dp
     val body: @Composable () -> Unit = {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+        Column(Modifier.fillMaxWidth()
+            .then(if (fixedHeader) Modifier else Modifier.verticalScroll(rememberScrollState()))
             .padding(horizontal = innerMargin, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {

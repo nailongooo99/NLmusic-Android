@@ -469,11 +469,13 @@ private fun rememberWavePalette(ctx: LyricStageContext): WavePalette {
     val hasCover = ctx.song.cover.isNotBlank()
     return remember(ctx.colors, source, hasCover) {
         // 没有封面时原模组退到主题色
-        if (source == "cover" && hasCover) {
+        val base = if (source == "cover" && hasCover) {
             wavePalette(WaveVinylKit.dominant(ctx.colors.cover[0]), WaveVinylKit.dominant(ctx.colors.cover[1]))
         } else {
             wavePalette(ctx.colors.accent, ctx.colors.accentAlt)
         }
+        WavePalette(base.wave, if (ctx.colors.customText) ctx.colors.text else base.tint,
+            base.keyword, base.bgMid, base.bgEdge, base.bgDeep, base.drift)
     }
 }
 

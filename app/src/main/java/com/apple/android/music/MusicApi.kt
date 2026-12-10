@@ -83,9 +83,9 @@ object MusicApi {
 
     /** Public new-song charts are explicitly distinguished from private daily recommendations. */
     suspend fun dailyRecommendations(platform: Platform, force: Boolean = false,
-                                     accountCookie: String? = null): ResultPage<MusicTrack> {
+                                     accountCookie: String? = null, qishuiMode: String = "default"): ResultPage<MusicTrack> {
         if (platform == Platform.NETEASE) return dailyRecommendations(force, accountCookie)
-        if (platform == Platform.QISHUI) return withContext(Dispatchers.IO) { QishuiProvider.daily(accountCookie) }
+        if (platform == Platform.QISHUI) return withContext(Dispatchers.IO) { QishuiProvider.daily(accountCookie, qishuiMode) }
         if (platform == Platform.QQ && !accountCookie.isNullOrBlank()) {
             val tracks = try { withContext(Dispatchers.IO) { QQAccountData.daily(accountCookie) } }
                 catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }

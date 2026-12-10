@@ -570,7 +570,7 @@ private fun VinylLyrics(ctx: LyricStageContext, config: VinylConfig, sung: Color
     // 首屏不播入场（原模组只在换句时播）
     val entrance = remember(shown) { WaveVinylKit.Entrance(LINE_ENTER_MS).also { if (!hold.moved) it.finish() } }
     val text = ctx.colors.text
-    val secondary = text.copy(alpha = SECONDARY_ALPHA)
+    val secondary = if (ctx.colors.customDim) ctx.colors.dim else text.copy(alpha = SECONDARY_ALPHA)
     Spacer(
         Modifier.fillMaxSize().drawWithCache {
             val safe = ctx.display.safeRect(size)

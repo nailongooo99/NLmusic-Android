@@ -76,7 +76,7 @@ internal fun rushPalette(
     }
     return RushPalette(
         background = background,
-        content = content,
+        content = if (colors.customText) colors.text else content,
         wave = wave,
         hypnotic = rushGradientColors(background.lighten(2f), background.darken(2f), RUSH_HYPNOTIC_COLORS),
     )

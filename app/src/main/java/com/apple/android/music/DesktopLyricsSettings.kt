@@ -203,7 +203,20 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
     var fontText by remember { mutableStateOf(draft.fontSize.toString()) }
     var colorTarget by remember { mutableStateOf<String?>(null) }
     val size = fontText.toIntOrNull()?.takeIf { it in 1..200 }
-    if (colorTarget == null) AppAlertDialog(onDismissRequest = onClose, title = "歌词设置") {
+    fun save() {
+        val valid = fontText.toIntOrNull()?.takeIf { it in 1..200 } ?: return
+        user.updateSettings(user.settings.copy(playerLyrics = draft.copy(fontSize = valid).normalized()))
+        onClose()
+    }
+    if (colorTarget == null) AppAlertDialog(onDismissRequest = onClose, title = "歌词设置",
+        titleContent = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("歌词设置", style = AppTypography.headline, modifier = Modifier.weight(1f))
+                AppButton(onClick = ::save, enabled = size != null, size = GlasmioButtonSize.Small,
+                    sampleBackdrop = false) { Text("保存") }
+            }
+        }, fixedHeader = true) {
         Column(Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("歌词动画", style = AppTypography.title2)
@@ -269,13 +282,6 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
                 draft = PlayerLyricPreferences()
                 fontText = draft.fontSize.toString()
             }, sampleBackdrop = false) { Text("恢复默认") }
-            AppButton(modifier = Modifier.fillMaxWidth(), enabled = size != null, onClick = {
-                val valid = fontText.toIntOrNull()?.takeIf { it in 1..200 }
-                if (valid != null) {
-                    user.updateSettings(user.settings.copy(playerLyrics = draft.copy(fontSize = valid).normalized()))
-                    onClose()
-                }
-            }) { Text("保存") }
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text("取消") }
         }
     }
