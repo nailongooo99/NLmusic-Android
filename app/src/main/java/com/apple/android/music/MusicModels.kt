@@ -153,8 +153,16 @@ data class PlayerLyricPreferences(
     val unplayedColor: String = "auto",
     val clearBlurWhileBrowsing: Boolean = true,
     val neverBlur: Boolean = false,
+    val animation: LyricAnimation = LyricAnimation.CLASSIC,
+    val animationSpeed: Int = 100,
+    val animationIntensity: Int = 80,
+    val coverBackground: Boolean = true,
+    val stageDecoration: Boolean = true,
+    val publicMetadata: Boolean = true,
 ) {
     internal fun normalized() = copy(
+        animationSpeed = animationSpeed.coerceIn(25, 200),
+        animationIntensity = animationIntensity.coerceIn(0, 100),
         fontSize = LyricDisplayPolicy.normalizePlayerFontSize(fontSize),
         playedColor = LyricDisplayPolicy.normalizeColor(playedColor),
         unplayedColor = LyricDisplayPolicy.normalizeColor(unplayedColor),
@@ -197,6 +205,7 @@ data class Preferences(
     val hotSearch: Boolean = false,
     val defaultSearchAllPlatforms: Boolean = false,
     val sourceRunMode: SourceRunMode = SourceRunMode.CLOUD_FIRST,
+    val preferHighQuality: Boolean = true,
     val searchHistory: Boolean = true,
     val uiScalePercent: Int = 90,
     val refreshRateHz: Int = 0, // 0 follows the system frame-rate policy.
@@ -328,6 +337,12 @@ class UserData(context: Context) {
                 unplayedColor = stringPreference("playerLyric.unplayedColor", "auto"),
                 clearBlurWhileBrowsing = boolPreference("playerLyric.clearBlurWhileBrowsing", true),
                 neverBlur = boolPreference("playerLyric.neverBlur", false),
+                animation = LyricAnimation.fromStored(stringPreference("playerLyric.animation", "CLASSIC")),
+                animationSpeed = intPreference("playerLyric.animationSpeed", 100),
+                animationIntensity = intPreference("playerLyric.animationIntensity", 80),
+                coverBackground = boolPreference("playerLyric.coverBackground", true),
+                stageDecoration = boolPreference("playerLyric.stageDecoration", true),
+                publicMetadata = boolPreference("playerLyric.publicMetadata", true),
             ).normalized(),
             bluetoothFullLyrics = boolPreference("bluetoothFullLyrics", false),
             desktop = DesktopLyricPreferences(
@@ -350,6 +365,7 @@ class UserData(context: Context) {
             hotSearch = boolPreference("hotSearch", false),
         defaultSearchAllPlatforms = boolPreference("defaultSearchAllPlatforms", false),
         sourceRunMode = SourceRunMode.fromStored(stringPreference("sourceRunMode", SourceRunMode.CLOUD_FIRST.name)),
+         preferHighQuality = boolPreference("preferHighQuality", true),
             searchHistory = boolPreference("searchHistory", true),
             uiScalePercent = intPreference("uiScalePercent", 90).coerceIn(60, 120),
             refreshRateHz = LyricDisplayPolicy.normalizeRate(intPreference("refreshRateHz", 0)),
@@ -437,6 +453,12 @@ class UserData(context: Context) {
             .putString("playerLyric.unplayedColor", LyricDisplayPolicy.normalizeColor(next.playerLyrics.unplayedColor))
             .putBoolean("playerLyric.clearBlurWhileBrowsing", next.playerLyrics.clearBlurWhileBrowsing)
             .putBoolean("playerLyric.neverBlur", next.playerLyrics.neverBlur)
+            .putString("playerLyric.animation", next.playerLyrics.animation.name)
+            .putInt("playerLyric.animationSpeed", next.playerLyrics.animationSpeed.coerceIn(25, 200))
+            .putInt("playerLyric.animationIntensity", next.playerLyrics.animationIntensity.coerceIn(0, 100))
+            .putBoolean("playerLyric.coverBackground", next.playerLyrics.coverBackground)
+            .putBoolean("playerLyric.stageDecoration", next.playerLyrics.stageDecoration)
+            .putBoolean("playerLyric.publicMetadata", next.playerLyrics.publicMetadata)
             .putBoolean("bluetoothFullLyrics", next.bluetoothFullLyrics)
             .putBoolean("desktopLyric.enabled", next.desktop.enabled)
             .putBoolean("desktopLyric.locked", next.desktop.locked)
@@ -456,6 +478,7 @@ class UserData(context: Context) {
             .putBoolean("hotSearch", next.hotSearch)
             .putBoolean("defaultSearchAllPlatforms", next.defaultSearchAllPlatforms)
             .putString("sourceRunMode", next.sourceRunMode.name)
+            .putBoolean("preferHighQuality", next.preferHighQuality)
             .putBoolean("searchHistory", next.searchHistory)
             .putInt("uiScalePercent", next.uiScalePercent.coerceIn(60, 120))
             .putInt("refreshRateHz", LyricDisplayPolicy.normalizeRate(next.refreshRateHz))
@@ -507,12 +530,14 @@ class UserData(context: Context) {
             MusicRuntime.onAudioFocusPreferenceChanged()
         if (previous.pauseOnBluetoothDisconnect != next.pauseOnBluetoothDisconnect)
             MusicRuntime.onBluetoothDisconnectPreferenceChanged()
-        if (previous.sourceRunMode != next.sourceRunMode) MusicRuntime.onSourceRunPolicyChanged()
+        if (previous.sourceRunMode != next.sourceRunMode || previous.preferHighQuality != next.preferHighQuality)
+            MusicRuntime.onSourceRunPolicyChanged()
         else if (previous.transitionMode != next.transitionMode || previous.preloadNext != next.preloadNext ||
             previous.preloadOnMetered != next.preloadOnMetered || previous.quality != next.quality ||
             previous.musicSource != next.musicSource)
             MusicRuntime.onNextTrackSettingsChanged()
-        if (previous.bluetoothFullLyrics != next.bluetoothFullLyrics || previous.lyricSource != next.lyricSource)
+        if (previous.bluetoothFullLyrics != next.bluetoothFullLyrics || previous.lyricSource != next.lyricSource ||
+            previous.playerLyrics.publicMetadata != next.playerLyrics.publicMetadata)
             MediaPlaybackService.notifyPlayerChanged()
         if (!next.searchHistory) {
             searches.clear()

@@ -36,12 +36,13 @@ internal object LyricRepository {
 
     // Versioned keys also let the player and media session share the selected source
     // without a late response from a different source overwriting the selection.
-    private fun key(song: MusicTrack, source: String) = "${if (song.playableUri.startsWith("content://") || song.playableUri.startsWith("file://")) "local-v1" else "complete-v4"}:${song.platform.key}:${song.id}:${song.duration}:$source"
+    private fun key(song: MusicTrack, source: String, publicMetadata: Boolean) = "${if (song.playableUri.startsWith("content://") || song.playableUri.startsWith("file://")) "local-v1" else "complete-v4"}:${song.platform.key}:${song.id}:${song.duration}:$source:public=$publicMetadata"
 
-    @Synchronized private fun cachedMatch(song: MusicTrack, source: String): Match? =
-        memory[key(song, source)]?.takeIf { System.currentTimeMillis() - it.loadedAt in 0..LYRIC_TTL }?.match
+    @Synchronized private fun cachedMatch(song: MusicTrack, source: String, publicMetadata: Boolean): Match? =
+        memory[key(song, source, publicMetadata)]?.takeIf { System.currentTimeMillis() - it.loadedAt in 0..LYRIC_TTL }?.match
 
-    fun cached(song: MusicTrack, source: String): List<LyricLine>? = cachedMatch(song, source)?.lines
+    fun cached(song: MusicTrack, source: String, publicMetadata: Boolean): List<LyricLine>? =
+        cachedMatch(song, source, publicMetadata)?.lines
 
     suspend fun get(context: Context, song: MusicTrack): List<LyricLine> =
         check(context, song, MusicRuntime.user(context).settings.lyricSource) {
@@ -51,18 +52,19 @@ internal object LyricRepository {
     internal suspend fun check(context: Context, song: MusicTrack, source: String,
                                knownAlternates: List<MusicTrack> = emptyList(),
                                alternatives: suspend () -> List<MusicTrack>): Match {
-        val cacheKey = key(song, source)
-        cachedMatch(song, source)?.let { return it }
+        val publicMetadata = MusicRuntime.user(context).settings.playerLyrics.publicMetadata
+        val cacheKey = key(song, source, publicMetadata)
+        cachedMatch(song, source, publicMetadata)?.let { return it }
         // [PERF-P0-4] The mutex only protects the map. Registration is O(1); no disk,
         // network or JSON encoding is performed while it is held.
         val (hit, deferred) = registryMutex.withLock {
-            val cached = cachedMatch(song, source)
+            val cached = cachedMatch(song, source, publicMetadata)
             if (cached != null) Pair(cached, null)
             else {
                 val existing = inFlight[cacheKey]
                 val job = existing ?: scope.async(start = CoroutineStart.LAZY) {
                     withTimeoutOrNull(TOTAL_TIMEOUT_MS) {
-                        loadMatch(context.applicationContext, song, source, knownAlternates, alternatives, cacheKey)
+                        loadMatch(context.applicationContext, song, source, knownAlternates, alternatives, cacheKey, publicMetadata)
                     } ?: Match(emptyList())
                 }.also { inFlight[cacheKey] = it }
                 Pair(null, job)
@@ -80,7 +82,7 @@ internal object LyricRepository {
     private suspend fun loadMatch(context: Context, song: MusicTrack, source: String,
                                   knownAlternates: List<MusicTrack>,
                                   alternatives: suspend () -> List<MusicTrack>,
-                                  cacheKey: String): Match {
+                                  cacheKey: String, publicMetadata: Boolean): Match {
         val disk = MusicResourceCache.read(context, "lyrics", cacheKey)?.let { data ->
             runCatching {
                 val stored = JSONObject(data.toString(Charsets.UTF_8))
@@ -105,7 +107,7 @@ internal object LyricRepository {
             }.getOrNull()
         }
         if (disk != null) MusicResourceCache.label(context, "lyrics", cacheKey, "${song.title} · ${song.artist} · ${song.platform.title}")
-        val match = disk ?: fetchBest(context, song, source, knownAlternates, alternatives).also { result ->
+        val match = disk ?: fetchBest(context, song, source, knownAlternates, alternatives, publicMetadata).also { result ->
             if (result.lines.isNotEmpty()) {
                 val json = JSONArray().apply { result.lines.forEach { line ->
                     put(JSONObject().put("start", line.startMs).put("text", line.text)
@@ -134,7 +136,7 @@ internal object LyricRepository {
 
     private suspend fun fetchBest(context: Context, song: MusicTrack, source: String,
                                   knownAlternates: List<MusicTrack>,
-                                  alternatives: suspend () -> List<MusicTrack>): Match {
+                                  alternatives: suspend () -> List<MusicTrack>, publicMetadata: Boolean): Match {
         if (song.playableUri.startsWith("content://") || song.playableUri.startsWith("file://"))
             return Match(validated(song, LocalAudioMetadata.lyrics(context, song)))
         suspend fun native(track: MusicTrack) = withTimeoutOrNull(12_000L) {
@@ -170,7 +172,20 @@ internal object LyricRepository {
             }
             return null
         }
-        lookup(listOfNotNull(saved) + knownAlternates.take(3))?.let { return it }
+        val remembered = listOfNotNull(saved) + knownAlternates.take(3)
+        if (publicMetadata) {
+            // Race independent metadata requests, but retain verified provider lyrics when they
+            // arrive within the short alternate budget. The overall 20-second limit remains.
+            val fallback = coroutineScope {
+                val communityTask = async { withTimeoutOrNull(6_000L) { CommunityMetadata.lyrics(song) }.orEmpty() }
+                val verified = withTimeoutOrNull(3_000L) { lookup(remembered) }
+                if (verified != null) {
+                    communityTask.cancel()
+                    verified
+                } else validated(song, communityTask.await()).takeIf { it.isNotEmpty() }?.let { Match(it) }
+            }
+            if (fallback != null) return fallback
+        } else lookup(remembered)?.let { return it }
         val alternates = withTimeoutOrNull(22_000L) { alternatives() }.orEmpty()
         return lookup(alternates.take(3)) ?: Match(emptyList())
     }

@@ -206,6 +206,10 @@ internal class PassportVerificationActivity : ComponentActivity() {
     private fun openPage(address: String) {
         if (finished || isFinishing || view != null || SystemClock.elapsedRealtime() >= deadline) return
         try {
+            // Serve only the bundled SDK document at its existing, exact HTTPS entry.
+            // loadDataWithBaseURL can expose a synthetic data: main-frame request to
+            // shouldInterceptRequest; our fail-closed filter would answer it with 403.
+            val sdkDocument = if (sdkMode) SodaVerificationHost.html(this).toByteArray(Charsets.UTF_8) else null
             val web = WebView(this)
             web.settings.apply {
                 javaScriptEnabled = true
@@ -244,8 +248,14 @@ internal class PassportVerificationActivity : ComponentActivity() {
                         else PassportVerificationPolicy.page(raw) != null
                     else PassportVerificationPolicy.resource(raw)
                     if (!allowed) return blocked()
-                    return if (sdkMode && !request.isForMainFrame)
-                        SodaVerificationHost.localAsset(this@PassportVerificationActivity, raw)
+                    if (sdkMode && request.isForMainFrame) {
+                        // Never fetch a replacement document from the network, including redirects.
+                        // Only this GET is handled; the server challenge and poll remain unchanged.
+                        if (!PassportVerificationPolicy.sdkDocument(raw, request.method, request.isRedirect) ||
+                            sdkDocument == null) return blocked()
+                        return SodaVerificationHost.documentResponse(sdkDocument)
+                    }
+                    return if (sdkMode) SodaVerificationHost.localAsset(this@PassportVerificationActivity, raw)
                     else null
                 }
                 override fun onPageStarted(v: WebView, url: String?, favicon: Bitmap?) {
@@ -301,9 +311,7 @@ internal class PassportVerificationActivity : ComponentActivity() {
                 }
             }
             view = web
-            if (sdkMode) web.loadDataWithBaseURL(SodaVerificationHost.ORIGIN,
-                SodaVerificationHost.html(this), "text/html", "UTF-8", null)
-            else web.loadUrl(address)
+            web.loadUrl(if (sdkMode) SodaVerificationHost.ORIGIN else address)
         } catch (_: Exception) { status = "无法打开官方验证页面，请取消并重新扫码" }
     }
 

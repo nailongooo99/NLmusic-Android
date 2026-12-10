@@ -1,3 +1,9 @@
+# NLmusic — 歌词舞台、公共元数据与汽水验证定向修复
+
+本软件所有代码由 ChatGPT 辅助生成。本轮保持 `com.apple.android.music`、Android 13 起、Glasmio / COUI 17、原版本号 3.4 / 7 与原 R8 Full Release 签名工作流不变。新增八种独立实现的歌词动画选择、缺失歌词/封面时的公共元数据兜底、高音质请求档位优先，以及汽水 WebView 本地安全验证文档加载修复。
+
+本轮是源码修订及离线回归验证，不是已通过 Android 编译或真机验证的发行版。没有生成 APK；真实服务、品牌设备、完整 myMusic 动画及音源移植仍有待验证/完成。详见 [本轮修改、测试与发行指南](NLMUSIC_LYRIC_METADATA_SODA_UPDATE.zh-CN.md)。
+
 # NLmusic — SodaM 默认签名器与汽水安全 SDK 接入
 
 按用户确认的服务及 SDK 授权，参考 myMusic 的默认公共客户端配置已内置；六个安全 SDK 资源已原样移植并接入现行 2046 二次验证。扫码选择“同意并扫码”后无需再手动填写 Token。保留原双 UI 与 R8 Full 配置。SDK 资源与离线测试已检查，真实 Android Release 和真实服务尚未验证。

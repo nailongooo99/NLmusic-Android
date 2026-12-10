@@ -16,7 +16,14 @@ final class PassportVerificationPolicy {
         "qishui.com", "zijieapi.com", "yhgfb-cn-static.com", "bytetos.com", "bytegoofy.com", "bytegecko.com"
     );
 
+    static final String SDK_DOCUMENT = "https://api.qishui.com/";
+
     private PassportVerificationPolicy() {}
+
+    /** Only the app-initiated, non-redirected HTTPS main document may be served locally. */
+    static boolean sdkDocument(String raw, String method, boolean redirect) {
+        return SDK_DOCUMENT.equals(raw) && "GET".equals(method) && !redirect;
+    }
 
     private static URI https(String raw) {
         if (raw == null || raw.length() > 16384 || raw.isBlank() || !raw.equals(raw.trim())) return null;

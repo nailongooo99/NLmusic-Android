@@ -35,6 +35,14 @@ public final class SodaSdkGateSelfTest {
         check(!PassportVerificationPolicy.resource("http://api.qishui.com/a.js"));
         check(!PassportVerificationPolicy.resource("https://evil.test/component.js"));
         check(!PassportVerificationPolicy.resource("https://api.qishui.com@evil.test/a.js"));
+        check(PassportVerificationPolicy.sdkDocument("https://api.qishui.com/", "GET", false));
+        check(!PassportVerificationPolicy.sdkDocument("https://api.qishui.com/", "POST", false));
+        check(!PassportVerificationPolicy.sdkDocument("https://api.qishui.com/", "GET", true));
+        check(!PassportVerificationPolicy.sdkDocument("https://api.qishui.com/?other=1", "GET", false));
+        check(!PassportVerificationPolicy.sdkDocument("https://api.qishui.com/elsewhere", "GET", false));
+        check(!PassportVerificationPolicy.sdkDocument("https://api.qishui.com.evil.test/", "GET", false));
+        check(!PassportVerificationPolicy.sdkDocument("data:text/html;charset=utf-8;base64,WA==", "GET", false));
+        check(!PassportVerificationPolicy.sdkDocument("file:///android_asset/soda_verify.html", "GET", false));
         check(QishuiSignerPolicy.validServiceDevice("1234567890123456789"));
         check(!QishuiSignerPolicy.validServiceDevice("00001234"));
         check(!QishuiSignerPolicy.validServiceDevice("1e12345"));

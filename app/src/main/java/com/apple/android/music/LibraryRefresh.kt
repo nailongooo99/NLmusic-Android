@@ -166,7 +166,12 @@ internal object LibraryRefresh {
                     val existing = attempt(10_000) { verifiedCover(song) }.orEmpty()
                     if (existing.isNotEmpty()) existing else attempt(35_000) {
                         firstCover(known) ?: firstCover(searchAlternates())
-                    }.orEmpty()
+                    }.orEmpty().ifBlank {
+                        if (settings.playerLyrics.publicMetadata) attempt(7_000) {
+                            val fallback = CommunityMetadata.cover(song)
+                            fallback.takeIf { it.isNotBlank() && ArtworkCache.load(it) != null }.orEmpty()
+                        }.orEmpty() else ""
+                    }
                 }
             }
             val lyrics = async {
@@ -187,7 +192,7 @@ internal object LibraryRefresh {
 
     private suspend fun verifyAudio(context: Context, settings: Preferences, track: MusicTrack,
                                     sourceLock: Mutex): AudioMatch? {
-        val qualities = PlaybackRecoverySession(track.libraryKey).qualities(settings.quality)
+        val qualities = PlaybackRecoverySession(track.libraryKey).qualities(settings.quality, settings.preferHighQuality)
         // A fresh catalog URL is a useful shortcut. Never trust that an expiring URL is still valid.
         if (!MusicRuntime.user(context).hasCustomAudioSources && probeUrl(track.playableUri)) return AudioMatch(track, qualities.lastIndex)
         // A queued worker must not spend its source timeout waiting for another

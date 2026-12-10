@@ -206,6 +206,25 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
     if (colorTarget == null) AppAlertDialog(onDismissRequest = onClose, title = "歌词设置") {
         Column(Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("歌词动画", style = AppTypography.title2)
+            AppWrappingChoices(items = LyricAnimation.entries.map { it.name to it.label },
+                selected = draft.animation.name,
+                onSelected = { draft = draft.copy(animation = LyricAnimation.fromStored(it)) })
+            DesktopSlider("动画速度", "${draft.animationSpeed}%", draft.animationSpeed, 25, 200) {
+                draft = draft.copy(animationSpeed = it)
+            }
+            DesktopSlider("动画强度", "${draft.animationIntensity}%", draft.animationIntensity, 0, 100) {
+                draft = draft.copy(animationIntensity = it)
+            }
+            AppGroupedList {
+                AppSwitchPreference(title = { Text("封面动态背景") }, checked = draft.coverBackground,
+                    showTopSeparator = false, onCheckedChange = { draft = draft.copy(coverBackground = it) })
+                AppSwitchPreference(title = { Text(draft.animation.decorationLabel) }, checked = draft.stageDecoration,
+                    onCheckedChange = { draft = draft.copy(stageDecoration = it) })
+                AppSwitchPreference(title = { Text("公共歌词与封面补全") }, checked = draft.publicMetadata,
+                    description = "缺失时查询 LRCLIB / iTunes，仅发送歌名、歌手、专辑等歌曲信息",
+                    onCheckedChange = { draft = draft.copy(publicMetadata = it) })
+            }
             DesktopSlider("歌词字体大小", "${size ?: draft.fontSize} sp", size ?: draft.fontSize, 1, 200) {
                 draft = draft.copy(fontSize = it)
                 fontText = it.toString()

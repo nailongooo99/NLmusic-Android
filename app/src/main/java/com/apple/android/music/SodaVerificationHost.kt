@@ -11,7 +11,7 @@ import org.json.JSONObject
  * bridge can grant a logged-in account. The original QR poll and /me still must pass.
  */
 internal object SodaVerificationHost {
-    const val ORIGIN = "https://api.qishui.com/"
+    const val ORIGIN = PassportVerificationPolicy.SDK_DOCUMENT
     const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
         "SodaMusic/3.2.1 Chrome/136.0.7103.59 Electron/36.4.0 Safari/537.36"
     private const val DIR = "soda/security"
@@ -74,6 +74,11 @@ internal object SodaVerificationHost {
             "worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self' $official"
         return original.replaceFirst("<head>", "<head><meta http-equiv=\"Content-Security-Policy\" content=\"$csp\">")
     }
+
+    fun documentResponse(bytes: ByteArray): WebResourceResponse =
+        WebResourceResponse("text/html", "UTF-8", 200, "OK",
+            mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff"),
+            java.io.ByteArrayInputStream(bytes))
 
     fun localAsset(context: Context, raw: String): WebResourceResponse? {
         if (!PassportVerificationPolicy.resource(raw)) return null

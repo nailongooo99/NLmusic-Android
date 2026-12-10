@@ -274,14 +274,21 @@ internal fun rememberArtworkBitmap(url: String, track: MusicTrack? = null, label
     val bitmap = remember(context, url, track?.platform, track?.id, localUri, thumbnailPx) {
         mutableStateOf(if (localUri == null) ArtworkCache.cached(url, thumbnailPx) else null)
     }
-    LaunchedEffect(bitmap) {
+    val publicMetadata = MusicRuntime.user(context).settings.playerLyrics.publicMetadata
+    LaunchedEffect(bitmap, publicMetadata) {
         if (bitmap.value != null) return@LaunchedEffect
         bitmap.value = when {
             localUri != null -> withContext(Dispatchers.IO) { LocalArtwork.load(context, localUri, thumbnailPx) }
             else -> {
                 ArtworkCache.load(url, track?.let { "${it.title} · ${it.artist}" } ?: label, thumbnailPx) ?: track?.let { song ->
                     val alternate = ArtworkCache.coverFor(song.copy(cover = ""))
-                    if (alternate.isNotBlank() && alternate != url) ArtworkCache.load(alternate, "${song.title} · ${song.artist}", thumbnailPx) else null
+                    val native = if (alternate.isNotBlank() && alternate != url)
+                        ArtworkCache.load(alternate, "${song.title} · ${song.artist}", thumbnailPx) else null
+                    native ?: if (publicMetadata) {
+                        val fallback = CommunityMetadata.cover(song)
+                        if (fallback.isNotBlank()) ArtworkCache.load(fallback, "${song.title} · ${song.artist}", thumbnailPx)
+                        else null
+                    } else null
                 }
             }
         }
@@ -2040,6 +2047,10 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
                     AppListRow("音源运行逻辑", subtitle = settings.sourceRunMode.label,
                         onClick = { sourceRunModeDialog = true })
                 }
+                AppSwitchPreference(title = { Text("高音质优先") },
+                    description = "按已选音质从高到低尝试可用档位，不提高用户所选上限；实际码率由音源决定",
+                    checked = settings.preferHighQuality,
+                    onCheckedChange = { user.updateSettings(user.settings.copy(preferHighQuality = it)) })
                 AppSwitchPreference(title = { Text("第三方音源网络防护") },
                     description = "限制第三方脚本访问本机与内网；系统代理和 VPN 为受信任网络边界。",
                     checked = settings.thirdPartyNetworkProtection && user.customScriptUrls.isNotEmpty(),

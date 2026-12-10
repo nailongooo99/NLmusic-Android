@@ -237,14 +237,16 @@ object MusicRuntime {
         }
         val pref = user(context).settings
         if (!user(context).hasCustomAudioSources && pref.musicSource == "Current平台直连" && song.platform == Platform.NETEASE) {
-            for (quality in listOf(pref.quality, "320K", "128K").distinct()) {
+            for (quality in (if (pref.preferHighQuality) PlaybackRecoverySession(song.libraryKey).qualities(pref.quality, true)
+                    else listOf(pref.quality, "320K", "128K").distinct())) {
                 try { return CurrentMusicServices.resolveNetEase(song, quality) }
                 catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { /* Try the next available source. */ }
             }
         }
         try {
-            for (quality in listOf(pref.quality, "320K", "128K").distinct()) {
+            for (quality in (if (pref.preferHighQuality) PlaybackRecoverySession(song.libraryKey).qualities(pref.quality, true)
+                    else listOf(pref.quality, "320K", "128K").distinct())) {
                 try {
                     sources(context).resolve(song.copy(playableUri = ""), quality)?.let { return it }
                 } catch (cancel: CancellationException) { throw cancel }
@@ -351,7 +353,7 @@ object MusicRuntime {
                     withTimeoutOrNull(if (user(app).hasCustomAudioSources) 50_000L else 12_000L) {
                         sources(app).resolve(candidate.copy(playableUri = ""), quality, session.rejectedUrls)
                     }
-                for (quality in session.qualities(user(app).settings.quality)) {
+                for (quality in session.qualities(user(app).settings.quality, user(app).settings.preferHighQuality)) {
                     if (!user(app).hasCustomAudioSources && user(app).settings.musicSource == "Current平台直连" && song.platform == Platform.NETEASE) {
                         try {
                             val current = CurrentMusicServices.resolveNetEase(song, quality)
@@ -380,7 +382,7 @@ object MusicRuntime {
                     session.shouldRefreshIndex(indexIsEmpty = true)) {
                     val oldUrls = remote.sourceUrls
                     if (remote.refresh() && remote.sourceUrls != oldUrls) {
-                        for (quality in session.qualities(user(app).settings.quality).take(1)) {
+                        for (quality in session.qualities(user(app).settings.quality, user(app).settings.preferHighQuality).take(1)) {
                             try {
                                 val resolved = resolveNailong(song, quality)
                                 if (resolved != null) {
@@ -405,7 +407,7 @@ object MusicRuntime {
                     for (alternative in alternatives) {
                         if (requestGeneration != generation || activeSession !== session) return@withTimeout
                         var alternativeFailure = "没有返回可播放链接"
-                        for (quality in session.qualities(user(app).settings.quality)) {
+                        for (quality in session.qualities(user(app).settings.quality, user(app).settings.preferHighQuality)) {
                             try {
                                 val resolved = resolveNailong(alternative, quality) ?: continue
                                 if (requestGeneration != generation || activeSession !== session) return@withTimeout
