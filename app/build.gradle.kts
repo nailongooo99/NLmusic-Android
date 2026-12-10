@@ -6,6 +6,25 @@ plugins {
 val analyticsEndpoint = "https://www.nailong.link/nlmusic/nailong-analytics/public/api.php?action=ingest"
 val analyticsEndpointLiteral = "\"" + analyticsEndpoint.replace("\\", "\\\\").replace("\"", "\\\"")
     .replace("\n", "\\n").replace("\r", "\\r") + "\""
+// 本机沿用 Android Studio 的原 Debug 密钥；CI 必须显式提供原密钥库。
+// 签名密码只通过环境变量读取，不写入 Git、Gradle 参数或仓库配置文件。
+val releaseSigningNames = listOf(
+    "ANDROID_KEYSTORE_FILE",
+    "ANDROID_KEYSTORE_PASSWORD",
+    "ANDROID_KEY_ALIAS",
+    "ANDROID_KEY_PASSWORD",
+)
+val releaseSigningValues = releaseSigningNames.associateWith {
+    providers.environmentVariable(it).orNull
+}
+val externalReleaseSigning = releaseSigningValues.values.any { !it.isNullOrBlank() }
+val requireExternalReleaseSigning =
+    providers.environmentVariable("ANDROID_REQUIRE_RELEASE_SIGNING").orNull == "true"
+if (externalReleaseSigning || requireExternalReleaseSigning) {
+    val missing = releaseSigningNames.filter { releaseSigningValues[it].isNullOrBlank() }
+    require(missing.isEmpty()) { "Missing release signing environment variables: ${missing.joinToString()}" }
+}
+
 android {
     namespace = "com.apple.android.music"
     compileSdk {
@@ -27,16 +46,32 @@ android {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
+    signingConfigs {
+        if (externalReleaseSigning) {
+            create("githubRelease") {
+                val keyFile = rootProject.file(releaseSigningValues.getValue("ANDROID_KEYSTORE_FILE")!!)
+                require(keyFile.isFile) { "Release keystore file does not exist." }
+                storeFile = keyFile
+                storePassword = releaseSigningValues.getValue("ANDROID_KEYSTORE_PASSWORD")!!
+                keyAlias = releaseSigningValues.getValue("ANDROID_KEY_ALIAS")!!
+                keyPassword = releaseSigningValues.getValue("ANDROID_KEY_PASSWORD")!!
+            }
+        }
+    }
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("debug")
+            if (externalReleaseSigning) {
+                signingConfig = signingConfigs.getByName("githubRelease")
+            } else {
+                signingConfig = signingConfigs.getByName("debug")
+            }
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro")
         }
     }
 }
-// Keep the existing Debug signing key; explicitly include legacy JAR
+// Preserve the existing signing certificate; explicitly include legacy JAR
 // signatures for APK inspection tools, alongside modern APK signatures.
 // Only Release is affected; Debug keeps its existing signing scheme.
 androidComponents {

@@ -152,6 +152,7 @@ data class PlayerLyricPreferences(
     val playedColor: String = "auto",
     val unplayedColor: String = "auto",
     val clearBlurWhileBrowsing: Boolean = true,
+    val neverBlur: Boolean = false,
 ) {
     internal fun normalized() = copy(
         fontSize = LyricDisplayPolicy.normalizePlayerFontSize(fontSize),
@@ -325,7 +326,8 @@ class UserData(context: Context) {
                 fontSize = intPreference("playerLyric.fontSize", 30),
                 playedColor = stringPreference("playerLyric.playedColor", "auto"),
                 unplayedColor = stringPreference("playerLyric.unplayedColor", "auto"),
-            clearBlurWhileBrowsing = boolPreference("playerLyric.clearBlurWhileBrowsing", true),
+                clearBlurWhileBrowsing = boolPreference("playerLyric.clearBlurWhileBrowsing", true),
+                neverBlur = boolPreference("playerLyric.neverBlur", false),
             ).normalized(),
             bluetoothFullLyrics = boolPreference("bluetoothFullLyrics", false),
             desktop = DesktopLyricPreferences(
@@ -434,6 +436,7 @@ class UserData(context: Context) {
             .putString("playerLyric.playedColor", LyricDisplayPolicy.normalizeColor(next.playerLyrics.playedColor))
             .putString("playerLyric.unplayedColor", LyricDisplayPolicy.normalizeColor(next.playerLyrics.unplayedColor))
             .putBoolean("playerLyric.clearBlurWhileBrowsing", next.playerLyrics.clearBlurWhileBrowsing)
+            .putBoolean("playerLyric.neverBlur", next.playerLyrics.neverBlur)
             .putBoolean("bluetoothFullLyrics", next.bluetoothFullLyrics)
             .putBoolean("desktopLyric.enabled", next.desktop.enabled)
             .putBoolean("desktopLyric.locked", next.desktop.locked)

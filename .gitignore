@@ -13,3 +13,13 @@ local.properties
 __pycache__/
 *.pyc
 .local-research/
+
+# 本地签名密钥、导出的 Base64 文件及签名凭据配置
+*.p12
+*.pfx
+*.base64
+*.b64
+*.keystore.*
+*.jks.*
+keystore.properties
+signing.properties

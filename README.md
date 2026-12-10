@@ -6,7 +6,20 @@
 
 ## 固定必看提示词
 
-请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包和构建出的apk安装包发我，其他地方别动，禁止修改其他任何代码！。
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
+
+## GitHub Actions 自动构建与发行（ChatGPT 辅助开发）
+
+本软件所有代码由 ChatGPT 辅助生成。本轮仅调整 GitHub 构建/发行、签名配置、Git 忽略规则及说明；Glasmio/COUI 界面、业务逻辑和现有依赖版本不变。
+
+- 当前真实应用配置：`com.apple.android.music`、Android 13（API 33）起、`versionName=3.4`、`versionCode=7`；以下历史说明中的版本号不代表当前 Gradle 配置。
+- 本机不设置签名环境变量时，仍使用 Android Studio 原 Debug 密钥构建 Release；GitHub Actions 则必须导入同一个原始密钥库并核验证书 SHA-256，缺失/不匹配即失败，不允许自动生成替代签名。
+- 普通 Push/PR 执行 Debug 构建、单元测试、Lint 和原有 Glasmio consumer 检查；手动运行 **Nailong Music Release** 可下载经过 R8 Full 优化并验签的 APK。推送与 `versionName` 相符的 `v3.4` 标签才会创建 GitHub Release。
+- 签名与 GitHub 从零配置、验证安装、常见错误：[GitHub Actions 签名发行教程](docs/GITHUB_ACTIONS_RELEASE.zh-CN.md)。
+- 本轮的测试范围与结果见该教程末尾；不将静态或模拟测试当作 Android 真机验收。
+
+Git 提交描述：`ci: 配置 GitHub Actions 自动构建与签名发行，复用原 Debug 证书并校验 R8 Release APK`
+
 
 ## 本轮定向调整（账号清理与渲染优化）
 
@@ -817,3 +830,5 @@ Windows PowerShell：先执行 `.\gradlew.bat :app:signingReport`，比较 debug
 - 登录弹窗在会话终止后提供“复制本次登录诊断”，仅记录受限的状态枚举、错误码、相对时间和计数；不记录账号、二维码内容、Cookie、token、请求地址、设备标识或响应原文。
 - 当前仍未完成真实汽水账号授权联调，1049 尚未确认修复。本轮诊断用于确定失败阶段，不能证明服务端具体拒绝原因。
 - 参考本地 Coda、libresoda、sodam、qishui-api、qishui-reverse-report，以及公开的抖音 Android 授权文档；没有把通用 OAuth 授权模块冒充汽水登录实现。
+
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包和构建出的apk安装包发我，其他地方别动，禁止修改其他任何代码！

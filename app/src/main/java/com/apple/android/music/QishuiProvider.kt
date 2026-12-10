@@ -18,6 +18,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.security.SecureRandom
+import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
@@ -55,6 +57,7 @@ internal object QishuiProvider {
                         payload: JSONObject? = null, cookie: String? = null,
                         app: Boolean = false, form: Map<String, String>? = null,
                         transport: OkHttpClient = client,
+                        extraHeaders: Map<String, String> = emptyMap(),
                         businessCheck: Boolean = true): JSONObject {
         require(path.startsWith("/") && !path.contains("..") && !path.contains('?'))
         // Account credentials never go to a different host.
@@ -64,6 +67,7 @@ internal object QishuiProvider {
         }.build()
         val builder = Request.Builder().url(url).header("Accept", "application/json")
             .header("User-Agent", "Mozilla/5.0 NailongMusic/3.4")
+        extraHeaders.forEach { (name, value) -> builder.header(name, value) }
         if (!cookie.isNullOrBlank()) {
             require(cookie.length <= 40_000 && !cookie.contains('\r') && !cookie.contains('\n'))
             builder.header("Cookie", cookie)
@@ -457,10 +461,38 @@ internal object QishuiProvider {
         }
         private val deviceId = identifier("device_id", 16)
         private val installId = identifier("install_id", 15)
+        // Match libresoda's per-attempt Passport context. It must remain paired
+        // with this attempt's cookie jar for both creation and polling.
+        private val portrait = UUID.randomUUID().toString() + ".login"
+        private val msToken = android.util.Base64.encodeToString(ByteArray(88).also { SecureRandom().nextBytes(it) },
+            android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP)
         private val identity = passport + mapOf("device_id" to deviceId, "did" to deviceId,
-            "install_id" to installId, "iid" to installId)
+            "install_id" to installId, "iid" to installId, "language" to "zh",
+            "account_sdk_source" to "web", "p_js_v" to "2.4.13", "p_js_t" to "pro",
+            "p_zt" to "3.3.5", "p_ver" to "1.0.29", "request_host" to "app%3A%2F%2Fresources",
+            "p_bd" to "1.0.0.41", "is_new_login" to "1", "is_from_iesaccountsaas" to "1",
+            "device_platform" to "PC", "version_code" to "3.5.2", "account_sdk_source_info" to "00",
+            "msToken" to msToken)
+
+        private fun passportRequest(path: String, query: Map<String, String> = emptyMap(),
+                                    form: Map<String, String>? = null): JSONObject {
+            val traceId = ByteArray(4).also { SecureRandom().nextBytes(it) }
+                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            val headers = mutableMapOf("Accept" to "application/json, text/javascript",
+                "User-Agent" to "LunaPC/3.0.0(290101097)",
+                "x-tt-passport-verify-portrait" to portrait, "x-tt-passport-trace-id" to traceId)
+            if (form != null) {
+                val encoded = FormBody.Builder().apply { form.forEach { (key, value) -> add(key, value) } }.build()
+                val buffer = okio.Buffer()
+                encoded.writeTo(buffer)
+                headers["x-ss-stub"] = MessageDigest.getInstance("MD5").digest(buffer.readByteArray())
+                    .joinToString("") { "%02X".format(it.toInt() and 0xff) }
+            }
+            return request(path, identity + query + ("biz_trace_id" to traceId), form = form,
+                transport = transport, extraHeaders = headers, businessCheck = false)
+        }
         private var token = ""
-        private var frontier = "true"
+        private var frontier = "false"
         private var deadline = 0L
         private var lastPoll = 0L
         private var scanObserved = false
@@ -478,9 +510,8 @@ internal object QishuiProvider {
             lastPoll = 0L
             responseSession.clear()
             event(QishuiLoginTrace.Stage.QR_REQUEST)
-            val root = request("/passport/web/get_qrcode/", identity +
-                mapOf("next" to PC, "need_logo" to "false", "need_short_url" to "false", "is_new_login" to "1"),
-                transport = transport, businessCheck = false)
+            val root = passportRequest("/passport/web/get_qrcode/",
+                mapOf("next" to PC, "need_logo" to "false", "need_short_url" to "false", "is_new_login" to "1"))
             val data = body(root)
             val error = passportError(root, data)
             event(QishuiLoginTrace.Stage.QR_RESPONSE, error)
@@ -489,7 +520,7 @@ internal object QishuiProvider {
                 fail("汽水二维码请求未获批准（$error）")
             }
             token = data.text("token").ifBlank { fail("汽水音乐未返回扫码令牌") }
-            frontier = data.text("is_frontier").ifBlank { "true" }
+            frontier = data.text("is_frontier").takeIf { it == "true" || it == "false" } ?: "false"
             // The newer libresoda QR-LOGIN document uses the server's original index URL;
             // never manufacture or log the scan token.
             val scan = data.text("qrcode_index_url")
@@ -497,7 +528,8 @@ internal object QishuiProvider {
             if (!url.isHttps || url.host != "bff-pc.qishui.com" || url.username.isNotEmpty() || url.password.isNotEmpty())
                 fail("汽水二维码地址未通过安全检查")
             val ttl = data.optLong("expire_time", 180)
-            val seconds = (if (ttl > 1_000_000_000L) ttl - System.currentTimeMillis() / 1000 else ttl).coerceIn(1L, 600L)
+            val seconds = (if (ttl > 1_000_000_000L) ttl - System.currentTimeMillis() / 1000
+                else if (ttl > 0L) ttl else 180L).coerceIn(1L, 600L)
             val now = SystemClock.elapsedRealtime()
             deadline = now + seconds * 1000
             check(gate.start(deadline, now)) { "二维码会话已失效，请重新扫码" }
@@ -523,10 +555,9 @@ internal object QishuiProvider {
             if (SystemClock.elapsedRealtime() < nextPollAt ||
                 SystemClock.elapsedRealtime() - lastPoll < 2500L) return State.Deferred
             lastPoll = SystemClock.elapsedRealtime()
-            val root = request("/passport/web/check_qrconnect/", identity,
+            val root = passportRequest("/passport/web/check_qrconnect/",
                 form = mapOf("token" to token, "is_frontier" to frontier, "need_logo" to "false",
-                    "need_short_url" to "false", "is_new_login" to "1", "next" to PC),
-                transport = transport, businessCheck = false)
+                    "need_short_url" to "false", "is_new_login" to "1", "next" to PC))
             val data = body(root)
             val status = data.text("status", "qr_status").ifBlank { root.text("status", "qr_status") }.lowercase()
             val error = passportError(root, data)

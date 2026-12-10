@@ -911,7 +911,7 @@ private fun AppleMusicLyricRow(line: LyricLine, position: State<Int>?, active: B
         animationSpec = coreTween((350 / AppleLyricsPreset.animationSpeed).toInt()),
         label = "apple-lyric-opacity")
     val blur by animateFloatAsState(
-        if (AppleLyricsPreset.blurEnabled && !active &&
+        if (AppleLyricsPreset.blurEnabled && !appearance.neverBlur && !active &&
             (!appearance.clearBlurWhileBrowsing || !browsing)) {
             (if (distance <= 1) 3f else 8f) * AppleLyricsPreset.blurStrength
         } else 0f,

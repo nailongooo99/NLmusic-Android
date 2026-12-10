@@ -220,9 +220,9 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
                 style = AppTypography.caption1)
             Text("歌词模糊虚化设置", style = AppTypography.title2)
             Text("未播放歌词虚化", style = AppTypography.subheadline)
-            AppSegmentedControl(items = listOf(false to "持续虚化", true to "滑动时不虚化"),
-                selected = draft.clearBlurWhileBrowsing,
-                onSelected = { draft = draft.copy(clearBlurWhileBrowsing = it) })
+            AppWrappingChoices(items = listOf("always" to "持续虚化", "scroll" to "滑动时不虚化", "never" to "永不虚化"),
+                selected = if (draft.neverBlur) "never" else if (draft.clearBlurWhileBrowsing) "scroll" else "always",
+                onSelected = { draft = draft.copy(neverBlur = it == "never", clearBlurWhileBrowsing = it == "scroll") })
             val autoInk = if (LocalColorOsFluidStyle.current)
                 io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.labelPrimary else Color.White
             listOf("played" to "已播放歌词颜色", "unplayed" to "未播放歌词颜色").forEach { (target, title) ->
