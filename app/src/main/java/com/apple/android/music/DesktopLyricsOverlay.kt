@@ -216,7 +216,7 @@ class DesktopLyricsOverlay(private val context: Context) {
             setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
             setSingleLine(false)
             isClickable = true
-            contentDescription = "奶龙音乐桌面歌词，未锁定时可拖动"
+            contentDescription = "NLmusic桌面歌词，未锁定时可拖动"
         }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,

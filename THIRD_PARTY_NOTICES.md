@@ -64,3 +64,14 @@ Source catalog SHA-256: `cfa5d2d79c5e6c16c3f96c1b997a91a51c16f79d624f26436059f3a
 
 - Pride-lee/lx-music-mobile (Apache-2.0): download workflow, quality IDs, filename and AWLRC conventions; native Kotlin adaptation. See `licenses/Apache-2.0.txt`.
 - JThink / Paul Taylor, Raphael Slinckx and contributors: Jaudiotagger 3.0.1 (`net.jthink:jaudiotagger`), LGPL-2.1-or-later (LGPL-3.0 option), license in `licenses/LGPL-3.0.txt`. Unmodified library source: https://repo.maven.apache.org/maven2/net/jthink/jaudiotagger/3.0.1/jaudiotagger-3.0.1-sources.jar. Review LGPL obligations for distributing built APKs, including relinking/replacement of the library.
+
+## SodaM / libresoda / myMusic — authorized verification integration
+
+NLmusic's distributor confirms authorization to use the reference public client configuration and the security SDK. The six files in `app/src/main/assets/soda/security/` are copied byte-for-byte from the supplied myMusic archive. The original React license headers remain intact. The upstream HTML host's AGPL-3.0 terms and third-party SDK terms are not replaced by the original application's Apache-2.0 notice. For distribution of the combined application, comply with the applicable AGPL-3.0 source and notice obligations unless an alternative license is granted; see `licenses/AGPL-3.0.txt`. The existing original-file licenses are preserved.
+
+Reference notice excerpt (upstream):
+## SodaM / libresoda
+- Upstream: https://github.com/sodahub-org/sodam and https://github.com/sodahub-org/libresoda
+- License: GNU Affero General Public License v3.0
+- Default signer service: myMusic ships with SodaM's public signer instance as its default (`SodaProvider.DEFAULT_SIGNER_URL` / `DEFAULT_SIGNER_TOKEN`, the same instance the SodaM desktop client uses by default), used with the author's permission. The setting can be pointed at a self-hosted instance or switched off in `设置 › 平台账号 › 汽水播放签名器`.
+- QR login: the in-app Soda Music QR login bundles the security host page from libresoda's `tools/qishui-signer/security/` verbatim in `app/src/main/assets/soda/security/` (`security_host.html`, `sdk-glue.js`, `bdms.js`, `react.js`, `react-dom.js`, unmodified), plus `soda_verify.html`, an adaptation of libresoda's security host for the second-verification window (AGPL-3.0 derivative). `security_host.html` is libresoda's AGPL-3.0 code; `sdk-glue.js` and `bdms.js` are Soda Music's official web security SDK (obfuscated, redistributed as-is by libresoda); `react.js` / `react-dom.js` are React under MIT. They run inside WebViews given the `https://api.qishui.com/` origin (`data/native/SodaQrSigner.kt`); the passport request state machine in `data/native/SodaQrLogin.kt` is a Kotlin port of libresoda's `src/soda/qr_login.rs` (AGPL-3.0, derivative work).

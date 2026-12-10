@@ -224,7 +224,7 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
             .padding(horizontal = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center) {
-            Text("奶龙音乐 · 安全启动", color = earlyForeground, fontSize = 24.sp)
+            Text("NLmusic · 安全启动", color = earlyForeground, fontSize = 24.sp)
             Spacer(Modifier.height(16.dp))
             Text("检测到连续启动中断。已关闭自定义开屏动画和液态玻璃。为避免反复闪退，暂不自动加载复杂界面。",
                 color = earlyForeground)
@@ -243,7 +243,7 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
     if (!plainFrameShown) {
         Box(Modifier.fillMaxSize().background(earlyBackground),
             contentAlignment = Alignment.Center) {
-            Text("奶龙音乐", color = earlyForeground, fontSize = 24.sp)
+            Text("NLmusic", color = earlyForeground, fontSize = 24.sp)
         }
         return
     }
@@ -461,7 +461,7 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
             movableContentOf {
                 when (val gate = entryUiState.value.gate.let { if (it == updater.gate) it else updater.gate }) {
                     is VersionGate.Checking -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("正在检测奶龙音乐版本…", style = AppTypography.subheadline)
+                        Text("正在检测NLmusic版本…", style = AppTypography.subheadline)
                     }
                     is VersionGate.Required -> UpdateRequiredScreen(updater, gate.version)
                     VersionGate.Ready -> if (entryUiState.value.dataLoaded) MusicRoot(user, player, updater,
@@ -469,7 +469,7 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
                             announcement.openManual()
                             announcementScope.launch { announcement.check(force = true) }
                         }) else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("正在准备奶龙音乐…", style = AppTypography.subheadline,
+                        Text("正在准备NLmusic…", style = AppTypography.subheadline,
                             color = LocalGlassColors.current.secondaryContent)
                     }
                 }
@@ -1713,16 +1713,26 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         }
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        // LX status notifications are independent events, not replacements for a visible banner.
+        // Keep parsing status until successful resolution or replacement by a newer notice.
         val notices = remember { mutableStateListOf<Triple<Long, String, Boolean>>() }
         var noticeSerial by remember { mutableStateOf(0L) }
         fun enqueueNotice(text: String, resolving: Boolean = false) {
-            if (text.isNotBlank()) notices.add(Triple(++noticeSerial, text, resolving))
+            if (text.isBlank()) return
+            val persistent = resolving || text == "正在解析音乐音源…" ||
+                text.startsWith("音源解析") || text.startsWith("汽水音乐未提供") ||
+                text.startsWith("原平台音源暂不可用")
+            // A new event supersedes the current persistent notice instead of queuing behind it.
+            if (persistent && notices.lastOrNull()?.second == text) return
+            if (persistent || notices.any { it.third }) notices.clear()
+            notices.add(Triple(++noticeSerial, text, persistent))
         }
         LaunchedEffect(MusicRuntime.resolving) {
             if (MusicRuntime.resolving) enqueueNotice("正在解析音乐音源…", true)
         }
-        LaunchedEffect(player) { player.statusMessages.collect { enqueueNotice(it) } }
+        LaunchedEffect(player) { player.statusMessages.collect { text ->
+            if (text.isEmpty()) notices.removeAll { it.third }
+            else enqueueNotice(text)
+        } }
         LaunchedEffect(MusicRuntime.startupCompatibilityFallback) {
             if (MusicRuntime.startupCompatibilityFallback)
                 enqueueNotice("检测到上次启动未完成，已关闭开屏特效和液态玻璃；可在设置中手动解除安全保护")
@@ -1738,7 +1748,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             if (notices.firstOrNull()?.first == currentNotice?.first && notices.isNotEmpty()) notices.removeAt(0)
         }
         LaunchedEffect(currentNotice?.first, playerExpanded) {
-            if (currentNotice != null && !playerExpanded) {
+            if (currentNotice != null && !currentNotice.third && !playerExpanded) {
                 delay(3500L)
                 dismissNotice()
             }
@@ -1823,11 +1833,11 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     if (importDialog) {
         AppAlertDialog(onDismissRequest = { if (!importBusy) importDialog = false },
             title = "导入在线歌单",
-            message = "请在下方粘贴歌单链接，并确保歌来来源于已选择的平台一致。其中，酷狗源歌单不支持用歌单ID或概念版链接打开，但支持用普通版链接或酷狗码打开。汽水音乐歌单暂不支持直接导入，可手动下载网易云音乐APP，将其转为网易云音乐歌单后导入。如遇无法打开的歌单链接，欢迎反馈。") {
+            message = "支持各平台公开歌单链接、歌单 ID，以及洛雪音乐（LX）的 lxmusic://songlist/play 链接或 wy__123 等在线歌单标识。LX 链接自动识别原平台；纯数字 ID 请手动选择平台。私密或需要额外权限的歌单可能无法导入。") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 PlatformSelector(importPlatform) { importPlatform = it }
                 AppTextField(value = importLink, onValueChange = { importLink = it },
-                    placeholder = "https://music.163.com/#/playlist?id=123456")
+                    placeholder = "公开歌单链接 / lxmusic://songlist/play/wy/123456")
                 if (importError.isNotBlank()) Text(importError, style = AppTypography.subheadline)
                 AppButton(modifier = Modifier.fillMaxWidth(), enabled = !importBusy, onClick = {
                     val link = importLink

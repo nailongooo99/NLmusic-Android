@@ -113,7 +113,7 @@ internal fun AnnouncementDialog(repo: AnnouncementRepository) {
         minOf(height * 0.62f, height - 150.dp)
     }.coerceIn(48.dp, 480.dp)
     AppAlertDialog(
-        title = "奶龙音乐公告",
+        title = "NLmusic公告",
         onDismissRequest = { if (repo.content.isBlank() && !repo.loading) repo.dismiss() },
         buttons = listOf(GlasmioAlertButtonSpec(
             label = if (repo.content.isBlank() || repo.loading) "关闭" else "确认",

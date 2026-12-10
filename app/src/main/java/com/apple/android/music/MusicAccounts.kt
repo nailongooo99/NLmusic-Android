@@ -74,11 +74,16 @@ internal data class MusicAccountSummary(
     val neteaseProfile: NeteaseAccountProfile? = null,
 )
 
+/** Identity-only class: do not expose credentials through toString or logs. */
+internal class QishuiReportAccount(val cookie: String, val userId: String)
+
 /** Never exposes cookies through Compose state, saved state, or data-class toString(). */
 internal class MusicAccountVault(private val context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("music_accounts_secure_v1", Context.MODE_PRIVATE)
     private val alias = "com.apple.android.music.account-cookie.v1"
     private val records = mutableMapOf<MusicAccountProvider, Record>()
+    private var signerConfig: QishuiSignerConfig? = null
+    private var signerActive by mutableStateOf(false)
     private class Record(val cookie: String, val enabled: Boolean, val label: String,
                          val profile: NeteaseAccountProfile? = null) {
         fun withEnabled(value: Boolean) = Record(cookie, value, label, profile)
@@ -105,7 +110,12 @@ internal class MusicAccountVault(private val context: Context) {
     companion object {
         // Only the process-local verified credential snapshot is visible to the Qishui catalog.
         // Never expose it in a data class, log, UI state, backup, or external source script.
+        @Volatile private var qishuiReportAccount: QishuiReportAccount? = null
+        internal fun reportAccount(): QishuiReportAccount? = qishuiReportAccount
         @Volatile private var activeQishuiCookie: String? = null
+        @Volatile private var activeSigner: QishuiSignerSession? = null
+        internal fun signerFor(cookie: String): QishuiSignerSession? =
+            activeSigner?.takeIf { it.cookie == cookie && activeQishuiCookie == cookie }
         @Volatile private var additionalCredentials: Map<MusicAccountProvider, String> = emptyMap()
         internal fun qishuiSession(): String? = activeQishuiCookie
         internal fun verifiedSession(provider: MusicAccountProvider): String? =
@@ -143,14 +153,69 @@ internal class MusicAccountVault(private val context: Context) {
 
     fun remove(provider: MusicAccountProvider) {
         val previous = records.remove(provider)
+        val previousSigner = signerConfig
+        if (provider == MusicAccountProvider.QISHUI) signerConfig = null
         try { persist() } catch (error: Exception) {
             if (previous != null) records[provider] = previous
+            signerConfig = previousSigner
             publish()
             throw error
         }
         if (provider == MusicAccountProvider.NETEASE) neteaseLibrary = NeteaseAccountLibrary()
         if (provider == MusicAccountProvider.QISHUI) qishuiLibrary = NeteaseAccountLibrary()
         additionalLibraries.remove(provider)
+    }
+
+    fun signerEndpoint(): String = signerConfig?.endpoint ?: QishuiSignerConfig.PUBLIC_ENDPOINT
+    fun signerEnabled(): Boolean = signerActive
+    fun signerHasToken(): Boolean = signerConfig != null
+    fun signerHasBundledToken(endpoint: String): Boolean =
+        QishuiSignerConfig.normalizeEndpoint(endpoint)?.let {
+            QishuiSignerConfig.bundledPublicToken(it).isNotEmpty()
+        } ?: false
+
+    fun configureQishuiSigner(endpoint: String, tokenInput: String) {
+        val record = records[MusicAccountProvider.QISHUI]?.takeIf { it.enabled && it.profile != null }
+            ?: throw AccountLoginError("请先登录并启用汽水账号")
+        val owner = record.profile?.id?.takeIf { it.isNotBlank() }
+            ?: throw AccountLoginError("汽水账号尚未验证")
+        val url = QishuiSignerConfig.normalizeEndpoint(endpoint)
+            ?: throw AccountLoginError("签名地址无效：请使用公共服务原地址或 HTTPS 自建服务")
+        val previous = signerConfig
+        val token = tokenInput.trim().ifBlank {
+            previous?.takeIf { it.endpoint == url && it.ownerId == owner }?.token
+                ?: QishuiSignerConfig.bundledPublicToken(url)
+        }
+        if (!QishuiSignerConfig.validToken(token))
+            throw AccountLoginError("请输入你本人获授权的签名服务 Token")
+        val device = QishuiProvider.localReportingDevice(context)?.first
+            ?: throw AccountLoginError("缺少本机汽水设备身份，请重新扫码")
+        if (!QishuiSignerConfig.validDevice(device)) throw AccountLoginError("设备标识无效，请重新扫码")
+        signerConfig = QishuiSignerConfig(url, token, owner, device)
+        try { persist() } catch (error: Exception) {
+            signerConfig = previous
+            publish()
+            throw error
+        }
+    }
+
+    fun disableQishuiSigner() {
+        val previous = signerConfig
+        signerConfig = null
+        try { persist() } catch (error: Exception) {
+            signerConfig = previous
+            publish()
+            throw error
+        }
+    }
+
+    fun qishuiReportingEnabled(): Boolean = QishuiProvider.reportingEnabled(context)
+    fun setQishuiReportingEnabled(enabled: Boolean) = QishuiProvider.setReportingEnabled(context, enabled)
+
+    fun resetQishuiLoginDevice(): Boolean {
+        // Remove the old account before changing the device identity; never mix old credentials and new identity.
+        remove(MusicAccountProvider.QISHUI)
+        return QishuiProvider.resetLoginDevice(context)
     }
 
     fun saveNeteaseAccount(cookie: String, profile: NeteaseAccountProfile) {
@@ -195,7 +260,8 @@ internal class MusicAccountVault(private val context: Context) {
             if (lists == null || history == null) "部分账号数据同步失败，保留上次已验证的数据" else "账号数据已同步")
     }
 
-    fun saveQishuiAccount(cookie: String, profile: NeteaseAccountProfile) {
+    fun saveQishuiAccount(cookie: String, profile: NeteaseAccountProfile,
+                          enableDefaultSigner: Boolean? = null) {
         require(cookie.length <= 40_000 && !cookie.contains('\r') && !cookie.contains('\n'))
         require(cookie.split(';').any { pair ->
             pair.trim().substringBefore('=') in setOf("sessionid", "sessionid_ss") &&
@@ -203,9 +269,26 @@ internal class MusicAccountVault(private val context: Context) {
         })
         val provider = MusicAccountProvider.QISHUI
         val previous = records[provider]
+        val previousSigner = signerConfig
+        // The account holder's affirmative login choice covers the default signer;
+        // never silently enable it for accounts saved by earlier versions.
+        val matching = previousSigner?.takeIf { it.ownerId == profile.id }
+        val nextSigner = when (enableDefaultSigner) {
+            false -> null
+            null -> matching
+            true -> matching ?: run {
+                val device = QishuiProvider.localReportingDevice(context)?.first
+                    ?: throw AccountLoginError("汽水登录设备标识缺失，请重新扫码")
+                val bundled = QishuiSignerConfig.bundledPublicToken(QishuiSignerConfig.PUBLIC_ENDPOINT)
+                check(QishuiSignerConfig.validToken(bundled)) { "默认客户端配置无效" }
+                QishuiSignerConfig(QishuiSignerConfig.PUBLIC_ENDPOINT, bundled, profile.id, device)
+            }
+        }
         records[provider] = Record(cookie, true, profile.nickname.ifBlank { "已验证账号" }, profile)
+        signerConfig = nextSigner
         try { persist() } catch (error: Exception) {
             if (previous == null) records.remove(provider) else records[provider] = previous
+            signerConfig = previousSigner
             publish()
             throw error
         }
@@ -310,6 +393,15 @@ internal class MusicAccountVault(private val context: Context) {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
             val json = JSONObject(String(cipher.doFinal(packed.copyOfRange(12, packed.size)), Charsets.UTF_8))
+            json.optJSONObject("qishui_signer")?.let { saved ->
+                val url = QishuiSignerConfig.normalizeEndpoint(saved.optString("endpoint"))
+                val token = saved.optString("token")
+                val owner = saved.optString("owner")
+                val device = saved.optString("device")
+                if (url != null && QishuiSignerConfig.validToken(token) && owner.isNotBlank() &&
+                    QishuiSignerConfig.validDevice(device))
+                    signerConfig = QishuiSignerConfig(url, token, owner, device)
+            }
             val list = json.optJSONArray("accounts") ?: JSONArray()
             for (index in 0 until list.length()) {
                 val item = list.optJSONObject(index) ?: continue
@@ -322,6 +414,7 @@ internal class MusicAccountVault(private val context: Context) {
             }
         }.onFailure {
             records.clear()
+            signerConfig = null
             prefs.edit().remove("payload").apply()
         }
         if (retiredProvider) runCatching { persist() }
@@ -336,7 +429,12 @@ internal class MusicAccountVault(private val context: Context) {
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
-        val packed = cipher.iv + cipher.doFinal(JSONObject().put("accounts", list).toString().toByteArray(Charsets.UTF_8))
+        val document = JSONObject().put("accounts", list)
+        signerConfig?.let {
+            document.put("qishui_signer", JSONObject().put("endpoint", it.endpoint)
+                .put("token", it.token).put("owner", it.ownerId).put("device", it.deviceId))
+        }
+        val packed = cipher.iv + cipher.doFinal(document.toString().toByteArray(Charsets.UTF_8))
         check(prefs.edit().putString("payload", Base64.encodeToString(packed, Base64.NO_WRAP)).commit()) {
             "无法安全保存音乐平台登录态"
         }
@@ -347,6 +445,20 @@ internal class MusicAccountVault(private val context: Context) {
         activeQishuiCookie = records[MusicAccountProvider.QISHUI]?.takeIf {
             it.enabled && it.profile != null
         }?.cookie
+        val qishui = records[MusicAccountProvider.QISHUI]?.takeIf { it.enabled && it.profile != null }
+        val old = qishuiReportAccount
+        qishuiReportAccount = qishui?.let {
+            val id = it.profile?.id.orEmpty()
+            if (old != null && old.cookie == it.cookie && old.userId == id) old
+            else QishuiReportAccount(it.cookie, id)
+        }
+        val configured = signerConfig
+        val priorSigner = activeSigner
+        activeSigner = if (configured != null && qishui != null && qishui.profile?.id == configured.ownerId) {
+            if (priorSigner != null && priorSigner.cookie == qishui.cookie && priorSigner.config === configured) priorSigner
+            else QishuiSignerSession(qishui.cookie, configured)
+        } else null
+        signerActive = activeSigner != null
         additionalCredentials = records.filter { (provider, record) ->
             provider == MusicAccountProvider.QQ &&
                 record.enabled && record.profile != null
@@ -368,8 +480,16 @@ internal fun AccountSettingsScreen(
     collapse: () -> Float,
 ) {
     var loginProvider by remember { mutableStateOf<MusicAccountProvider?>(null) }
+    var qishuiSignerChoice by remember { mutableStateOf<Boolean?>(null) }
     var notice by remember { mutableStateOf("") }
     var removeProvider by remember { mutableStateOf<MusicAccountProvider?>(null) }
+    var confirmDeviceReset by remember { mutableStateOf(false) }
+    var qishuiReportEnabled by remember(vault) { mutableStateOf(vault.qishuiReportingEnabled()) }
+    var confirmReporting by remember { mutableStateOf(false) }
+    var showSignerInfo by remember { mutableStateOf(false) }
+    var signerEndpoint by remember { mutableStateOf(vault.signerEndpoint()) }
+    var signerToken by remember { mutableStateOf("") }
+    var signerError by remember { mutableStateOf("") }
     val accounts = vault.accounts()
     LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding,
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -407,7 +527,10 @@ internal fun AccountSettingsScreen(
                     val login: @Composable () -> Unit = {
                         AppButton(size = GlasmioButtonSize.Small,
                             modifier = if (stacked) Modifier.fillMaxWidth() else Modifier.widthIn(max = maxWidth * .38f),
-                            onClick = { loginProvider = account.provider }) {
+                            onClick = {
+                                if (account.provider == MusicAccountProvider.QISHUI) qishuiSignerChoice = null
+                                loginProvider = account.provider
+                            }) {
                             Text(if (account.hasSession) "重新登录" else "扫码登录",
                                 textAlign = TextAlign.Center, softWrap = true)
                         }
@@ -424,6 +547,26 @@ internal fun AccountSettingsScreen(
                 AppSwitchPreference(title = { Text("启用${account.provider.title}账号", softWrap = true) },
                     checked = account.enabled, isEnabled = account.hasSession,
                     onCheckedChange = { vault.setEnabled(account.provider, it) })
+                if (account.provider == MusicAccountProvider.QISHUI) {
+                    AppListRow("汽水播放签名器", subtitle = if (vault.signerEnabled() && account.enabled)
+                        "已启用 · " + (if (vault.signerEndpoint() == QishuiSignerConfig.PUBLIC_ENDPOINT)
+                            "SodaM 公共签名服务" else "自定义签名服务")
+                        else "默认 SodaM 公共签名服务 · 点击启用",
+                        onClick = {
+                            signerEndpoint = vault.signerEndpoint()
+                            signerToken = ""
+                            signerError = ""
+                            showSignerInfo = true
+                        })
+                    AppSwitchPreference(title = { Text("同步汽水播放记录", softWrap = true) },
+                        checked = qishuiReportEnabled, isEnabled = account.hasSession && account.enabled,
+                        onCheckedChange = { enabled ->
+                            if (enabled) confirmReporting = true
+                            else { vault.setQishuiReportingEnabled(false); qishuiReportEnabled = false }
+                        })
+                    AppListRow("重置登录设备", subtitle = "仅清除本机汽水登录态与设备标识，下次扫码重新生成",
+                        onClick = { confirmDeviceReset = true })
+                }
                 if (account.hasSession) {
                     AppListRow("退出${account.provider.title}", subtitle = "删除本机加密保存的登录态",
                         onClick = { removeProvider = account.provider })
@@ -433,6 +576,69 @@ internal fun AccountSettingsScreen(
         item { InfoNote("汽水登录若触发额外安全验证，请按平台官方提示完成；整曲及会员音质必须由平台认可的播放授权链路提供。") }
         if (vault.combinedLibrary.status.isNotBlank()) item { InfoNote(vault.combinedLibrary.status) }
         if (notice.isNotBlank()) item { InfoNote(notice) }
+    }
+    if (showSignerInfo) {
+        AppAlertDialog(onDismissRequest = { signerToken = ""; showSignerInfo = false }, title = "汽水播放签名器",
+            message = "默认地址为 SodaM 公共签名服务，可更换为 HTTPS 自建服务。签名服务会接收本次请求的汽水账号 Cookie、歌曲标识及设备标识；公共服务使用明文 HTTP，网络第三方也可能读取这些信息。仅在你已获服务授权且同意此风险时启用。") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                AppTextField(value = signerEndpoint, onValueChange = { signerEndpoint = it.take(2048) },
+                    placeholder = "SodaM 签名地址")
+                AppTextField(value = signerToken, onValueChange = { signerToken = it.take(2048) },
+                    placeholder = when {
+                        vault.signerHasBundledToken(signerEndpoint) -> "默认 Token 已内置，留空即可"
+                        vault.signerHasToken() -> "Token（留空保留当前授权）"
+                        else -> "本人获授权的 Token"
+                    },
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Password))
+                if (signerError.isNotBlank()) Text(signerError, style = AppTypography.subheadline)
+                AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                    try {
+                        vault.configureQishuiSigner(signerEndpoint, signerToken)
+                        signerToken = ""
+                        showSignerInfo = false
+                        notice = "已保存签名服务授权，播放时生效"
+                    } catch (error: AccountLoginError) { signerError = error.message.orEmpty() }
+                    catch (_: Exception) { signerError = "无法保存签名配置，请重试" }
+                }) { Text("同意并启用") }
+                AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                    try {
+                        vault.disableQishuiSigner()
+                        signerToken = ""
+                        showSignerInfo = false
+                        notice = "已关闭汽水播放签名器"
+                    } catch (_: Exception) { signerError = "无法保存关闭状态，请重试" }
+                }) { Text("关闭签名器") }
+                AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                    signerToken = ""; showSignerInfo = false
+                }) { Text("取消") }
+            }
+        }
+    }
+    if (confirmReporting) {
+        AppAlertDialog(onDismissRequest = { confirmReporting = false }, title = "同步汽水播放记录",
+            message = "启用后，仅在已验证汽水账号实际播放汽水音频时，向汽水官方接口发送歌曲标识、设备标识、进度、收听时长和最近播放记录。关闭后停止后续上报。") {
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                vault.setQishuiReportingEnabled(true)
+                qishuiReportEnabled = true
+                confirmReporting = false
+            }) { Text("同意并启用") }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { confirmReporting = false }) { Text("取消") }
+        }
+    }
+    if (confirmDeviceReset) {
+        AppAlertDialog(onDismissRequest = { confirmDeviceReset = false }, title = "重置登录设备",
+            message = "将退出本机汽水账号，并清除本机汽水设备标识。其他音乐平台及本地歌单不会受到影响。") {
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                notice = try {
+                    if (vault.resetQishuiLoginDevice()) "汽水登录设备已重置，请重新扫码"
+                    else "汽水账号已退出，但设备标识清除失败，请重试"
+                } catch (_: Exception) { "重置失败，请重试" }
+                confirmDeviceReset = false
+            }) { Text("确认重置") }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { confirmDeviceReset = false }) { Text("取消") }
+        }
     }
     removeProvider?.let { provider ->
         AppAlertDialog(onDismissRequest = { removeProvider = null }, title = "退出${provider.title}",
@@ -447,8 +653,26 @@ internal fun AccountSettingsScreen(
     loginProvider?.let { provider ->
         if (provider == MusicAccountProvider.NETEASE) NeteaseQRLoginDialog(vault,
             onSaved = { notice = it; loginProvider = null }, onClose = { loginProvider = null })
-        else if (provider == MusicAccountProvider.QISHUI) QishuiQRLoginDialog(vault,
-            onSaved = { notice = it; loginProvider = null }, onClose = { loginProvider = null })
+        else if (provider == MusicAccountProvider.QISHUI) {
+            val choice = qishuiSignerChoice
+            if (choice == null) {
+                AppAlertDialog(onDismissRequest = { loginProvider = null },
+                    title = "汽水音乐 · 扫码登录",
+                    message = "默认使用已内置的 SodaM 公共签名服务，无需填写 Token。启用后会向签名服务传输本次业务请求及汽水 Cookie；该公共服务为明文 HTTP。可随时在账号设置关闭。") {
+                    AppButton(modifier = Modifier.fillMaxWidth(), onClick = { qishuiSignerChoice = true }) {
+                        Text("同意并扫码")
+                    }
+                    AppButton(modifier = Modifier.fillMaxWidth(), onClick = { qishuiSignerChoice = false }) {
+                        Text("仅扫码，不启用签名器")
+                    }
+                    AppButton(modifier = Modifier.fillMaxWidth(), onClick = { loginProvider = null }) {
+                        Text("取消")
+                    }
+                }
+            } else QishuiQRLoginDialog(vault, enableDefaultSigner = choice,
+                onSaved = { notice = it; loginProvider = null; qishuiSignerChoice = null },
+                onClose = { loginProvider = null; qishuiSignerChoice = null })
+        }
         else if (provider == MusicAccountProvider.QQ)
             AdditionalNativeQRDialog(provider, vault, onSaved = { notice = it; loginProvider = null },
                 onClose = { loginProvider = null })
@@ -521,7 +745,8 @@ private fun NeteaseQRLoginDialog(vault: MusicAccountVault, onSaved: (String) -> 
 /** Directly renders the server-issued QR in the app's existing Glasmio / COUI dialog.
  * Security challenges remain user-controlled and never become a fabricated successful login. */
 @Composable
-private fun QishuiQRLoginDialog(vault: MusicAccountVault, onSaved: (String) -> Unit, onClose: () -> Unit) {
+private fun QishuiQRLoginDialog(vault: MusicAccountVault, enableDefaultSigner: Boolean,
+                                onSaved: (String) -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     val settings = MusicRuntime.user(context).settings
     var generation by remember { mutableIntStateOf(0) }
@@ -544,6 +769,28 @@ private fun QishuiQRLoginDialog(vault: MusicAccountVault, onSaved: (String) -> U
             if (!matching && result?.id != id)
                 result = PassportVerificationReturn(id, false)
         }
+    }
+    fun launchVerification(request: PassportVerificationRequest) {
+        if (requestedId != null || challenge?.id != request.id || result?.id == request.id) return
+        requestedId = request.id
+        val receiver = object : android.os.ResultReceiver(android.os.Handler(android.os.Looper.getMainLooper())) {
+            override fun onReceiveResult(code: Int, data: android.os.Bundle?) {
+                if (challenge?.id != request.id || result?.id == request.id ||
+                    code != android.app.Activity.RESULT_OK ||
+                    data?.getString("attempt") != request.id) return
+                result = PassportVerificationReturn(request.id, true,
+                    PassportCookieHandoff.sanitized(data?.getString("poll_cookies")))
+            }
+        }
+        try { verificationLauncher.launch(request.intent(context, settings, receiver)) }
+        catch (_: Exception) {
+            requestedId = null
+            result = PassportVerificationReturn(request.id, false)
+        }
+    }
+    LaunchedEffect(challenge?.id) {
+        val request = challenge
+        if (request?.usesSdk == true) launchVerification(request)
     }
     LaunchedEffect(generation) {
         image = null
@@ -643,9 +890,10 @@ private fun QishuiQRLoginDialog(vault: MusicAccountVault, onSaved: (String) -> U
                     }
                     is QishuiProvider.Login.State.Confirmed -> {
                         currentCoroutineContext().ensureActive()
-                        vault.saveQishuiAccount(phase.cookie, phase.profile)
+                        vault.saveQishuiAccount(phase.cookie, phase.profile, enableDefaultSigner)
                         record(QishuiLoginTrace.Stage.SAVED)
-                        onSaved("汽水音乐账号已验证并加密保存在本机")
+                        onSaved(if (enableDefaultSigner) "汽水账号已验证，SodaM 签名器已启用"
+                            else "汽水音乐账号已验证并加密保存在本机")
                         return@LaunchedEffect
                     }
                 }
@@ -686,23 +934,10 @@ private fun QishuiQRLoginDialog(vault: MusicAccountVault, onSaved: (String) -> U
             image?.let { Image(it.asImageBitmap(), "汽水音乐登录二维码", Modifier.size(210.dp)) }
             Text(status, style = AppTypography.subheadline)
             challenge?.let { request ->
-                AppButton(modifier = Modifier.fillMaxWidth(), enabled = requestedId == null, onClick = {
-                    requestedId = request.id
-                    val receiver = object : android.os.ResultReceiver(android.os.Handler(android.os.Looper.getMainLooper())) {
-                        override fun onReceiveResult(code: Int, data: android.os.Bundle?) {
-                            if (challenge?.id != request.id || result?.id == request.id ||
-                                code != android.app.Activity.RESULT_OK ||
-                                data?.getString("attempt") != request.id) return
-                            result = PassportVerificationReturn(request.id, true,
-                                PassportCookieHandoff.sanitized(data?.getString("poll_cookies")))
-                        }
-                    }
-                    try { verificationLauncher.launch(request.intent(context, settings, receiver)) }
-                    catch (_: Exception) {
-                        requestedId = null
-                        result = PassportVerificationReturn(request.id, false)
-                    }
-                }) { Text("在独立页面完成官方验证") }
+                AppButton(modifier = Modifier.fillMaxWidth(), enabled = requestedId == null,
+                    onClick = { launchVerification(request) }) {
+                    Text(if (request.usesSdk) "打开汽水安全验证" else "在独立页面完成官方验证")
+                }
             }
             if (diagnostic.isNotBlank()) {
                 AppButton(modifier = Modifier.fillMaxWidth(), onClick = {

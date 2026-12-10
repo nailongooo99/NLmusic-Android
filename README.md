@@ -1,12 +1,25 @@
+# NLmusic — SodaM 默认签名器与汽水安全 SDK 接入
+
+按用户确认的服务及 SDK 授权，参考 myMusic 的默认公共客户端配置已内置；六个安全 SDK 资源已原样移植并接入现行 2046 二次验证。扫码选择“同意并扫码”后无需再手动填写 Token。保留原双 UI 与 R8 Full 配置。SDK 资源与离线测试已检查，真实 Android Release 和真实服务尚未验证。
+
+详见 [本轮接入与实际测试说明](NLMUSIC_SODAM_SDK_INTEGRATION.zh-CN.md)。本轮说明取代此前报告中关于“未内置 Token、未移植 SDK”的历史状态；旧报告仅保留为开发记录。
+
+# NLmusic 本轮定向更新
+
+本软件所有代码由 ChatGPT 辅助生成。包名 `com.apple.android.music`、Android 13 起、现有 Glasmio / COUI 17 设计语言及 R8 Full Release 构建保持不变。版本号沿用输入项目（3.4 / 7）。
+
+本轮变更、实际测试结果、已知限制与 GitHub Actions 使用步骤见 [NLmusic 定向更新报告](NLMUSIC_UPDATE_REPORT.zh-CN.md)。
+历史说明保留如下（其中旧品牌、版本号、测试结论不代表本轮验证结果）。
+
 # 本轮编译兼容修复
 
 详见 [Compose 1.13 / API 37.1 修复及验证记录](COMPOSE_1_13_API37_1_FIX.zh-CN.md)。本轮只修改编译兼容接口和相关构建配置；以下为原项目历史说明。
 
-# 奶龙音乐 Nailong Music
+# NLmusic
 
 ## 固定必看提示词
 
-请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包和构建出的apk安装包发我，其他地方别动，禁止修改其他任何代码！。
 
 ## GitHub Actions 自动构建与发行（ChatGPT 辅助开发）
 

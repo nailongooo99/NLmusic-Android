@@ -2276,10 +2276,10 @@ fun MiniPlayer(player: AudioPlayer, compact: Boolean, onExpand: () -> Unit,
         if (song == null) {
             Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 15.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                AppIcon(SfSymbol.MusicNote, "欢迎使用奶龙音乐", size = 18.dp,
+                AppIcon(SfSymbol.MusicNote, "欢迎使用NLmusic", size = 18.dp,
                     tint = LocalGlassColors.current.accent)
                 Spacer(Modifier.width(9.dp))
-                Text("欢迎使用奶龙音乐", style = AppTypography.subheadline,
+                Text("欢迎使用NLmusic", style = AppTypography.subheadline,
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         } else {
@@ -2406,10 +2406,10 @@ internal fun ColorOsMiniPlayer(
         } else if (song == null) {
             Row(Modifier.fillMaxSize().padding(horizontal = 15.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                COUIIcon(COUIIcons.Music, "欢迎使用奶龙音乐", tint = COUITheme.colorScheme.primary,
+                COUIIcon(COUIIcons.Music, "欢迎使用NLmusic", tint = COUITheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(9.dp))
-                Text("欢迎使用奶龙音乐", style = COUITheme.textStyles.bodyM,
+                Text("欢迎使用NLmusic", style = COUITheme.textStyles.bodyM,
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = COUITheme.colorScheme.labelPrimary)
             }

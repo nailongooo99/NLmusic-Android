@@ -31,9 +31,9 @@ final class QishuiLoginTrace {
         if (value == null || value.isBlank()) return Status.NONE;
         switch (value.trim().toLowerCase(Locale.ROOT)) {
             case "new": case "unscanned": case "0": case "waiting": return Status.WAITING;
-            case "1": case "scanned": case "scaned": return Status.SCANNED;
+            case "1": case "2": case "scanned": case "scaned": return Status.SCANNED;
             case "3": case "confirmed": case "success": case "confirm": return Status.CONFIRMED;
-            case "expired": case "cancelled": case "canceled": case "timeout": case "-1": return Status.EXPIRED;
+            case "expired": case "expire": case "cancelled": case "canceled": case "timeout": case "-1": return Status.EXPIRED;
             default: return Status.OTHER;
         }
     }

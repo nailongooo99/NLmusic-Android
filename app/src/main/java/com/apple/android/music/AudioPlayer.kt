@@ -62,6 +62,7 @@ private const val QUEUE_PERSIST_DELAY_MS = 6_000L
 @OptIn(UnstableApi::class)
 class AudioPlayer(private val context: Context, private val library: UserData) {
     private var engine: ExoPlayer? = null
+    private val qishuiReporter = QishuiPlaybackReporter(context.applicationContext)
     // LX playerEvent.ts starts a 25-second loading watchdog; HTTP read timeouts alone
     // do not catch a server that connects but keeps the player buffering indefinitely.
     private val bufferingHandler = Handler(Looper.getMainLooper())
@@ -473,6 +474,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     private fun promoteIncoming(fade: Overlap) {
         if (fade.promoted) return
         fade.promoted = true
+        qishuiReporter.finish("change_queue")
         library.statistics.finish()
         library.statistics.restartSession()
         val next = fade.incoming
@@ -487,6 +489,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         position = next.player.currentPosition.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         duration = next.player.duration.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
         playing = next.player.isPlaying
+        qishuiReporter.observe(next.song, playing, position.toLong(), duration.toLong())
         buffering = false
         message = ""
         shufflePending = shufflePending.filterNot { it.sameSong(next.song) }
@@ -546,7 +549,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         get() = messageState
         private set(value) {
             messageState = value
-            if (value.isNotBlank()) statusEvents.trySend(value)
+            statusEvents.trySend(value)
         }
 
     fun setQueue(items: List<MusicTrack>) {
@@ -727,6 +730,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                             }
                         }
                         Player.STATE_ENDED -> {
+                            qishuiReporter.finish("finished")
                             if (overlap != null) { completeFade(); return }
                             if (playing) library.statistics.observe(track, true)
                             library.statistics.restartSession()
@@ -766,6 +770,8 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                         library.statistics.observe(track, isPlaying)
                     }
                     playing = isPlaying
+                    qishuiReporter.observe(song, isPlaying, player.currentPosition.coerceAtLeast(0L),
+                        player.duration.takeIf { it > 0L } ?: duration.toLong())
                     if (!isPlaying && overlap != null) staged?.player?.pause()
                     if (isPlaying) buffering = false
                     MediaPlaybackService.notifyPlayerChanged()
@@ -773,6 +779,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
 
                 override fun onPlayerError(error: PlaybackException) {
                     if (engine !== player) return
+                    qishuiReporter.finish("change_queue")
                     playing = false
                     buffering = false
                     clearBufferingTimeout()
@@ -944,6 +951,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             }
         }
         library.statistics.observe(track, engine?.isPlaying == true)
+        qishuiReporter.observe(track, engine?.isPlaying == true, position.toLong(), duration.toLong())
         val now = android.os.SystemClock.elapsedRealtime()
         if (track != null && now - lastProgressWrite >= 15_000L) {
             lastProgressWrite = now
@@ -995,6 +1003,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     private fun releaseEngine() {
+        qishuiReporter.finish("change_queue")
         clearPreload()
         discardStage()
         library.statistics.finish()

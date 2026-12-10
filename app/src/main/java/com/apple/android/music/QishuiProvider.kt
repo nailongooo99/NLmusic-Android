@@ -26,8 +26,8 @@ import java.util.concurrent.TimeUnit
  * Qishui provider adapter. Reference behavior: Coda QishuiMusicAPI.swift;
  * qishui-api qishuiClient.js; libresoda docs/QR-LOGIN.md (2026-11).
  *
- * Only direct provider-owned HTTPS routes and user-authorized session cookies
- * are used. No third-party signer, fabricated security signatures, or DRM keys.
+ * Provider requests remain on HTTPS. An explicitly consented signer may sign
+ * selected playback/reporting requests; protected media is never decrypted.
  */
 internal object QishuiProvider {
     private const val PC = "https://api.qishui.com"
@@ -42,6 +42,52 @@ internal object QishuiProvider {
     private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .connectTimeout(8, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS)
         .callTimeout(15, TimeUnit.SECONDS).build()
+
+    internal fun reportingEnabled(context: Context): Boolean =
+        context.applicationContext.getSharedPreferences("qishui_play_report_v1", Context.MODE_PRIVATE)
+            .getBoolean("enabled", false)
+
+    internal fun setReportingEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext.getSharedPreferences("qishui_play_report_v1", Context.MODE_PRIVATE)
+            .edit().putBoolean("enabled", enabled).apply()
+    }
+
+    internal fun reportingDevice(context: Context): Pair<String, String>? {
+        val active = MusicAccountVault.qishuiSession()?.let { MusicAccountVault.signerFor(it) }
+        if (active != null) return active.deviceId to active.deviceId
+        return localReportingDevice(context)
+    }
+
+    internal fun localReportingDevice(context: Context): Pair<String, String>? {
+        val prefs = context.applicationContext.getSharedPreferences("qishui_qr_device_v1", Context.MODE_PRIVATE)
+        val did = prefs.getString("device_id", null) ?: return null
+        val iid = prefs.getString("install_id", null) ?: return null
+        return if (did.matches(Regex("[1-9][0-9]{15}")) &&
+            iid.matches(Regex("[1-9][0-9]{14}"))) did to iid else null
+    }
+
+    internal fun reportBusiness(path: String, payload: JSONObject, cookie: String,
+                                device: Pair<String, String>) {
+        require(path in setOf("/luna/pc/action", "/luna/pc/me/recently-played-media"))
+        request(path, mapOf("device_id" to device.first, "iid" to device.second,
+            "install_id" to device.second), payload = payload, cookie = cookie)
+    }
+
+    internal fun reportTelemetry(payload: JSONObject) {
+        val text = payload.toString()
+        val md5 = MessageDigest.getInstance("MD5").digest(text.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02X".format(it.toInt() and 0xff) }
+        val request = Request.Builder().url("https://mcs.zijieapi.com/v1/json")
+            .header("X-SS-STUB", md5)
+            .post(text.toRequestBody("application/json".toMediaType())).build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("汽水播放埋点 HTTP ${response.code}")
+        }
+    }
+
+    internal fun resetLoginDevice(context: Context): Boolean =
+        context.applicationContext.getSharedPreferences("qishui_qr_device_v1", Context.MODE_PRIVATE)
+            .edit().clear().commit()
 
     private fun JSONObject.text(vararg keys: String): String = keys.firstNotNullOfOrNull { key ->
         optString(key).takeIf { it.isNotBlank() && it != "null" }
@@ -60,10 +106,13 @@ internal object QishuiProvider {
                         extraHeaders: Map<String, String> = emptyMap(),
                         businessCheck: Boolean = true): JSONObject {
         require(path.startsWith("/") && !path.contains("..") && !path.contains('?'))
-        // Account credentials never go to a different host.
+        // The final business request always targets the original provider HTTPS origin.
         require(!app || cookie.isNullOrBlank())
+        val signer = if (!app && form == null && QishuiAuthorizedSigner.eligible(path, payload, cookie))
+            MusicAccountVault.signerFor(cookie.orEmpty()) else null
+        val signingQuery = signer?.let(QishuiAuthorizedSigner::businessQuery).orEmpty()
         val url = ((if (app) APP else PC) + path).toHttpUrl().newBuilder().apply {
-            (baseQuery + query).forEach { (key, value) -> addQueryParameter(key, value) }
+            (baseQuery + query + signingQuery).forEach { (key, value) -> addQueryParameter(key, value) }
         }.build()
         val builder = Request.Builder().url(url).header("Accept", "application/json")
             .header("User-Agent", "Mozilla/5.0 NailongMusic/3.4")
@@ -72,14 +121,31 @@ internal object QishuiProvider {
             require(cookie.length <= 40_000 && !cookie.contains('\r') && !cookie.contains('\n'))
             builder.header("Cookie", cookie)
         }
+        val exactBody = payload?.toString()
+        if (signer != null) {
+            builder.header("User-Agent", QishuiAuthorizedSigner.PC_USER_AGENT)
+                .header("x-luna-background-type", "foreground")
+                .header("x-luna-is-background-req", "0")
+                .header("x-luna-is-local-user", if (path == "/luna/pc/track_v2") "0" else "1")
+            if (exactBody != null) builder.header("Content-Type", "application/json; charset=utf-8")
+                .header("X-SS-STUB", QishuiAuthorizedSigner.bodyHash(exactBody))
+        }
         when {
             form != null -> builder.post(FormBody.Builder().apply {
                 form.forEach { (key, value) -> add(key, value) }
             }.build())
-            payload != null -> builder.post(payload.toString().toRequestBody("application/json".toMediaType()))
+            exactBody != null -> builder.post(exactBody.toRequestBody(
+                (if (signer != null) "application/json; charset=utf-8" else "application/json").toMediaType()))
             else -> builder.get()
         }
-        return transport.newCall(builder.build()).execute().use { response ->
+        val original = builder.build()
+        val outgoing = if (signer != null)
+            QishuiAuthorizedSigner.sign(original, exactBody.orEmpty(), signer) else original
+        if (signer != null && MusicAccountVault.signerFor(cookie.orEmpty()) !== signer)
+            fail("汽水签名授权已变化")
+        val requestTransport = if (signer != null)
+            transport.newBuilder().retryOnConnectionFailure(false).build() else transport
+        return requestTransport.newCall(outgoing).execute().use { response ->
             if (!response.isSuccessful) fail("汽水接口 HTTP ${response.code}")
             val source = response.body?.source() ?: fail("汽水接口返回空响应")
             if (source.request(2L * 1024 * 1024 + 1)) fail("汽水接口响应过大")
@@ -454,7 +520,9 @@ internal object QishuiProvider {
         }).build()
         private val device = context.applicationContext.getSharedPreferences("qishui_qr_device_v1", Context.MODE_PRIVATE)
         private fun identifier(key: String, count: Int): String = synchronized(device) {
-            device.getString(key, null)?.takeIf { it.length == count && it.all(Char::isDigit) }
+            device.getString(key, null)?.takeIf {
+                it.length == count && it.first() in '1'..'9' && it.all { c -> c in '0'..'9' }
+            }
                 ?: SecureRandom().let { random ->
                     (1 + random.nextInt(9)).toString() + (1 until count).joinToString("") { random.nextInt(10).toString() }
                 }.also { device.edit().putString(key, it).apply() }
@@ -466,6 +534,15 @@ internal object QishuiProvider {
         private val portrait = UUID.randomUUID().toString() + ".login"
         private val msToken = android.util.Base64.encodeToString(ByteArray(88).also { SecureRandom().nextBytes(it) },
             android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP)
+        init {
+            // Match the reference gateway's per-attempt msToken seed; never use the global cookie jar.
+            synchronized(jar) {
+                listOf("xmst", "xmsty").forEach { name ->
+                    jar += Cookie.Builder().name(name).value(msToken)
+                        .hostOnlyDomain("api.qishui.com").path("/").secure().build()
+                }
+            }
+        }
         private val identity = passport + mapOf("device_id" to deviceId, "did" to deviceId,
             "install_id" to installId, "iid" to installId, "language" to "zh",
             "account_sdk_source" to "web", "p_js_v" to "2.4.13", "p_js_t" to "pro",
@@ -500,6 +577,35 @@ internal object QishuiProvider {
         private var nextPollAt = 0L
         private var processingSince = -1L
         private val responseSession = linkedMapOf<String, String>()
+        private var verificationParams = emptyMap<String, String>()
+        private var resendVerification = false
+
+        /** Preserve only bounded server-issued parameters; never replace QR/session identity fields. */
+        private fun challengeParams(data: JSONObject, root: JSONObject): Map<String, String> {
+            val value = data.opt("biz_params") ?: data.obj("decision")?.opt("biz_params")
+                ?: root.opt("biz_params") ?: return emptyMap()
+            val reserved = (identity.keys + setOf("token", "is_frontier", "next", "need_logo",
+                "need_short_url", "is_new_login", "biz_trace_id", "isResend")).map { it.lowercase() }.toSet()
+            val obj = when (value) {
+                is JSONObject -> value
+                is String -> if (value.length <= 8192)
+                    runCatching { JSONObject(value) }.getOrNull() else null
+                else -> null
+            }
+            val fields = if (obj != null) obj.keys().asSequence().mapNotNull { key ->
+                val item = obj.opt(key)
+                if (item == null || item == JSONObject.NULL) null else key to item.toString()
+            }.take(33).toList() else if (value is String && value.length <= 8192) {
+                value.split('&', limit = 33).mapNotNull { item ->
+                    if ('=' !in item) null else item.substringBefore('=') to item.substringAfter('=')
+                }
+            } else emptyList()
+            if (fields.size > 32 || fields.sumOf { it.first.length + it.second.length } > 8192) return emptyMap()
+            return fields.filter { (key, item) ->
+                key.matches(Regex("[A-Za-z0-9_.-]{1,80}")) && key.lowercase() !in reserved &&
+                    item.length <= 4096 && item.none { it.isISOControl() }
+            }.toMap()
+        }
 
         fun create(): Bitmap {
             check(!gate.isClosed()) { "登录会话已关闭" }
@@ -509,6 +615,8 @@ internal object QishuiProvider {
             processingSince = -1L
             lastPoll = 0L
             responseSession.clear()
+            verificationParams = emptyMap()
+            resendVerification = false
             event(QishuiLoginTrace.Stage.QR_REQUEST)
             val root = passportRequest("/passport/web/get_qrcode/",
                 mapOf("next" to PC, "need_logo" to "false", "need_short_url" to "false", "is_new_login" to "1"))
@@ -555,9 +663,14 @@ internal object QishuiProvider {
             if (SystemClock.elapsedRealtime() < nextPollAt ||
                 SystemClock.elapsedRealtime() - lastPoll < 2500L) return State.Deferred
             lastPoll = SystemClock.elapsedRealtime()
+            val resend = resendVerification
             val root = passportRequest("/passport/web/check_qrconnect/",
+                query = if (resend) mapOf("isResend" to "true") else emptyMap(),
                 form = mapOf("token" to token, "is_frontier" to frontier, "need_logo" to "false",
-                    "need_short_url" to "false", "is_new_login" to "1", "next" to PC))
+                    "need_short_url" to "false", "is_new_login" to "1", "next" to PC) +
+                    if (resend) verificationParams else emptyMap())
+            resendVerification = false
+            verificationParams = emptyMap()
             val data = body(root)
             val status = data.text("status", "qr_status").ifBlank { root.text("status", "qr_status") }.lowercase()
             val error = passportError(root, data)
@@ -565,22 +678,28 @@ internal object QishuiProvider {
             if (!gate.canPoll(SystemClock.elapsedRealtime())) return State.Expired
             val offeredPage = if (error == 2046 || error == 1049)
                 PassportVerificationRequest.page(root, data) else null
-            // An explicitly offered official page is a user-driven challenge, not a successful login.
-            // Do not construct challenge URLs or execute private SDK assets.
+            // myMusic's direct Passport gateway enters the SDK only on error 2046.
+            // A hosted verification page remains a supported fallback.
             if (error == 2046 || (error == 1049 && offeredPage != null)) {
-                val page = offeredPage
-                val id = gate.beginVerification(SystemClock.elapsedRealtime())
+                val id = gate.beginVerification(SystemClock.elapsedRealtime(), error == 2046)
                     ?: fail("汽水仍要求额外安全验证或会话已过期，请使用官方授权入口重新扫码")
-                val request = page?.let {
-                    PassportVerificationRequest.create(id, it, synchronized(jar) { jar.toList() }, deadline)
+                val seeds = synchronized(jar) { jar.toList() }
+                val general = identity + ("biz_trace_id" to ByteArray(4)
+                    .also { SecureRandom().nextBytes(it) }
+                    .joinToString("") { "%02x".format(it.toInt() and 0xff) })
+                val request = (if (error == 2046)
+                    PassportVerificationRequest.createSdk(id, root, data, general, seeds, deadline)
+                    else null) ?: offeredPage?.let {
+                    PassportVerificationRequest.create(id, it, seeds, deadline)
                 }
+                if (request != null) verificationParams = challengeParams(data, root)
                 event(if (request == null) QishuiLoginTrace.Stage.VERIFICATION_UNAVAILABLE
                     else QishuiLoginTrace.Stage.VERIFICATION_READY, error)
                 return State.Verify(error, request)
             }
-            if (error in setOf(2, 10001) || status in setOf("expired", "cancelled", "canceled", "timeout", "-1")) return State.Expired
+            if (error in setOf(2, 10001) || status in setOf("expired", "expire", "cancelled", "canceled", "timeout", "-1")) return State.Expired
             // Coda QishuiMusicAPI: 1049 is transient only after a scan was observed.
-            scanObserved = scanObserved || status in setOf("1", "scanned", "scaned", "3", "confirmed", "success", "confirm")
+            scanObserved = scanObserved || status in setOf("1", "2", "scanned", "scaned", "3", "confirmed", "success", "confirm")
             // Only accept session fields from a successful platform response.
             if (error != 0) {
                 if (QishuiLoginRetryPolicy.canRetry(error, scanObserved, transientFailures)) {
@@ -592,11 +711,24 @@ internal object QishuiProvider {
                 android.util.Log.w("NailongLogin", "Qishui rejected: code=$error scanObserved=$scanObserved")
                 return State.Rejected(error, scanObserved)
             }
-            data.text("session_cookie").split(';').forEach { pair ->
-                val name = pair.substringBefore('=').trim()
-                val value = pair.substringAfter('=', "").trim()
-                if (name in profileNames && value.isNotBlank() && value.none { it == '\r' || it == '\n' })
+            // Only consume server-issued cookie material after a zero error response.
+            // Never infer successful login from a cookie alone: explicit confirmation and profile remain mandatory.
+            fun acceptCookie(name: String, value: String) {
+                if (name in profileNames && value.isNotBlank() && value.length <= 4096 &&
+                    value.none { it == '\r' || it == '\n' || it == ';' || it.isISOControl() })
                     responseSession[name] = value
+            }
+            listOf(data, root).forEach { container ->
+                listOf("session_cookie", "cookie").forEach { key ->
+                    container.text(key).split(';').forEach { pair ->
+                        acceptCookie(pair.substringBefore('=').trim(), pair.substringAfter('=', "").trim())
+                    }
+                }
+                listOf(container, container.obj("auth")).filterNotNull().forEach { source ->
+                    listOf("sessionid", "session_id").forEach { key ->
+                        acceptCookie("sessionid", source.text(key))
+                    }
+                }
             }
             transientFailures = 0
             nextPollAt = 0L
@@ -604,7 +736,7 @@ internal object QishuiProvider {
                 processingSince = -1L
                 return State.Waiting
             }
-            if (status in setOf("1", "scanned", "scaned")) {
+            if (status in setOf("1", "2", "scanned", "scaned")) {
                 if (processingSince < 0L) return State.Scanned
                 return processing()
             }
@@ -618,17 +750,11 @@ internal object QishuiProvider {
                 redirect.host in setOf("api.qishui.com", "bff-pc.qishui.com")) {
                 transport.newCall(Request.Builder().url(redirect).get().build()).execute().use { }
             }
-            val responseCookies = data.text("session_cookie").split(';').mapNotNull { pair ->
-                val name = pair.substringBefore('=').trim()
-                val value = pair.substringAfter('=', "").trim()
-                if (name in profileNames && value.isNotBlank() && !value.contains('\r') && !value.contains('\n'))
-                    name to value else null
-            }.toMap()
             val providerCookies = synchronized(jar) {
                 jar.filter { it.domain == "qishui.com" || it.domain == "api.qishui.com" }
                     .filter { it.name in profileNames && it.expiresAt > System.currentTimeMillis() }
                     .associate { it.name to it.value }
-            } + responseSession + responseCookies
+            } + responseSession
             if (sessionNames.none { !providerCookies[it].isNullOrBlank() }) {
                 event(QishuiLoginTrace.Stage.SESSION_NOT_ISSUED)
                 return processing()
@@ -664,6 +790,7 @@ internal object QishuiProvider {
             transientFailures = 0
             nextPollAt = 0L
             lastPoll = 0L
+            resendVerification = true
             event(QishuiLoginTrace.Stage.VERIFICATION_RETURN)
             android.util.Log.i("NailongLogin", "Hosted verification returned to original QR attempt")
             return true
@@ -678,6 +805,8 @@ internal object QishuiProvider {
             transport.connectionPool.evictAll()
             synchronized(jar) { jar.clear(); browserPollCookies.clear() }
             responseSession.clear()
+            verificationParams = emptyMap()
+            resendVerification = false
             token = ""
         }
     }

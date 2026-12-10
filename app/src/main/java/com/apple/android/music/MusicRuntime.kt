@@ -318,6 +318,7 @@ object MusicRuntime {
             session.rejectFailedStream(song.playableUri, 0)
         }
         resolving = true
+        music.showMessage("正在解析音乐音源…")
         request = scope.launch {
             try {
                 withTimeout(120_000L) {

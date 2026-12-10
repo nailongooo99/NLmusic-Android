@@ -30,7 +30,7 @@ checks = {
     'Kugou rank and songs use alternate HTTPS host': 'https://m.kugou.com/rank/list?json=true' in api and 'https://m.kugou.com/rank/info/' in adapters,
     'five source badges bold before singer': 'withStyle(SpanStyle(fontWeight = FontWeight.Bold' in screens and all(b in screens for b in ('"网易云"', '"酷狗"', '"酷我"', '"QQ"')),
     'local embedded artwork present in list and notification': 'LocalArtwork.load' in screens and 'LocalArtwork.load' in service,
-    'welcome and playing states show appropriate mini player content': 'if (song == null)' in screens and '欢迎使用奶龙音乐' in screens and 'if (compact)' in screens and 'player.position.toFloat() / duration' in screens and 'Artwork(song.cover' in screens,
+    'welcome and playing states show appropriate mini player content': 'if (song == null)' in screens and '欢迎使用NLmusic' in screens and 'if (compact)' in screens and 'player.position.toFloat() / duration' in screens and 'Artwork(song.cover' in screens,
     'native Glasmio GlassSurface used for capsule': screens.count('GlassSurface(') >= 2 and screens.count('shape = Capsule()') >= 2,
     'search landing page has hot search history and delete': 'if (query.isBlank())' in screens and '最近搜索' in screens and '清空' in screens,
     'landscape right rail and orientation transitions': 'GlasmioLandscapeNavigationRail(' in main and 'Alignment.CenterEnd' in main and 'slideInHorizontally' in main,

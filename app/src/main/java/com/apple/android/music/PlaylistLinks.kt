@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import java.net.URLDecoder
 import java.io.IOException
+import org.json.JSONObject
 
 /** Link shapes are taken from LX Music mobile's five songList.js providers.
  * Only recognized public playlist paths and bounded provider share redirects are accepted.
@@ -91,17 +92,28 @@ object PlaylistLinks {
     suspend fun resolve(input: String, fallback: Platform): MusicCollection? = runInterruptible(Dispatchers.IO) {
         parse(input, fallback)?.let { return@runInterruptible it }
         if (input.length !in 1..MAX_SHARE_TEXT) return@runInterruptible null
-        for (candidate in sharedUrls(input).filter { trustedUri(it) != null }.take(3)) {
-            resolveShare(candidate, fallback)?.let { return@runInterruptible it }
+        val lx = lxInput(input) ?: lxQueueInput(input.trim())
+        if ((containsLxLink(input) || lxQueuePrefix.containsMatchIn(input.trim())) && lx == null)
+            return@runInterruptible null
+        val candidates = if (lx != null) sharedUrls(lx.second).filter {
+            trustedUri(it) != null && (platformForHost(trustedUri(it)?.host.orEmpty().lowercase()) == lx.first ||
+                trustedUri(it)?.host.orEmpty().lowercase() in redirectOnlyHosts)
+        } else sharedUrls(input)
+        for (candidate in candidates.filter { trustedUri(it) != null }.take(3)) {
+            resolveShare(candidate, lx?.first ?: fallback, lx?.first)?.let {
+                if (lx == null || it.platform == lx.first) return@runInterruptible it
+            }
         }
         null
     }
 
-    private fun resolveShare(candidate: String, fallback: Platform): MusicCollection? {
+    private fun resolveShare(candidate: String, fallback: Platform, expected: Platform? = null): MusicCollection? {
         var target = candidate
         val visited = mutableSetOf<String>()
         repeat(5) { hop ->
             val uri = trustedUri(target) ?: return null
+            val host = uri.host.lowercase().removeSuffix(".")
+            if (expected != null && host !in redirectOnlyHosts && platformForHost(host) != expected) return null
             if (!visited.add(target)) return null
             parseCandidate(target, fallback)?.let { return it }
             val connection = try {
@@ -123,7 +135,6 @@ object PlaylistLinks {
                     // Only a validated destination can be parsed or opened.
                     if (trustedUri(target) == null) return null
                 } else {
-                    val host = uri.host.lowercase().removeSuffix(".")
                     if (code == 200 && platformForHost(host) == Platform.KUGOU &&
                         uri.path.orEmpty().let { it.startsWith("/songlist/") || it.startsWith("/share/") || it.endsWith("/zlist.html") }) {
                         val bytes = connection.inputStream.use { InteractionNetworkGate.readLimited(it, 512 * 1024) }
@@ -141,9 +152,65 @@ object PlaylistLinks {
         return null
     }
 
+    private val lxSources = mapOf("wy" to Platform.NETEASE, "tx" to Platform.QQ,
+        "kg" to Platform.KUGOU, "kw" to Platform.KUWO, "mg" to Platform.MIGU)
+    private val lxPattern = Regex("""lxmusic://[^\s<>"“”‘’'()\[\]（）【】]+""", RegexOption.IGNORE_CASE)
+    private fun containsLxLink(input: String) = input.contains("lxmusic://", ignoreCase = true)
+    private val lxQueuePrefix = Regex("^(wy|tx|kg|kw|mg)__")
+    private fun lxQueueInput(input: String): Pair<Platform, String>? {
+        val prefix = lxQueuePrefix.find(input) ?: return null
+        val value = input.substring(prefix.value.length)
+        if (value.length !in 1..500 || value.any { it.isWhitespace() || it.isISOControl() } ||
+            containsLxLink(value) || lxQueuePrefix.containsMatchIn(value)) return null
+        return lxSources.getValue(prefix.groupValues[1]) to value
+    }
+
+    // LX Mobile supports songlist/play/{source}/{encoded id or URL}/{index}
+    // and songlist/play?data={percent-encoded JSON}. Import only; never trigger playback.
+    private fun lxInput(input: String): Pair<Platform, String>? {
+        if (input.length !in 1..MAX_SHARE_TEXT) return null
+        val raw = lxPattern.find(input)?.value?.trimEnd('。', '，', '、', ',', ';', '；', '*')
+            ?: return null
+        val uri = runCatching { URI(raw) }.getOrNull() ?: return null
+        if (!uri.scheme.equals("lxmusic", true) || uri.host != "songlist" ||
+            uri.userInfo != null || uri.port != -1 || uri.rawFragment != null) return null
+        val parts = uri.rawPath.orEmpty().split('/').drop(1)
+        if (parts.firstOrNull() != "play") return null
+        fun component(value: String) = decode(value.replace("+", "%2B"))
+        val data = queryValues(uri.rawQuery)["data"]
+        val source: String
+        val value: String
+        if (data != null) {
+            val obj = runCatching { JSONObject(data) }.getOrNull() ?: return null
+            source = obj.opt("source") as? String ?: return null
+            val id = obj.opt("id")
+            value = when (id) {
+                is String -> id.takeIf { it.length in 1..64 }
+                is Number -> id.toString().takeIf { it.length in 1..64 && numeric.matches(it) }
+                else -> obj.opt("url") as? String
+            } ?: return null
+        } else {
+            if (parts.size !in 3..4) return null
+            source = component(parts[1]) ?: return null
+            value = component(parts[2]) ?: return null
+        }
+        val platform = lxSources[source] ?: return null
+        if (value.length !in 1..500 || value.any { it.isISOControl() } || containsLxLink(value)) return null
+        return platform to value
+    }
+
     fun parse(input: String, fallback: Platform): MusicCollection? {
         val pasted = input.trim()
         if (pasted.length !in 1..MAX_SHARE_TEXT) return null
+        if (containsLxLink(pasted)) {
+            val (platform, value) = lxInput(pasted) ?: return null
+            return parse(value, platform)?.takeIf { it.platform == platform }
+        }
+        // LX's online queue ID uses source__id, not a new music platform.
+        if (lxQueuePrefix.containsMatchIn(pasted)) {
+            val (platform, value) = lxQueueInput(pasted) ?: return null
+            return parse(value, platform)?.takeIf { it.platform == platform }
+        }
         if (numeric.matches(pasted) || (fallback == Platform.KUGOU &&
                 (gcid.matches(pasted) || pasted.matches(Regex("id_[0-9]{1,20}")))) ||
             (fallback == Platform.KUWO && pasted.matches(Regex("digest-[58]__[0-9]{1,20}"))))

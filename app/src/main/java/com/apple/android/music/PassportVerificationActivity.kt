@@ -41,9 +41,9 @@ import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
 import java.io.ByteArrayInputStream
 
 /**
- * Android host for a platform-provided verification PAGE (not a private SDK asset).
- * Coda reference: QishuiPassportSession.swift — isolate the browser, preserve the
- * login attempt, support user-driven verification and cancel cleanly.
+ * Android host for provider-hosted verification and the authorized myMusic SDK
+ * challenge. Both modes isolate the browser, preserve the original login attempt,
+ * support user-driven verification and cancel cleanly.
  *
  * The activity runs in its own non-exported process and WebView data directory.
  * It returns only non-account cookie state scoped to the original poll request,
@@ -65,6 +65,11 @@ internal class PassportVerificationActivity : ComponentActivity() {
     private var receiver: ResultReceiver? = null
     private var deadline = 0L
     private var initialPage: String? = null
+    private var sdkDecision: String? = null
+    private var sdkGeneralParams: String? = null
+    private var sdkStarted = false
+    private var sdkWaiting = false
+    private val sdkMode: Boolean get() = sdkDecision != null
     private val pageTimeout = Runnable {
         if (!finished && !pageReady) {
             view?.stopLoading()
@@ -82,16 +87,23 @@ internal class PassportVerificationActivity : ComponentActivity() {
         }
         val id = intent.getStringExtra("attempt")
         val address = PassportVerificationPolicy.page(intent.getStringExtra("url"))
+        val decision = intent.getStringExtra("sdk_decision")
+        val general = intent.getStringExtra("sdk_general_params")
         val seeds = intent.getStringArrayListExtra("cookies").orEmpty()
         val seedUrls = intent.getStringArrayListExtra("seed_urls").orEmpty()
         val callback = androidx.core.content.IntentCompat.getParcelableExtra(
             intent, "verification_receiver", ResultReceiver::class.java)
         deadline = intent.getLongExtra("deadline_elapsed", 0L)
         intent.removeExtra("url")
+        intent.removeExtra("sdk_decision")
+        intent.removeExtra("sdk_general_params")
         intent.removeExtra("cookies")
         intent.removeExtra("seed_urls")
         intent.removeExtra("verification_receiver")
         if (id.isNullOrBlank() || address == null || callback == null ||
+            (decision == null) != (general == null) ||
+            (decision != null && (address != SodaVerificationHost.ORIGIN ||
+                !SodaVerificationHost.validEnvelope(decision, general.orEmpty()))) ||
             deadline <= SystemClock.elapsedRealtime() ||
             seeds.size != seedUrls.size || seeds.size > 24 ||
             seeds.sumOf { it.length } + seedUrls.sumOf { it.length } > 32000 ||
@@ -101,7 +113,7 @@ internal class PassportVerificationActivity : ComponentActivity() {
                 val cookie = target?.let { Cookie.parse(it, seeds[index]) }
                 seedUrl !in setOf(address, PassportCookieHandoff.POLL_URL) ||
                     target == null || cookie == null || !cookie.secure ||
-                    !cookie.matches(target) || PassportCookieHandoff.accountName(cookie.name)
+                    !cookie.matches(target) || (decision == null && PassportCookieHandoff.accountName(cookie.name))
             }) {
             finish()
             return
@@ -109,6 +121,8 @@ internal class PassportVerificationActivity : ComponentActivity() {
         attemptId = id
         receiver = callback
         initialPage = address
+        sdkDecision = decision
+        sdkGeneralParams = general
         setResult(Activity.RESULT_CANCELED, Intent().putExtra("attempt", id))
         main.postDelayed({ if (!finished) finish() },
             (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1L))
@@ -194,8 +208,9 @@ internal class PassportVerificationActivity : ComponentActivity() {
         try {
             val web = WebView(this)
             web.settings.apply {
-                javaScriptEnabled = true // Official page's own scripts only.
+                javaScriptEnabled = true
                 domStorageEnabled = true
+                if (sdkMode) userAgentString = SodaVerificationHost.USER_AGENT
                 allowFileAccess = false
                 allowContentAccess = false
                 mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -204,7 +219,8 @@ internal class PassportVerificationActivity : ComponentActivity() {
                 safeBrowsingEnabled = true
                 cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
             }
-            CookieManager.getInstance().setAcceptThirdPartyCookies(web, false)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(web, sdkMode)
+            if (sdkMode) web.addJavascriptInterface(SdkCompletion(web), "__qishuiAndroidVerify")
             web.webChromeClient = WebChromeClient()
             web.setDownloadListener { _, _, _, _, _ ->
                 status = "已阻止验证页面下载文件"
@@ -213,7 +229,7 @@ internal class PassportVerificationActivity : ComponentActivity() {
                 override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
                     val raw = request.url.toString()
                     val allowed = if (request.isForMainFrame)
-                        PassportVerificationPolicy.page(raw) != null
+                        !sdkMode && PassportVerificationPolicy.page(raw) != null
                     else raw == "about:blank" || PassportVerificationPolicy.resource(raw)
                     if (!allowed && request.isForMainFrame) {
                         pageReady = false
@@ -224,22 +240,30 @@ internal class PassportVerificationActivity : ComponentActivity() {
                 override fun shouldInterceptRequest(v: WebView, request: WebResourceRequest): WebResourceResponse? {
                     val raw = request.url.toString()
                     val allowed = if (request.isForMainFrame)
-                        PassportVerificationPolicy.page(raw) != null
+                        if (sdkMode) raw == SodaVerificationHost.ORIGIN
+                        else PassportVerificationPolicy.page(raw) != null
                     else PassportVerificationPolicy.resource(raw)
-                    return if (allowed) null else blocked()
+                    if (!allowed) return blocked()
+                    return if (sdkMode && !request.isForMainFrame)
+                        SodaVerificationHost.localAsset(this@PassportVerificationActivity, raw)
+                    else null
                 }
                 override fun onPageStarted(v: WebView, url: String?, favicon: Bitmap?) {
                     pageReady = false
                     main.removeCallbacks(pageTimeout)
                     main.postDelayed(pageTimeout, 25_000L)
-                    if (PassportVerificationPolicy.page(url) == null) {
+                    if (if (sdkMode) url != SodaVerificationHost.ORIGIN
+                        else PassportVerificationPolicy.page(url) == null) {
                         v.stopLoading()
                         status = "验证地址未通过安全检查"
-                    } else status = "正在加载平台验证页面…"
+                    } else status = if (sdkMode) "正在加载汽水安全验证组件…" else "正在加载平台验证页面…"
                 }
                 override fun onPageFinished(v: WebView, url: String?) {
                     main.removeCallbacks(pageTimeout)
-                    if (PassportVerificationPolicy.page(url) != null && status == "正在加载平台验证页面…") {
+                    if (sdkMode) {
+                        if (url == SodaVerificationHost.ORIGIN && status == "正在加载汽水安全验证组件…")
+                            startSdkWhenReady(v)
+                    } else if (PassportVerificationPolicy.page(url) != null && status == "正在加载平台验证页面…") {
                         pageReady = true
                         status = "请在平台页面完成验证，再返回继续检查登录状态"
                     }
@@ -277,8 +301,85 @@ internal class PassportVerificationActivity : ComponentActivity() {
                 }
             }
             view = web
-            web.loadUrl(address)
+            if (sdkMode) web.loadDataWithBaseURL(SodaVerificationHost.ORIGIN,
+                SodaVerificationHost.html(this), "text/html", "UTF-8", null)
+            else web.loadUrl(address)
         } catch (_: Exception) { status = "无法打开官方验证页面，请取消并重新扫码" }
+    }
+
+    /** Only a completion flag crosses the JS bridge. The account is still
+     * accepted exclusively by a fresh server poll and profile check. */
+    @androidx.annotation.Keep
+    private inner class SdkCompletion(private val browser: WebView) {
+        @android.webkit.JavascriptInterface
+        fun complete(success: Boolean, message: String) {
+            main.post {
+                if (finished || isFinishing || !sdkStarted || view !== browser || !sdkMode) return@post
+                if (SystemClock.elapsedRealtime() >= deadline) { finish(); return@post }
+                if (success) {
+                    pageReady = true
+                    status = "安全验证已完成，正在检查平台确认结果…"
+                    returnVerification()
+                } else {
+                    // Do not display untrusted SDK response text or expose it to logs.
+                    status = "安全验证未完成，请取消并重新扫码"
+                    pageReady = false
+                    sdkStarted = false
+                }
+            }
+        }
+    }
+
+    private fun startSdkWhenReady(browser: WebView) {
+        if (sdkStarted || sdkWaiting || finished) return
+        sdkWaiting = true
+        val end = minOf(deadline, SystemClock.elapsedRealtime() + 60_000L)
+        fun poll() {
+            if (finished || isFinishing || view !== browser || !sdkWaiting) return
+            if (SystemClock.elapsedRealtime() >= end) {
+                sdkWaiting = false
+                status = "安全验证组件加载超时，请取消并重新扫码"
+                return
+            }
+            browser.evaluateJavascript("(window.bdms && typeof window.__runSecondVerify === 'function') ? '1' : '0'") { ready ->
+                if (finished || isFinishing || view !== browser || !sdkWaiting) return@evaluateJavascript
+                if (ready == "\"1\"") {
+                    val decision = sdkDecision ?: return@evaluateJavascript
+                    val params = sdkGeneralParams ?: return@evaluateJavascript
+                    sdkWaiting = false
+                    sdkStarted = true
+                    status = "请在下方完成汽水安全验证"
+                    // JSON quote + JSON.parse avoids inserting server strings as executable source.
+                    val script = "window.__runSecondVerify(JSON.parse(" +
+                        org.json.JSONObject.quote(decision) + "), {generalParams:JSON.parse(" +
+                        org.json.JSONObject.quote(params) + ")})"
+                    browser.evaluateJavascript(script, null)
+                } else main.postDelayed({ poll() }, 250L)
+            }
+        }
+        poll()
+    }
+
+    private fun returnVerification() {
+        val id = attemptId ?: return
+        val callback = receiver ?: return
+        if (SystemClock.elapsedRealtime() >= deadline) { finish(); return }
+        try {
+            val header = PassportCookieHandoff.sanitized(
+                CookieManager.getInstance().getCookie(PassportCookieHandoff.POLL_URL))
+            val payload = Bundle().apply {
+                putString("attempt", id)
+                putString("poll_cookies", header)
+            }
+            callback.send(Activity.RESULT_OK, payload)
+            // ActivityResult carries the ID only, never session data.
+            setResult(Activity.RESULT_OK, Intent().putExtra("attempt", id))
+            pageReady = false
+            receiver = null
+            finish()
+        } catch (_: Exception) {
+            status = "无法恢复原扫码会话，请取消后重试"
+        }
     }
 
     @Composable
@@ -293,34 +394,16 @@ internal class PassportVerificationActivity : ComponentActivity() {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 view?.let { browser -> AndroidView(factory = { browser }, modifier = Modifier.fillMaxSize()) }
             }
-            AppButton(onClick = {
-                val id = attemptId ?: return@AppButton
-                val callback = receiver ?: return@AppButton
-                if (SystemClock.elapsedRealtime() >= deadline) { finish(); return@AppButton }
-                try {
-                    // Only cookies the isolated browser would send to this exact HTTPS
-                    // request. Account cookies are excluded; no generalized cookie export.
-                    val header = PassportCookieHandoff.sanitized(
-                        CookieManager.getInstance().getCookie(PassportCookieHandoff.POLL_URL))
-                    val payload = Bundle().apply {
-                        putString("attempt", id)
-                        putString("poll_cookies", header)
-                    }
-                    callback.send(Activity.RESULT_OK, payload)
-                    // ActivityResult carries the ID only, never session data.
-                    setResult(Activity.RESULT_OK, Intent().putExtra("attempt", id))
-                    pageReady = false
-                    receiver = null
-                    finish()
-                } catch (_: Exception) {
-                    status = "无法恢复原扫码会话，请取消后重试"
+            if (!sdkMode) {
+                AppButton(onClick = { returnVerification() }, enabled = pageReady,
+                    modifier = Modifier.fillMaxWidth()) { Text("返回并检查登录状态") }
+                if (view != null && !pageReady && (status.contains("加载失败") ||
+                        status.contains("加载超时") || status.contains("页面不可用"))) {
+                    AppButton(onClick = {
+                        val address = initialPage ?: return@AppButton
+                        if (SystemClock.elapsedRealtime() < deadline) view?.loadUrl(address)
+                    }, modifier = Modifier.fillMaxWidth()) { Text("重新加载验证页面") }
                 }
-            }, enabled = pageReady, modifier = Modifier.fillMaxWidth()) { Text("返回并检查登录状态") }
-            if (view != null && !pageReady && (status.contains("加载失败") || status.contains("加载超时") || status.contains("页面不可用"))) {
-                AppButton(onClick = {
-                    val address = initialPage ?: return@AppButton
-                    if (SystemClock.elapsedRealtime() < deadline) view?.loadUrl(address)
-                }, modifier = Modifier.fillMaxWidth()) { Text("重新加载验证页面") }
             }
             AppButton(onClick = { finish() }, modifier = Modifier.fillMaxWidth()) { Text("取消验证") }
         }
@@ -344,10 +427,15 @@ internal class PassportVerificationActivity : ComponentActivity() {
         finished = true
         receiver = null
         initialPage = null
+        sdkDecision = null
+        sdkGeneralParams = null
+        sdkStarted = false
+        sdkWaiting = false
         main.removeCallbacksAndMessages(null)
         view?.let { web ->
             runCatching {
                 (web.parent as? ViewGroup)?.removeView(web)
+                web.removeJavascriptInterface("__qishuiAndroidVerify")
                 web.stopLoading()
                 web.clearHistory()
                 web.clearCache(true)

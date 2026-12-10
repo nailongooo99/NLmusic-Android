@@ -8,6 +8,7 @@ final class PassportAttemptGate {
     private Phase phase = Phase.NEW;
     private long deadline;
     private String challengeId;
+    private int challengeCount;
 
     synchronized boolean start(long serverDeadline, long now) {
         if (phase != Phase.NEW || serverDeadline <= now) return false;
@@ -17,8 +18,15 @@ final class PassportAttemptGate {
     }
 
     synchronized String beginVerification(long now) {
-        if (phase != Phase.POLLING || now >= deadline) return null;
+        return beginVerification(now, false);
+    }
+
+    synchronized String beginVerification(long now, boolean allowRepeatedSdkChallenge) {
+        if (now >= deadline || challengeCount >= 3 ||
+                (phase != Phase.POLLING && !(allowRepeatedSdkChallenge && phase == Phase.RESUMED)))
+            return null;
         phase = Phase.VERIFYING;
+        challengeCount++;
         challengeId = UUID.randomUUID().toString();
         return challengeId;
     }

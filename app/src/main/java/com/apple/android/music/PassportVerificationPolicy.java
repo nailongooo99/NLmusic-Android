@@ -5,8 +5,8 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Coda's provider-origin allowlist adapted to a real, provider-hosted Android page.
- * No script injection, private SDK signatures, device impersonation or cross-origin bridge.
+ * Provider-origin allowlist for hosted and SDK-based verification.
+ * The local SDK host can load only approved HTTPS provider/CDN resources.
  */
 final class PassportVerificationPolicy {
     private static final Set<String> PAGES = Set.of(

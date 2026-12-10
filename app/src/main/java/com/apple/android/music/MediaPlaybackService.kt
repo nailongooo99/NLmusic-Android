@@ -255,7 +255,7 @@ class MediaPlaybackService : Service() {
             .setShowActionsInCompactView(0, 1, 2)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher)
-            .setContentTitle(current?.title ?: "奶龙音乐")
+            .setContentTitle(current?.title ?: "NLmusic")
             .setContentText(current?.artist ?: "准备播放")
             .setContentIntent(content)
             .setLargeIcon(art)

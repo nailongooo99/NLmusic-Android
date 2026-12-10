@@ -121,7 +121,7 @@ internal object ListeningWallExporter {
             canvas.setBitmap(null)
             coroutineContext.ensureActive()
             val now = System.currentTimeMillis()
-            val name = "奶龙音乐-${if (kind == ListeningWallKind.POSTER) "唱片海报" else "手机壁纸"}-$now.png"
+            val name = "NLmusic-${if (kind == ListeningWallKind.POSTER) "唱片海报" else "手机壁纸"}-$now.png"
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, name)
                 put(MediaStore.Images.Media.MIME_TYPE, "image/png")
@@ -160,7 +160,7 @@ internal object ListeningWallExporter {
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             textSize = 77f
         }
-        canvas.drawText("奶龙音乐 · 唱片墙", 82f, 190f, heading)
+        canvas.drawText("NLmusic · 唱片墙", 82f, 190f, heading)
         heading.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
         heading.textSize = 36f
         canvas.drawText("每一首，都留下聆听的痕迹", 82f, 260f, heading)

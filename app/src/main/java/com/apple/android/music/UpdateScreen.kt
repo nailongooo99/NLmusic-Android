@@ -33,7 +33,7 @@ fun UpdateRequiredScreen(manager: UpdateManager, version: String) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("奶龙音乐", style = AppTypography.largeTitle)
+        Text("NLmusic", style = AppTypography.largeTitle)
         Spacer(Modifier.height(12.dp))
         Text("发现新版本 $version", style = AppTypography.title2)
         Spacer(Modifier.height(14.dp))

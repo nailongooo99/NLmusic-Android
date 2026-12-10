@@ -115,8 +115,8 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
         item { AppPreferenceGroupTitle("导入与导出") }
         item {
             AppGroupedList {
-                AppListRow("导出备份文件", subtitle = "保存为奶龙音乐 JSON 备份", showTopSeparator = false,
-                    onClick = { if (!busy) exporter.launch("奶龙音乐备份-${System.currentTimeMillis()}.json") },
+                AppListRow("导出备份文件", subtitle = "保存为NLmusic JSON 备份", showTopSeparator = false,
+                    onClick = { if (!busy) exporter.launch("NLmusic备份-${System.currentTimeMillis()}.json") },
                     leading = { AppIcon("square.and.arrow.up", null) })
                 AppListRow("导入备份文件", subtitle = "验证文件后确认恢复",
                     onClick = { if (!busy) importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
@@ -181,7 +181,7 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
                 AndroidView(factory = { c ->
                     android.widget.ImageView(c).apply { setImageResource(R.drawable.ic_launcher); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER }
                 }, update = { applyNativeFrameRate(it, refreshRate) }, modifier = Modifier.size(80.dp))
-                Text("奶龙音乐", style = AppTypography.title1, fontWeight = FontWeight.SemiBold)
+                Text("NLmusic", style = AppTypography.title1, fontWeight = FontWeight.SemiBold)
                 Text("版本 $version", style = AppTypography.subheadline, color = LocalGlassColors.current.secondaryContent)
                 Text("全网音乐 · 用心聆听", style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
             }
@@ -189,7 +189,7 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
         item { AppPreferenceGroupTitle("软件信息") }
         item {
             AppGroupedList {
-                AppListRow("软件名称", detail = "奶龙音乐", showTopSeparator = false)
+                AppListRow("软件名称", detail = "NLmusic", showTopSeparator = false)
                 AppListRow("软件版本", detail = version)
                 AppListRow("系统要求", detail = "Android 13 及以上")
                 AppListRow("开发者", detail = "酷安@nailongooo")
@@ -353,7 +353,7 @@ private fun PolicyDocumentScreen(title: String, documentUrl: String,
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { LargeTitle(title, collapse) }
         item {
-            Text("来源：奶龙音乐官网", style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
+            Text("来源：NLmusic官网", style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
         }
         if (loading) item { Text("正在获取$title…", style = AppTypography.subheadline) }
         if (error.isNotBlank()) item {

@@ -14,7 +14,7 @@ object InteractionNetworkGate {
     fun readLimited(input: java.io.InputStream, max: Int): ByteArray = input.readNBytes(max + 1)
 }
 enum class Platform(val title: String) {
-    QQ("QQ音乐"), NETEASE("网易云音乐"), KUGOU("酷狗音乐"), KUWO("酷我音乐"), MIGU("咪咕音乐")
+    QQ("QQ音乐"), NETEASE("网易云音乐"), KUGOU("酷狗音乐"), KUWO("酷我音乐"), MIGU("咪咕音乐"), QISHUI("汽水音乐")
 }
 enum class CollectionKind { BOARD, PLAYLIST }
 data class MusicCollection(val id: String, val name: String, val platform: Platform,
@@ -28,6 +28,12 @@ private fun expect(platform: Platform, uri: String, id: String) {
 }
 fun main() {
     expect(Platform.QQ, "123456", "123456")
+    expect(Platform.NETEASE, "lxmusic://songlist/play/wy/123456", "123456")
+    expect(Platform.QQ, "tx__123456", "123456")
+    expect(Platform.KUWO, "kw__digest-5__123", "digest-5__123")
+    expect(Platform.NETEASE, "lxmusic://songlist/play/wy/https%3A%2F%2Fmusic.163.com%2Fplaylist%3Fid%3D123456/1", "123456")
+    check(PlaylistLinks.parse("lxmusic://songlist/play/wy/https%3A%2F%2Fy.qq.com%2Fplaylist%2F123", Platform.QQ) == null)
+    check(PlaylistLinks.parse("lxmusic://music/play/wy/123", Platform.QQ) == null)
     expect(Platform.QQ, "https://y.qq.com/n/ryqq/playlist/555555", "555555")
     expect(Platform.QQ,
         "https://y.qq.com/n/ryqq_v2/playlist/8956954060?ADTAG=h5_share_playlist&redirecttag=mn.redirect.custom&mnst=4.70",
@@ -79,6 +85,11 @@ fun main() {
     println("PASS standalone Kotlin playlist-link parsing: all providers, QQ ryqq_v2 and malicious inputs")
 }
 KOTLIN
+cat > "$TMP_DIR/JSONObject.kt" <<'KOTLIN'
+package org.json
+// This isolated smoke suite tests path/ID formats only; real JSON is covered in Android tests.
+class JSONObject(raw: String) { fun opt(key: String): Any? = error("Android JSON unavailable in this JVM stub") }
+KOTLIN
 KOTLIN_LIB=$(dirname "$(command -v kotlinc)")/../lib/kotlinx-coroutines-core-jvm.jar
-kotlinc "$PROJECT_DIR/app/src/main/java/com/apple/android/music/PlaylistLinks.kt" "$TMP_DIR/Smoke.kt" -cp "$KOTLIN_LIB" -include-runtime -d "$TMP_DIR/smoke.jar" -nowarn
+kotlinc "$PROJECT_DIR/app/src/main/java/com/apple/android/music/PlaylistLinks.kt" "$TMP_DIR/Smoke.kt" "$TMP_DIR/JSONObject.kt" -cp "$KOTLIN_LIB" -include-runtime -d "$TMP_DIR/smoke.jar" -nowarn
 java -cp "$TMP_DIR/smoke.jar:$KOTLIN_LIB" com.apple.android.music.SmokeKt

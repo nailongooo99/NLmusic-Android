@@ -346,7 +346,7 @@ fun StorageManagerScreen(state: LazyListState, padding: PaddingValues, collapse:
                         val appFrac = (stats!!.appUsed.toFloat() / total).coerceIn(0f, 1f)
                         val otherFrac = ((stats!!.deviceUsed - stats!!.appUsed).coerceAtLeast(0L).toFloat() / total)
                             .coerceIn(0f, 1f - appFrac)
-                        Text("奶龙音乐占用 ${formatBytes(stats!!.appUsed)}",
+                        Text("NLmusic占用 ${formatBytes(stats!!.appUsed)}",
                             style = AppTypography.headline, fontWeight = FontWeight.SemiBold)
                         Row(Modifier.fillMaxWidth().height(18.dp).clip(RoundedCornerShape(8.dp))
                             .background(green.copy(alpha = .11f))) {

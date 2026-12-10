@@ -8,6 +8,15 @@ val analyticsEndpointLiteral = "\"" + analyticsEndpoint.replace("\\", "\\\\").re
     .replace("\n", "\\n").replace("\r", "\\r") + "\""
 // 本机沿用 Android Studio 的原 Debug 密钥；CI 必须显式提供原密钥库。
 // 签名密码只通过环境变量读取，不写入 Git、Gradle 参数或仓库配置文件。
+// Optional public client credential issued for NLmusic distribution.
+// A value placed in BuildConfig is extractable from the APK; never use a private server secret.
+val sodaPublicClientToken = providers.environmentVariable("NLMUSIC_SODAM_PUBLIC_CLIENT_TOKEN").orNull.orEmpty()
+require(sodaPublicClientToken.length <= 2048 &&
+    sodaPublicClientToken.all { it.code in 33..126 }) {
+    "Invalid NLmusic public client credential format."
+}
+val sodaPublicClientLiteral = "\"" + sodaPublicClientToken
+    .replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 val releaseSigningNames = listOf(
     "ANDROID_KEYSTORE_FILE",
     "ANDROID_KEYSTORE_PASSWORD",
@@ -39,6 +48,7 @@ android {
         versionCode = 7
         versionName = "3.4"
         buildConfigField("String", "ANALYTICS_ENDPOINT", analyticsEndpointLiteral)
+        buildConfigField("String", "SODAM_PUBLIC_CLIENT_TOKEN", "\"\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true; buildConfig = true }
@@ -60,6 +70,7 @@ android {
     }
     buildTypes {
         release {
+            buildConfigField("String", "SODAM_PUBLIC_CLIENT_TOKEN", sodaPublicClientLiteral)
             if (externalReleaseSigning) {
                 signingConfig = signingConfigs.getByName("githubRelease")
             } else {

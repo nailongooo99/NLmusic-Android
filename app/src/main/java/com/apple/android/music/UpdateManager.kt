@@ -269,7 +269,7 @@ class UpdateManager(private val context: Context) {
         val uri = downloaded ?: return false
         return try {
             if (!otherApps && !context.packageManager.canRequestPackageInstalls()) {
-                status = "请先在系统设置中允许奶龙音乐安装未知来源应用，返回后点击「立即打开安装包」。"
+                status = "请先在系统设置中允许NLmusic安装未知来源应用，返回后点击「立即打开安装包」。"
                 context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:${context.packageName}")).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -279,7 +279,7 @@ class UpdateManager(private val context: Context) {
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                clipData = android.content.ClipData.newUri(context.contentResolver, "奶龙音乐更新包", uri)
+                clipData = android.content.ClipData.newUri(context.contentResolver, "NLmusic更新包", uri)
             }
             context.startActivity(if (otherApps) Intent.createChooser(intent, "选择打开安装包的应用").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
