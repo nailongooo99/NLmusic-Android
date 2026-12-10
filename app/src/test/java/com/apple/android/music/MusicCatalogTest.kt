@@ -6,12 +6,15 @@ import org.junit.Test
 /** Pure catalog/settings invariants; no platform network dependency in these tests. */
 class MusicCatalogTest {
     @Test fun platformCoverage() {
-        assertEquals(5, Platform.entries.size)
+        val expectedKeys = setOf("tx", "wy", "kg", "kw", "mg", "qs")
+        assertEquals(expectedKeys.size, Platform.entries.size)
         assertEquals("tx", Platform.QQ.key)
-        assertEquals(5, Platform.entries.map { it.key }.distinct().size)
+        assertEquals(expectedKeys, Platform.entries.map { it.key }.toSet())
         Platform.entries.forEach {
-            assertTrue(it.logoUrl.startsWith("https://"))
-            assertTrue(it.homepage.startsWith("https://"))
+            // Qishui currently has no remote logo; Artwork uses its existing music-note fallback.
+            assertTrue("${it.title} logo must use HTTPS or the Qishui fallback",
+                it.logoUrl.startsWith("https://") || (it == Platform.QISHUI && it.logoUrl.isEmpty()))
+            assertTrue("${it.title} homepage must use HTTPS", it.homepage.startsWith("https://"))
         }
     }
 
@@ -35,7 +38,7 @@ class MusicCatalogTest {
         assertTrue(s.simultaneousPlayback)
         assertTrue(s.lyricTranslation)
         assertEquals("FLAC", s.quality)
-        assertTrue(s.hotSearch)
+        assertFalse("Hot search is disabled by default", s.hotSearch)
         assertTrue(s.searchHistory)
     }
 
