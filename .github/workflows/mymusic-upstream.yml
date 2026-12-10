@@ -1,0 +1,28 @@
+name: myMusic upstream review
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 1'
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: mytv-android/myMusic
+          path: upstream-checkout
+          persist-credentials: false
+      - name: Compare source hashes (no upstream code execution)
+        run: |
+          python3 -S scripts/check_mymusic_upstream.py upstream-checkout --commit "$(git -C upstream-checkout rev-parse HEAD)" --output upstream-report.md
+          cat upstream-report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mymusic-upstream-review
+          path: upstream-report.md

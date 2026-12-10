@@ -74,18 +74,33 @@
     if (typeof callback !== 'function') throw new Error('HTTP request callback required');
     const key = String(Math.random()) + String(Date.now());
     pending.set(key, callback);
-    NailongJsBridge.post('http', JSON.stringify({ requestKey: key, url, options: options || {} }));
-    return () => { pending.delete(key); NailongJsBridge.post('cancel', key); };
+    try {
+      const raw = JSON.stringify({ requestKey: key, url, options: options || {} });
+      if (raw.length > 2_000_000) throw new Error('HTTP request exceeds bridge limit');
+      NailongJsBridge.post('http', raw);
+    } catch (error) {
+      pending.delete(key);
+      Promise.resolve().then(() => callback(error, null, null));
+    }
+    return () => { if (pending.delete(key)) NailongJsBridge.post('cancel', key); };
   };
   const scriptInfo = globalThis.__nailongScriptInfo || {};
+  const rawScript = typeof globalThis.__nailongRawScript === 'string' ? globalThis.__nailongRawScript : '';
   delete globalThis.__nailongScriptInfo;
+  delete globalThis.__nailongRawScript;
+  // Catch syntax errors in evaluated source, which do not necessarily reach window.onerror.
+  globalThis.__nailongRunScript = () => {
+    try { (0, eval)(rawScript); }
+    catch (error) { NailongJsBridge.post('scriptError', String(error?.message || error).slice(0, 250)); }
+    finally { delete globalThis.__nailongRunScript; }
+  };
   Object.defineProperty(globalThis, 'lx', {
     value: Object.freeze({
       EVENT_NAMES, request, send, on, utils,
       version: '2.0.0', env: 'mobile',
       currentScriptInfo: Object.freeze({ name: scriptInfo.name || '奶龙音乐自定义源',
         version: scriptInfo.version || '1.0', description: scriptInfo.description || '',
-        author: scriptInfo.author || '', homepage: scriptInfo.homepage || '' }),
+        author: scriptInfo.author || '', homepage: scriptInfo.homepage || '', rawScript }),
     }),
     configurable: false, writable: false,
   });
@@ -94,7 +109,8 @@
     pending.delete(key);
     if (payload.error) { cb(new Error(payload.error), null, null); return; }
     const response = { statusCode: payload.statusCode, statusMessage: payload.statusMessage || '',
-      headers: payload.headers || {},
+      headers: payload.headers || {}, url: payload.url || '',
+      ok: typeof payload.ok === 'boolean' ? payload.ok : payload.statusCode >= 200 && payload.statusCode < 300,
       body: typeof payload.binaryBase64 === 'string'
         ? b64ToBytes(payload.binaryBase64) : payload.body };
     cb(null, response, response.body);
@@ -104,7 +120,7 @@
       NailongJsBridge.post('error', JSON.stringify({ key, message: '源没有注册 request 处理器' }));
       return;
     }
-    Promise.resolve().then(() => events.request({
+    Promise.resolve().then(() => events.request.call(globalThis.lx, {
       source, action: 'musicUrl', info: { musicInfo: info, type: quality },
     })).then(url => {
       // LX Mobile accepts both HTTP and HTTPS. Never rewrite a CDN URL's
@@ -121,5 +137,8 @@
   };
   globalThis.addEventListener('error', event => {
     NailongJsBridge.post('scriptError', String(event.message || 'JavaScript error').slice(0, 250));
+  });
+  globalThis.addEventListener('unhandledrejection', event => {
+    NailongJsBridge.post('scriptError', String(event.reason?.message || event.reason || 'Unhandled rejection').slice(0, 250));
   });
 })();

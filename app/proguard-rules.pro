@@ -1,4 +1,9 @@
 # Keep the libraries' consumer rules from their modules.
+# LX bridge is called by name by the bundled WebView JavaScript in Release builds.
+-keepclassmembers class com.apple.android.music.UserApiEngine$Bridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
 # The isolated SodaM verification WebView uses a single completion-only JS bridge.
 -keepclassmembers class com.apple.android.music.PassportVerificationActivity$SdkCompletion {
     @android.webkit.JavascriptInterface <methods>;

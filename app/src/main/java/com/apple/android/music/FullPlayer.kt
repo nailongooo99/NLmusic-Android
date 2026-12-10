@@ -569,7 +569,7 @@ private fun PlayerPaneBody(pane: PlayerPane, player: AudioPlayer, user: UserData
                 Modifier.fillMaxWidth())
             PlayerPane.LYRICS -> PlayerFullLyrics(player, lines, user.settings.lyricTranslation,
                 user.settings.lyricRomanization, message, retry, player::seekTo, user.settings.playerLyrics,
-                artwork, remember(artwork) { sampledColor(artwork) })
+                song, artwork, remember(artwork) { sampledColor(artwork) })
             PlayerPane.COMMENTS -> CommentPane(song, backdrop)
             PlayerPane.QUEUE -> QueuePane(player, backdrop)
         }
@@ -622,26 +622,23 @@ private fun PlayerLyricsPreview(player: AudioPlayer, lines: List<LyricLine>,
 
 @Composable
 private fun PlayerFullLyrics(player: AudioPlayer, lines: List<LyricLine>,
-                             translated: Boolean, roman: Boolean, message: String,
-                             retry: () -> Unit, seek: (Int) -> Unit, appearance: PlayerLyricPreferences,
-                              artwork: Bitmap?, coverTone: Color) {
+                              translated: Boolean, roman: Boolean, message: String,
+                              retry: () -> Unit, seek: (Int) -> Unit, appearance: PlayerLyricPreferences,
+                              song: MusicTrack, artwork: Bitmap?, coverTone: Color) {
     val motion = LocalPageMotionAllowed.current
     val position = rememberLyricPosition(player, lines,
-        motion && appearance.stageDecoration && appearance.animation != LyricAnimation.CLASSIC &&
-            appearance.animation != LyricAnimation.AMLL)
-    val accent = if (appearance.coverBackground && artwork != null) coverTone
-        else playerTextColor()
+        motion && appearance.animation != LyricAnimation.CLASSIC)
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        LyricStageDecoration(appearance, position, accent, motion, Modifier.matchParentSize())
-        if (appearance.animation == LyricAnimation.VINYL && maxHeight >= 180.dp) {
-            val diameter = minOf(maxWidth * .60f, maxHeight * .34f, 168.dp)
-            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                LyricVinyl(artwork, position, appearance, motion, player.playing, Modifier.size(diameter))
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    FullLyrics(lines, position, translated, roman, message, retry, seek, appearance)
-                }
+        val mode = com.github.mytv.music.ui.player.stage.LyricVisualizers.byId(appearance.animation.upstreamId)
+        if (appearance.animation == LyricAnimation.CLASSIC || maxHeight < mode.minTextHeight ||
+            (lines.isEmpty() && !mode.drawsWithoutLyrics)) {
+            FullLyrics(lines, position, translated, roman, message, retry, seek, appearance)
+        } else {
+            key(song.platform, song.id, mode.id) {
+                UpstreamLyricStage(player, song, lines, position, translated, roman,
+                    appearance, artwork, coverTone, motion, seek, Modifier.fillMaxSize())
             }
-        } else FullLyrics(lines, position, translated, roman, message, retry, seek, appearance)
+        }
     }
 }
 
@@ -942,6 +939,7 @@ private fun AppleMusicLyricRow(line: LyricLine, position: State<Int>?, active: B
         LyricAnimation.WAVE -> 1.06f
         LyricAnimation.VINYL -> 1.015f
         LyricAnimation.JUMP -> 1.06f
+        LyricAnimation.MISIDE, LyricAnimation.CINERAMA, LyricAnimation.STARDRIFT -> 1.04f
     }
     val focus by animateFloatAsState(if (active && motion) 1f + (activeScale - 1f) * strength else 1f,
         animationSpec = coreTween(millis(280)), label = "lyric-focus")

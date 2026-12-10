@@ -54,11 +54,12 @@ internal object InteractionNetworkGate {
     }
 
     /** Limit memory and check between reads, not just before connecting. */
-    fun readLimited(input: InputStream, maximum: Int): ByteArray {
+    fun readLimited(input: InputStream, maximum: Int, deferForInteraction: Boolean = true): ByteArray {
         val output = ByteArrayOutputStream(minOf(maximum, 16384))
         val buf = ByteArray(8192)
         while (output.size() <= maximum) {
-            awaitIdleOnWorker()
+            if (deferForInteraction) awaitIdleOnWorker()
+            if (Thread.currentThread().isInterrupted) throw IOException("网络任务已取消")
             val n = input.read(buf, 0, minOf(buf.size, maximum + 1 - output.size()))
             if (n < 0) break
             if (n == 0) continue

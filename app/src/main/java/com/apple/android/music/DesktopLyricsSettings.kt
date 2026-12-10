@@ -210,17 +210,20 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
             AppWrappingChoices(items = LyricAnimation.entries.map { it.name to it.label },
                 selected = draft.animation.name,
                 onSelected = { draft = draft.copy(animation = LyricAnimation.fromStored(it)) })
-            DesktopSlider("动画速度", "${draft.animationSpeed}%", draft.animationSpeed, 25, 200) {
-                draft = draft.copy(animationSpeed = it)
-            }
-            DesktopSlider("动画强度", "${draft.animationIntensity}%", draft.animationIntensity, 0, 100) {
-                draft = draft.copy(animationIntensity = it)
-            }
+            if (draft.animation == LyricAnimation.CLASSIC) {
+                DesktopSlider("动画速度", "${draft.animationSpeed}%", draft.animationSpeed, 25, 200) {
+                    draft = draft.copy(animationSpeed = it)
+                }
+                DesktopSlider("动画强度", "${draft.animationIntensity}%", draft.animationIntensity, 0, 100) {
+                    draft = draft.copy(animationIntensity = it)
+                }
+            } else UpstreamLyricSettings(draft) { draft = it }
             AppGroupedList {
                 AppSwitchPreference(title = { Text("封面动态背景") }, checked = draft.coverBackground,
                     showTopSeparator = false, onCheckedChange = { draft = draft.copy(coverBackground = it) })
-                AppSwitchPreference(title = { Text(draft.animation.decorationLabel) }, checked = draft.stageDecoration,
-                    onCheckedChange = { draft = draft.copy(stageDecoration = it) })
+                if (draft.animation == LyricAnimation.CLASSIC)
+                    AppSwitchPreference(title = { Text(draft.animation.decorationLabel) }, checked = draft.stageDecoration,
+                        onCheckedChange = { draft = draft.copy(stageDecoration = it) })
                 AppSwitchPreference(title = { Text("公共歌词与封面补全") }, checked = draft.publicMetadata,
                     description = "缺失时查询 LRCLIB / iTunes，仅发送歌名、歌手、专辑等歌曲信息",
                     onCheckedChange = { draft = draft.copy(publicMetadata = it) })

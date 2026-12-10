@@ -159,8 +159,10 @@ data class PlayerLyricPreferences(
     val coverBackground: Boolean = true,
     val stageDecoration: Boolean = true,
     val publicMetadata: Boolean = true,
+    val stageSettings: Map<String, Map<String, String>> = emptyMap(),
 ) {
     internal fun normalized() = copy(
+        stageSettings = LyricStageSettingsCodec.bounded(stageSettings),
         animationSpeed = animationSpeed.coerceIn(25, 200),
         animationIntensity = animationIntensity.coerceIn(0, 100),
         fontSize = LyricDisplayPolicy.normalizePlayerFontSize(fontSize),
@@ -343,6 +345,7 @@ class UserData(context: Context) {
                 coverBackground = boolPreference("playerLyric.coverBackground", true),
                 stageDecoration = boolPreference("playerLyric.stageDecoration", true),
                 publicMetadata = boolPreference("playerLyric.publicMetadata", true),
+                stageSettings = LyricStageSettingsCodec.decode(stringPreference("playerLyric.stageSettings", "{}")),
             ).normalized(),
             bluetoothFullLyrics = boolPreference("bluetoothFullLyrics", false),
             desktop = DesktopLyricPreferences(
@@ -459,6 +462,7 @@ class UserData(context: Context) {
             .putBoolean("playerLyric.coverBackground", next.playerLyrics.coverBackground)
             .putBoolean("playerLyric.stageDecoration", next.playerLyrics.stageDecoration)
             .putBoolean("playerLyric.publicMetadata", next.playerLyrics.publicMetadata)
+            .putString("playerLyric.stageSettings", LyricStageSettingsCodec.encode(next.playerLyrics.stageSettings))
             .putBoolean("bluetoothFullLyrics", next.bluetoothFullLyrics)
             .putBoolean("desktopLyric.enabled", next.desktop.enabled)
             .putBoolean("desktopLyric.locked", next.desktop.locked)

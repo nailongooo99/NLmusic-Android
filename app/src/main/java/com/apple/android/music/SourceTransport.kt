@@ -71,15 +71,22 @@ internal object SourceTransport {
 
     fun readScript(url: String, limit: Int): ByteArray {
         if (!SafeNet.validHttps(url)) throw IOException("音源脚本必须使用 HTTPS")
-        InteractionNetworkGate.awaitIdleOnWorker()
-        val request = Request.Builder().url(url).build()
-        return client(12_000, 30_000, redirects = true).newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            val bytes = response.body?.byteStream()?.use { InteractionNetworkGate.readLimited(it, limit) }
-                ?: throw IOException("音源脚本为空")
-            if (bytes.size > limit) throw IOException("音源脚本过大")
-            bytes
-        }
+        val request = Request.Builder().url(url)
+            .header("Accept", "application/javascript,text/javascript,text/plain,*/*")
+            .header("User-Agent", "NLmusic/Android LX UserApi")
+            .header("Cache-Control", "no-cache").build()
+        return client(8_000, 12_000, redirects = true).newBuilder()
+            .callTimeout(SourceResolutionPolicy.SCRIPT_MS, TimeUnit.MILLISECONDS)
+            .build().newCall(request).execute().use { response ->
+                if (!response.isSuccessful) throw IOException("脚本下载 HTTP ${response.code}")
+                if (response.header("Content-Type").orEmpty().startsWith("text/html", true))
+                    throw IOException("音源地址返回 HTML 网页")
+                val body = response.body ?: throw IOException("音源脚本为空")
+                if (body.contentLength() > limit) throw IOException("音源脚本过大")
+                val bytes = body.byteStream().use { InteractionNetworkGate.readLimited(it, limit, false) }
+                if (bytes.isEmpty() || bytes.size > limit) throw IOException("音源脚本为空或过大")
+                bytes
+            }
     }
 
     /** Resolve policy at open time, not at player creation, so changing the switch

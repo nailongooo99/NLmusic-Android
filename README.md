@@ -1,3 +1,15 @@
+# NLmusic — 云端音源链路与 myMusic 歌词舞台更新
+
+本软件所有代码由 ChatGPT 辅助生成。本轮以用户提供的 NLmusic ZIP 为基线，保留包名 `com.apple.android.music`、Android 13 起、原版本 3.4 / 7、Glasmio / COUI 17 以及 R8 Full Release 签名发行配置。重点修复云端 LX 脚本解析超时、缓存更新与桥接兼容问题，接入上传的 myMusic 快照中的实际歌词舞台模式及 PCM 律动分析代码。
+
+本次为尚未通过 Android 构建和真机验证的源码修订候选，不是已验收的发行 APK。11 个模式注册项已接入，经典模式继续使用 NLmusic 原歌词列表；其他 10 个模式使用上游渲染器及配置适配。myMusic 全部原生音源、整个播放器外壳与全套预设/自动切换等功能未完成移植。新工作流每周及手动检查上游源码差异，只生成审查报告，不自动执行、合并或发布远程代码。上游许可证与第三方通知见 `licenses/myMusic-LICENSE.txt`、`licenses/myMusic-THIRD_PARTY_NOTICES.md`。
+
+详见 [本轮修改、实际测试与发行指南](NLMUSIC_CLOUD_MYMUSIC_UPDATE.zh-CN.md)。下方保留原 README 历史记录及固定必看提示词。
+
+Git 提交描述：`fix: 修复云端 LX 音源解析链路并接入 myMusic 歌词舞台与上游变更检查`
+
+---
+
 # NLmusic — 歌词舞台、公共元数据与汽水验证定向修复
 
 本软件所有代码由 ChatGPT 辅助生成。本轮保持 `com.apple.android.music`、Android 13 起、Glasmio / COUI 17、原版本号 3.4 / 7 与原 R8 Full Release 签名工作流不变。新增八种独立实现的歌词动画选择、缺失歌词/封面时的公共元数据兜底、高音质请求档位优先，以及汽水 WebView 本地安全验证文档加载修复。

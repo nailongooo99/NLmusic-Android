@@ -323,7 +323,7 @@ object MusicRuntime {
         music.showMessage("正在解析音乐音源…")
         request = scope.launch {
             try {
-                withTimeout(120_000L) {
+                withTimeout(SourceResolutionPolicy.PLAYBACK_MS) {
                 if (song.platform == Platform.QISHUI) {
                     val cookie = MusicAccountVault.qishuiSession()
                     val preview = withContext(Dispatchers.IO) {
@@ -350,8 +350,10 @@ object MusicRuntime {
                 val remote = remote(app)
                 var failure = remote.lastRefreshIssue.ifBlank { "音源没有返回有效的播放链接" }
                 suspend fun resolveNailong(candidate: MusicTrack, quality: String): MusicTrack? =
-                    withTimeoutOrNull(if (user(app).hasCustomAudioSources) 50_000L else 12_000L) {
+                    withTimeoutOrNull(SourceResolutionPolicy.LOOKUP_MS) {
                         sources(app).resolve(candidate.copy(playableUri = ""), quality, session.rejectedUrls)
+                    }.also {
+                        if (it == null) failure = "本轮音源解析超时或没有返回可用地址"
                     }
                 for (quality in session.qualities(user(app).settings.quality, user(app).settings.preferHighQuality)) {
                     if (!user(app).hasCustomAudioSources && user(app).settings.musicSource == "Current平台直连" && song.platform == Platform.NETEASE) {
@@ -380,8 +382,8 @@ object MusicRuntime {
                 // failure; refresh it ONCE after source resolution itself fails.
                 if (requestGeneration == generation && activeSession === session && user(app).allowsCloudAudioSources &&
                     session.shouldRefreshIndex(indexIsEmpty = true)) {
-                    val oldUrls = remote.sourceUrls
-                    if (remote.refresh() && remote.sourceUrls != oldUrls) {
+                    // A new revision can contain the same URL with new script bytes.
+                    if (remote.refresh(interactive = true, force = true)) {
                         for (quality in session.qualities(user(app).settings.quality, user(app).settings.preferHighQuality).take(1)) {
                             try {
                                 val resolved = resolveNailong(song, quality)
@@ -468,7 +470,7 @@ object MusicRuntime {
                     preview.tried.add(platform)
                     InteractionNetworkGate.awaitIdle()
                     val resolved = try {
-                        withTimeoutOrNull(if (user(context).hasCustomAudioSources) 50_000L else 16_000L) {
+                        withTimeoutOrNull(SourceResolutionPolicy.LOOKUP_MS) {
                             val alternative = MusicApi.search(platform, "${preview.origin.title} ${preview.origin.artist}", 1)
                                 .items.firstOrNull { verifiedVersionMatch(preview.origin, it) ||
                                     it.sameSong(preview.origin) && it.duration > 31_000L } ?: return@withTimeoutOrNull null

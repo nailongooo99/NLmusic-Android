@@ -130,6 +130,9 @@ dependencies {
     implementation("io.github.suqi8.coui.kmp:coui-blur-android:2.1.0")
     // Android-native tag writer, aligned with CurrentMusicX (LGPL-3.0 option).
     implementation("net.jthink:jaudiotagger:3.0.1")
+    // Authorized myMusic lyric renderers use HCT palette calculations, not another app UI.
+    implementation("com.materialkolor:material-kolor-material3:6.0.0")
+    implementation("com.materialkolor:material-kolor-palette:6.0.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:core-ktx:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")

@@ -5,6 +5,10 @@ import android.net.Uri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.TimeUnit
+import okhttp3.Request
 
 /**
  * Always-on cloud source URL index, independent from user-editable sources.
@@ -18,45 +22,59 @@ class RemoteSources(context: Context) {
     @Volatile private var entries: List<String> = parseIndex(
         runCatching { prefs.getString("urls", "") }.getOrNull() ?: "")
 
+    private val refreshLock = Mutex()
+    @Volatile private var lastSuccessMs = 0L
+    @Volatile internal var revision = 0L
+        private set
     val sourceUrls: List<String> get() = entries.toList()
     @Volatile var lastRefreshIssue: String = ""
         private set
 
-    suspend fun refresh(): Boolean = withContext(Dispatchers.IO) {
-        try {
-            InteractionNetworkGate.awaitIdle()
-            val request = SafeNet.connect(indexUrl, connectTimeoutMs = 7000, readTimeoutMs = 9000)
-            request.connectTimeout = 7000
-            request.readTimeout = 9000
-            request.instanceFollowRedirects = false
-            try {
-                if (request.responseCode != 200) {
-                    lastRefreshIssue = "云端音源清单返回 HTTP ${request.responseCode}"
-                    return@withContext false
+    suspend fun refresh(interactive: Boolean = false, force: Boolean = false): Boolean =
+        withContext(Dispatchers.IO) {
+            if (!interactive) InteractionNetworkGate.awaitIdle()
+            val observedRevision = revision
+            refreshLock.withLock {
+                if (revision != observedRevision) return@withLock true
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (!force && lastSuccessMs > 0L && now - lastSuccessMs < 30_000L && entries.isNotEmpty())
+                    return@withLock true
+                try {
+                    val request = Request.Builder().url(indexUrl)
+                        .header("User-Agent", "NLmusic/Android LX UserApi")
+                        .header("Accept", "text/markdown,text/plain,*/*")
+                        .header("Cache-Control", "no-cache").build()
+                    SourceTransport.client(7_000, 9_000, redirects = true).newBuilder()
+                        .callTimeout(SourceResolutionPolicy.INDEX_MS, TimeUnit.MILLISECONDS)
+                        .build().newCall(request).execute().use { response ->
+                            if (!response.isSuccessful) {
+                                lastRefreshIssue = "云端音源清单返回 HTTP ${response.code}"
+                                return@withLock false
+                            }
+                            val body = response.body ?: throw java.io.IOException("云端音源清单为空")
+                            val bytes = body.byteStream().use {
+                                InteractionNetworkGate.readLimited(it, 128 * 1024, false)
+                            }
+                            if (bytes.size > 128 * 1024) throw java.io.IOException("云端音源清单超出 128 KiB 限制")
+                            val parsed = parseIndex(bytes.toString(Charsets.UTF_8))
+                            if (parsed.isEmpty()) {
+                                lastRefreshIssue = "云端音源清单没有有效 HTTPS .js 地址"
+                                return@withLock false
+                            }
+                            entries = parsed
+                            revision++
+                            lastSuccessMs = android.os.SystemClock.elapsedRealtime()
+                            lastRefreshIssue = ""
+                            prefs.edit().putString("urls", parsed.joinToString("\n")).apply()
+                            true
+                        }
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (error: Exception) {
+                    lastRefreshIssue = "云端音源清单访问失败：" + (error.javaClass.simpleName)
+                    false
                 }
-                val bytes = request.inputStream.use { InteractionNetworkGate.readLimited(it, 128 * 1024) }
-                if (bytes.size > 128 * 1024) {
-                    lastRefreshIssue = "云端音源清单超出 128 KiB 限制"
-                    return@withContext false
-                }
-                val parsed = parseIndex(bytes.toString(Charsets.UTF_8))
-                // Do not overwrite a previously healthy index with an error page / empty payload.
-                if (parsed.isEmpty()) {
-                    lastRefreshIssue = "云端音源清单没有有效 HTTPS .js 地址"
-                    return@withContext false
-                }
-                lastRefreshIssue = ""
-                entries = parsed
-                prefs.edit().putString("urls", parsed.joinToString("\n")).apply()
-                true
-            } finally { request.disconnect() }
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (error: Exception) {
-            lastRefreshIssue = "云端音源清单访问失败：${error.message?.take(100) ?: "连接异常"}"
-            false
+            }
         }
-    }
 
     companion object {
         /** Cloud index is Markdown, while cached values are plain URLs. Accept both

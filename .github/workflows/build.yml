@@ -20,6 +20,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: LX JavaScript bridge regression tests
+        run: |
+          node tests/check_user_api_bridge.js
+          node tests/check_lx_bridge_refresh.js
+          python3 -S tests/check_lx_playback_pipeline.py
       - name: Offline release orchestration regression tests
         run: python3 -S tests/check_github_release.py
       - name: NLmusic playback and QR trace regression tests

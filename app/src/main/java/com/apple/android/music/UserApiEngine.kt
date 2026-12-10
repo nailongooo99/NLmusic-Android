@@ -98,15 +98,22 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
     private val httpTasks = mutableMapOf<String, ScriptHttpTask>()
     private val failureCooldown = mutableMapOf<String, Long>()
     private var activeScript = ""
+    private var activeDigest = ""
+    private var activeRevision = -1L
     private var supported = emptyMap<String, Set<String>>()
     private var explicitlyDeclared = emptySet<String>()
     private val preferred = mutableMapOf<Platform, String>()
-    private var closed = false
+    @Volatile private var closed = false
     // [PERF-P0-1] The old global resolveMutex serialized every request end-to-end. Replace it
     // with per-request in-flight merging + bounded concurrency; the registry Mutex only guards
     // the map registration, never a network call or WebView script.
+    private data class ResolutionKey(
+        val track: MusicTrack, val quality: String, val rejected: Set<String>,
+        val download: Boolean, val downloadSource: String?, val mode: SourceRunMode,
+        val custom: List<String>, val cloudRevision: Long,
+    )
     private data class InFlight(val deferred: Deferred<MusicTrack?>, var waiters: Int = 0)
-    private val inFlight = mutableMapOf<String, InFlight>()
+    private val inFlight = mutableMapOf<ResolutionKey, InFlight>()
     private val registryMutex = Mutex()
     private val resolvePermits = Semaphore(3)
     // [PERF-P0-1] One WebView instance is owned by this engine, so its init/eval phases are
@@ -134,12 +141,15 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                         downloadOnly: Boolean = false, downloadSource: String? = null): MusicTrack? {
         if (closed) return null
         val (custom, mode) = onMain { user.customScriptUrls.toList() to user.settings.sourceRunMode }
-        val key = "${track.platform.key}|${track.id}|$quality|$downloadOnly|${rejectedUrls.hashCode()}|$downloadSource|${mode.name}|${custom.joinToString("|")}"
+        val normalized = SourceResolutionPolicy.normalizedQuality(quality)
+        val rejected = rejectedUrls.toSet()
+        val key = ResolutionKey(track.copy(playableUri = ""), normalized, rejected, downloadOnly,
+            downloadSource, mode, custom, cloud.revision)
         // Retain the existing bounded concurrency and per-request merge.
         val flight = registryMutex.withLock {
             val existing = inFlight[key]
             (existing ?: InFlight(scope.async(start = CoroutineStart.LAZY) {
-                resolvePermits.withPermit { doResolve(track, quality, rejectedUrls, downloadOnly, downloadSource, custom, mode) }
+                resolvePermits.withPermit { doResolve(track, normalized, rejected, downloadOnly, downloadSource, custom, mode) }
             }).also { inFlight[key] = it }).also { it.waiters++ }
         }
         return try {
@@ -166,7 +176,8 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
     private suspend fun doResolve(track: MusicTrack, quality: String, rejectedUrls: Set<String>,
                                   downloadOnly: Boolean, downloadSource: String?,
                                   custom: List<String>, mode: SourceRunMode): MusicTrack? = withContext(Dispatchers.IO) {
-        InteractionNetworkGate.awaitIdle()
+        // Foreground playback is not discretionary artwork/prefetch I/O. A finger
+        // held on the screen must not consume the entire music URL deadline.
         if (closed) return@withContext null
         var lastFailure = "当前音源不支持${track.platform.title}或所选音质"
         val attempted = mutableSetOf<String>()
@@ -174,11 +185,16 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
         // does not wait on the cloud until its own scripts have failed.
         for (isCloud in mode.groups(custom.isNotEmpty())) {
             currentCoroutineContext().ensureActive()
-            val groupResult = withTimeoutOrNull(if (custom.isNotEmpty()) 22_000L else 45_000L) group@{
-                if (isCloud && cloud.sourceUrls.isEmpty()) cloud.refresh()
+            var groupFinished = false
+            val groupResult = withTimeoutOrNull(SourceResolutionPolicy.GROUP_MS) group@{
+                if (isCloud && cloud.sourceUrls.isEmpty()) cloud.refresh(interactive = true)
+                val revision = if (isCloud) cloud.revision else -1L
                 val links = (if (isCloud) cloud.sourceUrls else custom)
                     .distinct().filter { RemoteSources.isValidJsUrl(it) || LocalSourceScripts.isLocal(it) }
-                if (links.isEmpty()) return@group null
+                if (links.isEmpty()) {
+                    groupFinished = true
+                    return@group null
+                }
                 val candidates = onMain {
                     val now = android.os.SystemClock.elapsedRealtime()
                     failureCooldown.entries.removeAll { it.value <= now }
@@ -196,26 +212,32 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                     currentCoroutineContext().ensureActive()
                     if (!onMain { user.customScriptUrls.toList() == custom && user.settings.sourceRunMode == mode })
                         throw CancellationException("音源运行逻辑已更改")
+                    var phase = "脚本下载"
                     try {
-                        // [PERF-P0-2] Script download and JSONObject.quote are cached on IO; no WebView
-                        // lock is held while a network request is in flight.
-                        val bundle = runInterruptible { prepareScript(link) }
+                        // Fetch and quote off the UI looper. A URL alone is not a content identity.
+                        val bundle = withTimeout(SourceResolutionPolicy.SCRIPT_MS + 1_000L) {
+                            runInterruptible { prepareScript(link, revision) }
+                        }
+                        phase = "等待脚本引擎"
                         // [PERF-P0-1] Hold the WebView lock for the whole init -> eval -> await cycle:
                         // a concurrent source switch must not dispose this WebView and cancel the
                         // pending JS callback. The lock itself never wraps network/JS-preparation work.
                         webMutex.withLock {
                             try {
                                 if (closed) throw IOException("音源引擎已关闭")
-                                if (activeScript != link || web == null) withTimeout(if (custom.isNotEmpty()) 10_000L else 18_000L) { initialize(link, bundle) }
+                                phase = "脚本初始化"
+                                if (activeScript != link || activeDigest != bundle.digest ||
+                                    activeRevision != revision || web == null)
+                                    withTimeout(SourceResolutionPolicy.INIT_MS) { initialize(link, bundle, revision) }
+                                phase = "能力匹配"
                                 val availableQualities = supported[track.platform.key]
-                                val requested = if (downloadOnly && quality == "flac24bit" &&
-                                    availableQualities?.contains("flac24bit") != true && availableQualities?.contains("hires") == true)
-                                    "hires" else quality
-                                if (availableQualities == null || requested.lowercase() !in availableQualities ||
+                                val requested = availableQualities?.let { SourceResolutionPolicy.offeredQuality(quality, it) }
+                                if (requested == null ||
                                     (downloadOnly && track.platform.key !in explicitlyDeclared)) {
                                     lastFailure = "音源不支持${track.platform.title}的 $quality 音质"
                                     return@withLock
                                 }
+                                phase = "播放地址解析"
                                 val id = "music-${System.nanoTime()}"
                                 val deferredUrl = CompletableDeferred<String>()
                                 pending[id] = deferredUrl
@@ -228,7 +250,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                                         evaluate("__nailongMusicUrl(${JSONObject.quote(id)}, ${JSONObject.quote(track.platform.key)}, ${payload.getJSONObject("info")}, ${JSONObject.quote(requested)});")
                                     }
                                     // [PERF-P0-1] Await the JS callback on IO, never on the UI thread.
-                                    val uri = withTimeout(if (custom.isNotEmpty()) 10_000L else 18_000L) { deferredUrl.await() }
+                                    val uri = withTimeout(SourceResolutionPolicy.URL_MS) { deferredUrl.await() }
                                     if (!SafeNet.validAudio(uri)) throw IOException("音源返回了无效或非公网 HTTP/HTTPS 播放地址")
                                     // The media transport validates the actual DNS/connection, not a second preflight.
                                     if (uri in rejectedUrls) throw IOException("音源返回了刚刚播放失败的旧链接")
@@ -254,7 +276,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                             failureCooldown[link] = android.os.SystemClock.elapsedRealtime() + 60_000L
                             if (preferred[track.platform] == link) preferred.remove(track.platform)
                         }
-                        lastFailure = "音源初始化或解析超时"
+                        lastFailure = "$phase 超时"
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (e: Exception) {
@@ -262,30 +284,48 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                             failureCooldown[link] = android.os.SystemClock.elapsedRealtime() + 60_000L
                             if (preferred[track.platform] == link) preferred.remove(track.platform)
                         }
-                        lastFailure = e.message.orEmpty().take(110)
+                        lastFailure = "$phase：${SourceResolutionPolicy.safeDiagnostic(e.message)}"
                         // A failed initialization or timed-out source must not leak a WebView,
                         // stale handlers, or responses into the next source's request.
                     }
                 }
+                groupFinished = true
                 null
             }
             if (groupResult != null) return@withContext groupResult
+            if (!groupFinished) lastFailure = if (isCloud) "云端音源解析总时限已到" else "自定义音源解析总时限已到"
         }
         if (attempted.isEmpty()) throw IOException("暂无符合音源运行逻辑的可用音源：${cloud.lastRefreshIssue}")
         throw IOException("所有已配置音源均未返回可播放链接：$lastFailure")
     }
 
-    private data class ScriptBundle(val info: String, val bootstrap: String, val quoted: String)
+    private data class ScriptBundle(val digest: String, val info: String, val bootstrap: String, val quoted: String)
+    private data class CachedBundle(val revision: Long, val at: Long, val bundle: ScriptBundle)
+    private val bundles = LinkedHashMap<String, CachedBundle>(16, .75f, true)
 
-    private fun prepareScript(link: String): ScriptBundle {
-        // [PERF-P0-2] Read/quote results are cached process-wide; this runs on IO with no
-        // WebView lock held, so slow script downloads no longer serialize other requests.
-        val js = (if (LocalSourceScripts.isLocal(link)) LocalSourceScripts.read(context, link)
-            else SourceTransport.readScript(link, 1024 * 1024)).toString(Charsets.UTF_8)
-        return ScriptBundle(LocalSourceScripts.scriptInfo(js).toString(), bridgeScript(context), quotedScript(link, js))
+    private fun prepareScript(link: String, revision: Long): ScriptBundle {
+        val now = android.os.SystemClock.elapsedRealtime()
+        synchronized(bundles) {
+            bundles[link]?.takeIf {
+                it.revision == revision && now - it.at in 0..SourceResolutionPolicy.SCRIPT_TTL_MS
+            }?.let { return it.bundle }
+        }
+        val bytes = if (LocalSourceScripts.isLocal(link)) LocalSourceScripts.read(context, link)
+            else SourceTransport.readScript(link, SourceResolutionPolicy.MAX_SCRIPT_BYTES)
+        val js = SourceResolutionPolicy.scriptBody(bytes.toString(Charsets.UTF_8))
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") {
+            "%02x".format(it.toInt() and 255)
+        }
+        val bundle = ScriptBundle(digest, LocalSourceScripts.scriptInfo(js).toString(),
+            bridgeScript(context), JSONObject.quote(js))
+        synchronized(bundles) {
+            bundles[link] = CachedBundle(revision, android.os.SystemClock.elapsedRealtime(), bundle)
+            while (bundles.size > 12) bundles.remove(bundles.keys.first())
+        }
+        return bundle
     }
 
-    private suspend fun initialize(link: String, bundle: ScriptBundle) {
+    private suspend fun initialize(link: String, bundle: ScriptBundle, revision: Long) {
         // [PERF-P0-1/2] WebView construction and JS injection are confined to the main thread.
         // The expensive script read/quote already happened on IO in prepareScript().
         onMain {
@@ -294,6 +334,8 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
             val w = WebView(context)
             web = w
             activeScript = link
+            activeDigest = bundle.digest
+            activeRevision = revision
             initialization = CompletableDeferred()
             supported = emptyMap()
             explicitlyDeclared = emptySet()
@@ -313,6 +355,15 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
             withTimeout(8_000) { suspendCancellableCoroutine<Unit> { continuation ->
                 w.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
+                    override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                        if (web === view) {
+                            val error = IOException("音源 WebView 渲染进程退出")
+                            initialization?.completeExceptionally(error)
+                            pending.values.forEach { it.completeExceptionally(error) }
+                            disposeWebView()
+                        } else runCatching { view.destroy() }
+                        return true
+                    }
                     override fun onPageFinished(view: WebView?, url: String?) {
                         if (continuation.isActive) continuation.resume(Unit)
                     }
@@ -320,14 +371,18 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                 w.loadDataWithBaseURL("https://nailong.invalid/", "<html><body></body></html>",
                     "text/html", "UTF-8", null)
             } }
-            evaluate("globalThis.__nailongScriptInfo = ${bundle.info};\n${bundle.bootstrap}")
-            // [PERF-P0-2] JS source is executed explicitly as a script, not as an external URL.
-            // The JSONObject.quote result is cached, avoiding repeated ~1 MB string escaping.
-            evaluate("(0,eval)(${bundle.quoted}); ")
+            evaluate("globalThis.__nailongScriptInfo = ${bundle.info};" +
+                "globalThis.__nailongRawScript = ${bundle.quoted};\n${bundle.bootstrap}\n" +
+                "globalThis.__nailongRunScript();")
         }
         // [PERF-P0-1] Wait for the JS 'inited' callback off the main thread.
-        supported = withTimeout(8_000) { initialization!!.await() }
-        if (supported.isEmpty()) throw IOException("音源初始化未声明受支持的音乐平台及音质")
+        val ready = onMain { initialization ?: throw IOException("音源引擎初始化已终止") }
+        val capabilities = ready.await()
+        onMain {
+            if (web == null || initialization !== ready) throw IOException("音源引擎已重建")
+            supported = capabilities
+        }
+        if (capabilities.isEmpty()) throw IOException("音源初始化未声明受支持的音乐平台及音质")
     }
 
     private fun evaluate(script: String) { web?.evaluateJavascript(script, null) }
@@ -342,7 +397,10 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
         web?.apply { stopLoading(); removeJavascriptInterface("NailongJsBridge"); destroy() }
         web = null
         activeScript = ""
+        activeDigest = ""
+        activeRevision = -1L
         supported = emptyMap()
+        explicitlyDeclared = emptySet()
     }
 
     fun close() {
@@ -366,14 +424,6 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
             }
         }
 
-        // [PERF-P0-2] JSONObject.quote of a ~1 MB user script produces several large strings.
-        // Cache per script URL with a bounded access-ordered LRU.
-        private val quotedScripts = object : LinkedHashMap<String, String>(16, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > 12
-        }
-        private fun quotedScript(link: String, js: String): String = synchronized(quotedScripts) {
-            quotedScripts[link] ?: JSONObject.quote(js).also { quotedScripts[link] = it }
-        }
     }
 
     private inner class Bridge(private val owner: WebView) {
@@ -403,7 +453,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                             // declared musicUrl support, but honor explicit restrictions.
                             val offered = if (qualitys == null)
                                 setOf("128k", "320k", "flac", "flac24bit")
-                            else (0 until qualitys.length()).map { qualitys.optString(it).lowercase() }
+                            else (0 until qualitys.length()).map { SourceResolutionPolicy.normalizedQuality(qualitys.optString(it)) }
                                 .filter { it in setOf("128k", "320k", "flac", "flac24bit", "hires", "atmos", "atmos_plus", "master") }.toSet()
                             if (offered.isEmpty()) null else platform.key to offered
                         }.toMap()
@@ -444,9 +494,9 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                         task.job.cancel()
                     }
                     "scriptError" -> {
-                        if (initialization?.isCompleted == false)
-                            initialization?.completeExceptionally(
-                                IOException("音源脚本执行失败：${raw.take(160)}"))
+                        val error = IOException("音源脚本执行失败：${SourceResolutionPolicy.safeDiagnostic(raw)}")
+                        if (initialization?.isCompleted == false) initialization?.completeExceptionally(error)
+                        else pending.values.forEach { it.completeExceptionally(error) }
                     }
                 }
             }
@@ -494,14 +544,18 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
             control.check()
             if (!SafeNet.validAudio(url)) throw IOException("音源请求必须使用公网 HTTP/HTTPS")
             val options = request.optJSONObject("options") ?: JSONObject()
-            val verb = options.optString("method", "GET").uppercase()
+            val verb = options.optString("method", "GET").uppercase(java.util.Locale.ROOT)
             if (verb !in setOf("GET", "POST")) throw IOException("仅支持 GET / POST")
             val headerJson = options.optJSONObject("headers") ?: JSONObject()
-            val headers = mutableMapOf<String, String>()
+            val headers = mutableMapOf(
+                "user-agent" to "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/69.0.3497.100 Safari/537.36",
+                "accept" to "application/json",
+            )
             headerJson.keys().forEach { name ->
+                val key = name.lowercase(java.util.Locale.ROOT)
                 if (name.matches(Regex("[A-Za-z0-9-]{1,60}")) &&
-                    name.lowercase() !in setOf("host", "connection", "content-length", "proxy-authorization", "proxy-connection", "transfer-encoding", "upgrade"))
-                    headers[name] = headerJson.optString(name).take(1024)
+                    key !in setOf("host", "connection", "content-length", "proxy-authorization", "proxy-connection", "transfer-encoding", "upgrade"))
+                    headers[key] = headerJson.optString(name).take(4096)
             }
             var body: ByteArray? = null
             if (verb == "POST") {
@@ -523,17 +577,17 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                     }
                     stream.write("--$boundary--\r\n".toByteArray(Charsets.UTF_8))
                     body = stream.toByteArray()
-                    headers.putIfAbsent("Content-Type", "multipart/form-data; boundary=$boundary")
+                    headers["content-type"] = "multipart/form-data; boundary=$boundary"
                 } else if (form != null) {
                     val encoded = form.keys().asSequence().joinToString("&") { key ->
                         "${URLEncoder.encode(key, "UTF-8") }=${URLEncoder.encode(form.optString(key), "UTF-8")}"
                     }
                     body = encoded.toByteArray(Charsets.UTF_8)
-                    headers.putIfAbsent("Content-Type", "application/x-www-form-urlencoded")
+                    headers.putIfAbsent("content-type", "application/x-www-form-urlencoded")
                 } else if (options.has("body") && !options.isNull("body")) {
                     val obj = options.get("body")
                     body = (if (obj is String) obj else obj.toString()).toByteArray(Charsets.UTF_8)
-                    headers.putIfAbsent("Content-Type", "application/json")
+                    headers.putIfAbsent("content-type", "application/json")
                 }
             }
             if ((body?.size ?: 0) > 256 * 1024) throw IOException("音源请求体超限")
@@ -542,17 +596,21 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
             var currentBody = body
             var activeCall: Call? = null
             var response: Response? = null
+            val timeout = options.optInt("timeout", 13_000).coerceIn(1_000, 60_000)
+            val deadline = android.os.SystemClock.elapsedRealtime() + timeout
             try {
                 for (redirect in 0..4) {
                     control.check()
                     if (!SafeNet.validAudio(target)) throw IOException("音源请求重定向到了无效地址")
-                    InteractionNetworkGate.awaitIdleOnWorker()
-                    val timeout = options.optInt("timeout", 13_000).coerceIn(1_000, 60_000)
+                    val remaining = (deadline - android.os.SystemClock.elapsedRealtime()).toInt()
+                    if (remaining <= 0) throw java.net.SocketTimeoutException("音源 HTTP 请求超时")
                     val requestBuilder = Request.Builder().url(target)
                     headers.forEach { (name, value) -> requestBuilder.header(name, value) }
                     requestBuilder.method(currentMethod, if (currentMethod == "POST")
                         (currentBody ?: byteArrayOf()).toRequestBody(null) else null)
-                    val call = SourceTransport.client(minOf(timeout, 10_000), timeout).newCall(requestBuilder.build())
+                    val call = SourceTransport.client(minOf(remaining, 10_000), remaining).newBuilder()
+                        .callTimeout(remaining.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
+                        .build().newCall(requestBuilder.build())
                     activeCall = call
                     control.attach(call)
                     val c = call.execute()
@@ -579,7 +637,11 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                 val c = response ?: throw IOException("重定向次数过多")
                 result.put("statusCode", c.code)
                 result.put("statusMessage", c.message)
-                val bytes = c.body?.byteStream()?.use { InteractionNetworkGate.readLimited(it, 2 * 1024 * 1024) } ?: byteArrayOf()
+                result.put("ok", c.isSuccessful)
+                result.put("url", c.request.url.toString())
+                val bytes = c.body?.byteStream()?.use {
+                    InteractionNetworkGate.readLimited(it, 2 * 1024 * 1024, false)
+                } ?: byteArrayOf()
                 if (bytes.size > 2 * 1024 * 1024) throw IOException("音源响应过大")
                 if (options.optBoolean("binary", false)) {
                     // JSON cannot encode Uint8Array. JS rebuilds its byte array from
@@ -587,9 +649,13 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                     result.put("binaryBase64", Base64.getEncoder().encodeToString(bytes))
                 } else {
                     val text = bytes.toString(Charsets.UTF_8)
-                    val json = runCatching { JSONObject(text) }.getOrNull()
-                        ?: runCatching { JSONArray(text) }.getOrNull()
-                    result.put("body", json ?: text)
+                    // The LX response wrapper accepts JSON objects, arrays, primitives or text.
+                    val json = runCatching {
+                        val tokener = org.json.JSONTokener(text)
+                        val value = tokener.nextValue()
+                        if (tokener.nextClean() == '\u0000') value else text
+                    }.getOrDefault(text)
+                    result.put("body", json)
                 }
                 val responseHeaders = JSONObject()
                 c.headers.toMultimap().forEach { (name, values) ->

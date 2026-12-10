@@ -62,6 +62,8 @@ private const val QUEUE_PERSIST_DELAY_MS = 6_000L
 @OptIn(UnstableApi::class)
 class AudioPlayer(private val context: Context, private val library: UserData) {
     private var engine: ExoPlayer? = null
+    internal val lyricRhythmAnalyzer = com.github.mytv.music.playback.RhythmAnalyzer()
+    private var lyricRhythmSource = com.github.mytv.music.playback.SOURCE_PRIMARY
     private val qishuiReporter = QishuiPlaybackReporter(context.applicationContext)
     // LX playerEvent.ts starts a 25-second loading watchdog; HTTP read timeouts alone
     // do not catch a server that connects but keeps the player buffering indefinitely.
@@ -480,6 +482,8 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         val next = fade.incoming
         next.gate.active = false
         engine = next.player
+        lyricRhythmSource = 1 - lyricRhythmSource
+        lyricRhythmAnalyzer.useSource(lyricRhythmSource)
         // Transfer audio-focus ownership to the new Media3 player once it becomes
         // primary; the staged player intentionally did not request focus.
         updateAudioFocusPreference()
@@ -675,7 +679,8 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                 .setUpstreamDataSourceFactory(data)
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         return ExoPlayer.Builder(context)
-                .setRenderersFactory(DefaultRenderersFactory(context).setEnableDecoderFallback(true))
+                .setRenderersFactory(LyricRhythmRenderers(context, lyricRhythmAnalyzer,
+                    if (speculative) 1 - lyricRhythmSource else lyricRhythmSource).setEnableDecoderFallback(true))
                 .setMediaSourceFactory(DefaultMediaSourceFactory(cachedData))
                 .setAudioAttributes(AudioAttributes.Builder()
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -824,6 +829,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         return try {
             val player = createEngine(song, requestAudioFocus = !library.settings.simultaneousPlayback)
             engine = player
+            lyricRhythmAnalyzer.onNewSong()
             track = song
             queueIdentity = queueOrigin
             markQueueChanged()
@@ -1010,6 +1016,8 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         clearBufferingTimeout()
         engine?.release()
         engine = null
+        lyricRhythmAnalyzer.reset()
+        lyricRhythmAnalyzer.clock.clear()
         playing = false
         buffering = false
         position = 0
