@@ -64,8 +64,9 @@ class RemoteSources(context: Context) {
                                 RuntimeLog.event("source.index", "no valid script links; retained=${entries.size}")
                                 return@withLock false
                             }
+                            val changed = entries != parsed
                             entries = parsed
-                            revision++
+                            if (changed || force) revision++
                             RuntimeLog.event("source.index", "HTTP=${response.code} entries=${parsed.size} revision=$revision")
                             lastSuccessMs = android.os.SystemClock.elapsedRealtime()
                             lastRefreshIssue = ""

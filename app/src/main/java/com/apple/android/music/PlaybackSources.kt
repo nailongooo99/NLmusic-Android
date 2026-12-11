@@ -1,0 +1,103 @@
+package com.apple.android.music
+
+import android.content.Context
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+
+/** The same authorized resolver is used for playback, prefetch and download.
+ * No preview is advertised as a full track, and no protected stream is unlocked.
+ */
+internal object PlaybackSources {
+    data class LocalCopy(val track: MusicTrack, val quality: String, val downloaded: Boolean, val bytes: Long? = null)
+    private fun marked(track: MusicTrack, quality: String, source: String): MusicTrack {
+        val extra = runCatching { JSONObject(track.extra) }.getOrDefault(JSONObject())
+        extra.remove("nlmusicCachedOnly")
+        extra.put("nlmusicRequestedQuality", quality).put("nlmusicSource", source)
+        return track.copy(extra = extra.toString())
+    }
+    fun isPreview(track: MusicTrack): Boolean = runCatching {
+        val extra = JSONObject(track.extra)
+        extra.optString("qishuiStreamKind") == "public-preview" || extra.optBoolean("nlmusicPreview")
+    }.getOrDefault(false)
+
+    suspend fun local(context: Context, track: MusicTrack): List<LocalCopy> = withContext(Dispatchers.IO) {
+        val clean = track.copy(playableUri = "")
+        val direct = if (track.playableUri.startsWith("content://") && runCatching {
+            context.contentResolver.openFileDescriptor(android.net.Uri.parse(track.playableUri), "r")?.use {
+                it.statSize != 0L
+            } == true
+        }.getOrDefault(false)) listOf(LocalCopy(track, "unknown", true)) else emptyList()
+        val downloads = DownloadedAudioIndex.copies(context, clean).map {
+            LocalCopy(it.track, it.quality, true, it.bytes)
+        }
+        val cached = runCatching { MusicResourceCache.completeCopies(context, clean) }.getOrDefault(emptyList()).map {
+            LocalCopy(it.second, it.first, false)
+        }
+        (direct + downloads + cached).distinctBy { it.track.playableUri }
+    }
+
+    suspend fun official(track: MusicTrack, quality: String): MusicTrack? {
+        return try {
+            withTimeoutOrNull(15_000L) {
+                when (track.platform) {
+                    Platform.NETEASE -> CurrentMusicServices.resolveNetEase(track, quality)
+                        .let { marked(it, quality, "Current") }
+                    Platform.QISHUI -> {
+                        val cookie = MusicAccountVault.qishuiSession() ?: return@withTimeoutOrNull null
+                        val result = withContext(Dispatchers.IO) {
+                            QishuiProvider.entitledStream(track, cookie, quality)
+                        }
+                        if (MusicAccountVault.qishuiSession() != cookie) null
+                        else result?.let { marked(it, quality, "official") }
+                    }
+                    // These catalog adapters do not expose a documented authorized playback endpoint.
+                    else -> null
+                }
+            }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (error: Exception) {
+            RuntimeLog.error("source.official", "platform=${track.platform.key} quality=$quality", error)
+            null
+        }
+    }
+
+    suspend fun preview(track: MusicTrack): MusicTrack? = try {
+        if (track.platform == Platform.QISHUI) withContext(Dispatchers.IO) {
+            QishuiProvider.publicPreview(track)
+        } else null
+    } catch (cancel: CancellationException) { throw cancel }
+    catch (_: Exception) { null }
+
+    suspend fun online(context: Context, track: MusicTrack, qualities: List<String>,
+                       rejected: Set<String>, onPreview: (MusicTrack) -> Unit = {}): MusicTrack? {
+        // Clear prior cache-only markers and expired addresses before calling a provider.
+        val extra = runCatching { JSONObject(track.extra) }.getOrDefault(JSONObject())
+        extra.remove("nlmusicCachedOnly")
+        extra.remove("nlmusicPreview")
+        val clean = track.copy(playableUri = "", extra = extra.toString())
+        // Current is the default NetEase route. Qishui only uses authorized official audio.
+        if (clean.platform == Platform.NETEASE || clean.platform == Platform.QISHUI) {
+            for (quality in if (clean.platform == Platform.QISHUI) qualities.take(1) else qualities) {
+                val found = official(clean, quality) ?: continue
+                if (found.playableUri in rejected) continue
+                if (isPreview(found)) { onPreview(found); continue }
+                return found
+            }
+            return null
+        }
+        if (qualities.isEmpty()) return null
+        return try {
+            withTimeoutOrNull(SourceResolutionPolicy.LOOKUP_MS) {
+                MusicRuntime.sources(context).resolve(clean, qualities.first(), rejected,
+                    fallbackQualities = qualities.drop(1))
+            }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (error: Exception) {
+            RuntimeLog.error("source.resolve", "platform=${track.platform.key}", error)
+            null
+        }
+    }
+}

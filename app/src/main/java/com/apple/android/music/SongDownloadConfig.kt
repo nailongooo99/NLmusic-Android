@@ -6,13 +6,13 @@ import java.io.IOException
 
 /** Adapted from Pride-lee/lx-music-mobile src/utils/download.ts and src/utils/lrcTools.ts (Apache-2.0). */
 internal enum class DownloadQuality(val id: String, val label: String) {
-    STANDARD("128k", "标准·128kbps"),
-    HIGH("320k", "高品·320kbps"),
-    LOSSLESS("flac", "无损·flac"),
-    HIRES("flac24bit", "hires·21bit"),
-    ATMOS("atmos", "臻品音质"),
-    ATMOS_PLUS("atmos_plus", "臻品音质2.0"),
-    MASTER("master", "臻品母带");
+    STANDARD("128k", "标准（128 kbps）"),
+    HIGH("320k", "较高（320 kbps）"),
+    LOSSLESS("flac", "无损（FLAC）"),
+    HIRES("flac24bit", "Hi-Res"),
+    ATMOS("atmos", "全景声（臻品音质）"),
+    ATMOS_PLUS("atmos_plus", "全景声（臻品音质2.0）"),
+    MASTER("master", "母带（臻品母带）");
 
     /** LX TRY_QUALITYS_LIST uses a descending slice starting at the selected quality.
      * Extend its existing flac24bit -> flac -> 320k -> 128k policy with our existing tiers. */

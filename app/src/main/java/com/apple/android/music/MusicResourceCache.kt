@@ -238,7 +238,7 @@ internal object MusicResourceCache {
             saveIndex(context, "audio", url, descriptor)
             if (reusable && track.platform != Platform.QISHUI)
                 saveIndex(context, "lookup", lookupKey(track, quality, source),
-                    JSONObject().put("track", track.toJson()).put("url", url))
+                    JSONObject().put("track", track.toJson()).put("url", url).put("quality", quality))
         }
     }
 
@@ -257,6 +257,31 @@ internal object MusicResourceCache {
             val length = ContentMetadata.getContentLength(cache.getContentMetadata(url))
             if (length > 0 && cache.isCached(url, 0, length)) cached else null
         }.getOrNull()
+    }
+
+    internal fun completeCopies(context: Context, track: MusicTrack): List<Pair<String, MusicTrack>> {
+        if (track.platform == Platform.QISHUI) return emptyList()
+        val index = synchronized(metadataLock) {
+            indexDirectory(context, "lookup").listFiles().orEmpty().mapNotNull { entry ->
+                readIndex(context, "lookup", entry.name)
+            }
+        }
+        if (index.isEmpty()) return emptyList()
+        val cache = audioCache(context)
+        return index.mapNotNull { stored ->
+            runCatching {
+                val candidate = MusicTrack.fromJson(stored.getJSONObject("track"))
+                val url = candidate.playableUri
+                if (!candidate.sameSong(track) || !SafeNet.validAudio(url) ||
+                    url.substringBefore('?').endsWith(".m3u8", true)) return@runCatching null
+                val length = ContentMetadata.getContentLength(cache.getContentMetadata(url))
+                if (length <= 0 || !cache.isCached(url, 0, length)) return@runCatching null
+                val quality = stored.optString("quality").ifBlank { "unknown" }
+                val meta = runCatching { JSONObject(candidate.extra) }.getOrDefault(JSONObject())
+                meta.put("nlmusicCachedOnly", true).put("nlmusicRequestedQuality", quality)
+                quality to candidate.copy(extra = meta.toString())
+            }.getOrNull()
+        }.distinctBy { it.second.playableUri }
     }
 
     fun entries(context: Context): List<Entry> {

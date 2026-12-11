@@ -1,3 +1,17 @@
+# NLmusic — 音源链路与启动兼容重构
+
+本软件所有代码由 ChatGPT 辅助生成。保留 `com.apple.android.music`、Android 13 起、原版本 3.4 / 7、Glasmio / COUI 17 设计语言及 R8 Full Release 发行配置。本包为完整源码候选，已通过 10 组离线检查，尚未 Android 编译、真实服务或真机验收，未生成 APK。
+
+[本轮改动、未完成需求、测试及 GitHub Actions 构建指南](docs/NLMUSIC_SOURCE_REFACTOR.zh-CN.md)
+
+## 固定必看提示词
+
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包和构建出的apk安装包发我，其他地方别动，禁止修改其他任何代码！。所写代码注并且我要提交git，请给我一句话概括git提交时的描述。注意必须要满足先前所有对话的逻辑要求。自己先测试一下代码是否正确运行，有没有逻辑漏洞等问题。注意适配所有品牌不同设备系统限制等。我是一个小白，请完整、详细的帮助我完成开发！
+
+Git 提交描述：`refactor: 重构本地优先播放链路、共享音源查询及分网络音质策略并加固启动兼容性`
+
+---
+
 # NLmusic — 多音源、搜索、全屏刷歌与玻璃渲染定向修订
 
 本软件所有代码由 ChatGPT 辅助生成。以本对话上一轮 Lint 热修复源码为基线；保持应用名称、包名 `com.apple.android.music`、Android 13 起、3.4 / 7、Glasmio / COUI 17 设计语言及 R8 Full Release 配置。离线检查已完成；本轮 Android 编译及真机验收尚未完成，未生成新 APK。

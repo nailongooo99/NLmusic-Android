@@ -128,11 +128,12 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         CrashReportStore.install(applicationContext)
         CrashReportStore.phase("activity.resume")
-        DesktopLyricBackdrop.foreground(window)
+        runCatching { DesktopLyricBackdrop.foreground(window) }
+            .onFailure { android.util.Log.w("NLmusic", "Window backdrop unavailable", it) }
     }
 
     override fun onPause() {
-        DesktopLyricBackdrop.background(window)
+        runCatching { DesktopLyricBackdrop.background(window) }
         super.onPause()
     }
 
@@ -175,9 +176,20 @@ class MainActivity : ComponentActivity() {
         if (!bootPending) MusicRuntime.startupCompatibilityFallback = true
         MusicRuntime.glassStartupReady = false
         MusicRuntime.couiBlurReady = false
-        MusicRuntime.couiCompatibilityFallback = GlassStartupGuard.recoverOnLaunch(couiStore)
+        val previousCouiFallback = GlassStartupGuard.recoverOnLaunch(couiStore)
+        val previousGlassFallback = GlassStartupGuard.recoverOnLaunch(glassStore)
+        val prefs = getSharedPreferences("nailong_music_v1", Context.MODE_PRIVATE)
+        val needsRenderRepair = !prefs.getBoolean("source_refactor_renderer_guard_v1", false)
+        if (needsRenderRepair) {
+            // Affected installs get a stable non-sampling first run. Persist the lock
+            // so a process restart cannot silently re-enable the failing GPU path.
+            val couiLocked = couiStore.commit(mapOf(GlassStartupGuard.COMPATIBILITY_LOCK to true))
+            val glassLocked = glassStore.commit(mapOf(GlassStartupGuard.COMPATIBILITY_LOCK to true))
+            if (couiLocked && glassLocked) prefs.edit().putBoolean("source_refactor_renderer_guard_v1", true).apply()
+        }
+        MusicRuntime.couiCompatibilityFallback = previousCouiFallback || needsRenderRepair
         MusicRuntime.glassCompatibilityFallback =
-            GlassStartupGuard.recoverOnLaunch(glassStore) || MusicRuntime.startupCompatibilityFallback
+            previousGlassFallback || needsRenderRepair || MusicRuntime.startupCompatibilityFallback
         if (MusicRuntime.startupCompatibilityFallback) {
             android.util.Log.w("NailongMusic", "Interrupted first screen detected; simple startup and opaque material selected")
         } else if (MusicRuntime.glassCompatibilityFallback) {
@@ -292,6 +304,9 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
         catch (error: Exception) {
             android.util.Log.e("NailongMusic", "Audio player initialization failed", error)
             null
+        } catch (error: LinkageError) {
+            RuntimeLog.error("startup.player", "Player dependency initialization failed", error)
+            null
         }
     }
     if (player == null) {
@@ -301,7 +316,23 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
         }
         return
     }
-    val entry = remember(rootViewModel, user) { rootViewModel.initialize(context, user) }
+    val entry = remember(rootViewModel, user) {
+        try { rootViewModel.initialize(context, user) }
+        catch (error: Exception) {
+            RuntimeLog.error("startup.entry", "Entry initialization failed", error)
+            null
+        } catch (error: LinkageError) {
+            RuntimeLog.error("startup.entry", "Entry dependency initialization failed", error)
+            null
+        }
+    }
+    if (entry == null) {
+        Box(Modifier.fillMaxSize().background(earlyBackground).padding(24.dp),
+            contentAlignment = Alignment.Center) {
+            Text("应用初始化失败。请导出启动日志；本地歌单和账号未被清除。", color = earlyForeground)
+        }
+        return
+    }
     val updater = entry.updater
     val announcement = entry.announcement
     // Keep the state holder (not a captured value) in the movable Compose subtree.
@@ -557,7 +588,13 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                       onFirstScreenReady: () -> Unit,
                       onAnnouncement: () -> Unit) {
     val context = LocalContext.current
-    LaunchedEffect(context.applicationContext) { SongDownloads.restore(context.applicationContext) }
+    LaunchedEffect(context.applicationContext) {
+        // Do not let an optional download history initializer terminate the first screen.
+        try { SongDownloads.restore(context.applicationContext) }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (error: Exception) { RuntimeLog.error("startup.download", "Download history restore failed", error) }
+        catch (error: LinkageError) { RuntimeLog.error("startup.download", "Download dependency unavailable", error) }
+    }
     val colorOsStyle = LocalColorOsFluidStyle.current
     val accountVault = remember(context.applicationContext) { MusicAccountVault(context.applicationContext) }
     val accountSummaries = accountVault.accounts()

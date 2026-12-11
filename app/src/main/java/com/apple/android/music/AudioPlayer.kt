@@ -254,6 +254,17 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         }
     }
 
+    internal fun nextAfterFailure(origin: MusicTrack, rejected: Set<String>): MusicTrack? {
+        val index = queue.indexOfFirst { it.sameSong(origin) }
+        val candidates = when {
+            mode == PlaybackMode.SHUFFLE -> shufflePending + queue
+            index < 0 -> queue
+            mode == PlaybackMode.ORDER -> queue.drop(index + 1)
+            else -> queue.drop(index + 1) + queue.take(index)
+        }
+        return candidates.firstOrNull { !it.sameSong(origin) && it.libraryKey !in rejected }
+    }
+
     fun removeQueueItem(song: MusicTrack) {
         queueGeneration++
         queueState = queue.filterNot { it.sameSong(song) }
@@ -352,7 +363,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                 MusicRuntime.verifiedVersionMatch(candidate, it)
             } == true) return
         if (!local && !NextTrackPolicy.canPreload(context, settings.preloadOnMetered)) return
-        val identity = "${current.platform.key}:${current.id}/${candidate.platform.key}:${candidate.id}/${settings.quality}/${settings.musicSource}/${settings.sourceRunMode.name}/${library.customScriptUrls.toList().hashCode()}"
+        val identity = "${current.platform.key}:${current.id}/${candidate.platform.key}:${candidate.id}/${PlaybackNetwork.kind(context)}/${PlaybackNetwork.expected(context, settings)}/${settings.preferAtmos}/${settings.musicSource}/${settings.sourceRunMode.name}/${library.customScriptUrls.toList().hashCode()}"
         if (preloadKey == identity) return
         clearPreload()
         preloadKey = identity
@@ -360,16 +371,17 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         preloadJob = nextScope.launch {
             try {
                 // Resolve on the existing LX/CurrentMusic service chain; never change queue.
-                val resolved = if (local || (!library.hasCustomAudioSources && SafeNet.validAudio(candidate.playableUri))) candidate
-                    else resolver?.invoke(candidate) ?: return@launch
+                val resolved = if (local) candidate else resolver?.invoke(candidate) ?: return@launch
                 currentCoroutineContext().ensureActive()
                 if (preloadKey != identity || track?.sameSong(current) != true ||
                     upcoming().firstOrNull()?.sameSong(candidate) != true) return@launch
                 preloadedTrack = resolved
                 if (settings.preloadNext && MusicResourceCache.canCacheAudio(resolved) && SafeNet.validHttps(resolved.playableUri)) {
                     withContext(Dispatchers.IO) {
-                        MusicResourceCache.registerAudio(context, resolved, settings.quality, settings.musicSource,
-                            reusable = !library.hasCustomAudioSources)
+                        MusicResourceCache.registerAudio(context, resolved,
+                            runCatching { org.json.JSONObject(resolved.extra).optString("nlmusicRequestedQuality") }.getOrDefault("")
+                                .ifBlank { PlaybackNetwork.expected(context, settings) },
+                            settings.musicSource, reusable = true)
                     }
                     MusicResourceCache.prefetch(context, resolved.playableUri, settings.preloadOnMetered)
                 }
@@ -684,10 +696,15 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             InteractionGatedDataSource(http.createDataSource(), stageGate)
         } else http
         val data = DefaultDataSource.Factory(context, upstream)
+        val cacheOnly = runCatching { org.json.JSONObject(song.extra).optBoolean("nlmusicCachedOnly") }.getOrDefault(false)
         val cachedData: DataSource.Factory = if (local || !MusicResourceCache.canCacheAudio(song)) data else CacheDataSource.Factory()
                 .setCache(MusicResourceCache.audioCache(context))
-                .setUpstreamDataSourceFactory(data)
-                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                .apply {
+                    if (!cacheOnly) {
+                        setUpstreamDataSourceFactory(data)
+                        setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                    }
+                }
         return ExoPlayer.Builder(context)
                 .setRenderersFactory(LyricRhythmRenderers(context, lyricRhythmAnalyzer,
                     if (speculative) 1 - lyricRhythmSource else lyricRhythmSource).setEnableDecoderFallback(true))
@@ -809,9 +826,13 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                         MusicResourceCache.invalidateAudioUrl(context, song.playableUri)
                     }
                     MediaPlaybackService.notifyPlayerChanged()
-                    if (!local && !recoveryNotified && error.errorCode in 2000..4999) {
+                    if (!recoveryNotified && error.errorCode in 2000..4999) {
                         recoveryNotified = true
-                        onRemotePlaybackFailure?.invoke(song, message)
+                        val diagnostic = message
+                        nextScope.launch {
+                            kotlinx.coroutines.yield()
+                            if (engine === player) onRemotePlaybackFailure?.invoke(song, diagnostic)
+                        }
                     }
                 }
             })
@@ -819,9 +840,10 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
 
     private fun mediaItem(song: MusicTrack): MediaItem {
         if (MusicResourceCache.canCacheAudio(song)) {
-            val quality = library.settings.quality
+            val quality = runCatching { org.json.JSONObject(song.extra).optString("nlmusicRequestedQuality") }.getOrDefault("")
+                .ifBlank { PlaybackNetwork.expected(context, library.settings) }
             val source = library.settings.musicSource
-            val reusable = !library.hasCustomAudioSources
+            val reusable = true
             nextScope.launch(Dispatchers.IO) { MusicResourceCache.registerAudio(context, song, quality, source, reusable) }
         }
         return MediaItem.Builder().setUri(Uri.parse(song.playableUri)).apply {

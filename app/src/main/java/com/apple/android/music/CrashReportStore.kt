@@ -19,7 +19,8 @@ class NLmusicApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         runCatching { RuntimeLog.install(this) }
-        CrashReportStore.install(this)
+        runCatching { CrashReportStore.install(this) }
+            .onFailure { android.util.Log.e("NLmusic", "Crash diagnostics unavailable", it) }
     }
 }
 

@@ -44,7 +44,7 @@ internal fun musicDestination(
         "disclaimer" -> "免责声明"
         "license" -> "开源协议"
         "privacy" -> "隐私政策"
-        "network" -> "音源与网络"
+        "network" -> "音源设置"
         "accounts" -> "账号设置"
         "artist" -> "歌手主页"
         else -> "设置"

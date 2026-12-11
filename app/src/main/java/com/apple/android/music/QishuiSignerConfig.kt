@@ -46,4 +46,5 @@ internal class QishuiSignerConfig(
 internal class QishuiSignerSession(val cookie: String, val config: QishuiSignerConfig) {
     @Volatile var deviceId: String = config.deviceId
         internal set
+    @Volatile internal var signerIdentityResolved: Boolean = false
 }

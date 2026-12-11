@@ -213,7 +213,7 @@ internal object SongDownloads {
     private suspend fun resolve(context: Context, song: MusicTrack, quality: DownloadQuality,
                                 source: String?): Selection {
         val resolved = try {
-            withTimeoutOrNull(if (MusicRuntime.user(context).hasCustomAudioSources) 60_000L else 45_000L) {
+            withTimeoutOrNull(SourceResolutionPolicy.LOOKUP_MS) {
                 MusicRuntime.sources(context).resolve(song.copy(playableUri = ""), quality.id,
                     downloadOnly = true, downloadSource = source)
             }
@@ -268,9 +268,8 @@ internal object SongDownloads {
         if (user.customScriptUrls.isEmpty() && remote.sourceUrls.isEmpty()) {
             withTimeoutOrNull(20_000L) { remote.refresh() }
         }
-        val source = if (user.hasCustomAudioSources) null else
-            MusicRuntime.sources(context).selectDownloadSource(song)
-                ?: throw IOException("暂无可用下载音源")
+        // Exact quality selection shares the source/quality ledger with playback and prefetch.
+        val source: String? = null
         return settings.tryQualities { quality, attempt ->
             currentCoroutineContext().ensureActive()
             update(id) { it.copy(quality = quality, status = DownloadStatus.RUNNING,
@@ -397,7 +396,8 @@ internal object SongDownloads {
                 val baseName = DownloadRules.fileBase(settings.template, song.title, song.artist, song.albumName,
                     song.platform.key, song.id, settings.quality.id)
                 val file = tagged ?: original
-                val savedName = publish(context, file, baseName, ext, settings.path, reserveLyrics = lyrics.isNotBlank())
+                val savedName = publish(context, file, baseName, ext, settings.path, reserveLyrics = lyrics.isNotBlank(),
+                    onCommitted = { uri -> DownloadedAudioIndex.remember(context, song, settings.quality.id, uri, file.length()) })
                 // The audio is committed: cancellation/fallback failures must not turn it into a failed download.
                 published.set(savedName to (warnings.toList() +
                     if (lyrics.isNotBlank()) listOf("附加歌词尚未全部保存") else emptyList()))
@@ -486,7 +486,7 @@ internal object SongDownloads {
 
     /** Scoped storage: MediaStore creates an owned pending row, then atomically publishes it. */
     private suspend fun publish(context: Context, file: File, base: String, ext: String, path: String,
-                                reserveLyrics: Boolean = false): String {
+                                reserveLyrics: Boolean = false, onCommitted: ((android.net.Uri) -> Unit)? = null): String {
         val resolver = context.contentResolver
         val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val relative = DownloadRules.relativePath(path)
@@ -535,6 +535,8 @@ internal object SongDownloads {
                 ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "$base.$ext"
             check(resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) },
                 null, null) > 0) { "无法发布下载文件" }
+            // Indexing is best-effort; never delete an already published audio file.
+            runCatching { onCommitted?.invoke(uri) }
             return "$path/$realName"
         } catch (failure: Exception) {
             runCatching { resolver.delete(uri, null, null) }

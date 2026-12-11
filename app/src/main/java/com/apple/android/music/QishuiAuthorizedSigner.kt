@@ -67,6 +67,20 @@ internal object QishuiAuthorizedSigner {
             // The reference adopts device_id from /sign. If the service announces
             // a different valid identity, obtain a new signature over that exact URL
             // before sending any business request. No business write is repeated.
+            if (!session.signerIdentityResolved) {
+                // The signer is already explicitly authorized for this account. Ask it
+                // for its identity without naming a local device; discard these headers.
+                val identityRequest = original.newBuilder().url(original.url.newBuilder()
+                    .removeAllQueryParameters("device_id").removeAllQueryParameters("iid")
+                    .removeAllQueryParameters("fp").build()).build()
+                val identity = exchange(identityRequest, body, session)
+                val supplied = identity.optString("device_id")
+                if ((identity.has("ok") && identity.opt("ok") != true) ||
+                    !QishuiSignerPolicy.validServiceDevice(supplied))
+                    throw IOException("签名器未返回有效设备身份；请检查签名服务版本和账号授权")
+                session.deviceId = supplied
+                session.signerIdentityResolved = true
+            }
             var device = session.deviceId
             var unsigned = withIdentity(device)
             var root = exchange(unsigned, body, session)

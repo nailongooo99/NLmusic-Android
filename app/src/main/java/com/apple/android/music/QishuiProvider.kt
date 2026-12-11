@@ -443,7 +443,7 @@ internal object QishuiProvider {
             cookie = cookie))
         val seo = data.obj("seo_track")
         val metadata = data.obj("track") ?: seo?.obj("track") ?: return null
-        if (metadata.text("id") != song.id) return null
+        if (metadata.text("id", "track_id") != song.id) return null
         val full = metadata.optLong("duration", metadata.optLong("duration_ms"))
         if (full <= 0) return null
         val range = metadata.obj("playable_range")
@@ -486,10 +486,10 @@ internal object QishuiProvider {
             }
         }
         collect(model, 0, 0, player.text("play_auth", "spade_a", "PlayAuth").isNotBlank())
-        val choice = when (quality) {
-            "FLAC" -> candidates.filter { it.lossless }.maxByOrNull { it.bitrate }
+        val choice = when (AudioQualityPolicy.normalize(quality)) {
+            "flac", "flac24bit", "master", "highest" -> candidates.filter { it.lossless }.maxByOrNull { it.bitrate }
                 ?: candidates.maxByOrNull { it.bitrate }
-            "128K" -> candidates.filter { !it.lossless }.minByOrNull { kotlin.math.abs(it.bitrate - 128000L) }
+            "128k" -> candidates.filter { !it.lossless }.minByOrNull { kotlin.math.abs(it.bitrate - 128000L) }
             else -> candidates.filter { !it.lossless }.maxByOrNull { it.bitrate }
         } ?: return null
         return markStream(song, choice.url, "entitled-clear")

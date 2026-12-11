@@ -209,11 +209,13 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     var desktopDialog by remember { mutableStateOf(false) }
     var sleepDialog by remember { mutableStateOf(false) }
     var lyricSettingsDialog by remember { mutableStateOf(false) }
+    var sourceInspector by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val colorOsStyle = LocalColorOsFluidStyle.current
     val lightSystemBars = colorOsStyle && !COUITheme.colorScheme.isDark
     val dismissNow by rememberUpdatedState(onDismiss)
-    BackHandler { if (sleepDialog) sleepDialog = false
+    BackHandler { if (sourceInspector) sourceInspector = false
+        else if (sleepDialog) sleepDialog = false
         else if (desktopDialog) desktopDialog = false
         else if (pane != PlayerPane.COVER) pane = PlayerPane.COVER else dismissNow() }
     DisposableEffect(context, lightSystemBars) {
@@ -323,7 +325,8 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                             onArtworkBoundsChanged = {}, hideArtwork = artworkTransitionActive,
                             onLyricSettings = if (pane == PlayerPane.LYRICS) ({ lyricSettingsDialog = true }) else null)
                         Spacer(Modifier.weight(1f))
-                        PlayerControls(player, backdrop, compact = true)
+                        AppButton(onClick = { sourceInspector = true }) { Text("音源优选") }
+                PlayerControls(player, backdrop, compact = true)
                         Spacer(Modifier.height(6.dp))
                         PlayerPaneButtons(pane, { pane = it }, { desktopDialog = true }, { sleepDialog = true },
                             player.sleepDeadline > 0L, backdrop, compact = true)
@@ -358,6 +361,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                         { lyricRetry++ }, backdrop, bitmap,
                             Modifier.weight(1f).fillMaxWidth().then(railModifier), useFullStage,
                             classicOnly = pane == PlayerPane.LYRICS)
+                    AppButton(onClick = { sourceInspector = true }) { Text("音源优选") }
                     PlayerControls(player, backdrop, compact = small)
                     PlayerPaneButtons(pane, { pane = it }, { desktopDialog = true }, { sleepDialog = true },
                             player.sleepDeadline > 0L, backdrop, compact = small)
@@ -383,7 +387,8 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                 playerContent(emptyBackdrop())
             }
         }
-        if (desktopDialog) DesktopLyricsSettingsDialog(user) { desktopDialog = false }
+        if (sourceInspector) SourceInspectorDialog(song, user) { sourceInspector = false }
+        else if (desktopDialog) DesktopLyricsSettingsDialog(user) { desktopDialog = false }
         else if (lyricSettingsDialog) PlayerLyricsSettingsDialog(user) { lyricSettingsDialog = false }
         else if (sleepDialog) SleepTimerDialog(player) { sleepDialog = false }
     } else GlasmioTheme(isDark = !useArtworkBackground || !lightArtwork, colors = defaultGlassColors(!useArtworkBackground || !lightArtwork, if (useArtworkBackground) artworkInk else Color.White), appearance = appearance) {
@@ -401,7 +406,8 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                 }
             },
         )
-        if (desktopDialog) DesktopLyricsSettingsDialog(user) { desktopDialog = false }
+        if (sourceInspector) SourceInspectorDialog(song, user) { sourceInspector = false }
+        else if (desktopDialog) DesktopLyricsSettingsDialog(user) { desktopDialog = false }
         else if (lyricSettingsDialog) PlayerLyricsSettingsDialog(user) { lyricSettingsDialog = false }
         else if (sleepDialog) SleepTimerDialog(player) { sleepDialog = false }
     }

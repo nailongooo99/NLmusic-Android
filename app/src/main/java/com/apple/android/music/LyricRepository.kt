@@ -148,6 +148,8 @@ internal object LyricRepository {
         }.orEmpty()
         // Preserve the richer-timeline preference without unbounded waits.
         val result = validated(song, when {
+            source == "平台原生歌词" -> native(song)
+            source == "LRCLIB歌词" -> withTimeoutOrNull(8_000L) { loadLyrics { CommunityMetadata.lyrics(song) } }.orEmpty()
             source == "CurrentMusic歌词" -> current(song).ifEmpty { native(song) }
             song.platform == Platform.NETEASE -> coroutineScope {
                 val a = async { native(song) }

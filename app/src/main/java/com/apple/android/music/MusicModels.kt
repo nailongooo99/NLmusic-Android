@@ -185,7 +185,7 @@ data class Preferences(
     val tapHaptics: Boolean = true,
     val floatingBarLabelMode: String = "图标+文本",
     val liquidGlassEnabled: Boolean = false,
-    val couiBlurEnabled: Boolean = true,
+    val couiBlurEnabled: Boolean = false,
     val analyticsEnabled: Boolean = true,
     val glassClarityLevel: Int = 0, // 0 = original, clearest Glasmio optics; 4 = most frosted
     val launchAnimation: String = "Nailong Music",
@@ -203,7 +203,12 @@ data class Preferences(
     val lyricRomanization: Boolean = true,
     val bluetoothFullLyrics: Boolean = false,
     val desktop: DesktopLyricPreferences = DesktopLyricPreferences(),
-    val quality: String = "FLAC",
+    val quality: String = "FLAC", // legacy preference retained for backup migration
+    val wifiQuality: String = "flac",
+    val cellularQuality: String = "320k",
+    val meteredQuality: String = "128k",
+    val otherQuality: String = "flac",
+    val preferAtmos: Boolean = false,
     val hotSearch: Boolean = false,
     val defaultSearchAllPlatforms: Boolean = false,
     val sourceRunMode: SourceRunMode = SourceRunMode.CLOUD_FIRST,
@@ -217,7 +222,7 @@ data class Preferences(
 /** Only app-owned preferences and track metadata are saved; cloud scripts never go into UI state. */
 class UserData(context: Context) {
     private val appContext = context.applicationContext
-    val statistics = ListeningStatistics(appContext)
+    val statistics by lazy { ListeningStatistics(appContext) }
     private val prefs = context.applicationContext.getSharedPreferences("nailong_music_v1", Context.MODE_PRIVATE)
     private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     // Download settings are unrelated to the first screen. Delay filename validation
@@ -254,7 +259,7 @@ class UserData(context: Context) {
             .putBoolean("download.allowLowerQuality", saved.allowLowerQuality).apply()
         downloadSettingsState.value = saved
     }
-    private val localStore = LocalPlaylistStore(appContext)
+    private val localStore by lazy { LocalPlaylistStore(appContext) }
     val localPlaylists = mutableStateListOf<MusicCollection>()
     var dataLoaded by mutableStateOf(false)
         private set
@@ -313,15 +318,15 @@ class UserData(context: Context) {
             floatingBarLabelMode = stringPreference("floatingBarLabelMode", "图标+文本")
                 .takeIf { it in setOf("图标+文本", "仅图标", "仅文本") } ?: "图标+文本",
             liquidGlassEnabled = safeGlassPreference(),
-            couiBlurEnabled = boolPreference("couiBlurEnabled", true),
+            couiBlurEnabled = boolPreference("couiBlurEnabled", false),
             analyticsEnabled = boolPreference("analyticsEnabled", true),
             glassClarityLevel = intPreference("glassClarityLevel", 0).coerceIn(0, 4),
             launchAnimation = safeLaunchAnimationPreference(),
-            musicSource = stringPreference("musicSource", "Current平台直连")
+            musicSource = "Current平台直连"
                 .takeIf { it in setOf("Current平台直连", "Nailong平台直连") } ?: "Current平台直连",
             lyricSource = stringPreference("lyricSource", "自动择优·逐字优先")
-                .takeIf { it in setOf("自动择优·逐字优先", "CurrentMusic歌词") } ?: "自动择优·逐字优先",
-            autoSelectCurrentService = boolPreference("autoSelectCurrentService", true),
+                .takeIf { it in setOf("自动择优·逐字优先", "平台原生歌词", "CurrentMusic歌词", "LRCLIB歌词") } ?: "自动择优·逐字优先",
+            autoSelectCurrentService = true,
             pauseOnBluetoothDisconnect = boolPreference("pauseOnBluetoothDisconnect", true),
             transitionMode = SongTransition.entries.firstOrNull {
                 it.name == stringPreference("transitionMode", SongTransition.NONE.name)
@@ -365,9 +370,14 @@ class UserData(context: Context) {
                 unplayedColor = LyricDisplayPolicy.normalizeColor(stringPreference("desktopLyric.unplayedColor", "auto")),
             ),
             quality = stringPreference("quality", "FLAC"),
+            wifiQuality = AudioQualityPolicy.expectedId(stringPreference("quality.wifi", stringPreference("quality", "FLAC"))),
+            cellularQuality = AudioQualityPolicy.expectedId(stringPreference("quality.cellular", "320k")),
+            meteredQuality = AudioQualityPolicy.expectedId(stringPreference("quality.metered", "128k")),
+            otherQuality = AudioQualityPolicy.expectedId(stringPreference("quality.other", stringPreference("quality", "FLAC"))),
+            preferAtmos = boolPreference("quality.atmos", false),
             hotSearch = boolPreference("hotSearch", false),
         defaultSearchAllPlatforms = boolPreference("defaultSearchAllPlatforms", false),
-        sourceRunMode = SourceRunMode.fromStored(stringPreference("sourceRunMode", SourceRunMode.CLOUD_FIRST.name)),
+        sourceRunMode = SourceRunMode.CLOUD_FIRST,
          preferHighQuality = boolPreference("preferHighQuality", true),
             searchHistory = boolPreference("searchHistory", true),
             uiScalePercent = intPreference("uiScalePercent", 90).coerceIn(60, 120),
@@ -381,9 +391,17 @@ class UserData(context: Context) {
     val recent = mutableStateListOf<MusicTrack>()
     val searches = mutableStateListOf<String>()
     val customScriptUrls = mutableStateListOf<String>()
-    val hasCustomAudioSources: Boolean get() = customScriptUrls.isNotEmpty()
-    val allowsCloudAudioSources: Boolean get() =
-        !hasCustomAudioSources || settings.sourceRunMode != SourceRunMode.CUSTOM_ONLY
+    internal var disabledSourceUrls by mutableStateOf<Set<String>>(
+        runCatching { prefs.getStringSet("sources.disabled", emptySet())?.toSet().orEmpty() }.getOrDefault(emptySet()))
+        private set
+    internal fun sourceEnabled(url: String): Boolean = url !in disabledSourceUrls
+    internal fun setSourceEnabled(url: String, enabled: Boolean) {
+        disabledSourceUrls = if (enabled) disabledSourceUrls - url else disabledSourceUrls + url
+        prefs.edit().putStringSet("sources.disabled", disabledSourceUrls).apply()
+        MusicRuntime.onSourceRunPolicyChanged()
+    }
+    val hasCustomAudioSources: Boolean get() = customScriptUrls.any(::sourceEnabled)
+    val allowsCloudAudioSources: Boolean get() = true
     val importedPlaylists = mutableStateListOf<MusicCollection>()
     val preferredSources = mutableStateMapOf<String, MusicTrack>()
     private var libraryMetadata by mutableStateOf<Map<String, LibraryMetadata>>(emptyMap())
@@ -479,6 +497,11 @@ class UserData(context: Context) {
             .putInt("desktopLyric.offsetX", next.desktop.offsetX)
             .putInt("desktopLyric.offsetY", next.desktop.offsetY)
             .putString("quality", next.quality)
+            .putString("quality.wifi", next.wifiQuality)
+            .putString("quality.cellular", next.cellularQuality)
+            .putString("quality.metered", next.meteredQuality)
+            .putString("quality.other", next.otherQuality)
+            .putBoolean("quality.atmos", next.preferAtmos)
             .putBoolean("hotSearch", next.hotSearch)
             .putBoolean("defaultSearchAllPlatforms", next.defaultSearchAllPlatforms)
             .putString("sourceRunMode", next.sourceRunMode.name)
@@ -538,7 +561,9 @@ class UserData(context: Context) {
             MusicRuntime.onSourceRunPolicyChanged()
         else if (previous.transitionMode != next.transitionMode || previous.preloadNext != next.preloadNext ||
             previous.preloadOnMetered != next.preloadOnMetered || previous.quality != next.quality ||
-            previous.musicSource != next.musicSource)
+            previous.musicSource != next.musicSource || previous.wifiQuality != next.wifiQuality ||
+             previous.cellularQuality != next.cellularQuality || previous.meteredQuality != next.meteredQuality ||
+             previous.otherQuality != next.otherQuality || previous.preferAtmos != next.preferAtmos)
             MusicRuntime.onNextTrackSettingsChanged()
         if (previous.bluetoothFullLyrics != next.bluetoothFullLyrics || previous.lyricSource != next.lyricSource ||
             previous.playerLyrics.publicMetadata != next.playerLyrics.publicMetadata)

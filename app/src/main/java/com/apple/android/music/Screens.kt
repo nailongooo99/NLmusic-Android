@@ -1721,6 +1721,15 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
             }
         }
+        item { AppPreferenceGroupTitle("音源设置") }
+        item {
+            AppGroupedList {
+                AppListRow("音源设置", subtitle = "音源管理、期望音质、歌词来源",
+                    showTopSeparator = false, onClick = onNetwork,
+                    leading = { AppIcon("antenna.radiowaves.left.and.right", "音源设置") },
+                    trailing = { AppIcon("chevron.right", null, size = 14.dp) })
+            }
+        }
         item { AppPreferenceGroupTitle("主题设置") }
         item {
             AppGroupedList {
@@ -1874,8 +1883,7 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                         checked = s.preloadOnMetered,
                         onCheckedChange = { user.updateSettings(user.settings.copy(preloadOnMetered = it)) })
                 }
-                GlasmioCascadeChoiceRow("优先播放音质", s.quality, listOf("FLAC", "320K", "128K"),
-                    showTopSeparator = true) { user.updateSettings(user.settings.copy(quality = it)) }
+
             }
         }
         item { AppPreferenceGroupTitle("搜索设置") }
@@ -1914,14 +1922,6 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
                 AppListRow("关于软件", detail = BuildConfig.VERSION_NAME, onClick = onAbout,
                     leading = { AppIcon(SfSymbol.InfoCircle, null) },
-                    trailing = { AppIcon("chevron.right", null, size = 14.dp) })
-            }
-        }
-        item {
-            AppGroupedList {
-                AppListRow("音源与网络", detail = "音源与网络",
-                    showTopSeparator = false, onClick = onNetwork,
-                    leading = { AppIcon("antenna.radiowaves.left.and.right", "音源与网络") },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
             }
         }
@@ -1977,7 +1977,6 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
 fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues, collapse: () -> Float) {
     var sourceDialog by remember { mutableStateOf(false) }
     var inputUrl by remember { mutableStateOf("") }
-    var sourceRunModeDialog by remember { mutableStateOf(false) }
     var sourceError by remember { mutableStateOf("") }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1995,116 +1994,116 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
         }
     }
     val settings = user.settings
-    var refreshGeneration by remember { mutableIntStateOf(0) }
-    // Each setting change/refresh owns a new state. A cancelled slow probe must
-    // not publish a result for a previous automatic-selection setting.
-    var route by remember(settings.autoSelectCurrentService, refreshGeneration) {
-        mutableStateOf(CurrentMusicServices.ServiceRoute(
-            CurrentMusicServices.selectedServer(context), null))
-    }
-    var refreshing by remember(settings.autoSelectCurrentService, refreshGeneration) {
-        mutableStateOf(true)
-    }
-    LaunchedEffect(settings.autoSelectCurrentService, refreshGeneration) {
-        try {
-            route = CurrentMusicServices.measureServiceRoute(
-                context.applicationContext, settings.autoSelectCurrentService)
-        } finally { refreshing = false }
+    val remote = remember(context.applicationContext) { MusicRuntime.remote(context) }
+    var cloudLinks by remember { mutableStateOf(remote.sourceUrls) }
+    var refreshing by remember { mutableStateOf(false) }
+    var cloudStatus by remember { mutableStateOf("") }
+    val speed = remember { mutableStateMapOf<String, String>() }
+    val choices = AudioQualityPolicy.expected.map(AudioQualityPolicy::label)
+    fun selectedQuality(label: String) = AudioQualityPolicy.expected.first { AudioQualityPolicy.label(it) == label }
+    fun measure(link: String) {
+        if (speed[link] == "测速中…") return
+        speed[link] = "测速中…"
+        scope.launch {
+            val started = android.os.SystemClock.elapsedRealtime()
+            try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val bytes = if (LocalSourceScripts.isLocal(link)) LocalSourceScripts.read(context, link)
+                        else SourceTransport.readScript(link, SourceResolutionPolicy.MAX_SCRIPT_BYTES)
+                    SourceResolutionPolicy.scriptBody(bytes.toString(Charsets.UTF_8))
+                }
+                speed[link] = "${android.os.SystemClock.elapsedRealtime() - started} ms（脚本读取）"
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { speed[link] = "脚本读取失败" }
+        }
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { LargeTitle("音源与网络", collapse) }
-        item { AppPreferenceGroupTitle("音乐音源") }
+        item { LargeTitle("音源设置", collapse) }
         item {
             AppGroupedList {
-                GlasmioCascadeChoiceRow("音源", settings.musicSource,
-                    listOf("Current平台直连", "Nailong平台直连"), showTopSeparator = false) {
-                    user.updateSettings(user.settings.copy(musicSource = it))
+                InfoNote("已下载歌曲 → 已缓存歌曲 → 平台授权音源 → 云端与自定义音源 → 试听。网易云默认采用 Current 直连路线。")
+            }
+        }
+        item { AppPreferenceGroupTitle("期望音质") }
+        item {
+            AppGroupedList {
+                GlasmioCascadeChoiceRow("Wi-Fi", AudioQualityPolicy.label(settings.wifiQuality), choices,
+                    showTopSeparator = false) { user.updateSettings(user.settings.copy(wifiQuality = selectedQuality(it))) }
+                GlasmioCascadeChoiceRow("蜂窝网络", AudioQualityPolicy.label(settings.cellularQuality), choices) {
+                    user.updateSettings(user.settings.copy(cellularQuality = selectedQuality(it)))
                 }
-                InfoNote(if (settings.musicSource == "Current平台直连")
-                    "优先请求网易云平台直连音源；歌曲不支持或直连失败时，自动尝试奶龙音源清单中的可用音源。"
-                else "使用奶龙服务器下发的音源清单；解析或播放失败时会自动重试其他已配置音源。")
+                GlasmioCascadeChoiceRow("计费网络／个人热点", AudioQualityPolicy.label(settings.meteredQuality), choices) {
+                    user.updateSettings(user.settings.copy(meteredQuality = selectedQuality(it)))
+                }
+                GlasmioCascadeChoiceRow("其他非计费网络", AudioQualityPolicy.label(settings.otherQuality), choices) {
+                    user.updateSettings(user.settings.copy(otherQuality = selectedQuality(it)))
+                }
+                AppSwitchPreference(title = { Text("优先全景声") },
+                    description = "仅尝试音源真实声明支持的空间音频档位",
+                    checked = settings.preferAtmos,
+                    onCheckedChange = { user.updateSettings(user.settings.copy(preferAtmos = it)) })
+                InfoNote("Android 按当前网络传输类型及计费属性选择音质；无法可靠识别 Mac 或热点宿主品牌。切换网络不停止当前歌曲。")
+            }
+        }
+        item { AppPreferenceGroupTitle("云端奶龙服务器音源") }
+        item {
+            AppGroupedList {
+                AppListRow(if (refreshing) "正在更新云端音源…" else "更新音源清单",
+                    showTopSeparator = false, enabled = !refreshing, onClick = {
+                        refreshing = true
+                        scope.launch {
+                            try {
+                                val ok = remote.refresh(interactive = true, force = true)
+                                cloudLinks = remote.sourceUrls
+                                cloudStatus = if (ok) "已更新 ${cloudLinks.size} 条音源" else remote.lastRefreshIssue
+                            } finally { refreshing = false }
+                        }
+                    })
+                if (cloudStatus.isNotBlank()) InfoNote(cloudStatus)
+                if (cloudLinks.isEmpty()) InfoNote("暂无已加载音源，可手动更新清单。")
+            }
+        }
+        items(cloudLinks, key = { "cloud:$it" }) { link ->
+            AppGroupedList {
+                AppSwitchPreference(title = { Text(user.customScriptLabel(link)) },
+                    description = "云端奶龙服务器音源", checked = user.sourceEnabled(link),
+                    showTopSeparator = false, onCheckedChange = { user.setSourceEnabled(link, it) })
+                AppListRow("测速", detail = speed[link] ?: "未测试", onClick = { measure(link) })
+            }
+        }
+        item { AppPreferenceGroupTitle("用户自定义音源") }
+        item {
+            AppGroupedList {
+                AppListRow("添加或导入自定义音源", detail = "${user.customScriptUrls.size} 条",
+                    showTopSeparator = false, onClick = { sourceDialog = true },
+                    leading = { AppIcon("curlybraces", "用户自定义音源接口") })
+                AppSwitchPreference(title = { Text("第三方音源网络防护") },
+                    description = "限制第三方脚本访问本机与内网",
+                    checked = settings.thirdPartyNetworkProtection && user.customScriptUrls.isNotEmpty(),
+                    isEnabled = user.dataLoaded && user.customScriptUrls.isNotEmpty(),
+                    onCheckedChange = { enabled ->
+                        if (user.customScriptUrls.isNotEmpty())
+                            user.updateSettings(user.settings.copy(thirdPartyNetworkProtection = enabled))
+                    })
+            }
+        }
+        items(user.customScriptUrls.toList(), key = { "custom:$it" }) { link ->
+            AppGroupedList {
+                AppSwitchPreference(title = { Text(user.customScriptLabel(link)) },
+                    description = "自定义音源", checked = user.sourceEnabled(link),
+                    showTopSeparator = false, onCheckedChange = { user.setSourceEnabled(link, it) })
+                AppListRow("测速", detail = speed[link] ?: "未测试", onClick = { measure(link) })
+                AppListRow("删除音源", onClick = { user.deleteCustomScript(link) })
             }
         }
         item { AppPreferenceGroupTitle("歌词来源") }
         item {
             AppGroupedList {
                 GlasmioCascadeChoiceRow("歌词来源", settings.lyricSource,
-                    listOf("自动择优·逐字优先", "CurrentMusic歌词"), showTopSeparator = false) {
-                    user.updateSettings(user.settings.copy(lyricSource = it))
-                }
-                InfoNote(if (settings.lyricSource == "自动择优·逐字优先")
-                    "自动比较平台歌词与 CurrentMusic 歌词，优先采用包含真实逐字时间轴的版本。"
-                else "使用 CurrentMusic 服务的歌词；仅当歌曲能匹配网易云编号时可获取。")
-            }
-        }
-        item { AppPreferenceGroupTitle("CurrentMusic 服务") }
-        item {
-            AppGroupedList {
-                AppSwitchPreference(title = { Text("自动选择最优CurrentMusic服务") },
-                    description = "按公开服务接口的连接延迟选择可用线路",
-                    checked = settings.autoSelectCurrentService,
-                    showTopSeparator = false,
-                    onCheckedChange = { enabled ->
-                        user.updateSettings(user.settings.copy(autoSelectCurrentService = enabled))
-                    })
-                AppListRow(if (refreshing) "正在测试 CurrentMusic 服务…" else "当前服务线路",
-                    onClick = { if (!refreshing) refreshGeneration++ },
-                    trailing = { AppIcon("arrow.clockwise", "重新测速", size = 16.dp) })
-                // Zero-width break opportunities keep long unspaced URL segments inside
-                // the preference group without altering the real connection address.
-                val latencyLabel = when {
-                    refreshing -> "测速中…"
-                    route.latencyMs != null -> "${route.latencyMs} ms"
-                    else -> "不可用"
-                }
-                Text(route.server.removeSuffix("/").chunked(16).joinToString("\u200B") + " · " + latencyLabel,
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                    style = AppTypography.footnote,
-                    softWrap = true, overflow = TextOverflow.Clip,
-                    color = LocalGlassColors.current.secondaryContent)
-            }
-        }
-        item { AppPreferenceGroupTitle("自定义音源") }
-        item {
-            AppGroupedList {
-                AppListRow("用户自定义音源接口", detail = "${user.customScriptUrls.size} 条",
-                    showTopSeparator = false, onClick = { sourceDialog = true },
-                    leading = { AppIcon("curlybraces", "用户自定义音源接口") },
-                    trailing = { AppIcon("chevron.right", null, size = 14.dp) })
-                if (user.customScriptUrls.isNotEmpty()) {
-                    AppListRow("音源运行逻辑", subtitle = settings.sourceRunMode.label,
-                        onClick = { sourceRunModeDialog = true })
-                }
-                AppSwitchPreference(title = { Text("高音质优先") },
-                    description = "按已选音质从高到低尝试可用档位，不提高用户所选上限；实际码率由音源决定",
-                    checked = settings.preferHighQuality,
-                    onCheckedChange = { user.updateSettings(user.settings.copy(preferHighQuality = it)) })
-                AppSwitchPreference(title = { Text("第三方音源网络防护") },
-                    description = "限制第三方脚本访问本机与内网；系统代理和 VPN 为受信任网络边界。",
-                    checked = settings.thirdPartyNetworkProtection && user.customScriptUrls.isNotEmpty(),
-                    isEnabled = user.dataLoaded && user.customScriptUrls.isNotEmpty(),
-                    onCheckedChange = { enabled ->
-                        if (user.customScriptUrls.isNotEmpty()) user.updateSettings(user.settings.copy(thirdPartyNetworkProtection = enabled))
-                    })
-            }
-        }
-    }
-    if (sourceRunModeDialog && user.customScriptUrls.isNotEmpty()) {
-        AppAlertDialog(onDismissRequest = { sourceRunModeDialog = false }, title = "音源运行逻辑",
-            message = "添加自定义音源后，播放和下载解析优先遵循此处设置；删除全部自定义音源后恢复原平台直连逻辑。") {
-            Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SourceRunMode.entries.forEach { mode ->
-                    AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
-                        user.updateSettings(user.settings.copy(sourceRunMode = mode))
-                        sourceRunModeDialog = false
-                    }) {
-                        Text(mode.label, modifier = Modifier.weight(1f), style = AppTypography.subheadline)
-                        if (mode == user.settings.sourceRunMode) AppIcon("checkmark", "已选择", size = 18.dp)
-                    }
-                }
-                AppButton(modifier = Modifier.fillMaxWidth(), onClick = { sourceRunModeDialog = false }) { Text("取消") }
+                    listOf("自动择优·逐字优先", "平台原生歌词", "CurrentMusic歌词", "LRCLIB歌词"),
+                    showTopSeparator = false) { user.updateSettings(user.settings.copy(lyricSource = it)) }
+                InfoNote("自动比较平台歌词与 CurrentMusic 歌词，并在缺失时匹配其他平台和公开歌词。")
             }
         }
     }

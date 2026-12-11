@@ -23,7 +23,7 @@ checks = {
     "private media and playlists not cached": "fun canCacheAudio" in c and "MusicResourceCache.canCacheAudio(song)" in read("AudioPlayer.kt"),
     "merge history without double-counting ranks": "UnifiedListening.merge(" in s and "remote.history.distinctBy" in read("UnifiedListening.kt") and "maxOf(item.counts" in read("UnifiedListening.kt"),
     "wall preview/export share tile generator": read("ListeningWallExporter.kt").count("WallTiles.build(") >= 2,
-    "multiple qualities use one source traversal": "fallbackQualities" in r and "for (requested in requests)" in u,
+    "multiple qualities use one source traversal": "fallbackQualities" in read("PlaybackSources.kt") and "for (requested in requests)" in u,
     "new COUI glyphs are not generic info": all(x in read("AppVisualRoles.kt") for x in ('"play.circle" -> ColorOsPlaybackIcons.playCircle','"person.crop.circle" -> COUIIcons.ContactsCircle','"chart.bar.xaxis" -> ColorOsPlaybackIcons.chart')),
     "minimum SDK/R8 preserved": "minSdk = 33" in (root/"app/build.gradle.kts").read_text() and "android.enableR8.fullMode=true" in (root/"gradle.properties").read_text(),
 }

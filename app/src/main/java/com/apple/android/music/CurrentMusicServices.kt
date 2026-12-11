@@ -26,9 +26,6 @@ internal object CurrentMusicServices {
     )
 
     fun selectedServer(context: Context): String {
-        val autoSelect = runCatching { context.getSharedPreferences("nailong_music_v1", Context.MODE_PRIVATE)
-            .getBoolean("autoSelectCurrentService", true) }.getOrDefault(true)
-        if (!autoSelect) return MAIN
         return runCatching { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(BEST_SERVER, MAIN) }.getOrNull()
             ?.takeIf { value -> servers.any { it == value } } ?: MAIN
@@ -65,9 +62,7 @@ internal object CurrentMusicServices {
                     ?: ServiceRoute(selectedServer(context), null)
                 // If the user disabled automatic selection while a background probe was
                 // running, do not overwrite their effective main-server selection.
-                val stillAuto = context.getSharedPreferences("nailong_music_v1", Context.MODE_PRIVATE)
-                    .getBoolean("autoSelectCurrentService", true)
-                if (stillAuto && best.latencyMs != null) {
+                if (best.latencyMs != null) {
                     runCatching { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                         .putString(BEST_SERVER, best.server).apply() }
                     recentRoute = best
@@ -97,8 +92,10 @@ internal object CurrentMusicServices {
         // causing every supposed lower-quality retry to repeat the same failure.
         val level = when (quality.lowercase(java.util.Locale.ROOT)) {
             "128k" -> "standard"
-            "320k" -> "exhigh"
-            "flac24bit" -> "hires"
+            "320k", "exhigh" -> "exhigh"
+            "flac24bit", "hires" -> "hires"
+            "master" -> "jymaster"
+            "atmos", "atmos_plus" -> "sky"
             else -> "lossless"
         }
         val payload = JSONObject().put("ids", "[${song.id}]")
@@ -117,7 +114,9 @@ internal object CurrentMusicServices {
             ?: throw IOException("网易云没有返回这首歌的播放地址")
         val url = entry.optString("url").trim()
         if (!SafeNet.validAudio(url)) throw IOException("网易云直连接口没有返回有效的公网 HTTP/HTTPS 音源")
-        song.copy(playableUri = url)
+        val metadata = runCatching { JSONObject(song.extra) }.getOrDefault(JSONObject())
+        metadata.put("nlmusicPreview", entry.optJSONObject("freeTrialInfo") != null)
+        song.copy(playableUri = url, extra = metadata.toString())
     }
 
     suspend fun lyrics(context: Context, song: MusicTrack): List<LyricLine> = withContext(Dispatchers.IO) {
