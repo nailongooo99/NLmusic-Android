@@ -374,12 +374,13 @@ internal fun BrushScreen(
                     user.updateSettings(user.settings.copy(brushBlurStrength = 3))
                 }, modifier = Modifier.fillMaxWidth()) { Text("恢复默认模糊强度（3%）", textAlign = TextAlign.Center) }
             }
-            if (source == BrushSource.QISHUI.key || (source == BrushSource.DAILY.key && platform == Platform.QISHUI))
+            if (source == BrushSource.QISHUI.key || (source == BrushSource.DAILY.key && platform == Platform.QISHUI)) {
                 if (qishuiModesNote.isNotBlank()) Text(qishuiModesNote, style = AppTypography.subheadline)
                 AppWrappingChoices(qishuiModes.map { it.key to it.title }, qishuiMode, onSelected = {
                     qishuiMode = normalizeQishuiFeedMode(it)
                     user.saveBrushChoice("qishuiMode", qishuiMode)
                 }, modifier = Modifier.fillMaxWidth())
+            }
             if (source == BrushSource.DAILY.key || source == BrushSource.PLATFORM.key)
                 PlatformSelector(platform) {
                     if (platform != it) { platform = it; user.saveBrushChoice("platform", it.key); chooseCollection(null) }
