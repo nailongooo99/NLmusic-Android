@@ -124,6 +124,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        CrashReportStore.install(applicationContext)
+        CrashReportStore.phase("activity.resume")
         DesktopLyricBackdrop.foreground(window)
     }
 
@@ -158,6 +160,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashReportStore.install(applicationContext)
+        CrashReportStore.phase("activity.create")
         // Respect the saved COUI preference, including service-retained UserData.
         // Independent boot marker: catches interrupted intro/first-screen composition,
         // including cases that never reached the original glass guard.
@@ -1114,8 +1118,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         else backPage()
     }
 
-    // Reuse the existing idle gate for expensive live glass capture as well as optional
-    // animations. Preserve navigation motion and restore the configured optics once idle.
+    // Keep decorative animations gated while moving, but live glass capture is independent
+    // of scrolling. Hidden pages and existing startup/GPU guards still stop capture.
     val motionAllowed by rememberPageMotionAllowed(activeState) {
         val search = searchProgress.value
         val compact = navScroll.compactProgress.value

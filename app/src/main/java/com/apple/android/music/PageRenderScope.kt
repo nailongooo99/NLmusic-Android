@@ -31,8 +31,8 @@ internal fun MusicPageRenderScope(active: Boolean, transitioning: Boolean = fals
         LocalGlasmioMotionAllowed provides (visible && motionAllowed), content = content)
 }
 
-/** Observe scroll/animation endpoints. Optional animations and live iOS refraction
- * may resume after the same short idle delay; audio and business state are unaffected. */
+/** Observe scroll/animation endpoints for optional decorative animations only.
+ * Live iOS material capture is governed by visibility, independent of this idle delay. */
 @Composable
 internal fun rememberPageMotionAllowed(list: LazyListState, busy: () -> Boolean): State<Boolean> {
     val latestBusy = rememberUpdatedState(busy)

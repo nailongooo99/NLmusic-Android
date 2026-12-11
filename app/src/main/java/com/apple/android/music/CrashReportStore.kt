@@ -11,6 +11,8 @@ import java.io.File
 import java.time.Instant
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.Executors
 
 /** Installs before Activity/Compose/Media3; retains the original Android handler. */
 class NLmusicApplication : Application() {
@@ -21,7 +23,13 @@ class NLmusicApplication : Application() {
 }
 
 internal object CrashReportStore {
-    private val installed = AtomicBoolean(false)
+    private var installedHandler: Thread.UncaughtExceptionHandler? = null
+    @Volatile private var appContext: Context? = null
+    private val phaseRevision = AtomicLong(0)
+    private val phaseWriteScheduled = AtomicBoolean(false)
+    private val phaseWriter = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "NLmusic-crash-phase").apply { isDaemon = true }
+    }
     private val capturing = AtomicBoolean(false)
     private val crumbs = ConcurrentLinkedQueue<String>()
     private fun prefs(context: Context) = context.getSharedPreferences("nlmusic_crash_report", Context.MODE_PRIVATE)
@@ -29,26 +37,67 @@ internal object CrashReportStore {
 
     /** Call only with fixed, non-personal diagnostic phase names, never track or account data. */
     fun phase(label: String) {
-        if (label.length > 100) return
+        if (!label.matches(Regex("[A-Za-z0-9_.-]{1,100}"))) return
         crumbs.add("${Instant.now()} $label")
         while (crumbs.size > 40) crumbs.poll()
+        phaseRevision.incrementAndGet()
+        schedulePhaseWrite()
     }
 
-    fun install(context: Context) {
-        if (!installed.compareAndSet(false, true)) return
-        val app = context.applicationContext
-        val previous = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+    private fun phaseFile(context: Context, pid: Int) = File(context.filesDir, "crash_phases_$pid.txt")
+    private fun schedulePhaseWrite() {
+        val app = appContext ?: return
+        if (!phaseWriteScheduled.compareAndSet(false, true)) return
+        phaseWriter.execute {
+            val revision = phaseRevision.get()
             try {
-                if (capturing.compareAndSet(false, true)) capture(app, thread, error)
-            } catch (_: Throwable) {
-                // Reporting must never swallow or replace the original fatal exception.
+                val store = AtomicFile(phaseFile(app, Process.myPid()))
+                val out = store.startWrite()
+                try {
+                    out.write(crumbs.toList().takeLast(40).joinToString("\n").toByteArray(Charsets.UTF_8))
+                    store.finishWrite(out)
+                } catch (error: Exception) { store.failWrite(out); throw error }
+                app.filesDir.listFiles { file -> file.name.matches(Regex("crash_phases_[0-9]+\\.txt")) }
+                    ?.sortedByDescending { it.lastModified() }?.drop(6)?.forEach { it.delete() }
+            } catch (_: Exception) {
+                // Best-effort diagnostics never interrupt playback or UI rendering.
+            } finally {
+                phaseWriteScheduled.set(false)
+                if (phaseRevision.get() != revision) schedulePhaseWrite()
+            }
+        }
+    }
+
+    @Synchronized fun install(context: Context) {
+        val app = context.applicationContext
+        appContext = app
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        if (installedHandler != null && previous === installedHandler) return
+        val handler = Thread.UncaughtExceptionHandler { thread, error ->
+            try {
+                if (capturing.compareAndSet(false, true)) {
+                    try { capture(app, thread, error) }
+                    catch (_: Throwable) {
+                        // A small independent file helps when allocation or AtomicFile fails.
+                        runCatching {
+                            val now = System.currentTimeMillis()
+                            File(app.filesDir, "last_uncaught_crash_minimal.txt").writeText(
+                                "$now\nNLmusic ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n" +
+                                    "Process PID=${Process.myPid()}\nCaptured: ${Instant.ofEpochMilli(now)}\n" +
+                                    error.javaClass.name + "\n" + error.stackTrace.take(24).joinToString("\n") { "  at $it" },
+                                Charsets.UTF_8)
+                        }
+                    }
+                }
             } finally {
                 if (previous != null) previous.uncaughtException(thread, error)
                 else { Process.killProcess(Process.myPid()); kotlin.system.exitProcess(10) }
             }
         }
-        phase("application.start")
+        val first = installedHandler == null
+        Thread.setDefaultUncaughtExceptionHandler(handler)
+        installedHandler = handler
+        phase(if (first) "application.start" else "application.crash_handler_restored")
     }
 
     private fun device(context: Context): String = buildString {
@@ -99,12 +148,13 @@ internal object CrashReportStore {
     data class Pending(val timestamp: Long, val text: String)
     fun pending(context: Context): Pending? {
         val ack = prefs(context).getLong("acknowledged", 0L)
-        val captured = runCatching {
-            file(context).openRead().bufferedReader().use { input ->
-                val time = input.readLine()?.toLongOrNull() ?: 0L
-                if (time <= ack) null else Pending(time, input.readText().take(160_000))
-            }
-        }.getOrNull()
+        val captured = listOf(file(context), AtomicFile(File(context.filesDir, "last_uncaught_crash_minimal.txt")))
+            .mapNotNull { store -> runCatching {
+                store.openRead().bufferedReader().use { input ->
+                    val time = input.readLine()?.toLongOrNull() ?: 0L
+                    if (time <= ack) null else Pending(time, CrashReportRedaction.clean(input.readText().take(160_000)))
+                }
+            }.getOrNull() }.maxByOrNull { it.timestamp }
         val exit = runCatching {
             context.getSystemService(ActivityManager::class.java)?.getHistoricalProcessExitReasons(context.packageName, 0, 12).orEmpty()
                 .filter { it.timestamp > ack && it.reason in setOf(ApplicationExitInfo.REASON_CRASH,
@@ -112,9 +162,15 @@ internal object CrashReportStore {
                 .maxByOrNull { it.timestamp }
         }.getOrNull()
         // Java crash and OS exit are the same incident when timestamps are close.
-        if (captured != null && (exit == null || exit.timestamp <= captured.timestamp + 120_000)) {
-            val extra = exit?.let { "\nAndroid exit reason=${it.reason}, status=${it.status}, PSS=${it.pss} KiB, RSS=${it.rss} KiB" }.orEmpty()
-            return Pending(maxOf(captured.timestamp, exit?.timestamp ?: 0), captured.text + extra)
+        if (captured != null) {
+            val capturedPid = Regex("(?:pid=|PID=)([0-9]+)").find(captured.text)?.groupValues?.get(1)?.toIntOrNull()
+            val sameIncident = exit != null && capturedPid == exit.pid &&
+                kotlin.math.abs(exit.timestamp - captured.timestamp) <= 120_000L
+            if (sameIncident && exit != null) {
+                return Pending(maxOf(captured.timestamp, exit.timestamp), captured.text +
+                    "\nAndroid exit reason=${exit.reason}, status=${exit.status}, PSS=${exit.pss} KiB, RSS=${exit.rss} KiB")
+            }
+            if (exit == null || captured.timestamp >= exit.timestamp) return captured
         }
         return exit?.let {
             val reason = when (it.reason) {
@@ -123,10 +179,20 @@ internal object CrashReportStore {
                 ApplicationExitInfo.REASON_ANR -> "ANR"
                 else -> "Low memory termination"
             }
-            Pending(it.timestamp, device(context) + "Previous exit: ${Instant.ofEpochMilli(it.timestamp)}\n" +
-                "Reason: $reason (${it.reason})\nStatus: ${it.status}\nProcess: ${it.processName}\n" +
+            val priorPhases = runCatching {
+                AtomicFile(phaseFile(context, it.pid)).openRead().bufferedReader().use { input ->
+                    input.readText().take(8000).lineSequence().filter { line ->
+                        runCatching { Instant.parse(line.substringBefore(' ')).toEpochMilli() <= it.timestamp }.getOrDefault(false)
+                    }.joinToString("\n")
+                }
+            }.getOrDefault("")
+            Pending(it.timestamp, CrashReportRedaction.clean(device(context) +
+                "The device/process/Java heap above are sampled after restart, not at the crash.\n" +
+                "Previous exit: ${Instant.ofEpochMilli(it.timestamp)}\n" +
+                "Reason: $reason (${it.reason})\nStatus: ${it.status}\nPrevious process: ${it.processName} (pid=${it.pid})\n" +
                 "PSS=${it.pss} KiB, RSS=${it.rss} KiB, importance=${it.importance}\n" +
-                "Android did not provide an in-process Java stack for this incident. Raw OS traces are not exported automatically.")
+                "Android did not provide an in-process Java stack for this incident. Raw OS traces are not exported automatically.\n" +
+                "Last persisted non-personal phases (best effort):\n${priorPhases.ifBlank { "Unavailable" }}"))
         }
     }
     fun acknowledge(context: Context, report: Pending) {

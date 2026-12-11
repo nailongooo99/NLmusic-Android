@@ -91,6 +91,7 @@ import kotlinx.coroutines.launch
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.basic.Icon as COUIIcon
 import io.github.suqi8.coui.kmp.basic.IntentSlider
+import io.github.suqi8.coui.kmp.basic.IntentSliderDefaults
 import io.github.suqi8.coui.kmp.basic.IntentSliderPlaybackState
 import io.github.suqi8.coui.kmp.basic.IntentSliderSize
 import io.github.suqi8.coui.kmp.basic.Slider as COUISlider
@@ -155,7 +156,7 @@ internal fun blurArtwork(source: Bitmap): Bitmap {
 }
 
 internal fun sampledColor(bitmap: Bitmap?, darken: Boolean = true): Color {
-    if (bitmap == null || bitmap.width < 1 || bitmap.height < 1) return Color(0xFF55535D)
+    if (bitmap == null || bitmap.isRecycled || bitmap.config == Bitmap.Config.HARDWARE || bitmap.width < 1 || bitmap.height < 1) return Color(0xFF55535D)
     var red = 0; var green = 0; var blue = 0; var count = 0
     for (x in 1..7) for (y in 1..7) {
         val pixel = bitmap.getPixel((bitmap.width - 1) * x / 8, (bitmap.height - 1) * y / 8)
@@ -678,19 +679,33 @@ private fun PlayerLyricsPreview(player: AudioPlayer, lines: List<LyricLine>,
 internal fun PlayerFullLyrics(player: AudioPlayer, lines: List<LyricLine>,
                               translated: Boolean, roman: Boolean, message: String,
                               retry: () -> Unit, seek: (Int) -> Unit, appearance: PlayerLyricPreferences,
-                              song: MusicTrack, artwork: Bitmap?, coverTone: Color, browseEnabled: Boolean = true) {
+                              song: MusicTrack, artwork: Bitmap?, coverTone: Color, browseEnabled: Boolean = true,
+                              modifier: Modifier = Modifier.fillMaxSize(), safeBoundsInRoot: Rect? = null,
+                              stageBoundsInRoot: Rect? = null) {
     val motion = LocalPageMotionAllowed.current
     val position = rememberLyricPosition(player, lines,
         motion && appearance.animation != LyricAnimation.CLASSIC)
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier) {
         val mode = com.github.mytv.music.ui.player.stage.LyricVisualizers.byId(appearance.animation.upstreamId)
-        if (appearance.animation == LyricAnimation.CLASSIC || maxHeight < mode.minTextHeight ||
+        val density = LocalDensity.current
+        val safeHeight = safeBoundsInRoot?.let { with(density) { it.height.toDp() } } ?: maxHeight
+        if (appearance.animation == LyricAnimation.CLASSIC || safeHeight < mode.minTextHeight ||
             (lines.isEmpty() && (!mode.drawsWithoutLyrics || message.isNotBlank()))) {
-            FullLyrics(lines, position, translated, roman, message, retry, seek, appearance, browseEnabled)
+            val rail = safeBoundsInRoot
+            val outer = stageBoundsInRoot
+            if (rail != null && outer != null) {
+                val safeWidth = rail.width.coerceIn(0f, outer.width)
+                val safeHeightPx = rail.height.coerceIn(0f, outer.height)
+                Box(Modifier.offset { IntOffset((rail.left - outer.left).roundToInt(),
+                    (rail.top - outer.top).roundToInt()) }
+                    .size(with(density) { safeWidth.toDp() }, with(density) { safeHeightPx.toDp() })) {
+                    FullLyrics(lines, position, translated, roman, message, retry, seek, appearance, browseEnabled)
+                }
+            } else FullLyrics(lines, position, translated, roman, message, retry, seek, appearance, browseEnabled)
         } else {
             key(song.platform, song.id, mode.id) {
                 UpstreamLyricStage(player, song, lines, position, translated, roman,
-                    appearance, artwork, coverTone, motion, seek, Modifier.fillMaxSize())
+                    appearance, artwork, coverTone, motion, seek, Modifier.fillMaxSize(), safeBoundsInRoot = safeBoundsInRoot)
             }
         }
     }
@@ -1243,7 +1258,13 @@ private fun PlayerSeekControls(player: AudioPlayer, backdrop: Backdrop, chorusSe
     var pendingSeek by remember(duration > 0) { mutableStateOf<Float?>(null) }
     val position = pendingSeek?.let { (it * duration).roundToInt() } ?: player.position
     val ratio = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
-    Box(Modifier.fillMaxWidth()) {
+    // Use the same contrast decision as the full-player backdrop, not the global theme.
+    // A fixed middle-gray unplayed rail remains distinguishable against either veil.
+    val seekInk = playerTextColor()
+    val seekTrack = Color(0xFF777781)
+    // Preserve the native slider and add a subtle local veil even over a self-painted stage.
+    val seekSurface = if (seekInk.luminance() >= .5f) Color(0xFF15151B) else Color(0xFFF4F3F6)
+    Box(Modifier.fillMaxWidth().background(seekSurface.copy(alpha = .86f), RoundedCornerShape(18.dp))) {
         if (LocalColorOsFluidStyle.current) {
             IntentSlider(
                 value = ratio,
@@ -1255,6 +1276,9 @@ private fun PlayerSeekControls(player: AudioPlayer, backdrop: Backdrop, chorusSe
                 playbackState = if (player.playing) IntentSliderPlaybackState.Playing
                     else IntentSliderPlaybackState.Paused,
                 size = IntentSliderSize.Large,
+                colors = IntentSliderDefaults.intentSliderColors(backgroundColor = seekTrack,
+                    progressColor = seekInk, secondaryProgressColor = seekTrack,
+                    thumbColor = seekInk),
                 onValueChangeFinished = {
                     val target = pendingSeek
                     pendingSeek = null
@@ -1262,7 +1286,8 @@ private fun PlayerSeekControls(player: AudioPlayer, backdrop: Backdrop, chorusSe
                 },
             )
         } else {
-            AppSlider(value = ratio, enabled = duration > 0, backdrop = backdrop,
+            GlasmioSlider(value = ratio, enabled = duration > 0, backdrop = backdrop,
+                contrastInk = seekInk,
                 onValueChange = { pendingSeek = it },
                 onValueChangeFinished = {
                     val target = pendingSeek

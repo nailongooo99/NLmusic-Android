@@ -28,11 +28,11 @@ public class BrushRenderPolicyTest {
             < BrushContrastPolicy.luminance(BrushContrastPolicy.shaded(0xFFFFFFFF, .35)));
     }
 
-    @Test public void heavyCaptureOnlyRunsWhenVisibleAndSettled() {
+    @Test public void liveCaptureRemainsVisibleDuringScroll() {
         for(boolean visible : new boolean[]{false,true})
             for(boolean live : new boolean[]{false,true})
                 for(boolean settled : new boolean[]{false,true})
-                    assertEquals(visible && (!live || settled),
+                    assertEquals(visible,
                         GlassRenderPolicy.liveCapture(visible, live, settled));
     }
 }

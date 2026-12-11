@@ -48,6 +48,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import com.github.mytv.music.ui.player.stage.paintsLatent
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.BlurEffect
@@ -194,27 +198,46 @@ internal fun BrushScreen(
             } finally { reportPagerMotion(false) }
         }
         val immersive = coverStyle == "blur" && tracks.isNotEmpty()
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        val stageMode = remember(brushAnimation) {
+            com.github.mytv.music.ui.player.stage.LyricVisualizers.byId(brushAnimation.upstreamId)
+        }
+        var stageBounds by remember { mutableStateOf<Rect?>(null) }
+        val settledSong = tracks.getOrNull(pager.settledPage)
+        var lyricRail by remember(settledSong?.libraryKey) { mutableStateOf<Rect?>(null) }
+        val fullStage = brushAnimation != LyricAnimation.CLASSIC && pageActive && foreground &&
+            !pager.isScrollInProgress && settledSong != null && player.queueOriginTrack?.sameSong(settledSong) == true &&
+            (lyricRail?.width ?: 0f) > 0f && (lyricRail?.height ?: 0f) > 0f && stageBounds != null
+        val ownBackdrop = fullStage && (stageMode.paintsLatent || !stageMode.hostBackground)
+        val stageBackdropActive = immersive || fullStage
+        BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned {
+            val bounds = it.boundsInRoot()
+            if (stageBounds != bounds) stageBounds = bounds
+        }) {
             val currentSong = tracks.getOrNull(pager.currentPage)
-            val bitmap = if (immersive && currentSong != null) {
+            val bitmap = if (stageBackdropActive && currentSong != null) {
                 val cover = rememberArtworkSource(currentSong.cover, currentSong)
                 rememberArtworkBitmap(cover, currentSong, currentSong.title, thumbnailPx = 720)
             } else null
-            val fallback = brushColorsFor(if (immersive) Color(0xFF171516) else LocalGlassColors.current.groupedBackground)
+            val fallback = brushColorsFor(if (stageBackdropActive) Color(0xFF171516) else LocalGlassColors.current.groupedBackground)
             val widthPx = with(androidx.compose.ui.platform.LocalDensity.current) { maxWidth.toPx() }
             val heightPx = with(androidx.compose.ui.platform.LocalDensity.current) { maxHeight.toPx() }
             // Key the initial result to the cover as well as the dimensions. Never show a
             // previous track's sampled palette while the new cover is being decoded.
-            val artworkColors = androidx.compose.runtime.key(bitmap, widthPx, heightPx, fallback) {
+            val artworkColors = androidx.compose.runtime.key(bitmap, widthPx, heightPx, fallback, ownBackdrop) {
                 val result by produceState(BrushArtworkColors(fallback, fallback), bitmap, widthPx, heightPx) {
-                    if (bitmap != null) value = withContext(Dispatchers.Default) {
+                    if (bitmap != null && !ownBackdrop) value = withContext(Dispatchers.Default) {
                         sampleBrushArtwork(bitmap, widthPx, heightPx)
                     }
                 }
                 result
             }
             // Coda DetailArtworkBackground: cover fills the page, while controls keep safe insets.
-            if (immersive) BrushImmersiveBackdrop(bitmap, user.settings.brushBlurStrength)
+            if (stageBackdropActive) BrushImmersiveBackdrop(bitmap, user.settings.brushBlurStrength)
+            if (fullStage && settledSong != null) {
+                BrushLyrics(player, user, player.track ?: settledSong, brushAnimation,
+                    Color.White, modifier = Modifier.matchParentSize(), safeBoundsInRoot = lyricRail,
+                    stageBoundsInRoot = stageBounds, pageArtwork = bitmap)
+            }
             Column(Modifier.fillMaxSize().padding(padding),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -226,7 +249,7 @@ internal fun BrushScreen(
                     Text(if (source == BrushSource.DAILY.key) "${platform.title} · 每日推荐"
                         else chosen?.name ?: BrushSource.entries.firstOrNull { it.key == source }?.label.orEmpty(),
                         modifier = Modifier.weight(1f), style = AppTypography.caption1,
-                        color = if (immersive) artworkColors.top.surface else LocalGlassColors.current.secondaryContent,
+                        color = if (stageBackdropActive) artworkColors.top.surface else LocalGlassColors.current.secondaryContent,
                         textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     CompositionLocalProvider(LocalBrushControlColors provides artworkColors.top) {
                         AppIconButton(onClick = { animationDialog = true }, size = 40.dp, sampleBackdrop = false) {
@@ -300,8 +323,13 @@ internal fun BrushScreen(
                             key = { index -> latestTracks.getOrNull(index)?.libraryKey ?: "unavailable:$index" }) { index ->
                             val track = latestTracks.getOrNull(index) ?: return@VerticalPager
                             BrushHero(track, coverStyle, player, user,
-                                showLyrics = index == pager.settledPage && pageActive && foreground,
+                                showLyrics = index == pager.settledPage && pageActive && foreground && !pager.isScrollInProgress,
                                 lyricAnimation = brushAnimation,
+                                hostedStage = fullStage && index == pager.settledPage,
+                                stageOwnBackdrop = fullStage && index == pager.settledPage,
+                                onLyricBoundsChanged = if (index == pager.settledPage) ({ bounds: Rect ->
+                                    if (lyricRail != bounds) lyricRail = bounds
+                                }) else null,
                                 playing = player.queueOriginTrack?.sameSong(track) == true && player.playing,
                                 onPlay = {
                                     if (player.queueOriginTrack?.sameSong(track) == true) player.toggle()
@@ -317,14 +345,14 @@ internal fun BrushScreen(
                         }
                         Text("${pager.currentPage + 1} / ${tracks.size} · 上下滑动切歌",
                             Modifier.fillMaxWidth().padding(bottom = 4.dp), style = AppTypography.caption2,
-                            textAlign = TextAlign.Center, color = if (immersive) Color.White.copy(alpha = .85f)
+                            textAlign = TextAlign.Center, color = if (stageBackdropActive) Color.White.copy(alpha = .85f)
                             else LocalGlassColors.current.secondaryContent)
                         if (loadingMoreFeed) Text("正在获取更多推荐…", style = AppTypography.caption2,
-                            color = if (immersive) Color.White else LocalGlassColors.current.secondaryContent)
+                            color = if (stageBackdropActive) Color.White else LocalGlassColors.current.secondaryContent)
                         else if (nearEnd && feed.hasMore && qishuiFeedSession != null)
                             AppButton(onClick = { moreRetry++ }, size = GlasmioButtonSize.Small, sampleBackdrop = false) { Text("加载更多推荐") }
                         if (feed.note.isNotBlank()) Text(feed.note, style = AppTypography.caption2,
-                            color = if (immersive) Color.White.copy(alpha = .85f) else LocalGlassColors.current.secondaryContent, maxLines = 2,
+                            color = if (stageBackdropActive) Color.White.copy(alpha = .85f) else LocalGlassColors.current.secondaryContent, maxLines = 2,
                             overflow = TextOverflow.Ellipsis)
                     }
                 } else Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
@@ -433,6 +461,9 @@ private fun BrushHero(
     user: UserData,
     showLyrics: Boolean,
     lyricAnimation: LyricAnimation,
+    hostedStage: Boolean,
+    stageOwnBackdrop: Boolean,
+    onLyricBoundsChanged: ((Rect) -> Unit)?,
     playing: Boolean,
     onPlay: () -> Unit,
     onNext: () -> Unit,
@@ -441,11 +472,11 @@ private fun BrushHero(
     controlColors: BrushControlColors,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()
-        .then(if (style == "blur") Modifier else Modifier.clip(RoundedCornerShape(26.dp))
+        .then(if (style == "blur" || hostedStage) Modifier else Modifier.clip(RoundedCornerShape(26.dp))
             .background(LocalGlassColors.current.groupedBackground))) {
         val width = maxWidth
         val height = maxHeight
-        val ink = if (style == "blur") Color.White else LocalGlassColors.current.content
+        val ink = if (style == "blur" || stageOwnBackdrop) Color.White else LocalGlassColors.current.content
         val compact = height < 300.dp
         Column(Modifier.fillMaxSize().padding(horizontal = if (compact) 12.dp else 20.dp,
             vertical = if (compact) 4.dp else 12.dp),
@@ -464,8 +495,12 @@ private fun BrushHero(
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                if (showLyrics && player.queueOriginTrack?.sameSong(song) == true) {
+            Box(Modifier.fillMaxWidth().weight(1f).then(if (onLyricBoundsChanged != null)
+                Modifier.onGloballyPositioned { onLyricBoundsChanged(it.boundsInRoot()) } else Modifier),
+                contentAlignment = Alignment.Center) {
+                if (hostedStage) {
+                    // Full-screen stage is drawn once below the pager; keep this safe rail empty.
+                } else if (showLyrics && player.queueOriginTrack?.sameSong(song) == true) {
                     BrushLyrics(player, user, player.track ?: song, lyricAnimation, ink)
                 } else Text("歌词将在播放后显示", color = ink.copy(alpha = .75f),
                     style = AppTypography.footnote)

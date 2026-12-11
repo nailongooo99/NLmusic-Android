@@ -64,6 +64,14 @@ internal object MusicSignatures {
         return "eparams=${enc(encrypted.joinToString("") { "%02X".format(it) })}"
     }
 
+    /** myMusic's metadata-only Linux forward search. Uses the existing Linux envelope. */
+    fun neteaseLinuxSearch(params: JSONObject): String {
+        val payload = JSONObject().put("method", "POST")
+            .put("url", "https://music.163.com/api/cloudsearch/pc").put("params", params)
+        val bytes = encrypt(payload.toString().toByteArray(), "rFgB&h#%2?^eDg:Q".toByteArray(), "AES/ECB/PKCS5Padding")
+        return "eparams=${enc(bytes.joinToString("") { "%02X".format(it) })}"
+    }
+
     fun neteaseEapi(path: String, data: JSONObject): String {
         val value = data.toString()
         val hash = md5("nobody${path}use${value}md5forencrypt")

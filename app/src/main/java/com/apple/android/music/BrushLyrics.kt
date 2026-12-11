@@ -2,13 +2,17 @@ package com.apple.android.music
 
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.CancellationException
 
 /** Only the currently playing, visible card subscribes to the shared player clock. */
 @Composable
 internal fun BrushLyrics(player: AudioPlayer, user: UserData, song: MusicTrack,
-                         animation: LyricAnimation, ink: Color) {
+                         animation: LyricAnimation, ink: Color, modifier: Modifier = Modifier.fillMaxSize(),
+                         safeBoundsInRoot: Rect? = null, stageBoundsInRoot: Rect? = null, pageArtwork: android.graphics.Bitmap? = null) {
     val context = LocalContext.current
     var lines by remember(song.platform, song.id) { mutableStateOf<List<LyricLine>>(emptyList()) }
     var note by remember(song.platform, song.id) { mutableStateOf("正在获取歌词…") }
@@ -23,7 +27,7 @@ internal fun BrushLyrics(player: AudioPlayer, user: UserData, song: MusicTrack,
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { note = "歌词加载失败，点击重试" }
     }
-    val bitmap = rememberArtworkBitmap(song.cover, song)
+    val bitmap = if (safeBoundsInRoot != null) pageArtwork else rememberArtworkBitmap(song.cover, song)
     val resolved = player.track?.takeIf { it.sameSong(song) } ?: song
     val (displayLines, displayNote) = remember(resolved, player.duration, player.buffering, lines, note) {
         previewLyrics(resolved, player.duration.toLong(), player.buffering, lines, note)
@@ -31,7 +35,8 @@ internal fun BrushLyrics(player: AudioPlayer, user: UserData, song: MusicTrack,
     CompositionLocalProvider(LocalLyricInk provides ink) {
         PlayerFullLyrics(player, displayLines, user.settings.lyricTranslation,
             user.settings.lyricRomanization, displayNote, { retry++ }, player::seekTo,
-            preferences.copy(animation = animation, coverBackground = false),
-            song, bitmap, remember(bitmap) { sampledColor(bitmap) }, browseEnabled = false)
+            preferences.copy(animation = animation, coverBackground = safeBoundsInRoot != null),
+            song, bitmap, remember(bitmap) { sampledColor(bitmap) }, browseEnabled = false,
+            modifier = modifier, safeBoundsInRoot = safeBoundsInRoot, stageBoundsInRoot = stageBoundsInRoot)
     }
 }

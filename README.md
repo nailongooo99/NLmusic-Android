@@ -1,3 +1,11 @@
+# NLmusic — 多音源、搜索、全屏刷歌与玻璃渲染定向修订
+
+本软件所有代码由 ChatGPT 辅助生成。以本对话上一轮 Lint 热修复源码为基线；保持应用名称、包名 `com.apple.android.music`、Android 13 起、3.4 / 7、Glasmio / COUI 17 设计语言及 R8 Full Release 配置。离线检查已完成；本轮 Android 编译及真机验收尚未完成，未生成新 APK。
+
+[本轮修订、限制、测试与构建指南](docs/NLMUSIC_PLAYBACK_SEARCH_2026-12-11.zh-CN.md)
+
+---
+
 # NLmusic — 播放、刷歌、统计与崩溃诊断定向修订
 
 本软件所有代码由 ChatGPT 辅助生成。保留原包名、Android 13 起、Glasmio/COUI 17、版本 3.4 / 7、R8 Full Release 及原签名发行配置。此为离线回归已检查但尚未通过 Android 编译及真机验收的源码候选，未生成 APK。

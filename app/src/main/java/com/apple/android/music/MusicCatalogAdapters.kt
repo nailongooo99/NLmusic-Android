@@ -154,15 +154,15 @@ internal object MusicCatalogAdapters {
         val file = item.obj("file")
         val album = item.obj("album")
         val mid = item.text("mid", "songmid", "songMid")
-        val mediaMid = file.text("media_mid", "mediaMid").ifBlank { item.text("strMediaMid", "media_mid") }
-        val albumMid = album.text("mid", "albummid").ifBlank { item.text("albummid") }
+        val mediaMid = file.text("media_mid", "mediaMid").ifBlank { item.text("strMediaMid", "media_mid", "mediaMid") }
+        val albumMid = album.text("mid", "albummid").ifBlank { item.text("albummid", "albumMID", "albumMid") }
         val extra = JSONObject().put("songmid", mid).put("songId", item.text("id", "songid"))
             .put("strMediaMid", mediaMid).put("albumMid", albumMid)
             .put("albumId", albumMid).put("albumName", album.text("name", "title").ifBlank { item.text("albumname", "albumName") })
-        quality(extra, "128k", file.optLong("size_128mp3"))
-        quality(extra, "320k", file.optLong("size_320mp3"))
-        quality(extra, "flac", file.optLong("size_flac"))
-        quality(extra, "flac24bit", file.optLong("size_hires"))
+        quality(extra, "128k", file.optLong("size_128mp3", item.optLong("size_128mp3")))
+        quality(extra, "320k", file.optLong("size_320mp3", item.optLong("size_320mp3")))
+        quality(extra, "flac", file.optLong("size_flac", item.optLong("size_flac")))
+        quality(extra, "flac24bit", file.optLong("size_hires", item.optLong("size_hires")))
         val cover = if (albumMid.isNotBlank() && albumMid != "空")
             "https://y.gtimg.cn/music/photo_new/T002R300x300M000${albumMid}.jpg"
         else item.arr("singer").optJSONObject(0)?.text("mid")?.takeIf(String::isNotBlank)
@@ -420,7 +420,7 @@ internal object MusicCatalogAdapters {
                 Platform.QISHUI -> error("汽水搜索使用独立适配器")
             }
             ResultPage(songs.distinctBy { it.platform.key + ":" + it.id }, if (songs.isEmpty() && page == 1)
-                "${platform.title} 没有返回可用歌曲；可能需要更新平台接口" else "",
+                "${platform.title} 未找到匹配歌曲" else "",
                 songs.isNotEmpty(), page, songs.size >= SEARCH_SIZE)
         } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
         catch (e: Exception) {
@@ -428,40 +428,76 @@ internal object MusicCatalogAdapters {
         }
     }
 
-    private fun qqSearch(q: String, page: Int): List<MusicTrack> {
+    private fun checkedSongRows(rows: JSONArray?, decoder: (JSONObject) -> MusicTrack?): List<MusicTrack> {
+        if (rows == null) throw IOException("接口缺少歌曲列表")
+        val tracks = rows.objects().mapNotNull(decoder)
+        if (rows.length() > 0 && tracks.isEmpty()) throw IOException("歌曲字段格式无法识别")
+        return tracks
+    }
+
+    private fun qqSearch(q: String, page: Int): List<MusicTrack> = searchFallback(
+        "LX QQ" to { qqDesktopSearch(q, page) },
+        "Coda/myMusic QQ" to { qqClientSearch(q, page) },
+    )
+
+    private fun qqClientSearch(q: String, page: Int): List<MusicTrack> {
+        val root = json("https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp?format=json&w=${enc(q)}&n=$SEARCH_SIZE&p=$page&t=0",
+            mapOf("Referer" to "https://y.qq.com/portal/player.html", "User-Agent" to "Mozilla/5.0"))
+        if (root.optInt("code", 0) != 0) throw IOException("QQ 客户端搜索返回 code=${root.optInt("code")}")
+        return checkedSongRows(root.obj("data").obj("song").optJSONArray("list"), ::qqTrack)
+    }
+
+    private fun qqDesktopSearch(q: String, page: Int): List<MusicTrack> {
         val guid = buildString { repeat(32) { append("0123456789ABCDEF"[rng.nextInt(16)]) } }
         val searchId = guid + rng.nextInt(100_000).toString().padStart(5, '0')
         val request = JSONObject()
-            .put("comm", JSONObject().put("_channelid", "0").put("ct", "19").put("cv", "2151")
-                .put("guid", "1F70E520B2EAA7D25E11760783C53CA9")
-                .put("tmeAppID", "qqmusic").put("uin", "0"))
+            .put("comm", JSONObject().put("_channelid", "0").put("_os_version", "6.2.9200-2")
+                .put("ct", "19").put("cv", "2151").put("guid", "1F70E520B2EAA7D25E11760783C53CA9")
+                .put("patch", "118").put("psrf_access_token_expiresAt", 0).put("psrf_qqaccess_token", "")
+                .put("psrf_qqopenid", "").put("psrf_qqunionid", "").put("tmeAppID", "qqmusic")
+                .put("tmeLoginType", 0).put("uin", "0").put("wid", "7223299733393904640"))
             .put("music.search.SearchCgiService", JSONObject()
                 .put("module", "music.search.SearchCgiService")
                 .put("method", "DoSearchForQQMusicDesktop")
-                .put("param", JSONObject().put("grp", 1).put("num_per_page", 30)
+                .put("param", JSONObject().put("grp", 1).put("num_per_page", SEARCH_SIZE)
                     .put("page_num", page).put("query", q).put("remoteplace", "txt.newclient.top")
                     .put("search_type", 0).put("searchid", searchId)))
         val root = postJson("https://u.y.qq.com/cgi-bin/musics.fcg?sign=${MusicSignatures.txSign(request.toString())}", request,
             mapOf("User-Agent" to "QQMusic 14090508(android 12)"))
-        val data = root.obj("music.search.SearchCgiService").obj("data").obj("body")
-        return data.obj("song").arr("list").objects().mapNotNull(::qqTrack)
+        val response = root.optJSONObject("music.search.SearchCgiService") ?: root.optJSONObject("req")
+            ?: throw IOException("QQ 搜索缺少响应对象")
+        if (root.optInt("code", -1) != 0 || response.optInt("code", -1) != 0)
+            throw IOException("QQ 搜索返回 code=${root.optInt("code", -1)}/${response.optInt("code", -1)}")
+        val data = response.obj("data")
+        return checkedSongRows(data.obj("body").obj("song").optJSONArray("list")
+            ?: data.obj("song").optJSONArray("list"), ::qqTrack)
     }
 
     private fun wySearch(q: String, page: Int): List<MusicTrack> {
-        val params = JSONObject().put("keyword", q).put("needCorrect", "1").put("channel", "typing")
-            .put("offset", (page - 1) * SEARCH_SIZE).put("scene", "normal")
-            .put("total", page == 1).put("limit", SEARCH_SIZE)
-        val result = runCatching {
-            postForm("https://interface.music.163.com/eapi/batch",
-                MusicSignatures.neteaseEapi("/api/search/song/list/page", params))
-        }.getOrElse {
-            json("https://music.163.com/api/search/get?s=${enc(q)}&type=1&offset=${(page - 1) * SEARCH_SIZE}&limit=$SEARCH_SIZE")
+        val offset = (page - 1) * SEARCH_SIZE
+        val lxParams = JSONObject().put("keyword", q).put("needCorrect", "1").put("channel", "typing")
+            .put("offset", offset).put("scene", "normal").put("total", page == 1).put("limit", SEARCH_SIZE)
+        val cloudParams = JSONObject().put("s", q).put("type", 1).put("offset", offset)
+            .put("limit", SEARCH_SIZE).put("total", page == 1)
+        val headers = mapOf("Referer" to "https://music.163.com/", "Origin" to "https://music.163.com",
+            "User-Agent" to "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/60.0.3112.90 Safari/537.36")
+        fun decode(result: JSONObject): List<MusicTrack> {
+            if (result.optInt("code", -1) != 200) throw IOException("网易云搜索返回 code=${result.optInt("code", -1)}")
+            val resources = result.obj("data").optJSONArray("resources")
+            if (resources != null) return checkedSongRows(resources) { row ->
+                wyTrack(row.obj("baseInfo").obj("simpleSongData"))
+            }
+            return checkedSongRows(result.obj("result").optJSONArray("songs"), ::wyTrack)
         }
-        val rows = result.obj("data").arr("resources").objects().map { row ->
-            row.obj("baseInfo").obj("simpleSongData")
-        }.filter { it.length() > 0 }
-        if (rows.isNotEmpty()) return rows.mapNotNull(::wyTrack)
-        return result.obj("result").arr("songs").objects().mapNotNull(::wyTrack)
+        return searchFallback(
+            "LX 网易云" to { decode(postForm("https://interface.music.163.com/eapi/batch",
+                MusicSignatures.neteaseEapi("/api/search/song/list/page", lxParams), headers)) },
+            "Coda 网易云" to { decode(postForm("https://interface.music.163.com/eapi/cloudsearch/pc",
+                MusicSignatures.neteaseEapi("/api/cloudsearch/pc", cloudParams), headers)) },
+            "myMusic 网易云" to { decode(postForm("https://music.163.com/api/linux/forward",
+                MusicSignatures.neteaseLinuxSearch(cloudParams), headers)) },
+            "网易云公开搜索" to { decode(json("https://music.163.com/api/search/get?s=${enc(q)}&type=1&offset=$offset&limit=$SEARCH_SIZE", headers)) },
+        )
     }
 
     private fun kgSearch(q: String, page: Int): List<MusicTrack> {

@@ -108,7 +108,7 @@ internal fun UpstreamLyricStage(
     val scheme = MaterialTheme.colorScheme
     val glass = LocalGlassColors.current
     val palette = remember(artwork, coverTone, prefs.coverBackground) {
-        if (!prefs.coverBackground || artwork == null || artwork.width < 1 || artwork.height < 1) null
+        if (!prefs.coverBackground || artwork == null || artwork.isRecycled || artwork.config == Bitmap.Config.HARDWARE || artwork.width < 1 || artwork.height < 1) null
         else listOf(coverTone, Color(artwork.getPixel(artwork.width / 4, artwork.height / 4)),
             Color(artwork.getPixel(artwork.width * 3 / 4, artwork.height / 4)),
             Color(artwork.getPixel(artwork.width / 2, artwork.height * 3 / 4)))

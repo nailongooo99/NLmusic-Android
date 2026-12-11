@@ -289,6 +289,21 @@ fun GlasmioSlider(
     backdrop: Backdrop = LocalGlassBackdrop.current,
     onValueChangeFinished: (() -> Unit)? = null,
     onValueChangeCancelled: (() -> Unit)?,
+) = GlasmioSlider(value, onValueChange, modifier, valueRange, enabled, backdrop,
+    onValueChangeFinished, onValueChangeCancelled, contrastInk = null)
+
+/** Explicit foreground contrast for artwork-backed playback controls. */
+@Composable
+fun GlasmioSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    enabled: Boolean = true,
+    backdrop: Backdrop = LocalGlassBackdrop.current,
+    onValueChangeFinished: (() -> Unit)? = null,
+    onValueChangeCancelled: (() -> Unit)?,
+    contrastInk: Color?,
 ) {
     require(value.isFinite()) { "Slider value must be finite." }
     require(valueRange.start.isFinite() && valueRange.endInclusive.isFinite() &&
@@ -299,8 +314,8 @@ fun GlasmioSlider(
     val colors = LocalGlassColors.current
     val appearance = LocalGlassAppearance.current
     val light = !colors.isDark
-    val accent = colors.accent
-    val track = (if (light) {
+    val accent = contrastInk ?: colors.accent
+    val track = if (contrastInk != null) Color(0xFF777781) else (if (light) {
         Color(0xFF787878).copy(alpha = 0.20f)
     } else {
         Color(0xFF787880).copy(alpha = 0.36f)
@@ -391,7 +406,7 @@ fun GlasmioSlider(
             animation.release()
         }
         val thumbBackdrop = rememberCombinedBackdrop(backdrop, trackBackdrop)
-        val thumbGlassModifier = remember(thumbBackdrop, animation, appearance, colors.isDark, accent) {
+        val thumbGlassModifier = remember(thumbBackdrop, animation, appearance, colors.isDark, accent, contrastInk) {
             Modifier.drawPlainBackdrop(
                 backdrop = if (appearance.usesBackdrop) thumbBackdrop else emptyBackdrop(),
                 shape = { Capsule() },
@@ -406,7 +421,8 @@ fun GlasmioSlider(
                     }
                 },
                 onDrawSurface = {
-                    if (appearance.reduceTransparency) drawRect(Color.White)
+                    if (appearance.reduceTransparency) drawRect(contrastInk ?: Color.White)
+                    else if (contrastInk != null) drawRect(contrastInk.copy(alpha = .32f))
                 },
             )
         }
