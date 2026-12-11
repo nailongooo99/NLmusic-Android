@@ -18,6 +18,7 @@ import java.util.concurrent.Executors
 class NLmusicApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        runCatching { RuntimeLog.install(this) }
         CrashReportStore.install(this)
     }
 }
@@ -38,6 +39,7 @@ internal object CrashReportStore {
     /** Call only with fixed, non-personal diagnostic phase names, never track or account data. */
     fun phase(label: String) {
         if (!label.matches(Regex("[A-Za-z0-9_.-]{1,100}"))) return
+        RuntimeLog.event("phase", label)
         crumbs.add("${Instant.now()} $label")
         while (crumbs.size > 40) crumbs.poll()
         phaseRevision.incrementAndGet()
@@ -76,7 +78,10 @@ internal object CrashReportStore {
         val handler = Thread.UncaughtExceptionHandler { thread, error ->
             try {
                 if (capturing.compareAndSet(false, true)) {
-                    try { capture(app, thread, error) }
+                    try {
+                        runCatching { RuntimeLog.error("crash", "uncaught exception", error) }
+                        capture(app, thread, error)
+                    }
                     catch (_: Throwable) {
                         // A small independent file helps when allocation or AtomicFile fails.
                         runCatching {
@@ -133,6 +138,8 @@ internal object CrashReportStore {
                 e.cause?.let { trace(it, level + 1, "Caused by: ") }
             }
             trace(error, 0, "")
+            appendLine("Recent application diagnostic events (in memory):")
+            RuntimeLog.recentInMemory(40).forEach { appendLine(it) }
             appendLine("Recent non-personal phases:")
             crumbs.toList().takeLast(40).forEach { appendLine(it) }
             appendLine("User credentials, arbitrary exception messages, track names and network payloads omitted. Structural JVM error detail may be included.")

@@ -237,10 +237,12 @@ internal class MusicAccountVault(private val context: Context) {
     suspend fun syncNeteaseLibrary() {
         val provider = MusicAccountProvider.NETEASE
         val previous = records[provider]?.takeIf { it.enabled } ?: return
+        RuntimeLog.event("account.sync", "platform=wy validation started")
         val session = NeteaseAccountSession(context, previous.cookie)
         val profile = try { withContext(Dispatchers.IO) { session.profile() } }
             catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) {
+            catch (error: Exception) {
+                RuntimeLog.error("account.sync", "platform=wy validation failed", error)
                 if (records[provider] === previous) neteaseLibrary = NeteaseAccountLibrary(
                     status = "网易云账号验证失败，请重新登录")
                 return
@@ -255,6 +257,7 @@ internal class MusicAccountVault(private val context: Context) {
         if (records[provider] !== previous || !previous.enabled) return
         val cookie = session.authenticatedCookie()
         if (previous.profile != profile || previous.cookie != cookie) saveNeteaseAccount(cookie, profile)
+        RuntimeLog.event("account.sync", "platform=wy playlists=${lists?.size ?: -1} history=${history?.size ?: -1}")
         val old = neteaseLibrary
         neteaseLibrary = NeteaseAccountLibrary(lists ?: old.playlists, history ?: old.history,
             if (lists == null || history == null) "部分账号数据同步失败，保留上次已验证的数据" else "账号数据已同步")
@@ -298,9 +301,11 @@ internal class MusicAccountVault(private val context: Context) {
     suspend fun syncQishuiLibrary() {
         val provider = MusicAccountProvider.QISHUI
         val previous = records[provider]?.takeIf { it.enabled && it.profile != null } ?: return
+        RuntimeLog.event("account.sync", "platform=qs validation started")
         val profile = try { withContext(Dispatchers.IO) { QishuiProvider.profile(previous.cookie) } }
             catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) {
+            catch (error: Exception) {
+                RuntimeLog.error("account.sync", "platform=qs validation failed", error)
                 if (records[provider] === previous) qishuiLibrary = qishuiLibrary.copy(
                     status = "账号验证暂不可用，请检查网络或重新登录")
                 return
@@ -318,6 +323,7 @@ internal class MusicAccountVault(private val context: Context) {
             return
         }
         if (profile != previous.profile) saveQishuiAccount(previous.cookie, profile)
+        RuntimeLog.event("account.sync", "platform=qs playlists=${lists?.size ?: -1} history=${history?.size ?: -1}")
         qishuiLibrary = NeteaseAccountLibrary(lists ?: qishuiLibrary.playlists,
             history ?: qishuiLibrary.history,
             if (lists == null || history == null) "部分数据同步失败，保留已验证快照" else "账号数据已同步")
@@ -340,11 +346,13 @@ internal class MusicAccountVault(private val context: Context) {
     suspend fun syncAdditionalLibrary(provider: MusicAccountProvider) {
         if (provider != MusicAccountProvider.QQ) return
         val previous = records[provider]?.takeIf { it.enabled && it.profile != null } ?: return
+        RuntimeLog.event("account.sync", "platform=tx validation started")
         val oldProfile = previous.profile ?: return
         val profile = try {
             withContext(Dispatchers.IO) { QQAccountData.profile(previous.cookie) }
         } catch (cancel: CancellationException) { throw cancel }
-        catch (_: Exception) {
+        catch (error: Exception) {
+            RuntimeLog.error("account.sync", "platform=tx validation failed", error)
             if (records[provider] === previous) {
                 additionalLibraries[provider] = (additionalLibraries[provider] ?: NeteaseAccountLibrary())
                     .copy(status = "账号验证暂不可用，请检查网络或重新扫码")
@@ -362,6 +370,7 @@ internal class MusicAccountVault(private val context: Context) {
         currentCoroutineContext().ensureActive()
         if (records[provider] !== previous || profile.id != oldProfile.id) return
         if (profile != oldProfile) saveAdditionalAccount(provider, previous.cookie, profile)
+        RuntimeLog.event("account.sync", "platform=tx playlists=${lists?.size ?: -1} ranks=${ranks?.size ?: -1}")
         val old = additionalLibraries[provider] ?: NeteaseAccountLibrary()
         additionalLibraries[provider] = NeteaseAccountLibrary(
             lists ?: old.playlists, old.history,

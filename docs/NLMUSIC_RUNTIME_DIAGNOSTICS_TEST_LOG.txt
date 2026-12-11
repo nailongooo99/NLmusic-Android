@@ -1,0 +1,250 @@
+实际执行记录（包括修正前的一次源码断言失败及通过的最终复测）
+
+$ node tests/check_user_api_bridge.js
+exit=0
+PASS LX standard status-free init, song/quality mapping, signed HTTP+HTTPS URLs, POST callback and binary response
+
+$ node tests/check_lx_bridge_refresh.js
+exit=0
+PASS LX raw script, new script instance, callback this, cancel/duplicate response, HTTP status, syntax/rejection, oversized request fixtures
+
+$ python3 -S tests/check_lx_playback_pipeline.py
+exit=1
+PASS AndroidManifest.xml parses and permits LX HTTP media
+PASS LX standard inited event accepted without status field
+PASS LX sources validated by advertised action and quality
+PASS actual HTTP(S) music URL is not rewritten
+PASS private/local music hosts rejected
+PASS configured user/cloud group order
+PASS cloud Markdown links and cached plain JS URLs both parsed
+PASS HTTPS-only source JS downloads
+PASS HTTP source API GET/POST form and multipart supported
+PASS binary source HTTP response round-trips as bytes
+PASS source callback response includes url, source, and type
+PASS failed expired URL is not reused
+PASS cloud refresh bounded to one retry
+PASS same-URL cloud update invalidates script cache and WebView
+FAIL foreground playback does not wait for the interaction gate
+PASS source failures are surfaced after initialization
+PASS outer budget uses shared resolution policy
+PASS cross-platform alternatives require song/artist/duration match
+PASS NetEase 128/320/FLAC quality maps to actual request levels
+PASS Media3 accepts HTTP(S) and evicts invalid cache
+PASS Kotlin error diagnostics support HTTP status
+PASS original readme prompt untouched
+Traceback (most recent call last):
+  File [35m"/tmp/nlmusic_runtime_x4asqxza/tests/check_lx_playback_pipeline.py"[0m, line [35m41[0m, in [35m<module>[0m
+    assert [31mall[0m[1;31m(checks.values())[0m, 'Playback-chain regression detected'
+           [31m~~~[0m[1;31m^^^^^^^^^^^^^^^^^[0m
+[1;35mAssertionError[0m: [35mPlayback-chain regression detected[0m
+
+$ python3 -S tests/check_targeted_update.py
+exit=0
+PASS mine platform persisted
+PASS brush settings persisted
+PASS brush active-track identity and bounded feed memory
+PASS brush lyric stage reused
+PASS full-window stage and measured rail
+PASS stage honors explicit text palette
+PASS fixed save header
+PASS bounded feed pagination
+PASS no public substitution for authenticated recommendation
+PASS home preference mode routed
+PASS welfare current session and explicit eligibility
+PASS cache URL bytes isolated
+PASS private media and playlists not cached
+PASS merge history without double-counting ranks
+PASS wall preview/export share tile generator
+PASS multiple qualities use one source traversal
+PASS new COUI glyphs are not generic info
+PASS minimum SDK/R8 preserved
+18 targeted source-level assertions passed.
+
+$ python3 -S tests/check_runtime_diagnostics.py
+exit=0
+PASS exact nested R8 bridge
+PASS bounded continuous worker dispatch
+PASS per-quality timeout not outer cancellation
+PASS cold script download cancellable
+PASS foreground cancels speculative lookup
+PASS bounded 1000 events
+PASS snapshot and disk write outside Compose
+PASS independent process log files
+PASS privacy rules present
+PASS TXT export with SAF
+PASS lazy log display
+PASS large scrollable banners for both UI styles
+PASS existing release guarantees
+PASS 13 source-level runtime diagnostics assertions (not an Android compile).
+
+$ python3 -S tests/check_github_release.py
+exit=0
+PASS valid_tag
+PASS valid_manual_branch
+PASS colon_uppercase_fingerprint
+PASS missing_secret
+PASS malformed_base64
+PASS missing_fingerprint
+PASS malformed_fingerprint
+PASS wrong_original_certificate
+PASS wrong_keystore_password
+PASS wrong_alias
+PASS gradle_failed
+PASS missing_r8_mapping
+PASS wrong_application_id
+PASS wrong_tag
+PASS apk_verification_failure
+PASS wrong_apk_certificate
+PASS extra_apk_signer
+17 offline release orchestration cases passed (mocked Gradle/apksigner).
+
+$ bash ./gradlew :app:compileDebugKotlin :app:testDebugUnitTest :app:lintDebug :app:assembleRelease --console=plain
+exit=1
+Downloading https://services.gradle.org/distributions/gradle-9.6.0-bin.zip
+
+Exception in thread "main" java.net.UnknownHostException: services.gradle.org
+	at java.base/sun.nio.ch.NioSocketImpl.connect(NioSocketImpl.java:567)
+	at java.base/java.net.SocksSocketImpl.connect(SocksSocketImpl.java:327)
+	at java.base/java.net.Socket.connect(Socket.java:751)
+	at java.base/sun.security.ssl.SSLSocketImpl.connect(SSLSocketImpl.java:304)
+	at java.base/sun.net.NetworkClient.doConnect(NetworkClient.java:178)
+	at java.base/sun.net.www.http.HttpClient.openServer(HttpClient.java:539)
+	at java.base/sun.net.www.http.HttpClient.openServer(HttpClient.java:644)
+	at java.base/sun.net.www.protocol.https.HttpsClient.<init>(HttpsClient.java:265)
+	at java.base/sun.net.www.protocol.https.HttpsClient.New(HttpsClient.java:378)
+	at java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.getNewHttpClient(AbstractDelegateHttpsURLConnection.java:196)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.plainConnect0(HttpURLConnection.java:1260)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.plainConnect(HttpURLConnection.java:1146)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.connect(HttpURLConnection.java:1075)
+	at java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.connect(AbstractDelegateHttpsURLConnection.java:181)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream0(HttpURLConnection.java:1707)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream(HttpURLConnection.java:1632)
+	at java.base/sun.net.www.protocol.https.HttpsURLConnectionImpl.getInputStream(HttpsURLConnectionImpl.java:223)
+	at org.gradle.wrapper.Download.downloadInternal(Download.java:87)
+	at org.gradle.wrapper.Download.download(Download.java:67)
+	at org.gradle.wrapper.Install$1.call(Install.java:68)
+	at org.gradle.wrapper.Install$1.call(Install.java:48)
+	at org.gradle.wrapper.ExclusiveFileAccessManager.access(ExclusiveFileAccessManager.java:69)
+	at org.gradle.wrapper.Install.createDist(Install.java:48)
+	at org.gradle.wrapper.WrapperExecutor.execute(WrapperExecutor.java:107)
+	at org.gradle.wrapper.GradleWrapperMain.main(GradleWrapperMain.java:63)
+
+$ python3 -S tests/check_lx_playback_pipeline.py
+exit=0
+PASS AndroidManifest.xml parses and permits LX HTTP media
+PASS LX standard inited event accepted without status field
+PASS LX sources validated by advertised action and quality
+PASS actual HTTP(S) music URL is not rewritten
+PASS private/local music hosts rejected
+PASS configured user/cloud group order
+PASS cloud Markdown links and cached plain JS URLs both parsed
+PASS HTTPS-only source JS downloads
+PASS HTTP source API GET/POST form and multipart supported
+PASS binary source HTTP response round-trips as bytes
+PASS source callback response includes url, source, and type
+PASS failed expired URL is not reused
+PASS cloud refresh bounded to one retry
+PASS same-URL cloud update invalidates script cache and WebView
+PASS foreground playback does not wait for the interaction gate
+PASS source failures are surfaced after initialization
+PASS outer budget uses shared resolution policy
+PASS cross-platform alternatives require song/artist/duration match
+PASS NetEase 128/320/FLAC quality maps to actual request levels
+PASS Media3 accepts HTTP(S) and evicts invalid cache
+PASS Kotlin error diagnostics support HTTP status
+PASS original readme prompt untouched
+PASS 22 offline LX playback pipeline checks; live licensed source still required.
+
+$ node tests/check_user_api_bridge.js
+exit=0
+PASS LX standard status-free init, song/quality mapping, signed HTTP+HTTPS URLs, POST callback and binary response
+
+$ node tests/check_lx_bridge_refresh.js
+exit=0
+PASS LX raw script, new script instance, callback this, cancel/duplicate response, HTTP status, syntax/rejection, oversized request fixtures
+
+$ python3 -S tests/check_lx_playback_pipeline.py
+exit=0
+PASS AndroidManifest.xml parses and permits LX HTTP media
+PASS LX standard inited event accepted without status field
+PASS LX sources validated by advertised action and quality
+PASS actual HTTP(S) music URL is not rewritten
+PASS private/local music hosts rejected
+PASS configured user/cloud group order
+PASS cloud Markdown links and cached plain JS URLs both parsed
+PASS HTTPS-only source JS downloads
+PASS HTTP source API GET/POST form and multipart supported
+PASS binary source HTTP response round-trips as bytes
+PASS source callback response includes url, source, and type
+PASS failed expired URL is not reused
+PASS cloud refresh bounded to one retry
+PASS same-URL cloud update invalidates script cache and WebView
+PASS foreground playback does not wait for the interaction gate
+PASS source failures are surfaced after initialization
+PASS outer budget uses shared resolution policy
+PASS cross-platform alternatives require song/artist/duration match
+PASS NetEase 128/320/FLAC quality maps to actual request levels
+PASS Media3 accepts HTTP(S) and evicts invalid cache
+PASS Kotlin error diagnostics support HTTP status
+PASS original readme prompt untouched
+PASS 22 offline LX playback pipeline checks; live licensed source still required.
+
+$ python3 -S tests/check_targeted_update.py
+exit=0
+PASS mine platform persisted
+PASS brush settings persisted
+PASS brush active-track identity and bounded feed memory
+PASS brush lyric stage reused
+PASS full-window stage and measured rail
+PASS stage honors explicit text palette
+PASS fixed save header
+PASS bounded feed pagination
+PASS no public substitution for authenticated recommendation
+PASS home preference mode routed
+PASS welfare current session and explicit eligibility
+PASS cache URL bytes isolated
+PASS private media and playlists not cached
+PASS merge history without double-counting ranks
+PASS wall preview/export share tile generator
+PASS multiple qualities use one source traversal
+PASS new COUI glyphs are not generic info
+PASS minimum SDK/R8 preserved
+18 targeted source-level assertions passed.
+
+$ python3 -S tests/check_runtime_diagnostics.py
+exit=0
+PASS exact nested R8 bridge
+PASS bounded continuous worker dispatch
+PASS per-quality timeout not outer cancellation
+PASS cold script download cancellable
+PASS foreground cancels speculative lookup
+PASS bounded 1000 events
+PASS snapshot and disk write outside Compose
+PASS independent process log files
+PASS privacy rules present
+PASS TXT export with SAF
+PASS lazy log display
+PASS large scrollable banners for both UI styles
+PASS existing release guarantees
+PASS 13 source-level runtime diagnostics assertions (not an Android compile).
+
+$ python3 -S tests/check_github_release.py
+exit=0
+PASS valid_tag
+PASS valid_manual_branch
+PASS colon_uppercase_fingerprint
+PASS missing_secret
+PASS malformed_base64
+PASS missing_fingerprint
+PASS malformed_fingerprint
+PASS wrong_original_certificate
+PASS wrong_keystore_password
+PASS wrong_alias
+PASS gradle_failed
+PASS missing_r8_mapping
+PASS wrong_application_id
+PASS wrong_tag
+PASS apk_verification_failure
+PASS wrong_apk_certificate
+PASS extra_apk_signer
+17 offline release orchestration cases passed (mocked Gradle/apksigner).

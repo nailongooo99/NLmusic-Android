@@ -39,6 +39,7 @@ class RemoteSources(context: Context) {
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (!force && lastSuccessMs > 0L && now - lastSuccessMs < 30_000L && entries.isNotEmpty())
                     return@withLock true
+                RuntimeLog.event("source.index", "refresh force=$force cached=${entries.size} revision=$revision")
                 try {
                     val request = Request.Builder().url(indexUrl)
                         .header("User-Agent", "NLmusic/Android LX UserApi")
@@ -49,6 +50,7 @@ class RemoteSources(context: Context) {
                         .build().newCall(request).execute().use { response ->
                             if (!response.isSuccessful) {
                                 lastRefreshIssue = "云端音源清单返回 HTTP ${response.code}"
+                                RuntimeLog.event("source.index", "HTTP=${response.code} cacheRetained=${entries.size}")
                                 return@withLock false
                             }
                             val body = response.body ?: throw java.io.IOException("云端音源清单为空")
@@ -59,10 +61,12 @@ class RemoteSources(context: Context) {
                             val parsed = parseIndex(bytes.toString(Charsets.UTF_8))
                             if (parsed.isEmpty()) {
                                 lastRefreshIssue = "云端音源清单没有有效 HTTPS .js 地址"
+                                RuntimeLog.event("source.index", "no valid script links; retained=${entries.size}")
                                 return@withLock false
                             }
                             entries = parsed
                             revision++
+                            RuntimeLog.event("source.index", "HTTP=${response.code} entries=${parsed.size} revision=$revision")
                             lastSuccessMs = android.os.SystemClock.elapsedRealtime()
                             lastRefreshIssue = ""
                             prefs.edit().putString("urls", parsed.joinToString("\n")).apply()
@@ -70,6 +74,7 @@ class RemoteSources(context: Context) {
                         }
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (error: Exception) {
+                    RuntimeLog.error("source.index", "refresh failed retained=${entries.size}", error)
                     lastRefreshIssue = "云端音源清单访问失败：" + (error.javaClass.simpleName)
                     false
                 }

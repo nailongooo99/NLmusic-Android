@@ -96,6 +96,7 @@ internal object MusicCatalogAdapters {
                     }
                 }
                 val code = c.responseCode
+                RuntimeLog.event("metadata.http", "method=$verb HTTP=$code foreground=$foregroundPlayback attempt=${attempt + 1}")
                 if (code in setOf(301, 302, 303, 307, 308)) {
                     if (attempt == maxAttempts - 1) throw IOException("重定向次数过多")
                     val from = URL(target)

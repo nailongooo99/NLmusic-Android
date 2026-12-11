@@ -323,6 +323,13 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         schedulePreload()
     }
 
+    internal fun cancelSpeculativeSourceLookup() {
+        if (preloadJob?.isActive == true) {
+            RuntimeLog.event("playback.preload", "cancelled for foreground playback")
+            clearPreload()
+        }
+    }
+
     private fun clearPreload() {
         failedStageKey = null
         preloadJob?.cancel()
@@ -333,6 +340,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
 
     /** When disabled, only just-in-time transition preparation may resolve the next track. */
     private fun schedulePreload(justInTime: Boolean = false) {
+        if (MusicRuntime.resolving) return
         val current = track ?: return
         val settings = library.settings
         if (!settings.preloadNext && !justInTime) return
@@ -554,6 +562,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         get() = messageState
         private set(value) {
             messageState = value
+            if (value.isNotBlank()) RuntimeLog.event("playback.notice", RuntimeLogText.clean(value))
             statusEvents.trySend(value)
         }
 
@@ -714,6 +723,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             player.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
                     if (engine !== player) return
+                    RuntimeLog.event("playback.media3", "platform=${song.platform.key} state=$state")
                     buffering = state == Player.STATE_BUFFERING
                     if (state == Player.STATE_BUFFERING) armBufferingTimeout()
                     else clearBufferingTimeout()
@@ -776,6 +786,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                         library.statistics.observe(track, isPlaying, duration.toLong())
                     }
                     playing = isPlaying
+                    RuntimeLog.event("playback.media3", "platform=${song.platform.key} isPlaying=$isPlaying")
                     qishuiReporter.observe(song, isPlaying, player.currentPosition.coerceAtLeast(0L),
                         player.duration.takeIf { it > 0L } ?: duration.toLong())
                     if (!isPlaying && overlap != null) staged?.player?.pause()
@@ -792,6 +803,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                     refreshProgress() // LX retries URLs from the current playback position.
                     message = describeFailure(error, local)
                     // Keep the diagnostic in logcat rather than erasing the underlying error.
+                    RuntimeLog.error("playback.media3", "platform=${song.platform.key} error=${error.errorCodeName} HTTP=${httpStatus(error)} local=$local", error)
                     Log.e("NailongPlayback", "${error.errorCodeName} status=${httpStatus(error)} local=$local", error)
                     if (!local) nextScope.launch(Dispatchers.IO) {
                         MusicResourceCache.invalidateAudioUrl(context, song.playableUri)
@@ -861,6 +873,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             MediaPlaybackService.notifyPlayerChanged()
             true
         } catch (error: Exception) {
+            RuntimeLog.error("playback.media3", "platform=${song.platform.key} start failed local=$local", error)
             Log.e("NailongPlayback", "Failed to start ${if (local) "SAF" else "online"} playback", error)
             releaseEngine()
             message = "播放初始化失败：${error.message?.take(125) ?: "未知错误"}"

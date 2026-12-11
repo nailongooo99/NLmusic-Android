@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
@@ -29,6 +32,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
@@ -951,10 +955,10 @@ internal fun ColorOsStatusBanner(
     COUICard(
         modifier = modifier.clip(shape).then(blur).border(1.dp, COUITheme.colorScheme.divider, shape),
         cornerRadius = 24.dp,
-        insideMargin = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         colors = CardDefaults.defaultColors(color = if (provider != null) Color.Transparent else COUITheme.colorScheme.card),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.Top) {
             Box(Modifier.size(22.dp).clip(CircleShape)
                 .border(1.dp, COUITheme.colorScheme.primary, CircleShape),
                 contentAlignment = Alignment.Center) {
@@ -963,13 +967,13 @@ internal fun ColorOsStatusBanner(
                 else Text("i", style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.primary)
             }
             Spacer(Modifier.width(9.dp))
-            Text(message, modifier = Modifier.weight(1f), style = COUITheme.textStyles.bodyS,
-                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            Text(message, modifier = Modifier.weight(1f).heightIn(max = 180.dp)
+                .verticalScroll(key(message) { rememberScrollState() }), style = COUITheme.textStyles.bodyM,
                 color = COUITheme.colorScheme.labelPrimary)
-            Spacer(Modifier.width(6.dp))
-            IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)
+            Spacer(Modifier.width(8.dp))
+            IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)
                 .border(1.dp, COUITheme.colorScheme.divider, CircleShape), material = false,
-                minWidth = 32.dp, minHeight = 32.dp) {
+                minWidth = 48.dp, minHeight = 48.dp) {
                 Icon(COUIIcons.Basic.Close, "关闭提示", tint = COUITheme.colorScheme.labelSecondary,
                     modifier = Modifier.size(16.dp))
             }

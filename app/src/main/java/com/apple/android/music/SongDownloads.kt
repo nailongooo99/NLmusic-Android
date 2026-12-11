@@ -150,11 +150,13 @@ internal object SongDownloads {
         val id = key(song)
         if (id in jobs) return
         val captured = settings.copy()
+        RuntimeLog.event("download", "platform=${song.platform.key} quality=${captured.quality} queued")
         requests[id] = Request(song.copy(playableUri = ""), captured)
         states[id] = SongDownloadTask(song.title, captured.quality)
         persist(id)
         val published = AtomicReference<Pair<String, List<String>>?>(null)
         fun finish(saved: Pair<String, List<String>>) {
+            RuntimeLog.event("download", "platform=${song.platform.key} completed warnings=${saved.second.size}")
             val result = "已保存：${saved.first}" + saved.second.takeIf { it.isNotEmpty() }
                 ?.joinToString(prefix = "\n", separator = "；").orEmpty()
             states[id]?.let { states[id] = it.copy(status = DownloadStatus.COMPLETED, message = result, speed = 0) }
@@ -173,6 +175,7 @@ internal object SongDownloads {
                 persist(id)
                 throw cancel
             } catch (error: Exception) {
+                RuntimeLog.error("download", "platform=${song.platform.key} failed", error)
                 val message = (error.localizedMessage ?: "下载失败").take(200)
                 states[id]?.let { states[id] = it.copy(status = DownloadStatus.ERROR, message = message, speed = 0) }
                 persist(id)

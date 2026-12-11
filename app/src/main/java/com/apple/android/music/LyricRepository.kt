@@ -127,6 +127,7 @@ internal object LyricRepository {
             if (match.lines.isNotEmpty()) memory[cacheKey] = CachedLyrics(System.currentTimeMillis(), match)
             while (memory.size > 60) memory.remove(memory.keys.first())
         }
+        RuntimeLog.event("lyrics", "platform=${song.platform.key} lines=${match.lines.size} diskCache=${disk != null} alternate=${match.alternate != null}")
         return match
     }
 

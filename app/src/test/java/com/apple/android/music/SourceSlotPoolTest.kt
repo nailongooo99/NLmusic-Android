@@ -48,6 +48,27 @@ class SourceSlotPoolTest {
             assertNull(firstSourceResult(listOf(1, 2), { it }, { false }, {}))
         }
     }
+    @Test fun freeWorkerStartsNextCandidateWithoutWaitingForSlowSibling() = runBlocking {
+        withTimeout(5000L) {
+            val permits = kotlinx.coroutines.sync.Semaphore(2)
+            val slowStarted = CompletableDeferred<Unit>()
+            val slowCancelled = CompletableDeferred<Unit>()
+            val result = firstSourceResult(listOf("slow", "failed", "good"), attempt = { value ->
+                permits.acquire()
+                try {
+                    when (value) {
+                        "slow" -> try { slowStarted.complete(Unit); awaitCancellation() }
+                            finally { slowCancelled.complete(Unit) }
+                        "failed" -> { slowStarted.await(); "failed" }
+                        else -> "good"
+                    }
+                } finally { permits.release() }
+            }, succeeds = { it == "good" }, onFailure = {})
+            assertEquals("good", result)
+            assertTrue(slowCancelled.isCompleted)
+        }
+    }
+
     @Test fun metadataSearchFallbackUsesEmptyAndErrorBranches() {
         val calls = mutableListOf<String>()
         assertEquals(listOf(1), searchFallback("empty" to { calls.add("empty"); emptyList<Int>() },

@@ -12,6 +12,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -169,6 +171,35 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
                 onDisclaimer: () -> Unit, onLicense: () -> Unit, onPrivacy: () -> Unit) {
     val context = LocalContext.current
     val refreshRate = LocalAppFrameRate.current
+    val scope = rememberCoroutineScope()
+    var logsExpanded by remember { mutableStateOf(false) }
+    var logRows by remember { mutableStateOf(emptyList<String>()) }
+    var exportStatus by remember { mutableStateOf("") }
+    var exporting by remember { mutableStateOf(false) }
+    LaunchedEffect(logsExpanded) {
+        if (logsExpanded) while (true) {
+            logRows = withContext(Dispatchers.IO) { RuntimeLog.snapshot() }
+            delay(1500L)
+        }
+    }
+    val logExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) scope.launch {
+            exporting = true
+            try {
+                withContext(Dispatchers.IO) {
+                    val text = RuntimeLog.exportText()
+                    val out = context.contentResolver.openOutputStream(uri, "wt")
+                        ?: error("无法打开目标文件")
+                    out.bufferedWriter(Charsets.UTF_8).use { it.write(text) }
+                }
+                exportStatus = "运行日志已导出"
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (error: Exception) {
+                RuntimeLog.error("diagnostics.export", "export failed", error)
+                exportStatus = "运行日志导出失败，请重试"
+            } finally { exporting = false }
+        }
+    }
     val version = remember(context) {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: BuildConfig.VERSION_NAME
     }
@@ -196,6 +227,36 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
                 AppListRow("联系方式", subtitle = "nailong1229@icloud.com",
                     onClick = { openSafeLink(context, "mailto:nailong1229@icloud.com") },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
+            }
+        }
+        item { AppPreferenceGroupTitle("运行诊断") }
+        item {
+            AppGroupedList {
+                AppListRow("全局运行日志", subtitle = "最近 1000 条 · 本机保存 · 可展开查看",
+                    detail = if (logsExpanded) "收起" else "展开", showTopSeparator = false,
+                    onClick = { logsExpanded = !logsExpanded })
+                AppListRow("导出运行日志（TXT）", subtitle = "导出时读取最新记录",
+                    onClick = { if (!exporting) logExporter.launch("NLmusic-runtime-${System.currentTimeMillis()}.txt") },
+                    leading = { AppIcon("square.and.arrow.up", null) })
+            }
+        }
+        item {
+            Text("记录播放、音源调度、HTTP 状态、搜索、账号验证、应用生命周期与异常等诊断事件。日志不自动上传；敏感字段及链接脱敏，不保存请求或响应原文。应用日志不等同于 Android 全系统 Logcat。",
+                style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
+        }
+        if (exportStatus.isNotBlank()) item {
+            Text(exportStatus, style = AppTypography.subheadline, color = LocalGlassColors.current.content)
+        }
+        if (logsExpanded) {
+            item {
+                Text("最近 ${logRows.size} / 1000 条 · 最新在前 · 每 1.5 秒更新",
+                    style = AppTypography.subheadline, color = LocalGlassColors.current.content)
+            }
+            items(logRows.asReversed()) { line ->
+                SelectionContainer {
+                    Text(line, modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                        style = AppTypography.footnote, color = LocalGlassColors.current.content)
+                }
             }
         }
         item { AppPreferenceGroupTitle("协议与声明") }

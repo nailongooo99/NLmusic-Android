@@ -55,6 +55,7 @@ object MusicRuntime {
 
     fun onForegroundChanged(context: Context, foreground: Boolean) {
         isForeground = foreground
+        RuntimeLog.event("lifecycle", "foreground=$foreground")
         backgroundWarmup?.cancel()
         backgroundWarmup = null
         if (!foreground) backgroundWarmup = scope.launch {
@@ -245,13 +246,10 @@ object MusicRuntime {
             }
         }
         try {
-            for (quality in (if (pref.preferHighQuality) PlaybackRecoverySession(song.libraryKey).qualities(pref.quality, true)
-                    else listOf(pref.quality, "320K", "128K").distinct())) {
-                try {
-                    sources(context).resolve(song.copy(playableUri = ""), quality)?.let { return it }
-                } catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { /* Never let a speculative lookup interrupt playback. */ }
-            }
+            if (resolving) return null
+            val qualities = PlaybackRecoverySession(song.libraryKey).qualities(pref.quality, pref.preferHighQuality)
+            return sources(context).resolve(song.copy(playableUri = ""), qualities.first(),
+                fallbackQualities = qualities.drop(1))
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { }
         return null
@@ -311,6 +309,8 @@ object MusicRuntime {
         val generation = requestGeneration
         request?.cancel()
         request = null
+        music.cancelSpeculativeSourceLookup()
+        RuntimeLog.event("playback.resolve", "generation=$generation platform=${song.platform.key} start")
         if (song.playableUri.isNotBlank() && (song.playableUri.startsWith("content://") ||
                 (song.platform != Platform.QISHUI && !user(app).hasCustomAudioSources))) {
             resolving = false
@@ -434,14 +434,16 @@ object MusicRuntime {
                     music.showMessage("音源解析未成功：$failure。请检查云端音源清单、有效的公网 HTTPS 音源脚本和播放授权")
                 }
             } catch (timeout: TimeoutCancellationException) {
+                RuntimeLog.event("playback.resolve", "generation=$generation overall timeout")
                 if (requestGeneration == generation && activeSession === session)
-                    music.showMessage("音源解析已达到总时限，请检查网络或音源后重试")
+                    music.showMessage("音源解析已达到总时限，请检查网络或音源后重试；可在关于软件导出运行日志")
             } catch (cancel: CancellationException) { throw cancel }
             catch (error: Exception) {
                 if (requestGeneration == generation && activeSession === session)
                     music.showMessage("音源解析失败：${error.message?.take(160) ?: "请检查音源和网络"}")
             } finally {
                 // A cancelled previous lookup must never clear a newer song's loading state.
+                RuntimeLog.event("playback.resolve", "generation=$generation finished current=${requestGeneration == generation}")
                 if (requestGeneration == generation) {
                     resolving = false
                     request = null

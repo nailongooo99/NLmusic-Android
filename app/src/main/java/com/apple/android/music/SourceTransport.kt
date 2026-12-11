@@ -4,6 +4,12 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import okhttp3.Dns
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -69,24 +75,43 @@ internal object SourceTransport {
         return builder.build()
     }
 
-    fun readScript(url: String, limit: Int): ByteArray {
+    suspend fun readScript(url: String, limit: Int): ByteArray {
         if (!SafeNet.validHttps(url)) throw IOException("音源脚本必须使用 HTTPS")
         val request = Request.Builder().url(url)
             .header("Accept", "application/javascript,text/javascript,text/plain,*/*")
             .header("User-Agent", "NLmusic/Android LX UserApi")
             .header("Cache-Control", "no-cache").build()
-        return client(8_000, 12_000, redirects = true).newBuilder()
+        val call = client(8_000, 12_000, redirects = true).newBuilder()
             .callTimeout(SourceResolutionPolicy.SCRIPT_MS, TimeUnit.MILLISECONDS)
-            .build().newCall(request).execute().use { response ->
-                if (!response.isSuccessful) throw IOException("脚本下载 HTTP ${response.code}")
-                if (response.header("Content-Type").orEmpty().startsWith("text/html", true))
-                    throw IOException("音源地址返回 HTML 网页")
-                val body = response.body ?: throw IOException("音源脚本为空")
-                if (body.contentLength() > limit) throw IOException("音源脚本过大")
-                val bytes = body.byteStream().use { InteractionNetworkGate.readLimited(it, limit, false) }
-                if (bytes.isEmpty() || bytes.size > limit) throw IOException("音源脚本为空或过大")
-                bytes
-            }
+            .build().newCall(request)
+        return suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) continuation.resumeWithException(e)
+                }
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        val bytes = response.use {
+                            if (!continuation.isActive) return
+                            if (!it.isSuccessful) throw IOException("脚本下载 HTTP ${it.code}")
+                            if (it.header("Content-Type").orEmpty().startsWith("text/html", true))
+                                throw IOException("音源地址返回 HTML 网页")
+                            val body = it.body ?: throw IOException("音源脚本为空")
+                            if (body.contentLength() > limit) throw IOException("音源脚本过大")
+                            val data = body.byteStream().use {
+                                InteractionNetworkGate.readLimited(it, limit, false)
+                            }
+                            if (data.isEmpty() || data.size > limit) throw IOException("音源脚本为空或过大")
+                            data
+                        }
+                        if (continuation.isActive) continuation.resume(bytes)
+                    } catch (error: Exception) {
+                        if (continuation.isActive) continuation.resumeWithException(error)
+                    }
+                }
+            })
+        }
     }
 
     /** Resolve policy at open time, not at player creation, so changing the switch

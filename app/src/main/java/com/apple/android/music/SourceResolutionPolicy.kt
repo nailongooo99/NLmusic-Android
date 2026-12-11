@@ -24,10 +24,7 @@ internal object SourceResolutionPolicy {
     }
 
     fun safeDiagnostic(raw: String?): String {
-        return raw.orEmpty()
-            .replace(Regex("(?i)https?://[^\\s]+"), "[URL]")
-            .replace(Regex("(?i)(authorization|cookie|token|password|signature)\\s*[:=]\\s*[^\\s,;]+"), "$1=[已隐藏]")
-            .replace(Regex("[\\r\\n\\t]+"), " ").take(140).ifBlank { "未知错误" }
+        return RuntimeLogText.clean(raw.orEmpty()).take(500).ifBlank { "未知错误" }
     }
 
     fun scriptBody(text: String): String {

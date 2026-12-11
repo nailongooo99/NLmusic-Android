@@ -26,6 +26,7 @@ jobs:
           node tests/check_lx_bridge_refresh.js
           python3 -S tests/check_lx_playback_pipeline.py
           python3 -S tests/check_targeted_update.py
+          python3 -S tests/check_runtime_diagnostics.py
       - name: Offline release orchestration regression tests
         run: python3 -S tests/check_github_release.py
       - name: NLmusic playback and QR trace regression tests

@@ -1,6 +1,6 @@
 # Keep the libraries' consumer rules from their modules.
 # LX bridge is called by name by the bundled WebView JavaScript in Release builds.
--keepclassmembers class com.apple.android.music.UserApiEngine$Bridge {
+-keepclassmembers class com.apple.android.music.UserApiEngine$ScriptSlot$Bridge {
     @android.webkit.JavascriptInterface <methods>;
 }
 

@@ -339,7 +339,9 @@ object MusicApi {
     /** Display results in app, paging with LX's per-provider page/offset conventions. */
     suspend fun search(platform: Platform, keywords: String, page: Int = 1): ResultPage<MusicTrack> =
         if (keywords.isBlank()) ResultPage(emptyList()) else
-            MusicCatalogAdapters.search(platform, keywords, page.coerceIn(1, 100))
+            MusicCatalogAdapters.search(platform, keywords, page.coerceIn(1, 100)).also {
+                RuntimeLog.event("search", "platform=${platform.key} page=$page records=${it.items.size} failed=${it.failed}")
+            }
 
     suspend fun searchPlaylists(platform: Platform, keywords: String, page: Int = 1): ResultPage<MusicCollection> =
         if (keywords.isBlank()) ResultPage(emptyList()) else

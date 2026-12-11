@@ -42,7 +42,6 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URL
-import java.net.URLEncoder
 import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -176,12 +175,17 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
         if (closed) return@withContext null
         val failures = mutableListOf<String>()
         CrashReportStore.phase("lx.resolve.${track.platform.key}")
+        RuntimeLog.event("source.resolve", "platform=${track.platform.key} qualities=${qualities.joinToString()} mode=${mode.name} slots=$slotCount download=$downloadOnly")
         val lxTrack = if (track.platform == Platform.QQ) {
             try { withTimeoutOrNull(7_000L) { runInterruptible { MusicCatalogAdapters.completeQqMetadata(track) } } ?: track }
             catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { track }
+            catch (error: Exception) {
+                RuntimeLog.error("source.metadata", "QQ metadata completion failed", error)
+                track
+            }
         } else track
-        val attempted = mutableSetOf<String>()
+        RuntimeLog.event("source.metadata", "platform=${track.platform.key} enriched=${lxTrack.extra != track.extra}")
+        val attempted = ConcurrentHashMap.newKeySet<String>()
         suspend fun policyCurrent(): Boolean = onMain {
             !closed && user.customScriptUrls.toList() == custom && user.settings.sourceRunMode == mode
         }
@@ -202,55 +206,76 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                     if (downloadOnly && downloadSource != null) ordered.filter { it == downloadSource }
                     else if (downloadOnly && custom.isEmpty()) ordered.take(1)
                     else ordered.take(12)
-                }.filter { attempted.add(it) }
-                // Race at most two scripts in a group. Each attempt has its own runtime and
-                // timeout. The configured cloud/custom group boundary is never crossed early.
+                }.filterNot { it in attempted }
+                // Continuously fill a free worker; a slow script must not block the next
+                // candidate behind a completed failed sibling. Limit downloads and slots.
                 val ordinal = candidates.withIndex().associate { it.value to it.index + 1 }
-                for (wave in candidates.chunked(slotCount)) {
-                    if (!policyCurrent()) throw CancellationException("音源运行逻辑已更改")
-                    val result = firstSourceResult(wave, attempt = { link ->
+                val workers = Semaphore(slotCount)
+                RuntimeLog.event("source.group", "cloud=$isCloud candidates=${candidates.size} revision=$revision")
+                val result = firstSourceResult(candidates, attempt = { link ->
+                    workers.withPermit {
+                        if (!policyCurrent()) throw CancellationException("音源运行逻辑已更改")
+                        attempted.add(link)
+                        val sourceId = RuntimeLog.sourceId(link)
+                        val started = android.os.SystemClock.elapsedRealtime()
                         var phase = "脚本下载"
+                        RuntimeLog.event("source.attempt", "id=$sourceId cloud=$isCloud number=${ordinal[link]} platform=${track.platform.key} start")
                         try {
                             val bundle = withTimeout(SourceResolutionPolicy.SCRIPT_MS + 1_000L) {
-                                runInterruptible { prepareScript(link, revision) }
+                                prepareScript(link, revision)
                             }
                             phase = "等待独立音源引擎"
+                            RuntimeLog.event("source.script", "id=$sourceId prepared digest=${bundle.digest.take(12)}")
                             val resolved = slotPool.borrow({ it.matches(link) }) { slot ->
                                 slot.resolveOne(link, bundle, revision, lxTrack,
-                                    qualities, rejectedUrls, downloadOnly) { phase = it }
+                                    qualities, rejectedUrls, downloadOnly) {
+                                    phase = it
+                                    RuntimeLog.event("source.phase", "id=$sourceId platform=${track.platform.key} phase=$phase")
+                                }
                             }
+                            RuntimeLog.event("source.attempt", "id=$sourceId resolved elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
                             SourceAttempt(link, resolved, "")
                         } catch (timeout: TimeoutCancellationException) {
                             currentCoroutineContext().ensureActive()
+                            RuntimeLog.event("source.attempt", "id=$sourceId timeout phase=$phase elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
                             SourceAttempt(link, null, "$phase 超时")
-                        } catch (cancel: CancellationException) { throw cancel }
-                        catch (e: Exception) {
-                            SourceAttempt(link, null, "$phase：${SourceResolutionPolicy.safeDiagnostic(e.message)}")
+                        } catch (cancel: CancellationException) {
+                            RuntimeLog.event("source.attempt", "id=$sourceId cancelled phase=$phase")
+                            throw cancel
+                        } catch (e: Exception) {
+                            val diagnostic = SourceResolutionPolicy.safeDiagnostic(e.message)
+                            RuntimeLog.error("source.attempt", "id=$sourceId phase=$phase detail=$diagnostic", e)
+                            SourceAttempt(link, null, "$phase：$diagnostic")
                         }
-                    }, succeeds = { it.track != null }, onFailure = { attempt ->
-                        failures.add("${if (isCloud) "云端" else "自定义"}音源 #${ordinal[attempt.link]}：${attempt.failure}")
-                        onMain {
-                            cooldown(track.platform)[attempt.link] = android.os.SystemClock.elapsedRealtime() + 60_000L
-                            if (preferred[track.platform] == attempt.link) preferred.remove(track.platform)
-                        }
-                    })
-                    if (result?.track != null) {
-                        if (!policyCurrent()) throw CancellationException("音源运行逻辑已更改")
-                        onMain {
-                            preferred[track.platform] = result.link
-                            cooldown(track.platform).remove(result.link)
-                        }
-                        return@group result.track
                     }
+                }, succeeds = { it.track != null }, onFailure = { attempt ->
+                    failures.add("${if (isCloud) "云端" else "自定义"}音源 #${ordinal[attempt.link]}：${attempt.failure}")
+                    onMain {
+                        cooldown(track.platform)[attempt.link] = android.os.SystemClock.elapsedRealtime() + 60_000L
+                        if (preferred[track.platform] == attempt.link) preferred.remove(track.platform)
+                    }
+                })
+                if (result?.track != null) {
+                    if (!policyCurrent()) throw CancellationException("音源运行逻辑已更改")
+                    onMain {
+                        preferred[track.platform] = result.link
+                        cooldown(track.platform).remove(result.link)
+                    }
+                    RuntimeLog.event("source.group", "cloud=$isCloud selected=${RuntimeLog.sourceId(result.link)}")
+                    return@group result.track
                 }
                 groupFinished = true
                 null
             }
             if (groupResult != null) return@withContext groupResult
-            if (!groupFinished) failures.add(if (isCloud) "云端音源解析总时限已到" else "自定义音源解析总时限已到")
+            if (!groupFinished) {
+                RuntimeLog.event("source.group", "cloud=$isCloud deadline reached; queued/running attempts cancelled")
+                failures.add(if (isCloud) "云端音源解析总时限已到" else "自定义音源解析总时限已到")
+            }
         }
         if (attempted.isEmpty()) throw IOException("暂无符合音源运行逻辑的可用音源：${cloud.lastRefreshIssue}")
-        throw IOException("所有已配置音源均未返回可播放链接：${failures.takeLast(3).joinToString("；").ifBlank { "未返回地址" }}")
+        RuntimeLog.event("source.resolve", "platform=${track.platform.key} completed without URL failures=${failures.size}")
+        throw IOException("本轮已尝试音源未返回可播放链接：${failures.takeLast(3).joinToString("；").ifBlank { "未返回地址" }}")
     }
 
     private data class SourceAttempt(val link: String, val track: MusicTrack?, val failure: String)
@@ -259,14 +284,14 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
     private data class CachedBundle(val revision: Long, val at: Long, val bundle: ScriptBundle)
     private val bundles = LinkedHashMap<String, CachedBundle>(16, .75f, true)
 
-    private fun prepareScript(link: String, revision: Long): ScriptBundle {
+    private suspend fun prepareScript(link: String, revision: Long): ScriptBundle {
         val now = android.os.SystemClock.elapsedRealtime()
         synchronized(bundles) {
             bundles[link]?.takeIf {
                 it.revision == revision && now - it.at in 0..SourceResolutionPolicy.SCRIPT_TTL_MS
             }?.let { return it.bundle }
         }
-        val bytes = if (LocalSourceScripts.isLocal(link)) LocalSourceScripts.read(context, link)
+        val bytes = if (LocalSourceScripts.isLocal(link)) runInterruptible { LocalSourceScripts.read(context, link) }
             else SourceTransport.readScript(link, SourceResolutionPolicy.MAX_SCRIPT_BYTES)
         val js = SourceResolutionPolicy.scriptBody(bytes.toString(Charsets.UTF_8))
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") {
@@ -333,6 +358,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                             activeRevision != revision || web == null)
                             withTimeout(SourceResolutionPolicy.INIT_MS) { initialize(link, bundle, revision) }
                         phase("能力匹配")
+                        RuntimeLog.event("source.capability", "id=${RuntimeLog.sourceId(link)} platform=${track.platform.key} offered=${supported[track.platform.key].orEmpty().sorted().joinToString()}")
                         val requests = supported[track.platform.key]?.let { offered ->
                             qualities.mapNotNull { SourceResolutionPolicy.offeredQuality(it, offered) }.distinct()
                         }.orEmpty()
@@ -340,6 +366,11 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                             throw IOException("音源不支持${track.platform.title}请求的音质")
                         var failure = "未返回播放地址"
                         for (requested in requests) {
+                            if (web == null) {
+                                phase("重建音源运行时")
+                                withTimeout(SourceResolutionPolicy.INIT_MS) { initialize(link, bundle, revision) }
+                                if (requested !in supported[track.platform.key].orEmpty()) continue
+                            }
                             phase("播放地址解析 ($requested)")
                             CrashReportStore.phase("lx.slot.request.${track.platform.key}")
                             val id = "music-${java.util.UUID.randomUUID()}"
@@ -348,7 +379,8 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                             try {
                                 if (web == null || closed) throw IOException("音源 WebView 不可用")
                                 evaluate("__nailongMusicUrl(${JSONObject.quote(id)}, ${JSONObject.quote(track.platform.key)}, ${track.toLxInfo()}, ${JSONObject.quote(requested)});")
-                                val uri = withTimeout(SourceResolutionPolicy.URL_MS) { deferredUrl.await() }
+                                val uri = withTimeoutOrNull(SourceResolutionPolicy.URL_MS) { deferredUrl.await() }
+                                    ?: throw IOException("当前音质播放地址解析超时")
                                 if (!SafeNet.validAudio(uri)) throw IOException("音源返回了无效或非公网 HTTP/HTTPS 播放地址")
                                 if (uri in rejectedUrls) throw IOException("音源返回了刚刚播放失败的旧链接")
                                 // Do not carry an unfinished HTTP callback into another track's request.
@@ -357,7 +389,11 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                             } catch (cancel: CancellationException) { throw cancel }
                             catch (e: Exception) {
                                 failure = SourceResolutionPolicy.safeDiagnostic(e.message)
-                                if (web == null || closed) throw e
+                                RuntimeLog.error("source.quality", "id=${RuntimeLog.sourceId(link)} quality=$requested detail=$failure", e)
+                                if (closed) throw e
+                                // Timers, promises and HTTP tasks from a failed quality must not
+                                // deliver stale callbacks into the next quality's request.
+                                disposeWebView()
                             } finally { pending.remove(id) }
                         }
                         throw IOException(failure)
@@ -488,6 +524,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                                     .filter { it in setOf("128k", "320k", "flac", "flac24bit", "hires", "atmos", "atmos_plus", "master") }.toSet()
                                 if (offered.isEmpty()) null else platform.key to offered
                             }.toMap()
+                            RuntimeLog.event("source.bridge", "id=${RuntimeLog.sourceId(activeScript)} initialized platforms=${enabled.keys.sorted().joinToString()} status=${info.optBoolean("status", true)}")
                             if (!info.has("status") || info.optBoolean("status", true))
                                 initialization?.complete(enabled)
                             else initialization?.completeExceptionally(IOException("音源显式报告初始化失败"))
@@ -495,6 +532,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                         "musicUrl", "error" -> {
                             val json = runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
                             pending[json.optString("key")]?.let { call ->
+                                RuntimeLog.event("source.bridge", "id=${RuntimeLog.sourceId(activeScript)} callback=$action")
                                 if (action == "musicUrl") call.complete(json.optString("url"))
                                 else call.completeExceptionally(IOException(json.optString("message", "解析失败")))
                             }
@@ -511,7 +549,8 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                             val control = ScriptRequestControl()
                             val job = scope.launch(start = CoroutineStart.LAZY) {
                                 try {
-                                    val result = runInterruptible(Dispatchers.IO) { fetchScriptRequest(request, control) }
+                                    val sourceId = RuntimeLog.sourceId(activeScript)
+                                    val result = runInterruptible(Dispatchers.IO) { fetchScriptRequest(request, control, sourceId) }
                                     if (web === owner && httpTasks[key]?.control === control) {
                                         httpTasks.remove(key)
                                         try { owner.evaluateJavascript("__nailongHttpResponse(${JSONObject.quote(key)}, $result);", null) }
@@ -529,6 +568,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                             task.job.cancel()
                         }
                         "scriptError" -> {
+                            RuntimeLog.event("source.bridge", "id=${RuntimeLog.sourceId(activeScript)} JavaScript error=${SourceResolutionPolicy.safeDiagnostic(raw)}")
                             val error = IOException("音源脚本执行失败：${SourceResolutionPolicy.safeDiagnostic(raw)}")
                             if (initialization?.isCompleted == false) initialization?.completeExceptionally(error)
                             else pending.values.forEach { it.completeExceptionally(error) }
@@ -573,14 +613,16 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
     }
 
     /** Source requests follow LX UserApi v2: public HTTP(S), JSON/form/multipart and bounded binary responses. */
-    private fun fetchScriptRequest(request: JSONObject, control: ScriptRequestControl): JSONObject {
+    private fun fetchScriptRequest(request: JSONObject, control: ScriptRequestControl, sourceId: String): JSONObject {
         val result = JSONObject()
+        val started = android.os.SystemClock.elapsedRealtime()
         try {
             val url = request.optString("url")
             control.check()
             if (!SafeNet.validAudio(url)) throw IOException("音源请求必须使用公网 HTTP/HTTPS")
             val options = request.optJSONObject("options") ?: JSONObject()
             val verb = options.optString("method", "GET").uppercase(java.util.Locale.ROOT)
+            RuntimeLog.event("source.http", "id=$sourceId method=${if (verb in setOf("GET", "POST")) verb else "unsupported"} start")
             if (verb !in setOf("GET", "POST")) throw IOException("仅支持 GET / POST")
             val headerJson = options.optJSONObject("headers") ?: JSONObject()
             val headers = mutableMapOf(
@@ -616,7 +658,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                     headers["content-type"] = "multipart/form-data; boundary=$boundary"
                 } else if (form != null) {
                     val encoded = form.keys().asSequence().joinToString("&") { key ->
-                        "${URLEncoder.encode(key, "UTF-8") }=${URLEncoder.encode(form.optString(key), "UTF-8")}"
+                        "${LxProtocol.encodeFormComponent(key)}=${LxProtocol.encodeFormComponent(form.optString(key))}"
                     }
                     body = encoded.toByteArray(Charsets.UTF_8)
                     headers.putIfAbsent("content-type", "application/x-www-form-urlencoded")
@@ -699,8 +741,12 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                         responseHeaders.put(name.lowercase(), values.first().take(1024))
                 }
                 result.put("headers", responseHeaders)
+                RuntimeLog.event("source.http", "id=$sourceId HTTP=${c.code} bytes=${bytes.size} binary=${options.optBoolean("binary", false)} elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
             } finally { response?.close(); activeCall?.let(control::detach) }
-        } catch (e: Exception) { result.put("error", e.message.orEmpty().take(180)) }
+        } catch (e: Exception) {
+            RuntimeLog.error("source.http", "id=$sourceId failed elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}", e)
+            result.put("error", e.message.orEmpty().take(180))
+        }
         return result
     }
 }

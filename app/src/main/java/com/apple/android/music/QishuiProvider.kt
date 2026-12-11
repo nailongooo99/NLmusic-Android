@@ -358,9 +358,11 @@ internal object QishuiProvider {
                 session.hasMore = if (data.has("has_more")) data.flag("has_more") else true
                 val batch = rawItems.mapNotNull(::track).filter { it.cover.isNotBlank() }
                 result.addAll(batch.filter { seen.add(it.id) })
+                RuntimeLog.event("brush.feed", "batch=${session.requests} raw=${rawItems.size} valid=${batch.size} accumulated=${result.size} hasMore=${session.hasMore}")
                 if (!session.hasMore) break
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (error: Exception) {
+                RuntimeLog.error("brush.feed", "batch failed", error)
                 failure = SourceResolutionPolicy.safeDiagnostic(error.message)
                 break
             }

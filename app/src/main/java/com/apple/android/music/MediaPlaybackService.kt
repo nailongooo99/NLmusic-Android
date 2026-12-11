@@ -140,6 +140,7 @@ class MediaPlaybackService : Service() {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         } catch (failure: RuntimeException) {
+            RuntimeLog.error("playback.service", "foreground promotion failed", failure)
             android.util.Log.e("NailongPlayback", "Media foreground promotion failed", failure)
             player.pause()
             player.showMessage("无法启动后台播放服务，请返回应用后重试")

@@ -66,6 +66,7 @@ class UpdateManager(private val context: Context) {
                 prefs.edit().putString("last_verified_version", remote).apply()
                 remote
             } catch (e: Exception) {
+                RuntimeLog.error("update", "version check failed", e)
                 // Once a newer version is verified, offline reopening must not bypass the gate.
                 // A wrong-typed preference saved by an older build must not crash the
                 // LaunchedEffect that performs update gating on the first screen.
@@ -90,6 +91,7 @@ class UpdateManager(private val context: Context) {
                 findExisting(ver, release?.sha256)
             }
         } catch (e: Exception) {
+            RuntimeLog.error("update", "release metadata failed", e)
             status = "读取更新配置失败：${e.message?.take(100)}。请检查服务器 JSON 格式。"
         } finally { busy = false }
     }
@@ -109,6 +111,7 @@ class UpdateManager(private val context: Context) {
             downloaded = uri
             status = "安装包已保存至手机存储：${FOLDER}。如果安装界面未出现，可以点击下方按钮重新打开。"
         } catch (e: Exception) {
+            RuntimeLog.error("update", "APK download failed", e)
             status = "下载失败：${e.message?.take(130) ?: "网络或文件错误"}。可以选择其他渠道重试。"
         } finally { busy = false; progress = -1 }
     }

@@ -40,6 +40,9 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.kyant.capsule.ContinuousRoundedRectangle
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
@@ -74,7 +77,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.isSystemInDarkTheme
 import io.github.suqi8.coui.kmp.basic.rememberToolbarSearchState
-import com.kyant.shapes.Capsule
 import io.github.neoruaa.glasmio.core.*
 import io.github.neoruaa.glasmio.glass.*
 import io.github.neoruaa.glasmio.glass.render.Backdrop
@@ -1759,11 +1761,15 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             if (text.isBlank()) return
             val persistent = resolving || text == "正在解析音乐音源…" ||
                 text.startsWith("音源解析") || text.startsWith("汽水音乐未提供") ||
-                text.startsWith("原平台音源暂不可用")
+                text.startsWith("原平台音源暂不可用") ||
+                text.startsWith("原平台解析未成功") ||
+                text.startsWith("播放初始化失败") || text.startsWith("在线音源：") ||
+                text.startsWith("播放地址无效") || text.startsWith("本地文件：")
             // A new event supersedes the current persistent notice instead of queuing behind it.
             if (persistent && notices.lastOrNull()?.second == text) return
             if (persistent || notices.any { it.third }) notices.clear()
             notices.add(Triple(++noticeSerial, text, persistent))
+            while (notices.size > 8) notices.removeAt(0)
         }
         LaunchedEffect(MusicRuntime.resolving) {
             if (MusicRuntime.resolving) enqueueNotice("正在解析音乐音源…", true)
@@ -1788,14 +1794,14 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         }
         LaunchedEffect(currentNotice?.first, playerExpanded) {
             if (currentNotice != null && !currentNotice.third && !playerExpanded) {
-                delay(3500L)
+                delay(if (currentNotice.second.length > 70) 10_000L else 5_000L)
                 dismissNotice()
             }
         }
         AnimatedVisibility(
             visible = currentNotice != null && !playerExpanded,
             modifier = Modifier.statusBarsPadding()
-                .padding(top = 12.dp, start = 20.dp, end = 20.dp),
+                .padding(top = 10.dp, start = 12.dp, end = 12.dp),
             enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it / 3 },
             exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { -it / 3 },
         ) {
@@ -1803,20 +1809,20 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                 ColorOsStatusBanner(statusMessage, resolvingNotice && MusicRuntime.resolving,
                     backdrop = if (searchActive) couiSearchBackdrop else couiBackdrop,
                     onDismiss = dismissNotice,
-                    modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth())
+                    modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth())
             } else {
-                GlassSurface(modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(),
-                    shape = Capsule(), style = GlassSurfaceStyle.Navigation,
+                GlassSurface(modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+                    shape = ContinuousRoundedRectangle(24.dp), style = GlassSurfaceStyle.Navigation,
                     backdrop = if (searchActive) searchBackdrop else backdrop, onClick = { }) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 76.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.Top) {
                         AppIcon(if (resolvingNotice) "waveform" else "info.circle", null,
-                            tint = LocalGlassColors.current.accent, size = 18.dp)
-                        Spacer(Modifier.width(9.dp))
-                        Text(statusMessage, modifier = Modifier.weight(1f), style = AppTypography.caption1,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            tint = LocalGlassColors.current.accent, size = 22.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(statusMessage, modifier = Modifier.weight(1f).heightIn(max = 180.dp)
+                            .verticalScroll(key(statusMessage) { rememberScrollState() }), style = AppTypography.subheadline,
                             color = LocalGlassColors.current.content)
-                        Box(Modifier.size(30.dp).clickable(onClick = dismissNotice),
+                        Box(Modifier.size(48.dp).clickable(onClick = dismissNotice),
                             contentAlignment = Alignment.Center) {
                             AppIcon(SfSymbol.Close, "关闭提示", size = 15.dp,
                                 tint = LocalGlassColors.current.secondaryContent)

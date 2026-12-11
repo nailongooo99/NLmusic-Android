@@ -1,6 +1,7 @@
 package com.apple.android.music
 
 import java.net.URLDecoder
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -12,6 +13,11 @@ internal object LxProtocol {
         return MessageDigest.getInstance("MD5").digest(decoded.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 255) }
     }
+    // LX Mobile uses encodeURIComponent for form keys and values.
+    fun encodeFormComponent(value: String): String = URLEncoder.encode(value, "UTF-8")
+        .replace("+", "%20").replace("%21", "!").replace("%27", "'")
+        .replace("%28", "(").replace("%29", ")").replace("%7E", "~")
+
     fun qqNumericId(value: String): Long? = value.toLongOrNull()?.takeIf { it > 0L }
     fun qqMid(value: String): String? = value.trim().takeIf {
         it.matches(Regex("[A-Za-z0-9]{8,40}")) && it.any(Char::isLetter)
