@@ -1,5 +1,6 @@
 package com.apple.android.music
 
+import com.github.mytv.music.ui.player.stage.paintsLatent
 import androidx.compose.ui.platform.LocalView
 
 import android.graphics.Bitmap
