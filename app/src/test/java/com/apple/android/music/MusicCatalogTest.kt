@@ -32,7 +32,7 @@ class MusicCatalogTest {
         assertEquals("跟随系统", s.theme)
         assertEquals(3, s.columns)
         assertFalse("Experimental materials default to safe mode", s.liquidGlassEnabled)
-        assertTrue("COUI blur defaults on in 3.0", s.couiBlurEnabled)
+        assertFalse("COUI blur stays off by default for startup compatibility", s.couiBlurEnabled)
         assertTrue(s.analyticsEnabled)
         assertTrue(s.rememberProgress)
         assertTrue(s.simultaneousPlayback)

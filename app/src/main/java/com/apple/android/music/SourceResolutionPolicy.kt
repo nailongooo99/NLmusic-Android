@@ -7,8 +7,8 @@ internal object SourceResolutionPolicy {
     const val INIT_MS = 15_000L
     const val URL_MS = 25_000L
     const val SOURCE_MS = 55_000L
-    const val GROUP_MS = 72_000L
-    const val LOOKUP_MS = 150_000L // two source groups + scheduling headroom
+    const val GROUP_MS = 80_000L // index + script (+1s grace) + init + URL + 5s headroom
+    const val LOOKUP_MS = 170_000L // two 80s source groups + 10s scheduling headroom
     const val PLAYBACK_MS = 210_000L
     const val SCRIPT_TTL_MS = 60_000L
     const val MAX_SCRIPT_BYTES = 1024 * 1024

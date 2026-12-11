@@ -16,10 +16,17 @@ class SourceResolutionPolicyTest {
         assertTrue(runCatching { SourceResolutionPolicy.scriptBody(" ") }.isFailure)
     }
     @Test fun outerTimeoutDoesNotPreemptOneColdSource() {
-        assertTrue(SourceResolutionPolicy.GROUP_MS >= SourceResolutionPolicy.INDEX_MS +
-            SourceResolutionPolicy.SCRIPT_MS + SourceResolutionPolicy.INIT_MS + SourceResolutionPolicy.URL_MS)
-        assertTrue(SourceResolutionPolicy.LOOKUP_MS >= 2 * SourceResolutionPolicy.GROUP_MS)
-        assertTrue(SourceResolutionPolicy.PLAYBACK_MS >= SourceResolutionPolicy.LOOKUP_MS)
+        assertTrue("One source must have time for initialization and a full URL request",
+            SourceResolutionPolicy.SOURCE_MS >= SourceResolutionPolicy.INIT_MS +
+                SourceResolutionPolicy.URL_MS)
+        assertTrue("One cold source group must include script preparation grace",
+            SourceResolutionPolicy.GROUP_MS >= SourceResolutionPolicy.INDEX_MS +
+                SourceResolutionPolicy.SCRIPT_MS + 1_000L +
+                SourceResolutionPolicy.INIT_MS + SourceResolutionPolicy.URL_MS)
+        assertTrue("The lookup must allow both source groups",
+            SourceResolutionPolicy.LOOKUP_MS >= 2 * SourceResolutionPolicy.GROUP_MS)
+        assertTrue("Playback must not preempt a full lookup",
+            SourceResolutionPolicy.PLAYBACK_MS >= SourceResolutionPolicy.LOOKUP_MS)
     }
     @Test fun diagnosticsRedactUrlsAndCredentials() {
         val result = SourceResolutionPolicy.safeDiagnostic("token=private123 https://example.org/?secret=abc")

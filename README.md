@@ -1,3 +1,15 @@
+# NLmusic — GitHub Actions #13 单元测试热修复
+
+本轮仅针对用户提供的 Release #13 构建日志修复两项失败测试：保留 COUI 模糊默认关闭的启动兼容策略，更新对应旧断言；将单组音源超时从 72 秒调整为 80 秒、两组查询总超时从 150 秒调整为 170 秒，保留单次 URL 25 秒及播放总时限 210 秒。补充超时预算的 JVM 回归断言与已有快速源码检查。未关闭、删除或跳过单元测试。
+
+本轮重新执行 10 组可用离线检查，全部通过；当前环境缺少 Android SDK、Gradle 和 Kotlin 编译器，尚未重跑 Android 的 97 项 JVM 单元测试、Lint 或 R8 Release 构建，不提供未经构建的 APK。原应用版本 3.4 / 7、包名、Android 13 起、UI 设计体系、签名、构建工作流及上一轮其他功能保持不变。上一轮未完成的需求与真机限制仍然适用。
+
+Git 提交描述：`fix: 修复 COUI 安全默认值回归测试及音源解析超时预算`
+
+详细检查输出见 [Actions #13 热修复测试记录](docs/NLMUSIC_CI13_HOTFIX_TESTS.txt)。
+
+---
+
 # NLmusic — 音源链路与启动兼容重构
 
 本软件所有代码由 ChatGPT 辅助生成。保留 `com.apple.android.music`、Android 13 起、原版本 3.4 / 7、Glasmio / COUI 17 设计语言及 R8 Full Release 发行配置。本包为完整源码候选，已通过 10 组离线检查，尚未 Android 编译、真实服务或真机验收，未生成 APK。
