@@ -85,6 +85,8 @@ internal fun BrushScreen(
     onOpenAccountSettings: () -> Unit,
     pageActive: Boolean = true,
     onPagerMoving: (Boolean) -> Unit = {},
+    qishuiModes: List<QishuiListeningMode> = QISHUI_BASE_MODES,
+    qishuiModesNote: String = "",
 ) {
     var source by remember(user) { mutableStateOf(user.brushChoice("source", "daily")
         .takeIf { value -> BrushSource.entries.any { it.key == value } } ?: "daily") }
@@ -98,7 +100,7 @@ internal fun BrushScreen(
         it.name == user.brushChoice("sort_${platform.key}", "")
     } ?: platform.availableSorts().firstOrNull() ?: SortType.HOT) }
     var brushAnimation by remember(user) { mutableStateOf(LyricAnimation.fromStored(
-        user.brushChoice("animation", user.settings.playerLyrics.animation.name))) }
+        user.brushChoice("animation", LyricAnimation.CINERAMA.name))) }
     var animationDialog by remember { mutableStateOf(false) }
     var qishuiMode by remember(user) { mutableStateOf(normalizeQishuiFeedMode(
         user.brushChoice("qishuiMode", "default"))) }
@@ -157,9 +159,13 @@ internal fun BrushScreen(
                 BrushSource.QISHUI.key -> MusicApi.dailyRecommendations(Platform.QISHUI, force = refresh > 0, accountCookie = cookie)
                 else -> ResultPage(emptyList(), "请选择刷歌来源", false)
             }
+            val usable = if (effectivePlatform == Platform.QISHUI) loaded.copy(
+                items = loaded.items.filter { it.cover.isNotBlank() },
+                note = if (loaded.items.isNotEmpty() && loaded.items.none { it.cover.isNotBlank() })
+                    "本批汽水歌曲均无可识别封面，请刷新" else loaded.note) else loaded
             val previous = if (refresh == 0) user.brushFeedMemory.feed(feedKey) else null
-            feed = if (loaded.items.isEmpty() && previous != null) previous.copy(
-                note = "显示同一账号上次推荐；${loaded.note}") else loaded
+            feed = if (usable.items.isEmpty() && previous != null) previous.copy(
+                note = "显示同一账号上次推荐；${usable.note}") else usable
             user.brushFeedMemory.save(feedKey, feed, qishuiFeedSession)
         } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
         catch (_: Exception) { feed = ResultPage(emptyList(), "推荐加载失败，请重试", false, failed = true) }
@@ -178,7 +184,8 @@ internal fun BrushScreen(
             .takeIf { it >= 0 } ?: tracks.indexOfFirst {
                 it.libraryKey == user.brushFeedMemory.selected(feedKey)
             }.coerceAtLeast(0)
-        val pager = rememberPagerState(initialPage = restoredIndex, pageCount = { tracks.size.coerceAtLeast(1) })
+        val latestTracks by rememberUpdatedState(tracks)
+        val pager = rememberPagerState(initialPage = restoredIndex, pageCount = { latestTracks.size.coerceAtLeast(1) })
         val reportPagerMotion by rememberUpdatedState(onPagerMoving)
         LaunchedEffect(pager, pageActive, foreground) {
             if (!pageActive || !foreground) return@LaunchedEffect
@@ -261,10 +268,11 @@ internal fun BrushScreen(
                             if (index >= 0 && index != pager.settledPage) pager.scrollToPage(index)
                         }
                         val nearEnd = pager.settledPage >= (tracks.lastIndex - 2).coerceAtLeast(0)
-                        LaunchedEffect(nearEnd, moreRetry, active, sourceKey) {
+                        LaunchedEffect(nearEnd, tracks.size, moreRetry, active, sourceKey) {
                             if (!active || !nearEnd || !feed.hasMore || qishuiFeedSession == null ||
                                 cookie == null || loadingMoreFeed) return@LaunchedEffect
                             loadingMoreFeed = true
+                            CrashReportStore.phase("brush.feed.page")
                             try {
                                 val previous = feed.items
                                 val added = withContext(Dispatchers.IO) {
@@ -272,18 +280,25 @@ internal fun BrushScreen(
                                         previous.map { it.id }.toSet(), target = 12, maxRequests = 3)
                                 }
                                 if (MusicAccountVault.qishuiSession() != cookie) return@LaunchedEffect
-                                val all = (previous + added.items).distinctBy { it.libraryKey }
+                                val combined = (previous + added.items).distinctBy { it.libraryKey }
+                                val selected = player.queueOriginTrack?.libraryKey ?: latestTracks.getOrNull(pager.settledPage)?.libraryKey
+                                val currentIndex = combined.indexOfFirst { it.libraryKey == selected }
+                                val drop = BrushFeedWindow.dropCount(combined.size, currentIndex)
+                                val all = combined.drop(drop)
                                 feed = feed.copy(items = all, hasMore = added.hasMore,
                                     note = added.note.ifBlank { feed.note })
                                 user.brushFeedMemory.save(feedKey, feed, qishuiFeedSession)
-                                if (player.queue.map { it.libraryKey } == previous.map { it.libraryKey })
-                                    player.extendQueue(added.items)
-                            } finally { loadingMoreFeed = false }
+                                if (player.queue.map { it.libraryKey } == previous.map { it.libraryKey }) {
+                                    if (drop > 0) player.setQueue(all) else player.extendQueue(added.items)
+                                }
+                            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                            catch (_: Exception) { feed = feed.copy(note = "推荐分页暂时失败，请重试", hasMore = true) }
+                            finally { loadingMoreFeed = false }
                         }
                         VerticalPager(state = pager, modifier = Modifier.fillMaxWidth().weight(1f),
                             beyondViewportPageCount = 1,
-                            key = { index -> "${tracks[index].platform.key}:${tracks[index].id}" }) { index ->
-                            val track = tracks[index]
+                            key = { index -> latestTracks.getOrNull(index)?.libraryKey ?: "unavailable:$index" }) { index ->
+                            val track = latestTracks.getOrNull(index) ?: return@VerticalPager
                             BrushHero(track, coverStyle, player, user,
                                 showLyrics = index == pager.settledPage && pageActive && foreground,
                                 lyricAnimation = brushAnimation,
@@ -360,7 +375,8 @@ internal fun BrushScreen(
                 }, modifier = Modifier.fillMaxWidth()) { Text("恢复默认模糊强度（3%）", textAlign = TextAlign.Center) }
             }
             if (source == BrushSource.QISHUI.key || (source == BrushSource.DAILY.key && platform == Platform.QISHUI))
-                AppWrappingChoices(QISHUI_FEED_MODES, qishuiMode, onSelected = {
+                if (qishuiModesNote.isNotBlank()) Text(qishuiModesNote, style = AppTypography.subheadline)
+                AppWrappingChoices(qishuiModes.map { it.key to it.title }, qishuiMode, onSelected = {
                     qishuiMode = normalizeQishuiFeedMode(it)
                     user.saveBrushChoice("qishuiMode", qishuiMode)
                 }, modifier = Modifier.fillMaxWidth())

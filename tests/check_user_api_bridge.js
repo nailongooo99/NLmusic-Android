@@ -11,7 +11,7 @@ const output = [];
 const context = vm.createContext({
   __nailongScriptInfo: { name: '本地测试源', version: '2.1.0', author: 'fixture' },
   crypto: webcrypto, TextEncoder, TextDecoder, Uint8Array, Promise, Date, Math,
-  NailongJsBridge: { post: (action, raw) => output.push({ action, raw: String(raw) }), md5: () => 'md5-ok',
+  NailongJsBridge: { post: (action, raw) => output.push({ action, raw: String(raw) }), md5: encoded => { assert.equal(encoded, '%E6%B5%8B%E8%AF%95'); return 'md5-ok'; },
     aesEncrypt: () => '', rsaEncrypt: () => '' },
   btoa: str => Buffer.from(str, 'binary').toString('base64'),
   atob: str => Buffer.from(str, 'base64').toString('binary'),

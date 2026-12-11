@@ -22,6 +22,8 @@ import io.github.neoruaa.glasmio.icons.*
 import io.github.neoruaa.glasmio.preference.*
 import io.github.neoruaa.glasmio.ui.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -58,18 +60,27 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
     var exportMessage by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    LaunchedEffect(user, refresh, remoteLibrary.history, remoteLibrary.ranks) {
-        wallCandidates = null
-        loadingCovers = true
-        wallCovers = emptyList()
-        wallLoaded = false
-        val known = (user.recent.toList() + user.favorites.toList() + remoteLibrary.history.map { it.track })
-        val report = withContext(Dispatchers.IO) {
-            user.statistics.snapshot() to UnifiedListening.merge(user.statistics.records(), remoteLibrary, known)
+    var statsNote by remember { mutableStateOf("") }
+    LaunchedEffect(user, refresh, remoteLibrary.history, remoteLibrary.ranks, MusicRuntime.isForeground) {
+        if (!MusicRuntime.isForeground) return@LaunchedEffect
+        while (true) {
+            try {
+                val known = user.recent.toList() + user.favorites.toList() + remoteLibrary.history.map { it.track }
+                val report = withContext(Dispatchers.IO) {
+                    val records = user.statistics.records()
+                    user.statistics.snapshot(records) to UnifiedListening.merge(records, remoteLibrary, known)
+                }
+                snapshot = report.first
+                mergedSongs = report.second
+                val candidates = mergedSongs.take(30).map { it.track }
+                if (wallCandidates?.map { it.libraryKey to it.cover } != candidates.map { it.libraryKey to it.cover }) {
+                    wallLoaded = false; loadingCovers = true; wallCandidates = candidates
+                }
+                statsNote = ""
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { statsNote = "统计暂未更新，保留上次成功读取的记录" }
+            delay(5_000)
         }
-        snapshot = report.first
-        mergedSongs = report.second
-        wallCandidates = mergedSongs.take(30).map { it.track }
     }
     LaunchedEffect(refresh, wallCandidates, wallVisible) {
         val candidates = wallCandidates ?: return@LaunchedEffect
@@ -82,6 +93,7 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { LargeTitle("听歌统计", collapse) }
+        if (statsNote.isNotBlank()) item { InfoNote(statsNote) }
         item {
             Text("每一首，都留下聆听的痕迹", style = AppTypography.subheadline,
                 color = LocalGlassColors.current.secondaryContent)

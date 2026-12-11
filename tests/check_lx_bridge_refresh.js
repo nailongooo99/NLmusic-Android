@@ -42,7 +42,9 @@ lx.send(lx.EVENT_NAMES.inited,{sources:{tx:{type:'music',actions:['musicUrl'],qu
     let n=0;
     const cancel=ctx.lx.request('https://api.example/fixture',{},()=>{n++});
     const request=JSON.parse(posts.find(p=>p.action==='http').raw);
-    cancel(); cancel();
+    assert.equal(cancel.aborted,false);
+    cancel.abort(); cancel();
+    assert.equal(cancel.aborted,true);
     ctx.__nailongHttpResponse(request.requestKey,{statusCode:200,body:'ignored'});
     assert.equal(n,0);
     assert.equal(posts.filter(p=>p.action==='cancel').length,1);

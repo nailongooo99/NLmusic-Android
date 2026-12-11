@@ -61,19 +61,20 @@ internal object MusicCatalogAdapters {
 
     /** A hard response cap, HTTPS redirect validation, no media playback from metadata domains. */
     internal fun requestBytes(url: String, method: String = "GET", body: String? = null,
-                              headers: Map<String, String> = emptyMap()): ByteArray {
-        InteractionNetworkGate.awaitIdleOnWorker()
+                              headers: Map<String, String> = emptyMap(), foregroundPlayback: Boolean = false): ByteArray {
+        if (!foregroundPlayback) InteractionNetworkGate.awaitIdleOnWorker()
         var target = url
         var verb = method
         var payload = body
         var requestHeaders = headers
-        repeat(5) { attempt ->
+        val maxAttempts = if (foregroundPlayback) 2 else 5
+        repeat(maxAttempts) { attempt ->
             if (!SafeNet.validHttps(target)) throw IOException("元数据接口必须为公网 HTTPS")
             SafeNet.requirePublicHost(target)
             val c = SafeNet.openConnection(target)
             try {
-                c.connectTimeout = 8000
-                c.readTimeout = 12000
+                c.connectTimeout = if (foregroundPlayback) 2500 else 8000
+                c.readTimeout = if (foregroundPlayback) 3500 else 12000
                 c.requestMethod = verb
                 c.instanceFollowRedirects = false
                 c.setRequestProperty("User-Agent", "Mozilla/5.0 (Android; NailongMusic/1.0)")
@@ -87,7 +88,7 @@ internal object MusicCatalogAdapters {
                     c.outputStream.use { destination ->
                         var offset = 0
                         while (offset < bytes.size) {
-                            InteractionNetworkGate.awaitIdleOnWorker()
+                            if (!foregroundPlayback) InteractionNetworkGate.awaitIdleOnWorker()
                             val length = minOf(8192, bytes.size - offset)
                             destination.write(bytes, offset, length)
                             offset += length
@@ -96,7 +97,7 @@ internal object MusicCatalogAdapters {
                 }
                 val code = c.responseCode
                 if (code in setOf(301, 302, 303, 307, 308)) {
-                    if (attempt == 4) throw IOException("重定向次数过多")
+                    if (attempt == maxAttempts - 1) throw IOException("重定向次数过多")
                     val from = URL(target)
                     val to = URL(from, c.getHeaderField("Location") ?: throw IOException("跳转失败"))
                     if (from.host != to.host || from.port != to.port)
@@ -106,7 +107,7 @@ internal object MusicCatalogAdapters {
                     return@repeat
                 }
                 if (code !in 200..299) throw IOException(if (code == 429) "HTTP 429，平台限流，请稍后重试" else "HTTP $code")
-                val bytes = c.inputStream.use { InteractionNetworkGate.readLimited(it, MAX_RESPONSE) }
+                val bytes = c.inputStream.use { InteractionNetworkGate.readLimited(it, MAX_RESPONSE, !foregroundPlayback) }
                 if (bytes.size > MAX_RESPONSE) throw IOException("响应体超过大小限制")
                 return bytes
             } finally { c.disconnect() }
@@ -153,7 +154,7 @@ internal object MusicCatalogAdapters {
         val file = item.obj("file")
         val album = item.obj("album")
         val mid = item.text("mid", "songmid", "songMid")
-        val mediaMid = file.text("media_mid")
+        val mediaMid = file.text("media_mid", "mediaMid").ifBlank { item.text("strMediaMid", "media_mid") }
         val albumMid = album.text("mid", "albummid").ifBlank { item.text("albummid") }
         val extra = JSONObject().put("songmid", mid).put("songId", item.text("id", "songid"))
             .put("strMediaMid", mediaMid).put("albumMid", albumMid)
@@ -168,6 +169,28 @@ internal object MusicCatalogAdapters {
             ?.let { "https://y.gtimg.cn/music/photo_new/T001R300x300M000${it}.jpg" }.orEmpty()
         return track(mid.ifBlank { item.text("id", "songid") }, item.text("title", "name", "songname"),
             item.artists("singer"), Platform.QQ, cover, extra, item.optLong("interval"))
+    }
+
+    internal fun completeQqMetadata(song: MusicTrack): MusicTrack {
+        if (song.platform != Platform.QQ) return song
+        val old = runCatching { JSONObject(song.extra) }.getOrDefault(JSONObject())
+        val mid = LxProtocol.qqMid(old.optString("songmid")) ?: LxProtocol.qqMid(song.id) ?: return song
+        if (old.optString("strMediaMid").isNotBlank() && old.optString("strMediaMid") != "null" &&
+            LxProtocol.qqNumericId(old.optString("songId")) != null && (old.optJSONObject("_types")?.length() ?: 0) > 0)
+            return song
+        val payload = JSONObject().put("comm", JSONObject().put("ct", "19").put("cv", "1859").put("uin", "0"))
+            .put("req", JSONObject().put("module", "music.pf_song_detail_svr").put("method", "get_song_detail_yqq")
+                .put("param", JSONObject().put("song_type", 0).put("song_mid", mid)))
+        val response = JSONObject(requestBytes("https://u.y.qq.com/cgi-bin/musicu.fcg", "POST", payload.toString(),
+            mapOf("User-Agent" to "Mozilla/5.0", "Referer" to "https://y.qq.com/"), foregroundPlayback = true).toString(Charsets.UTF_8))
+        val req = response.obj("req")
+        if (response.optInt("code", -1) != 0 || req.optInt("code", -1) != 0) return song
+        val full = qqTrack(req.obj("data").obj("track_info")) ?: return song
+        if (full.id != mid) return song
+        val fresh = JSONObject(full.extra)
+        fresh.keys().forEach { key -> if (!fresh.isNull(key) && fresh.optString(key).isNotBlank()) old.put(key, fresh.opt(key)) }
+        return song.copy(cover = song.cover.ifBlank { full.cover }, duration = song.duration.takeIf { it > 0 } ?: full.duration,
+            extra = old.toString())
     }
 
     internal fun wyTrack(item: JSONObject): MusicTrack? {

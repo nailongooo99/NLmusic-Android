@@ -66,7 +66,7 @@ class ListeningStatistics(context: Context) : SQLiteOpenHelper(context.applicati
     private val queueLock = Any()
 
     /** Called on the player thread; never performs a database operation. */
-    @Synchronized fun observe(song: MusicTrack?, playing: Boolean) {
+    @Synchronized fun observe(song: MusicTrack?, playing: Boolean, actualDurationMs: Long = song?.duration ?: 0L) {
         val now = SystemClock.elapsedRealtime()
         val key = song?.let { "${it.platform.key}:${it.id}" }.orEmpty()
         if (key != sessionKey) {
@@ -91,8 +91,8 @@ class ListeningStatistics(context: Context) : SQLiteOpenHelper(context.applicati
             pendingHour = hour
             pending += delta
             sessionMillis += delta
-            val threshold = if (song.duration in 1..59_999)
-                (song.duration / 2).coerceAtLeast(5_000L) else 30_000L
+            val threshold = if (actualDurationMs in 1..59_999)
+                (actualDurationMs / 2).coerceAtLeast(5_000L) else 30_000L
             if (!counted && sessionMillis >= threshold) {
                 counted = true
                 pendingPlay++
@@ -231,8 +231,7 @@ class ListeningStatistics(context: Context) : SQLiteOpenHelper(context.applicati
         .map { it.first }
         .toList()
 
-    fun snapshot(): ListeningSnapshot {
-        val all = records()
+    fun snapshot(all: List<ListeningRecord> = records()): ListeningSnapshot {
         val today = LocalDate.now()
         val thisWeek = today.with(DayOfWeek.MONDAY)
         val thisMonth = today.withDayOfMonth(1)

@@ -218,6 +218,22 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
         else if (earlyDark) Color(0x99FFFFFF) else Color(0x99000000)
     // Two interrupted cold starts, including one in safe mode, require a user-controlled
     // recovery attempt. This screen does NOT initialize Media3, Glasmio, or shaders.
+    var crashChecked by remember { mutableStateOf(false) }
+    var crashReport by remember { mutableStateOf<CrashReportStore.Pending?>(null) }
+    LaunchedEffect(Unit) {
+        crashReport = withContext(Dispatchers.IO) { runCatching { CrashReportStore.pending(earlyContext.applicationContext) }.getOrNull() }
+        crashChecked = true
+    }
+    if (!crashChecked) {
+        Box(Modifier.fillMaxSize().background(earlyBackground), contentAlignment = Alignment.Center) {
+            Text("NLmusic", color = earlyForeground, fontSize = 24.sp)
+        }
+        return
+    }
+    crashReport?.let { report ->
+        CrashReportScreen(report, earlyBackground, earlyForeground, earlySecondary) { crashReport = null }
+        return
+    }
     var tryCompatibleUi by rememberSaveable { mutableStateOf(false) }
     if (MusicRuntime.startupEmergencyMode && !tryCompatibleUi) {
         Column(Modifier.fillMaxSize().background(earlyBackground)
@@ -556,6 +572,17 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var tab by rememberSaveable { mutableStateOf("home") }
     LaunchedEffect(tab) { if (tab !in setOf("home", "brush", "mine", "settings")) tab = "home" }
+    var qishuiModes by remember(qishuiAccountCookie) { mutableStateOf(QISHUI_BASE_MODES) }
+    var qishuiModesNote by remember(qishuiAccountCookie) { mutableStateOf("") }
+    LaunchedEffect(qishuiAccountCookie, MusicRuntime.isForeground, tab) {
+        if (!MusicRuntime.isForeground || tab !in setOf("home", "brush")) return@LaunchedEffect
+        val cookie = qishuiAccountCookie ?: run { qishuiModesNote = "登录汽水账号后可加载全部场景"; return@LaunchedEffect }
+        try {
+            val modes = withContext(Dispatchers.IO) { QishuiProvider.listeningModes(cookie) }
+            if (MusicAccountVault.qishuiSession() == cookie) { qishuiModes = modes; qishuiModesNote = "" }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { qishuiModesNote = "场景列表暂不可用，保留已读取的模式" }
+    }
     var platform by remember { mutableStateOf(Platform.NETEASE) }
     var collection by remember { mutableStateOf<MusicCollection?>(null) }
     var collectionRefreshGeneration by remember { mutableIntStateOf(0) }
@@ -680,7 +707,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             try { accountVault.syncAdditionalLibrary(MusicAccountProvider.QQ) }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { }
-            delay(60_000)
+            delay(if (secondary == "stats") 30_000 else 60_000)
         }
     }
     val qishuiProfileId = accountSummaries.firstOrNull { it.provider == MusicAccountProvider.QISHUI }
@@ -692,7 +719,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             try { accountVault.syncQishuiLibrary() }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { }
-            delay(60_000)
+            delay(if (secondary == "stats") 30_000 else 60_000)
         }
     }
     LaunchedEffect(neteaseAccountCookie != null, neteaseProfileId, tab, secondary,
@@ -703,7 +730,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             try { accountVault.syncNeteaseLibrary() }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { /* Preserve the last successful provider snapshot. */ }
-            delay(60_000)
+            delay(if (secondary == "stats") 30_000 else 60_000)
         }
     }
     val downloadState = rememberLazyListState()
@@ -1473,6 +1500,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 padding, collapse, user.settings.columns, user.settings.homeGrid,
                                 daily = daily, dailyLoading = dailyBusy, currentTrack = player.track,
                                 dailyPlatform = dailyPlatform, onDailyPlatform = { dailyPlatform = it },
+                                qishuiModes = qishuiModes, qishuiModesNote = qishuiModesNote,
                                 qishuiMode = dailyQishuiMode, onQishuiMode = {
                                     dailyQishuiMode = normalizeQishuiFeedMode(it)
                                     user.saveBrushChoice("homeQishuiMode", dailyQishuiMode)
@@ -1497,7 +1525,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                             screen.tab == "brush" -> BrushScreen(accountVault, user, player, brushState,
                                 padding, collapse, onSong, onOpenPlaylist = { collection = it },
                                 onOpenAccountSettings = { secondary = "accounts"; navScroll.expand() }, pageActive = active,
-                                 onPagerMoving = { brushPagerMoving = it })
+                                 onPagerMoving = { brushPagerMoving = it }, qishuiModes = qishuiModes, qishuiModesNote = qishuiModesNote)
                             screen.tab == "mine" -> MineScreen(user, player, mineState, padding, collapse,
                                 onImport = { launcher.launch(arrayOf("audio/*")) },
                                 onImportFolder = {

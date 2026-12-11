@@ -52,6 +52,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -813,6 +814,8 @@ fun HomeScreen(
     homeTitleAlpha: () -> Float = { 1f },
     qishuiMode: String = "default",
     onQishuiMode: (String) -> Unit = {},
+    qishuiModes: List<QishuiListeningMode> = QISHUI_BASE_MODES,
+    qishuiModesNote: String = "",
 ) {
     // Only nine cards of each category enter the Glasmio lazy grid on a page.
     // The next featured API batch is fetched when the next nine are not yet cached.
@@ -836,13 +839,32 @@ fun HomeScreen(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PlatformSelector(dailyPlatform, onDailyPlatform)
                 if (dailyPlatform == Platform.QISHUI) {
-                    AppWrappingChoices(QISHUI_FEED_MODES, qishuiMode, onSelected = onQishuiMode,
+                    AppWrappingChoices(qishuiModes.map { it.key to it.title }, qishuiMode, onSelected = onQishuiMode,
                         modifier = Modifier.fillMaxWidth())
                 }
                 DailyRecommendationHero(daily, dailyLoading, currentTrack, playing, onDailyPlay, onDailyRetry, dailyPlatform)
             }
         }
         item(key = "board-heading") { SectionHeader("音乐排行榜") }
+        item(key = "qishui-scenes") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionHeader("汽水音乐 · 听歌场景")
+                if (qishuiModesNote.isNotBlank()) InfoNote(qishuiModesNote)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(qishuiModes, key = { it.key }) { mode ->
+                        AppCard(Modifier.width(112.dp), onClick = {
+                            onDailyPlatform(Platform.QISHUI); onQishuiMode(mode.key)
+                        }) {
+                            Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                QishuiSceneArtwork(mode)
+                                Text(mode.title, style = AppTypography.subheadline, maxLines = 2)
+                            }
+                        }
+                    }
+                }
+                Text("点选场景后更新上方每日推荐", style = AppTypography.subheadline)
+            }
+        }
         if (charts.note.isNotBlank()) item(key = "board-note") { InfoNote(charts.note) }
         collectionGrid("charts-$currentChartPage-$columns", chartCards, columns, grid, isSaved, onSave, onOpen)
         if (charts.items.isNotEmpty()) item(key = "board-pagination") {

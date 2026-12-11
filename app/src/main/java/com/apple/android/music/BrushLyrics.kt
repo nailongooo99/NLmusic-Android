@@ -24,9 +24,13 @@ internal fun BrushLyrics(player: AudioPlayer, user: UserData, song: MusicTrack,
         catch (_: Exception) { note = "歌词加载失败，点击重试" }
     }
     val bitmap = rememberArtworkBitmap(song.cover, song)
+    val resolved = player.track?.takeIf { it.sameSong(song) } ?: song
+    val (displayLines, displayNote) = remember(resolved, player.duration, player.buffering, lines, note) {
+        previewLyrics(resolved, player.duration.toLong(), player.buffering, lines, note)
+    }
     CompositionLocalProvider(LocalLyricInk provides ink) {
-        PlayerFullLyrics(player, lines, user.settings.lyricTranslation,
-            user.settings.lyricRomanization, note, { retry++ }, player::seekTo,
+        PlayerFullLyrics(player, displayLines, user.settings.lyricTranslation,
+            user.settings.lyricRomanization, displayNote, { retry++ }, player::seekTo,
             preferences.copy(animation = animation, coverBackground = false),
             song, bitmap, remember(bitmap) { sampledColor(bitmap) }, browseEnabled = false)
     }

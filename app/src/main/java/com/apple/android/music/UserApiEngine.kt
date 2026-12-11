@@ -182,6 +182,14 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
         // held on the screen must not consume the entire music URL deadline.
         if (closed) return@withContext null
         var lastFailure = "当前音源不支持${track.platform.title}或所选音质"
+        // Hydrate old QQ imports and sparse chart results with public track metadata.
+        // Never substitute an album MID, numeric ID or another song for a media MID.
+        CrashReportStore.phase("lx.resolve.${track.platform.key}")
+        val lxTrack = if (track.platform == Platform.QQ) {
+            try { withTimeoutOrNull(7_000L) { runInterruptible { MusicCatalogAdapters.completeQqMetadata(track) } } ?: track }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { track }
+        } else track
         val attempted = mutableSetOf<String>()
         // Cloud refresh is lazy: CUSTOM_ONLY never contacts the index and CUSTOM_FIRST
         // does not wait on the cloud until its own scripts have failed.
@@ -251,7 +259,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                                     // [PERF-P0-1] evaluateJavascript is the only operation that must run on main.
                                     onMain {
                                         val payload = JSONObject().put("key", id).put("source", track.platform.key)
-                                            .put("info", track.toLxInfo()).put("quality", requested)
+                                            .put("info", lxTrack.toLxInfo()).put("quality", requested)
                                         evaluate("__nailongMusicUrl(${JSONObject.quote(id)}, ${JSONObject.quote(track.platform.key)}, ${payload.getJSONObject("info")}, ${JSONObject.quote(requested)});")
                                     }
                                     // [PERF-P0-1] Await the JS callback on IO, never on the UI thread.
@@ -265,7 +273,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                                         preferred[track.platform] = link
                                         failureCooldown.remove(link)
                                     }
-                                    return@group track.copy(playableUri = uri)
+                                    return@group lxTrack.copy(playableUri = uri)
                                 } catch (timeout: TimeoutCancellationException) {
                                     // An unresponsive script is a source failure, not a reason to
                                     // consume the entire playback budget on its remaining qualities.
@@ -519,8 +527,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
 
         @JavascriptInterface
         fun md5(data: String): String = runCatching {
-            MessageDigest.getInstance("MD5").digest(data.toByteArray(Charsets.UTF_8))
-                .joinToString("") { "%02x".format(it) }
+            LxProtocol.md5Encoded(data)
         }.getOrDefault("")
 
         @JavascriptInterface
@@ -687,8 +694,25 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
 /** Metadata keeps LX protocol fields, including kg hash/tx songmid, not only a display name. */
 private fun MusicTrack.toLxInfo(): JSONObject {
     val fields = runCatching { JSONObject(extra) }.getOrDefault(JSONObject())
-    fields.put("songmid", fields.optString("songmid", id))
-    fields.put("songId", fields.optString("songId", id))
+    val storedMid = fields.optString("songmid").takeUnless { it.isBlank() || it == "null" }
+    fields.put("songmid", storedMid ?: id)
+    val storedId = fields.optString("songId").takeUnless { it.isBlank() || it == "null" }
+    if (platform == Platform.QQ) {
+        val mid = LxProtocol.qqMid(storedMid.orEmpty()) ?: LxProtocol.qqMid(id)
+        val numeric = LxProtocol.qqNumericId(storedId.orEmpty()) ?: LxProtocol.qqNumericId(id)
+        if (mid != null) fields.put("songmid", mid)
+        if (numeric != null) fields.put("songId", numeric) else fields.remove("songId")
+        val types = fields.optJSONArray("types")
+        if (types != null) for (i in 0 until types.length()) {
+            val type = types.optJSONObject(i) ?: continue
+            type.optString("size").toLongOrNull()?.let { type.put("size", LxProtocol.displaySize(it)) }
+        }
+        val map = fields.optJSONObject("_types")
+        map?.let { qualities -> qualities.keys().forEach { key ->
+            val type = qualities.optJSONObject(key)
+            type?.optString("size")?.toLongOrNull()?.let { bytes -> type.put("size", LxProtocol.displaySize(bytes)) }
+        } }
+    } else fields.put("songId", storedId ?: id)
     fields.put("name", title)
     fields.put("singer", artist)
     fields.put("source", platform.key)

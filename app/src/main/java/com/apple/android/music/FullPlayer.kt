@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
@@ -152,7 +153,7 @@ internal fun blurArtwork(source: Bitmap): Bitmap {
     return Bitmap.createBitmap(pixels, 64, 64, Bitmap.Config.ARGB_8888)
 }
 
-internal fun sampledColor(bitmap: Bitmap?): Color {
+internal fun sampledColor(bitmap: Bitmap?, darken: Boolean = true): Color {
     if (bitmap == null || bitmap.width < 1 || bitmap.height < 1) return Color(0xFF55535D)
     var red = 0; var green = 0; var blue = 0; var count = 0
     for (x in 1..7) for (y in 1..7) {
@@ -160,7 +161,8 @@ internal fun sampledColor(bitmap: Bitmap?): Color {
         red += android.graphics.Color.red(pixel); green += android.graphics.Color.green(pixel)
         blue += android.graphics.Color.blue(pixel); count++
     }
-    return lerp(Color(red / count, green / count, blue / count), Color(0xFF27262C), .34f)
+    val color = Color(red / count, green / count, blue / count)
+    return if (darken) lerp(color, Color(0xFF27262C), .34f) else color
 }
 
 /**
@@ -279,9 +281,12 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     val lyricMode = com.github.mytv.music.ui.player.stage.LyricVisualizers.byId(
         user.settings.playerLyrics.animation.upstreamId)
     val lyricDensity = LocalDensity.current
+    val (renderedLines, renderedNote) = remember(song, player.duration, player.buffering, lines, lyricMessage) {
+        previewLyrics(song, player.duration.toLong(), player.buffering, lines, lyricMessage)
+    }
     val useFullStage = pane == PlayerPane.LYRICS &&
         user.settings.playerLyrics.animation != LyricAnimation.CLASSIC &&
-        (lines.isNotEmpty() || lyricMode.drawsWithoutLyrics) &&
+        (renderedLines.isNotEmpty() || (lyricMode.drawsWithoutLyrics && renderedNote.isBlank())) &&
         (lyricRail?.height ?: 0f) >= with(lyricDensity) { lyricMode.minTextHeight.toPx() }
     val railModifier = if (pane == PlayerPane.LYRICS) Modifier.onGloballyPositioned {
         val measured = it.boundsInRoot()
@@ -290,9 +295,9 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     val playerContent: @Composable (Backdrop) -> Unit = { backdrop ->
         Box(Modifier.fillMaxSize()) {
             if (useFullStage) {
-                val position = rememberLyricPosition(player, lines, stageFrames = true)
+                val position = rememberLyricPosition(player, renderedLines, stageFrames = true)
                 key(song.platform, song.id, lyricMode.id) {
-                    UpstreamLyricStage(player, song, lines, position,
+                    UpstreamLyricStage(player, song, renderedLines, position,
                         user.settings.lyricTranslation, user.settings.lyricRomanization,
                         user.settings.playerLyrics, bitmap, base, LocalPageMotionAllowed.current,
                         player::seekTo, Modifier.matchParentSize(), safeBoundsInRoot = lyricRail)
@@ -329,9 +334,9 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                                     onBoundsChanged = onArtworkBoundsChanged,
                                     hidden = artworkTransitionActive)
                             }
-                            PlayerLyricsPreview(player, lines, user.settings.lyricTranslation,
-                                user.settings.lyricRomanization, lyricMessage, { lyricRetry++ }, Modifier.height(76.dp))
-                        } else PlayerPaneBody(pane, player, user, song, lines, lyricMessage,
+                            PlayerLyricsPreview(player, renderedLines, user.settings.lyricTranslation,
+                                user.settings.lyricRomanization, renderedNote, { lyricRetry++ }, Modifier.height(76.dp))
+                        } else PlayerPaneBody(pane, player, user, song, renderedLines, renderedNote,
                             { lyricRetry++ }, backdrop, bitmap,
                             Modifier.weight(1f).fillMaxWidth().then(railModifier), useFullStage,
                             classicOnly = pane == PlayerPane.LYRICS)
@@ -347,7 +352,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                         onArtistClick = onArtistClick,
                         hideArtwork = artworkTransitionActive,
                         onLyricSettings = if (pane == PlayerPane.LYRICS) ({ lyricSettingsDialog = true }) else null)
-                    PlayerPaneBody(pane, player, user, song, lines, lyricMessage,
+                    PlayerPaneBody(pane, player, user, song, renderedLines, renderedNote,
                         { lyricRetry++ }, backdrop, bitmap,
                             Modifier.weight(1f).fillMaxWidth().then(railModifier), useFullStage,
                             classicOnly = pane == PlayerPane.LYRICS)
@@ -361,27 +366,38 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         }
     }
     val useArtworkBackground = pane != PlayerPane.LYRICS || user.settings.playerLyrics.coverBackground
+    val stageOwnBackground = useFullStage && user.settings.playerLyrics.coverBackground &&
+        (lyricMode.paintsLatent || !lyricMode.hostBackground)
+    val brightCover = remember(bitmap) { bitmap != null && sampledColor(bitmap, darken = false).luminance() >= .42f }
+    val lightArtwork = !stageOwnBackground && brightCover
+    val artworkInk = if (lightArtwork) Color(0xFF15151B) else Color.White
+    val artworkVeil = if (lightArtwork) Color(0xFFF4F3F6) else Color(0xFF15151B)
     if (colorOsStyle) {
         val surface = COUITheme.colorScheme.backgroundWithCard
-        val dark = COUITheme.colorScheme.isDark
         Box(Modifier.fillMaxSize().background(surface)) {
             if (useArtworkBackground)
-                FluidArtworkBackground(blurred, base, fluidPhase, surface, if (dark) .70f else .82f)
-            playerContent(emptyBackdrop())
+                FluidArtworkBackground(blurred, base, fluidPhase, artworkVeil, .84f)
+            CompositionLocalProvider(LocalLyricInk provides if (useArtworkBackground) artworkInk else null) {
+                playerContent(emptyBackdrop())
+            }
         }
         if (desktopDialog) DesktopLyricsSettingsDialog(user) { desktopDialog = false }
         else if (lyricSettingsDialog) PlayerLyricsSettingsDialog(user) { lyricSettingsDialog = false }
         else if (sleepDialog) SleepTimerDialog(player) { sleepDialog = false }
-    } else GlasmioTheme(isDark = true, colors = defaultGlassColors(true, Color.White), appearance = appearance) {
+    } else GlasmioTheme(isDark = !useArtworkBackground || !lightArtwork, colors = defaultGlassColors(!useArtworkBackground || !lightArtwork, if (useArtworkBackground) artworkInk else Color.White), appearance = appearance) {
         GlasmioBackdropHost(
             modifier = Modifier.fillMaxSize(),
             captureEnabled = appearance.usesBackdrop,
             sampledContent = {
                 if (useArtworkBackground)
-                    FluidArtworkBackground(blurred, base, fluidPhase, Color(0xFF111116), .50f)
+                    FluidArtworkBackground(blurred, base, fluidPhase, artworkVeil, .84f)
                 else Box(Modifier.fillMaxSize().background(Color(0xFF111116)))
             },
-            overlayContent = { layerBackdrop -> playerContent(layerBackdrop) },
+            overlayContent = { layerBackdrop ->
+                CompositionLocalProvider(LocalLyricInk provides if (useArtworkBackground) artworkInk else Color.White) {
+                    playerContent(layerBackdrop)
+                }
+            },
         )
         if (desktopDialog) DesktopLyricsSettingsDialog(user) { desktopDialog = false }
         else if (lyricSettingsDialog) PlayerLyricsSettingsDialog(user) { lyricSettingsDialog = false }
@@ -405,7 +421,7 @@ private fun FluidArtworkBackground(bitmap: Bitmap?, base: Color, phase: State<Fl
                 rotationZ = 2f * kotlin.math.sin(t * 2f)
             }, contentScale = ContentScale.Crop)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
-            surface.copy(alpha = veil * .7f), surface.copy(alpha = veil),
+            surface.copy(alpha = veil.coerceAtLeast(.78f)), surface.copy(alpha = veil),
             surface.copy(alpha = (veil + .16f).coerceAtMost(.96f))))))
     }
 }
@@ -668,7 +684,7 @@ internal fun PlayerFullLyrics(player: AudioPlayer, lines: List<LyricLine>,
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val mode = com.github.mytv.music.ui.player.stage.LyricVisualizers.byId(appearance.animation.upstreamId)
         if (appearance.animation == LyricAnimation.CLASSIC || maxHeight < mode.minTextHeight ||
-            (lines.isEmpty() && !mode.drawsWithoutLyrics)) {
+            (lines.isEmpty() && (!mode.drawsWithoutLyrics || message.isNotBlank()))) {
             FullLyrics(lines, position, translated, roman, message, retry, seek, appearance, browseEnabled)
         } else {
             key(song.platform, song.id, mode.id) {

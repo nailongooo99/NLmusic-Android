@@ -22,9 +22,10 @@ internal object QishuiAuthorizedSigner {
         .callTimeout(18, TimeUnit.SECONDS).build()
 
     private val postPaths = setOf("/luna/pc/track_v2", "/luna/pc/action",
-        "/luna/pc/me/recently-played-media", "/luna/pc/feed/song-tab")
+        "/luna/pc/me/recently-played-media", "/luna/pc/feed/song-tab", "/luna/pc/feed/mode")
     private val getPaths = setOf("/luna/pc/me", "/luna/pc/me/playlist",
-        "/luna/pc/me/recently-played-media", "/luna/pc/playlist/detail")
+        "/luna/pc/me/recently-played-media", "/luna/pc/playlist/detail",
+        "/luna/pc/search/track", "/luna/pc/search/playlist")
     const val PC_USER_AGENT = "LunaPC/3.3.0(359450208)"
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 

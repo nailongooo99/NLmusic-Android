@@ -1,3 +1,11 @@
+# NLmusic — 播放、刷歌、统计与崩溃诊断定向修订
+
+本软件所有代码由 ChatGPT 辅助生成。保留原包名、Android 13 起、Glasmio/COUI 17、版本 3.4 / 7、R8 Full Release 及原签名发行配置。此为离线回归已检查但尚未通过 Android 编译及真机验收的源码候选，未生成 APK。
+
+详见 [本轮修订、测试结果、已知限制和 GitHub Actions 操作教程](NLMUSIC_PLAYBACK_BRUSH_CRASH_UPDATE.zh-CN.md)。
+
+---
+
 # NLmusic — 云端音源链路与 myMusic 歌词舞台更新
 
 本软件所有代码由 ChatGPT 辅助生成。本轮以用户提供的 NLmusic ZIP 为基线，保留包名 `com.apple.android.music`、Android 13 起、原版本 3.4 / 7、Glasmio / COUI 17 以及 R8 Full Release 签名发行配置。重点修复云端 LX 脚本解析超时、缓存更新与桥接兼容问题，接入上传的 myMusic 快照中的实际歌词舞台模式及 PCM 律动分析代码。

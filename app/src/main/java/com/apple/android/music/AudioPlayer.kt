@@ -738,7 +738,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                         Player.STATE_ENDED -> {
                             qishuiReporter.finish("finished")
                             if (overlap != null) { completeFade(); return }
-                            if (playing) library.statistics.observe(track, true)
+                            if (playing) library.statistics.observe(track, true, duration.toLong())
                             library.statistics.restartSession()
                             playing = false
                             buffering = false
@@ -772,8 +772,8 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                     if (playing != isPlaying) {
                         // Account for the final audible fraction on pause, focus loss
                         // or buffering without waiting for the next service tick.
-                        if (playing) library.statistics.observe(track, true)
-                        library.statistics.observe(track, isPlaying)
+                        if (playing) library.statistics.observe(track, true, duration.toLong())
+                        library.statistics.observe(track, isPlaying, duration.toLong())
                     }
                     playing = isPlaying
                     qishuiReporter.observe(song, isPlaying, player.currentPosition.coerceAtLeast(0L),
@@ -819,6 +819,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     fun play(song: MusicTrack, resumePositionMs: Int? = null, queueOrigin: MusicTrack = song): Boolean {
+        CrashReportStore.phase("audio.play.${song.platform.key}")
         val uri = song.playableUri.trim()
         if (!(uri.startsWith("content://") || SafeNet.validAudio(uri))) {
             message = "播放地址无效：请选择已授权的本地文件或有效的公网 HTTP/HTTPS 音源"
@@ -826,6 +827,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         }
         saveProgress()
         releaseEngine()
+        if (resumePositionMs == null) library.statistics.restartSession()
         val local = uri.startsWith("content://")
         return try {
             val player = createEngine(song, requestAudioFocus = !library.settings.simultaneousPlayback)
@@ -957,7 +959,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                 }
             }
         }
-        library.statistics.observe(track, engine?.isPlaying == true)
+        library.statistics.observe(track, engine?.isPlaying == true, duration.toLong())
         qishuiReporter.observe(track, engine?.isPlaying == true, position.toLong(), duration.toLong())
         val now = android.os.SystemClock.elapsedRealtime()
         if (track != null && now - lastProgressWrite >= 15_000L) {

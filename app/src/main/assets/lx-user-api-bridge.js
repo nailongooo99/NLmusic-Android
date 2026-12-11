@@ -82,7 +82,11 @@
       pending.delete(key);
       Promise.resolve().then(() => callback(error, null, null));
     }
-    return () => { if (pending.delete(key)) NailongJsBridge.post('cancel', key); };
+    // LX returns a cancellation function; also support scripts using an abort method.
+    const cancel = () => { if (pending.delete(key)) NailongJsBridge.post('cancel', key); };
+    cancel.abort = cancel;
+    Object.defineProperty(cancel, 'aborted', { get: () => !pending.has(key) });
+    return cancel;
   };
   const scriptInfo = globalThis.__nailongScriptInfo || {};
   const rawScript = typeof globalThis.__nailongRawScript === 'string' ? globalThis.__nailongRawScript : '';

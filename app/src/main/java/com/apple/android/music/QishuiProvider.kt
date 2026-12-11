@@ -17,6 +17,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 import java.security.SecureRandom
 import java.security.MessageDigest
@@ -150,7 +151,12 @@ internal object QishuiProvider {
             if (!response.isSuccessful) fail("汽水接口 HTTP ${response.code}")
             val source = response.body?.source() ?: fail("汽水接口返回空响应")
             if (source.request(2L * 1024 * 1024 + 1)) fail("汽水接口响应过大")
-            val data = JSONObject(source.readUtf8())
+            val raw = source.readUtf8().removePrefix("\uFEFF").trim()
+            if (raw.isEmpty()) fail("汽水接口 HTTP ${response.code} 返回空响应；请检查账号及接口授权")
+            if (!raw.startsWith("{")) fail("汽水接口 HTTP ${response.code} 未返回 JSON；请检查接口授权")
+            val data = try { JSONObject(raw) } catch (_: org.json.JSONException) {
+                fail("汽水接口 HTTP ${response.code} 返回无效 JSON")
+            }
             if (businessCheck && data.has("status_code") && data.optInt("status_code", -1) != 0) {
                 val code = data.optInt("status_code", -1)
                 fail(when (code) {
@@ -163,13 +169,16 @@ internal object QishuiProvider {
         }
     }
 
-    private fun image(value: Any?): String {
+    private fun image(value: Any?, depth: Int = 0): String {
+        if (depth > 5) return ""
         val raw = when (value) {
             is String -> value
             is JSONObject -> {
                 val uri = value.text("uri")
                 val template = value.text("template_prefix")
-                val url = value.optJSONArray("urls")?.optString(0).orEmpty()
+                val urls = value.optJSONArray("urls") ?: value.optJSONArray("url_list")
+                val url = urls?.let { array -> (0 until array.length()).asSequence().map { array.optString(it) }
+                    .firstOrNull { it.isNotBlank() && it != "null" } }.orEmpty()
                 when {
                     uri.isNotBlank() && template.isNotBlank() && !uri.contains("://") ->
                         "https://p3-luna.douyinpic.com/img/$uri~$template-resize:960:960.png"
@@ -178,7 +187,8 @@ internal object QishuiProvider {
                     else -> value.text("url", "uri")
                 }
             }
-            is JSONArray -> value.optString(0)
+            is JSONArray -> (0 until value.length()).asSequence().map { image(value.opt(it), depth + 1) }
+                .firstOrNull(String::isNotBlank).orEmpty()
             else -> ""
         }
         return MusicApi.artworkUrl(raw)
@@ -196,8 +206,12 @@ internal object QishuiProvider {
         val artist = item.rows("artists").map {
             it.text("name", "simple_display_name").ifBlank { it.obj("user_info")?.text("nickname").orEmpty() }
         }.filter(String::isNotBlank).joinToString(" / ")
-        val cover = image(album?.opt("url_cover") ?: album?.opt("cover_url")
-            ?: item.opt("url_cover") ?: item.opt("cover_url"))
+        val entity = resource.obj("entity") ?: resource
+        val wrapper = entity.obj("track_wrapper")
+        val cover = listOf(album?.opt("url_cover"), album?.opt("cover_url"), item.opt("url_cover"),
+            item.opt("cover_url"), wrapper?.opt("url_cover"), wrapper?.opt("cover_url"),
+            resource.obj("style")?.opt("cover_url_list"))
+            .asSequence().map { image(it) }.firstOrNull(String::isNotBlank).orEmpty()
         return MusicTrack(id, title, artist, Platform.QISHUI, cover,
             duration = item.optLong("duration", item.optLong("duration_ms")).coerceAtLeast(0),
             extra = JSONObject().put("albumName", album?.text("name").orEmpty())
@@ -215,7 +229,11 @@ internal object QishuiProvider {
     fun baselineCharts(): List<MusicCollection> =
         listOf("7036274230471712007" to "热歌榜", "7060812597884869927" to "新歌榜",
             "7061475546400005410" to "欧美榜", "7415959718721494311" to "音乐人歌曲榜")
-            .map { (id, name) -> MusicCollection(id, name, Platform.QISHUI, CollectionKind.BOARD) }
+            .mapIndexed { index, (id, name) ->
+                val cover = listOf("discover-mix-tophits", "discover-mix-newcharts", "discover-mix-ushits").getOrNull(index)
+                    ?.let { "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/$it~tplv-b829550vbb-resize:960:960.png" }.orEmpty()
+                MusicCollection(id, name, Platform.QISHUI, CollectionKind.BOARD, cover = cover)
+            }
 
     private fun <T> cursorPage(page: Int, fetch: (String) -> JSONObject, rows: (JSONObject) -> List<T>): ResultPage<T> {
         var cursor = ""
@@ -243,13 +261,18 @@ internal object QishuiProvider {
             false, page, failed = true) }
 
     private fun searchPage(kind: String, keyword: String, cursor: String): JSONObject {
-        val root = body(request("/luna/pc/search/$kind", mapOf("q" to keyword, "cursor" to cursor, "count" to "30")))
+        val cookie = MusicAccountVault.qishuiSession()
+        val root = body(request("/luna/pc/search/$kind", mapOf("q" to keyword, "cursor" to cursor, "count" to "20"), cookie = cookie))
+        if (MusicAccountVault.qishuiSession() != cookie) fail("汽水账号已变化，请重新搜索")
         val groups = root.rows("result_groups")
         val first = groups.firstOrNull { it.flag("has_more") } ?: groups.firstOrNull()
-        if (groups.isEmpty()) return root
+        if (groups.isEmpty()) {
+            if (root.has("result_groups") || root.has("results") || root.has("tracks") || root.has("playlists")) return root
+            fail("汽水搜索接口未返回结果结构，请检查账号及已配置的签名授权")
+        }
         return JSONObject().put("results", JSONArray(groups.flatMap { it.rows("data") }))
-            .put("has_more", first?.flag("has_more") ?: false)
-            .put("next_cursor", first?.text("next_cursor").orEmpty().ifBlank { root.text("next_cursor") })
+            .put("has_more", first?.takeIf { it.has("has_more") }?.flag("has_more") ?: root.flag("has_more"))
+            .put("next_cursor", first?.text("next_cursor").orEmpty().ifBlank { root.text("next_cursor", "cursor") })
     }
     fun search(keyword: String, page: Int): ResultPage<MusicTrack> = result(page) {
         cursorPage(page, { cursor -> searchPage("track", keyword, cursor) }) { data ->
@@ -276,6 +299,29 @@ internal object QishuiProvider {
         if (items.isEmpty()) return@result ResultPage(baselineCharts(), "推荐暂不可用，显示已知公开榜单", false)
         ResultPage(items, isLive = true)
     }
+    /** Coda listeningScenes: signed mode list, not a hard-coded guess at server scenes. */
+    fun listeningModes(cookie: String): List<QishuiListeningMode> {
+        check(MusicAccountVault.qishuiSession() == cookie) { "汽水账号授权已变化" }
+        CrashReportStore.phase("qishui.scenes")
+        val data = body(request("/luna/pc/feed/mode", payload = JSONObject(), cookie = cookie))
+        check(MusicAccountVault.qishuiSession() == cookie) { "汽水账号授权已变化" }
+        if (!data.has("feed_mode_block")) fail("汽水未返回场景列表")
+        val seen = QISHUI_BASE_MODES.map { it.modeName }.toMutableSet()
+        val scenes = data.rows("feed_mode_block").flatMap { it.rows("feed_mode") }.mapNotNull { entry ->
+            val entity = entry.obj("entity") ?: return@mapNotNull null
+            val scene = entity.obj("feed_scene_mode") ?: return@mapNotNull null
+            val mode = scene.text("sub_queue_type")
+            val title = entry.text("text")
+            val key = QishuiScenePolicy.key(scene.optLong("scene_mode_id", -1L), mode) ?: return@mapNotNull null
+            if (title.isBlank() || !seen.add(mode)) return@mapNotNull null
+            val cover = listOf(entry, entity, scene).asSequence().flatMap { row ->
+                sequenceOf("image", "cover", "icon", "background", "image_url").map { image(row.opt(it)) }
+            }.firstOrNull(String::isNotBlank).orEmpty()
+            QishuiListeningMode(key, title, cover, mode)
+        }
+        return QISHUI_BASE_MODES + scenes
+    }
+
     /**
      * Coda's feed/song-tab session semantics: request counters increase within a
      * session; later pages are not mislabeled as first launch. Do not invent
@@ -283,10 +329,10 @@ internal object QishuiProvider {
      */
     suspend fun continueFeed(cookie: String, session: QishuiFeedSession,
                              excluded: Set<String> = emptySet(), target: Int = 24,
-                             maxRequests: Int = 4): ResultPage<MusicTrack> {
-        val seen = excluded.toMutableSet()
+                             maxRequests: Int = 4): ResultPage<MusicTrack> = session.mutex.withLock {
+        val seen = (session.seen + excluded).toMutableSet()
         val result = mutableListOf<MusicTrack>()
-        val label = QISHUI_FEED_MODES.first { it.first == session.mode }.second
+        val label = QISHUI_FEED_MODES.firstOrNull { it.first == session.mode }?.second ?: "场景推荐"
         var failure = ""
         for (attempt in 0 until maxRequests.coerceIn(1, 4)) {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -296,17 +342,23 @@ internal object QishuiProvider {
                 .put("did_first_use_time", session.startedAt)
                 .put("is_first_request", first).put("is_did_first_request", first)
                 .put("feed_counts", JSONObject().put("mix_session_count", session.requests + 1))
-            if (session.mode != "default") payload.put("feed_preference",
+            val sceneId = QishuiScenePolicy.id(session.mode)
+            if (sceneId != null) payload.put("feed_preference", JSONObject().put("scene_mode_id", sceneId))
+            else if (session.mode != "default") payload.put("feed_preference",
                 JSONObject().put("preference_mode", session.mode))
             try {
+                CrashReportStore.phase("qishui.feed.request")
                 val data = body(request("/luna/pc/feed/song-tab", payload = payload, cookie = cookie))
-                if (MusicAccountVault.qishuiSession() != cookie) return ResultPage(
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (MusicAccountVault.qishuiSession() != cookie) return@withLock ResultPage(
                     emptyList(), "汽水账号已变化，请重新加载", false, failed = true)
+                val rawItems = data.rows("items")
+                if (!data.has("items")) fail("汽水推荐未返回歌曲列表")
                 session.requests++
                 session.hasMore = if (data.has("has_more")) data.flag("has_more") else true
-                val batch = data.rows("items").mapNotNull(::track)
+                val batch = rawItems.mapNotNull(::track).filter { it.cover.isNotBlank() }
                 result.addAll(batch.filter { seen.add(it.id) })
-                if (batch.isEmpty()) { session.hasMore = false; break }
+                if (!session.hasMore) break
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (error: Exception) {
                 failure = SourceResolutionPolicy.safeDiagnostic(error.message)
@@ -315,8 +367,10 @@ internal object QishuiProvider {
         }
         val note = if (result.isNotEmpty()) "汽水音乐 · $label · 账号推荐" else
             failure.ifBlank { "汽水账号推荐暂未返回新的歌曲" }
-        return ResultPage(result, if (failure.isNotBlank() && result.isNotEmpty()) "$note；后续批次：$failure" else note,
-            result.isNotEmpty(), hasMore = session.hasMore && failure.isBlank(),
+        session.seen.addAll(result.map { it.id })
+        while (session.seen.size > 512) session.seen.remove(session.seen.first())
+        ResultPage(result, if (failure.isNotBlank() && result.isNotEmpty()) "$note；后续批次：$failure" else note,
+            result.isNotEmpty(), hasMore = session.hasMore,
             failed = result.isEmpty() && failure.isNotBlank())
     }
 
@@ -472,7 +526,16 @@ internal object QishuiProvider {
         if (!parsed.isHttps || parsed.username.isNotEmpty() || parsed.password.isNotEmpty() ||
             allowed.none { parsed.host == it || parsed.host.endsWith(".$it") } ||
             !SafeNet.validAudio(url)) return null
-        return markStream(song, url, "public-preview")
+        val metadata = data.obj("seo_track")?.let(::entityTrack) ?: data.obj("track") ?: entityTrack(data)
+        val range = metadata?.obj("playable_range") ?: player.obj("playable_range")
+        val start = range?.optLong("start", -1L) ?: -1L
+        val length = range?.optLong("duration", 0L) ?: 0L
+        val extra = runCatching { JSONObject(song.extra) }.getOrDefault(JSONObject())
+        extra.remove("qishuiPreviewStartMs"); extra.remove("qishuiPreviewLengthMs")
+        if (start >= 0L && length > 0L && song.duration > 0L && start <= song.duration - length + 1000L) {
+            extra.put("qishuiPreviewStartMs", start).put("qishuiPreviewLengthMs", length)
+        }
+        return markStream(song.copy(extra = extra.toString()), url, "public-preview")
     }
 
     fun profile(cookie: String): NeteaseAccountProfile {

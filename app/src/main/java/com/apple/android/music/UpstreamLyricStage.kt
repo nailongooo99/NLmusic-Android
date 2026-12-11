@@ -114,10 +114,11 @@ internal fun UpstreamLyricStage(
             Color(artwork.getPixel(artwork.width / 2, artwork.height * 3 / 4)))
     }
     val defaultInk = LocalLyricInk.current ?: if (prefs.coverBackground) Color.White else glass.content
-    val colors = remember(scheme, palette, prefs.coverBackground, defaultInk, prefs.playedColor, prefs.unplayedColor) {
+    val colors = remember(scheme, palette, prefs.coverBackground, defaultInk, prefs.playedColor, prefs.unplayedColor, mode) {
         val original = stageColors(scheme, palette)
-        val text = lyricColor(prefs.playedColor, defaultInk)
-        val dim = lyricColor(prefs.unplayedColor, defaultInk.copy(alpha = .28f))
+        val stageInk = if (prefs.coverBackground && (mode.paintsLatent || !mode.hostBackground)) original.onCoverMuted else defaultInk
+        val text = lyricColor(prefs.playedColor, stageInk)
+        val dim = lyricColor(prefs.unplayedColor, stageInk.copy(alpha = .58f))
         original.copy(text = text, dim = dim,
             onCoverVibrant = if (prefs.playedColor == "auto") original.onCoverVibrant else text,
             onCoverMuted = if (prefs.playedColor == "auto") original.onCoverMuted else text,
