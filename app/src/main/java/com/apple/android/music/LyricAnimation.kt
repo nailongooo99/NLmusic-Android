@@ -18,6 +18,6 @@ enum class LyricAnimation(val label: String, val decorationLabel: String) {
 
     companion object {
         fun fromStored(value: String): LyricAnimation =
-            entries.firstOrNull { it.name == value } ?: CLASSIC
+            entries.firstOrNull { it.name == value } ?: WAVE
     }
 }

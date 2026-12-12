@@ -257,6 +257,16 @@ internal fun AppIconButton(
 }
 
 @Composable
+internal fun AppDoneDialogHeader(title: String, onDone: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(title, modifier = Modifier.weight(1f), style = AppTypography.headline)
+        AppButton(onClick = onDone, size = GlasmioButtonSize.Small,
+            sampleBackdrop = false) { Text("完成") }
+    }
+}
+
+@Composable
 internal fun AppAlertDialog(
     onDismissRequest: () -> Unit,
     title: String,
@@ -293,7 +303,7 @@ internal fun AppAlertDialog(
         val rate = LocalAppFrameRate.current
         val layout = if (stackActions) GlasmioAlertButtonLayout.Stacked else buttonLayout
         GlasmioAlertDialog(onDismissRequest, title, message, modifier.appFrameRate(rate), backdrop, layout,
-            tapButtons, properties, headerContent ?: titleContent, visible) {
+            tapButtons, properties, headerContent ?: titleContent, visible, fixedHeader = fixedHeader) {
             ApplyDialogRefreshRate()
             content()
         }
@@ -312,7 +322,10 @@ internal fun AppAlertDialog(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             header?.invoke()
-            content()
+            if (fixedHeader) {
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+            } else content()
         }
     }
     // An opaque COUI panel must use the upstream non-material dialog button

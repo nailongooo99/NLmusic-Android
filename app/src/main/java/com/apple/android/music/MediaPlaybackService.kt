@@ -255,7 +255,7 @@ class MediaPlaybackService : Service() {
         val style = Notification.MediaStyle().setMediaSession(session.sessionToken)
             .setShowActionsInCompactView(0, 1, 2)
         return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_music_notification)
             .setContentTitle(current?.title ?: "NLmusic")
             .setContentText(current?.artist ?: "准备播放")
             .setContentIntent(content)

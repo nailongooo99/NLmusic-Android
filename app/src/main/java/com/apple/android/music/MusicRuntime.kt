@@ -48,6 +48,8 @@ object MusicRuntime {
     private var engine: UserApiEngine? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var request: Job? = null
+    private var pendingRequestKey: String? = null
+    private var lastDuplicateNoticeAt = 0L
     private var backgroundWarmup: Job? = null
     // Service-only process starts must not assume a foreground Activity exists.
     var isForeground by mutableStateOf(false)
@@ -162,6 +164,8 @@ object MusicRuntime {
                     resolving = false
                 }
                 onPreviewReady = onPreviewReady@{ ready, actual ->
+                    if (request?.isActive == true && pendingRequestKey != ready.libraryKey &&
+                        activeSession?.trackKey != ready.libraryKey) return@onPreviewReady false
                     if (ready.platform == Platform.QISHUI) {
                         // The public H5 route is a preview; never try to turn it into a full track
                         // by bypassing the provider's authorization.
@@ -186,6 +190,15 @@ object MusicRuntime {
                 }
                 onPreviewInterrupted = {
                     // An explicit play/pause during a lookup must not start a new stream behind the user's back.
+                    if (request?.isActive == true) {
+                        requestGeneration++
+                        request?.cancel()
+                        request = null
+                        pendingRequestKey = null
+                        activeSession = null
+                        pendingPreferred = null
+                        resolving = false
+                    }
                     previewRecovery?.let { if (it.firstSample != null && !it.complete) it.complete = true }
                     if (previewJob != null) { previewJob?.cancel(); previewJob = null; resolving = false }
                 }
@@ -279,6 +292,14 @@ object MusicRuntime {
     private val failedQueueKeys = linkedSetOf<String>()
 
     fun playOrResolve(context: Context, song: MusicTrack) {
+        if (request?.isActive == true && pendingRequestKey == song.libraryKey) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - lastDuplicateNoticeAt >= 800L) {
+                lastDuplicateNoticeAt = now
+                player(context).showMessage("正在解析这首歌曲，请勿重复点击")
+            }
+            return
+        }
         failedQueueKeys.clear()
         selectSong(context, song)
     }
@@ -304,6 +325,13 @@ object MusicRuntime {
 
     private fun selectSong(context: Context, song: MusicTrack) {
         val original = user(context).withLibraryCover(song)
+        val music = player(context)
+        // A currently playing/transitioning older selection cannot auto-advance over
+        // the user's newest choice. Same-track retries retain the current position logic.
+        if (music.track?.libraryKey != original.libraryKey && (music.playing || music.buffering)) {
+            music.cancelSpeculativeSourceLookup()
+            music.pause()
+        }
         preferredOrigin = original
         pendingPreferred = null
         resetPreview(original)
@@ -320,11 +348,13 @@ object MusicRuntime {
         val music = player(app)
         val origin = preferredOrigin ?: song
         val generation = ++requestGeneration
-        request?.cancel()
+        val previous = request
+        previous?.cancel()
         music.cancelSpeculativeSourceLookup()
+        pendingRequestKey = origin.libraryKey
         resolving = true
-        music.showMessage("正在解析音乐音源…")
-        request = scope.launch {
+        music.showMessage("正在解析音乐音源，请勿重复点击…")
+        request = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             var sample: MusicTrack? = null
             fun current() = requestGeneration == generation && activeSession === session
             fun tryPlay(candidate: MusicTrack): Boolean {
@@ -335,6 +365,11 @@ object MusicRuntime {
                 return ok
             }
             try {
+                // LX-style latest selection wins. Allow the cancelled predecessor to clean
+                // up its request; rapid taps within this short window never start network work.
+                delay(120)
+                withTimeoutOrNull(1_500L) { previous?.join() }
+                if (!current()) return@launch
                 val played = withTimeoutOrNull(SourceResolutionPolicy.PLAYBACK_MS) {
                     val settings = user(app).settings
                     val quality = PlaybackNetwork.expected(app, settings)
@@ -392,10 +427,12 @@ object MusicRuntime {
             } finally {
                 if (requestGeneration == generation) {
                     resolving = false
+                    pendingRequestKey = null
                     request = null
                 }
             }
         }
+        request?.start()
     }
 
     private fun skipUnavailable(context: Context, origin: MusicTrack, session: PlaybackRecoverySession) {

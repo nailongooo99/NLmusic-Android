@@ -56,7 +56,7 @@ internal object MusicDetailApi {
     private val kwHeaders = mapOf("User-Agent" to "Dalvik/2.1.0 (Linux; U; Android 9;)")
 
     fun inflateText(data: ByteArray): String =
-        inflateBytes(data).toString(Charsets.UTF_8)
+        LyricByteDecoder.decode(inflateBytes(data))
     private fun inflateBytes(data: ByteArray): ByteArray =
         InflaterInputStream(ByteArrayInputStream(data)).use {
             val decoded = it.readNBytes(2 * 1024 * 1024 + 1)
@@ -186,7 +186,7 @@ internal object MusicDetailApi {
                             "loginUin" to 0, "hostUin" to 0, "inCharset" to "utf8", "outCharset" to "utf-8"),
                         headers = txHeaders)
                     fun b64(key: String) = runCatching {
-                        Base64.getMimeDecoder().decode(response.text(key)).toString(Charsets.UTF_8)
+                        LyricByteDecoder.decode(Base64.getMimeDecoder().decode(response.text(key)))
                     }.getOrDefault("")
                     parsed(b64("lyric"), LyricFormat.LRC, b64("trans"), b64("roma"))
                 } catch (cancel: CancellationException) { throw cancel }
@@ -234,35 +234,39 @@ internal object MusicDetailApi {
                             fields("ver" to 1, "client" to "pc", "id" to found.text("id"),
                                 "accesskey" to found.text("accesskey"), "fmt" to "lrc",
                                 "charset" to "utf8"), headers = kgHeaders)
-                        val baseText = Base64.getMimeDecoder().decode(base.text("content"))
-                            .toString(Charsets.UTF_8)
+                        val baseText = LyricByteDecoder.decode(Base64.getMimeDecoder().decode(base.text("content")))
                         parsed(baseText, LyricFormat.LRC)
                     } catch (cancel: CancellationException) { throw cancel }
                     catch (_: Exception) { emptyList() }
                     LyricsParser.completeWithBase(translated, plain)
-                } else parsed(content.toString(Charsets.UTF_8), LyricFormat.LRC)
+                } else parsed(LyricByteDecoder.decode(content), LyricFormat.LRC)
             }
             Platform.KUWO -> {
-                // Directly port LX kw/decodeLyric.js: header, zlib, base64, yeelion XOR.
-                val raw = bytes("https://mlyric.kuwo.cn/mobi.s?" +
-                    fields("f" to "web", "type" to "lyric", "lrcx" to 1, "rid" to song.id, "encode" to "utf8"), headers = kwHeaders)
-                val marker = byteArrayOf(13, 10, 13, 10)
-                val split = (0..raw.size - marker.size).firstOrNull { i -> marker.indices.all { raw[i + it] == marker[it] } }
-                    ?: error("酷我歌词响应格式错误")
-                check(raw.copyOfRange(0, minOf(10, raw.size)).toString(Charsets.UTF_8).equals("tp=content", true))
-                val compressed = inflateBytes(raw.copyOfRange(split + 4, raw.size))
-                val encrypted = Base64.getMimeDecoder().decode(compressed)
-                val key = "yeelion".toByteArray()
-                val lrc = ByteArray(encrypted.size) { i -> (encrypted[i].toInt() xor key[i % key.size].toInt()).toByte() }.toString(Charsets.UTF_8)
-                val timed = Regex("""<-?\d+,\d+>""")
-                val wordsOnly = lrc.lineSequence().filter { it.contains(timed) }.joinToString("\n")
-                val words = if (wordsOnly.isNotBlank()) parsed(wordsOnly, LyricFormat.LRCX)
-                    else emptyList()
-                // The previous implementation filtered non-word-timed rows out of
-                // the main timeline. Preserve *every* regular LRC row, including
-                // song endings that have no per-word timing.
+                // LX distinguishes encrypted LRCX and plain compressed LRC.
+                fun fetch(enhanced: Boolean): String {
+                    val raw = bytes("https://mlyric.kuwo.cn/mobi.s?" +
+                        fields("f" to "web", "type" to "lyric", "lrcx" to if (enhanced) 1 else 0,
+                            "rid" to song.id.removePrefix("MUSIC_"), "encode" to "utf8"), headers = kwHeaders)
+                    val marker = byteArrayOf(13, 10, 13, 10)
+                    val split = (0..raw.size - marker.size).firstOrNull { i -> marker.indices.all { raw[i + it] == marker[it] } }
+                        ?: error("酷我歌词响应格式错误")
+                    check(raw.copyOfRange(0, minOf(10, raw.size)).toString(Charsets.UTF_8).equals("tp=content", true))
+                    val compressed = inflateBytes(raw.copyOfRange(split + 4, raw.size))
+                    if (!enhanced) return LyricByteDecoder.decode(compressed)
+                    val encrypted = Base64.getMimeDecoder().decode(compressed)
+                    val key = "yeelion".toByteArray(Charsets.UTF_8)
+                    return LyricByteDecoder.decode(ByteArray(encrypted.size) { i ->
+                        (encrypted[i].toInt() xor key[i % key.size].toInt()).toByte()
+                    })
+                }
+                val lrc = try { fetch(true) } catch (cancel: CancellationException) { throw cancel }
+                    catch (_: Exception) { "" }
+                val timed = Regex("""<-?\d+,-?\d+(?:,-?\d+)?>""")
+                val words = parsed(lrc, LyricFormat.LRCX)
                 val base = parsed(timed.replace(lrc, ""), LyricFormat.LRC)
-                LyricsParser.completeWithBase(words, base)
+                LyricsParser.completeWithBase(words, base).ifEmpty {
+                    parsed(fetch(false), LyricFormat.LRC)
+                }
             }
             Platform.QISHUI -> parsed(QishuiProvider.lyrics(song), LyricFormat.LRC)
             Platform.MIGU -> {
@@ -271,7 +275,7 @@ internal object MusicDetailApi {
                     val raw = info.text(key)
                     if (raw.isBlank()) return ""
                     val url = if (raw.startsWith("http://")) raw.replaceFirst("http://", "https://") else raw
-                    return bytes(url, headers = mgHeaders).toString(Charsets.UTF_8)
+                    return LyricByteDecoder.decode(bytes(url, headers = mgHeaders))
                 }
                 val trans = runCatching { text("trcUrl") }.getOrDefault("")
                 val mrc = runCatching { text("mrcUrl") }.getOrDefault("")

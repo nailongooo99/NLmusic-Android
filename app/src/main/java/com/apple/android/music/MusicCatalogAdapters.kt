@@ -296,7 +296,7 @@ internal object MusicCatalogAdapters {
             }
         }
         return track(id, title, artist, Platform.KUWO,
-            item.text("albumPic", "pic", "img", "albumpic", "web_albumpic_short"), extra, item.optLong("DURATION", item.optLong("duration")))
+            kuwoArtwork(item.text("albumPic", "pic", "img", "albumpic", "web_albumpic_short")), extra, item.optLong("DURATION", item.optLong("duration")))
     }
 
     private fun mgTrack(item: JSONObject): MusicTrack? {
@@ -325,6 +325,20 @@ internal object MusicCatalogAdapters {
             extra, item.optLong("duration"))
     }
 
+    private fun kuwoArtwork(raw: String): String {
+        val value = raw.trim().trim('"').replace("\\/", "/")
+        if (value.isBlank() || value == "null") return ""
+        val absolute = when {
+            value.startsWith("https://", true) || value.startsWith("http://", true) || value.startsWith("//") -> value
+            value.startsWith("star/") || value.startsWith("/star/") ->
+                "https://img4.kuwo.cn/" + value.trimStart('/')
+            value.startsWith("album/") || value.startsWith("/album/") ->
+                "https://img4.kuwo.cn/" + value.trimStart('/')
+            else -> ""
+        }
+        return MusicApi.artworkUrl(absolute)
+    }
+
     // LX kg/pic.js and kw/pic.js load artwork separately from song lists.
     // Resolve only a visible row's missing art; cache both hits and failures for
     // 15 minutes so a scrolling list does not trigger repeated network requests.
@@ -335,7 +349,7 @@ internal object MusicCatalogAdapters {
         val key = "${song.platform.key}:${song.id}"
         synchronized(coverResults) {
             val existing = coverResults[key]
-            if (existing != null && System.currentTimeMillis() - existing.first < 15 * 60_000L)
+            if (existing != null && System.currentTimeMillis() - existing.first < (if (existing.second.isBlank()) 60_000L else 15 * 60_000L))
                 return existing.second
         }
         val result = runCatching {
@@ -380,7 +394,11 @@ internal object MusicCatalogAdapters {
                 Platform.KUWO -> {
                     val id = song.id.removePrefix("MUSIC_")
                     val url = "https://artistpicserver.kuwo.cn/pic.web?corp=kuwo&type=rid_pic&pictype=500&size=500&rid=${enc(id)}"
-                    MusicApi.artworkUrl(request(url).trim().trim('"'))
+                    val primary = runCatching { kuwoArtwork(request(url)) }.getOrDefault("")
+                    primary.ifBlank {
+                        val detail = json("https://www.kuwo.cn/api/www/music/musicInfo?mid=${enc(id)}").obj("data")
+                        kuwoArtwork(detail.text("pic", "albumPic", "albumpic", "pic120", "web_albumpic_short"))
+                    }
                 }
                 Platform.QISHUI -> QishuiProvider.cover(song)
                 Platform.MIGU -> {

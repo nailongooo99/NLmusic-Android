@@ -1,69 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- NaiLong Music 1.0: custom luminous yellow dragon wearing deep-teal headphones;
-     Glasmio-compatible softened ink, warm golden accent, and mint sound rings. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp"
-    android:viewportWidth="108" android:viewportHeight="108">
-    <!-- Rounded dark glass badge and floating album-like rings. -->
-    <path android:fillColor="#164D52"
-        android:pathData="M23,2 L85,2 Q106,2 106,23 L106,85 Q106,106 85,106 L23,106 Q2,106 2,85 L2,23 Q2,2 23,2Z"/>
-    <path android:fillColor="#24696B"
-        android:pathData="M54,9 A45,45 0,1 1,54 99 A45,45 0,1 1,54 9Z"/>
-    <path android:fillColor="#3B8985" android:fillAlpha="0.53"
-        android:pathData="M54,16 A38,38 0,1 1,54 92 A38,38 0,1 1,54 16Z"/>
-    <path android:fillColor="#164D52" android:fillAlpha="0.70"
-        android:pathData="M54,23 A31,31 0,1 1,54 85 A31,31 0,1 1,54 23Z"/>
-    <!-- Musical echoes and mint glints kept inside the Android icon safe area. -->
-    <path android:strokeColor="#9FD8C3" android:strokeWidth="2.2" android:strokeLineCap="round"
-        android:fillColor="#00000000" android:pathData="M79,32 Q86,41 80,49 M87,25 Q98,40 89,55"/>
-    <path android:fillColor="#A8EBCB" android:pathData="M23,76 Q18,76 18,81 Q18,86 23,86 Q28,86 28,81 L28,68 L35,66 L35,76 Q30,76 30,81 Q30,86 35,86 Q40,86 40,81 L40,57 L23,62Z"
-        android:fillAlpha="0.55"/>
-    <!-- Sitting dragon: offset shadow, rounded body, real belly and cheek. -->
-    <path android:fillColor="#113E44" android:fillAlpha="0.58"
-        android:pathData="M37,88 Q55,97 79,86 Q84,81 81,77 L41,78Z"/>
-    <path android:fillColor="#E7AC4F" android:strokeColor="#17454C" android:strokeWidth="1.6"
-        android:pathData="M43,65 Q34,69 33,79 Q32,90 43,91 L66,91 Q78,91 79,81 Q80,70 70,65 Q58,60 43,65Z"/>
-    <path android:fillColor="#F9C968" android:pathData="M43,69 Q34,75 38,83 Q42,91 55,90 Q69,89 72,83 Q76,75 65,68 Q54,63 43,69Z"/>
-    <path android:fillColor="#FFE9A8" android:pathData="M46,72 Q53,69 62,73 Q67,76 65,83 Q58,89 47,86 Q42,82 46,72Z"/>
-    <!-- Small genuine tapered tail, not a generic music-note stem. -->
-    <path android:fillColor="#E5AA45" android:strokeColor="#17454C" android:strokeWidth="1.6"
-        android:pathData="M73,78 Q88,81 90,67 Q96,78 86,87 Q80,91 72,87Z"/>
-    <path android:fillColor="#FFE293" android:pathData="M78,82 Q84,84 88,77 Q86,85 80,87Z"/>
-    <!-- Head and horn crest. -->
-    <path android:fillColor="#F3B75A" android:strokeColor="#17454C" android:strokeWidth="1.7"
-        android:pathData="M32,37 Q25,33 25,22 Q36,29 38,34 Q43,23 52,20 Q50,30 49,36Z"/>
-    <path android:fillColor="#FFE09A" android:pathData="M30,27 Q33,31 35,35 L37,36 Q34,30 30,27Z"/>
-    <path android:fillColor="#F5BE60" android:strokeColor="#17454C" android:strokeWidth="1.9"
-        android:pathData="M29,49 Q28,37 38,32 Q46,28 58,31 Q70,33 74,47 Q77,61 68,70 Q60,76 45,72 Q32,68 29,58Z"/>
-    <path android:fillColor="#FFDB82"
-        android:pathData="M34,47 Q35,35 48,34 Q63,32 70,46 Q73,58 64,66 Q53,74 41,66 Q34,61 34,47Z"/>
-    <path android:fillColor="#FFE9AF" android:pathData="M37,42 Q41,35 51,36 Q46,40 39,48Z"/>
-    <!-- Dragon nose is the memorable exaggerated signature feature. -->
-    <path android:fillColor="#F4BC61" android:strokeColor="#17454C" android:strokeWidth="1.5"
-        android:pathData="M47,53 Q60,48 73,53 Q82,58 76,65 Q69,73 53,66 Q48,63 47,53Z"/>
-    <path android:fillColor="#FFE3A0"
-        android:pathData="M53,55 Q64,52 74,57 Q76,61 72,63 Q60,65 54,61Z"/>
-    <path android:fillColor="#2B6564" android:pathData="M67,58 a2.4,2.1 0,1 1,0 4.2 a2.4,2.1 0,1 1,0 -4.2"/>
-    <!-- Expressive face: two small eyes and a cheek. -->
-    <path android:fillColor="#1A5558" android:pathData="M43,45 a2.2,3 0,1 1,0 6 a2.2,3 0,1 1,0 -6"/>
-    <path android:fillColor="#1A5558" android:pathData="M57,45 a2.2,3 0,1 1,0 6 a2.2,3 0,1 1,0 -6"/>
-    <path android:fillColor="#FFFFFF" android:pathData="M43,46 a0.8,1 0,1 1,0 2 a0.8,1 0,1 1,0 -2"/>
-    <path android:fillColor="#FFFFFF" android:pathData="M57,46 a0.8,1 0,1 1,0 2 a0.8,1 0,1 1,0 -2"/>
-    <path android:fillColor="#E99572" android:fillAlpha="0.68"
-        android:pathData="M36,54 a5,3 0,1 1,0 6 a5,3 0,1 1,0 -6"/>
-    <path android:strokeColor="#35666A" android:strokeWidth="1.5" android:strokeLineCap="round"
-        android:fillColor="#00000000" android:pathData="M57,65 Q61,68 66,65"/>
-    <!-- Real headphones: headband behind the snout, paired earcup + specular pieces. -->
-    <path android:strokeColor="#A7E6CC" android:strokeWidth="4.4" android:strokeLineCap="round"
-        android:fillColor="#00000000" android:pathData="M25,52 Q21,23 52,23 Q79,23 79,48"/>
-    <path android:strokeColor="#16464B" android:strokeWidth="2.0"
-        android:fillColor="#00000000" android:pathData="M25,52 Q21,23 52,23 Q79,23 79,48"/>
-    <path android:fillColor="#2E8982" android:strokeColor="#184A50" android:strokeWidth="1.7"
-        android:pathData="M24,49 Q20,48 20,56 L20,63 Q20,69 26,69 Q32,69 32,63 L32,54 Q32,49 27,49Z"/>
-    <path android:fillColor="#C0F2D2" android:pathData="M23,54 Q26,52 28,55 L28,63 Q26,66 23,62Z"/>
-    <path android:fillColor="#2E8982" android:strokeColor="#184A50" android:strokeWidth="1.7"
-        android:pathData="M76,47 Q82,46 84,53 L84,60 Q84,66 78,66 Q74,64 74,59 L74,51Z"/>
-    <path android:fillColor="#C0F2D2" android:pathData="M79,51 Q82,53 81,61 Q79,63 77,60Z"/>
-    <!-- Last warm sparkle signals a polished music app, not a toy silhouette. -->
-    <path android:fillColor="#FFF4C9" android:pathData="M84,15 L86,20 L91,22 L86,24 L84,29 L82,24 L77,22 L82,20Z"/>
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="@color/nlmusic_icon_background"
+        android:pathData="M24,2 L84,2 Q106,2 106,24 L106,84 Q106,106 84,106 L24,106 Q2,106 2,84 L2,24 Q2,2 24,2Z"/>
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="1.36" android:scaleY="1.36">
+        <path android:fillColor="@color/nlmusic_icon_disc" android:pathData="M54,28 A26,26 0,1 1,54 80 A26,26 0,1 1,54 28 Z"/>
+        <path android:fillColor="@color/nlmusic_icon_note" android:pathData="M50,41 L69,36 L69,59 C69,64 65,67 60,67 C55,67 53,64 53,61 C53,57 57,54 62,54 L64,54 L64,43 L55,46 L55,65 C55,70 51,73 46,73 C41,73 39,70 39,67 C39,63 43,60 48,60 L50,60 Z"/>
+    </group>
 </vector>

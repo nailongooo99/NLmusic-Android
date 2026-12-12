@@ -88,6 +88,7 @@ import io.github.neoruaa.glasmio.icons.*
 import io.github.neoruaa.glasmio.scaffold.*
 import io.github.neoruaa.glasmio.ui.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
@@ -1084,7 +1085,9 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                         val target = existing ?: MusicCollection(localId, "本地音乐", Platform.QQ,
                             CollectionKind.PLAYLIST, subtitle = "本地文件夹 · 离线音频")
                         val previous = existing?.let { user.localSongs(it) }.orEmpty()
-                        val merged = (previous + songs).distinctBy { it.playableUri }
+                        val merged = withContext(Dispatchers.Default) {
+                            (previous.asSequence() + songs.asSequence()).distinctBy { it.playableUri }.toList()
+                        }
                         require(merged.size <= 10_000) { "本地音乐歌单最多保存 10000 首，请先整理列表" }
                         user.saveLocalPlaylist(target, merged)
                         libraryStatus.value = "扫描完成 · 新增 ${merged.size - previous.size} 首 · 共 ${merged.size} 首"
@@ -1157,8 +1160,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         else backPage()
     }
 
-    // Keep decorative animations gated while moving, but live glass capture is independent
-    // of scrolling. Hidden pages and existing startup/GPU guards still stop capture.
+    // Gate live refraction during movement as well as hidden pages. Restore it
+    // after the existing idle/debounce gate, without changing the saved theme.
     val motionAllowed by rememberPageMotionAllowed(activeState) {
         val search = searchProgress.value
         val compact = navScroll.compactProgress.value
@@ -1508,19 +1511,34 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 onLocalChanged = { collectionRefreshGeneration++ },
                                 onLocalSnapshot = {
                                     val selected = screen.collection
-                                    var current = detailTracks
-                                    while (current.hasMore && current.page < 100) {
-                                        val next = MusicApi.tracks(selected, current.page + 1)
-                                        if (next.failed || (!next.isLive && next.note.isNotBlank()))
-                                            error(next.note.ifBlank { "歌单读取不完整，请重试" })
-                                        val merged = current.appendPage(next, requireComplete = true) { "${it.platform.key}:${it.id}" }
-                                        if (merged.failed) error(merged.note)
-                                        if (next.hasMore && merged.items.size <= current.items.size)
-                                            error("平台重复返回相同歌曲，未保存不完整歌单")
-                                        current = merged
+                                    val initial = detailTracks
+                                    val snapshot = withContext(Dispatchers.IO) {
+                                        val items = LinkedHashMap<String, MusicTrack>()
+                                        var current = initial
+                                        var expectedTotal = initial.total
+                                        fun append(page: ResultPage<MusicTrack>) {
+                                            page.items.forEach { song ->
+                                                items.putIfAbsent(song.libraryKey, song)
+                                                require(items.size <= 10_000) { "本地歌单最多保存 10000 首，请分批导入" }
+                                            }
+                                        }
+                                        append(current)
+                                        while (current.hasMore && current.page < 100) {
+                                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                            val next = MusicApi.tracks(selected, current.page + 1)
+                                            if (next.failed || (!next.isLive && next.note.isNotBlank()))
+                                                error(next.note.ifBlank { "歌单读取不完整，请重试" })
+                                            val before = items.size
+                                            append(next)
+                                            if (next.hasMore && items.size <= before)
+                                                error("平台重复返回相同歌曲，未保存不完整歌单")
+                                            expectedTotal = maxOf(expectedTotal, next.total)
+                                            current = next
+                                        }
+                                        check(!current.hasMore && (expectedTotal <= 0 || items.size >= expectedTotal)) { "未取得完整歌单，请重试" }
+                                        items.values.toList()
                                     }
-                                    check(!current.hasMore && (current.total <= 0 || current.items.size >= current.total)) { "未取得完整歌单，请重试" }
-                                    user.createLocalPlaylist(selected.name, current.items, selected.platform)
+                                    user.createLocalPlaylist(selected.name, snapshot, selected.platform)
                                 })
                             screen.secondary == "backup" -> BackupScreen(user, backupState, padding, collapse)
                             screen.secondary == "storage" -> StorageManagerScreen(storageState, padding, collapse)

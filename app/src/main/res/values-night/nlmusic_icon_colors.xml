@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="nlmusic_icon_background">#102D31</color>
+    <color name="nlmusic_icon_disc">#327C72</color>
+    <color name="nlmusic_icon_note">#FFE5A3</color>
+    <color name="nlmusic_icon_ring">#9CCFC0</color>
+</resources>

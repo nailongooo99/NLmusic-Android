@@ -26,17 +26,18 @@ internal object LyricRepository {
     private const val LYRIC_TTL = 7L * 24 * 60 * 60 * 1000
     // [PERF-P0-4] One overall budget bounds the previously cumulative native/current/alternate
     // timeouts so a single slow song cannot stall every later lookup.
-    private const val TOTAL_TIMEOUT_MS = 20_000L
+    private const val TOTAL_TIMEOUT_MS = 26_000L
     private val memory = LinkedHashMap<String, CachedLyrics>(64, 0.75f, true)
 
     // [PERF-P0-4] Single-flight registry: concurrent callers for the same key await one Deferred.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val registryMutex = Mutex()
-    private val inFlight = mutableMapOf<String, Deferred<Match>>()
+    private data class Flight(val deferred: Deferred<Match>, var waiters: Int = 0)
+    private val inFlight = mutableMapOf<String, Flight>()
 
     // Versioned keys also let the player and media session share the selected source
     // without a late response from a different source overwriting the selection.
-    private fun key(song: MusicTrack, source: String, publicMetadata: Boolean) = "${if (song.playableUri.startsWith("content://") || song.playableUri.startsWith("file://")) "local-v1" else "complete-v4"}:${song.platform.key}:${song.id}:${song.duration}:$source:public=$publicMetadata"
+    private fun key(song: MusicTrack, source: String, publicMetadata: Boolean) = "${if (song.playableUri.startsWith("content://") || song.playableUri.startsWith("file://")) "local-v2" else "complete-v5"}:${song.platform.key}:${song.id}:${song.duration}:$source:public=$publicMetadata"
 
     @Synchronized private fun cachedMatch(song: MusicTrack, source: String, publicMetadata: Boolean): Match? =
         memory[key(song, source, publicMetadata)]?.takeIf { System.currentTimeMillis() - it.loadedAt in 0..LYRIC_TTL }?.match
@@ -61,20 +62,29 @@ internal object LyricRepository {
             val cached = cachedMatch(song, source, publicMetadata)
             if (cached != null) Pair(cached, null)
             else {
-                val existing = inFlight[cacheKey]
-                val job = existing ?: scope.async(start = CoroutineStart.LAZY) {
+                val flight = (inFlight[cacheKey] ?: Flight(scope.async(start = CoroutineStart.LAZY) {
                     withTimeoutOrNull(TOTAL_TIMEOUT_MS) {
                         loadMatch(context.applicationContext, song, source, knownAlternates, alternatives, cacheKey, publicMetadata)
                     } ?: Match(emptyList())
-                }.also { inFlight[cacheKey] = it }
-                Pair(null, job)
+                }).also { inFlight[cacheKey] = it }).also { it.waiters++ }
+                Pair(null, flight)
             }
         }
         if (hit != null) return hit
         return try {
-            deferred!!.await()
+            deferred!!.deferred.await()
         } finally {
-            registryMutex.withLock { if (inFlight[cacheKey] === deferred) inFlight.remove(cacheKey) }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                registryMutex.withLock {
+                    if (deferred != null && inFlight[cacheKey] === deferred) {
+                        deferred.waiters--
+                        if (deferred.waiters == 0) {
+                            inFlight.remove(cacheKey)
+                            deferred.deferred.cancel()
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -132,7 +142,8 @@ internal object LyricRepository {
     }
 
     private fun validated(song: MusicTrack, lines: List<LyricLine>): List<LyricLine> =
-        lines.filter { it.startMs >= 0 && (song.duration <= 0 || it.startMs <= song.duration + 3000L) }
+        lines.filter { it.startMs >= 0 && it.text.isNotBlank() && !it.text.contains('\uFFFD') &&
+            (song.duration <= 0 || it.startMs <= song.duration + 3000L) }
             .distinctBy { it.startMs to it.text }.sortedBy { it.startMs }
 
     private suspend fun fetchBest(context: Context, song: MusicTrack, source: String,
@@ -164,6 +175,10 @@ internal object LyricRepository {
             else -> native(song)
         })
         if (result.isNotEmpty()) return Match(result)
+        if (song.platform == Platform.NETEASE && source != "CurrentMusic歌词") {
+            val same = validated(song, withTimeoutOrNull(3_000L) { current(song) }.orEmpty())
+            if (same.isNotEmpty()) return Match(same)
+        }
         val saved = MusicRuntime.user(context).libraryLyricSource(song)
             ?.takeIf { MusicRuntime.verifiedVersionMatch(song, it) }
         val tried = mutableSetOf<String>()
@@ -189,7 +204,7 @@ internal object LyricRepository {
             }
             if (fallback != null) return fallback
         } else lookup(remembered)?.let { return it }
-        val alternates = withTimeoutOrNull(22_000L) { alternatives() }.orEmpty()
+        val alternates = withTimeoutOrNull(5_000L) { alternatives() }.orEmpty()
         return lookup(alternates.take(3)) ?: Match(emptyList())
     }
 

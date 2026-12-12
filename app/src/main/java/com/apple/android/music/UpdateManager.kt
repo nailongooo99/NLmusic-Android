@@ -322,9 +322,9 @@ internal object SafeNet {
     /** LX UserApi v2 allows HTTP audio CDNs. Reject local hosts just like HTTPS URLs,
      * but never change a signed HTTP URL into HTTPS (that breaks its CDN signature).
      * This is for music transport only; updates and source scripts remain HTTPS-only. */
-    fun validAudio(value: String): Boolean = validHttps(value) ||
-        (value.startsWith("http://", ignoreCase = true) &&
-            validHttps("https://" + value.substring(7)))
+    fun normalizeAudio(value: String): String? = SourceUrlPolicy.normalize(value)
+    fun validAudio(value: String): Boolean =
+        (value.startsWith("http://", true) || value.startsWith("https://", true)) && normalizeAudio(value) != null
 
     @Volatile internal var protectionEnabled = false
         private set

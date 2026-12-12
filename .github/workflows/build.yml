@@ -24,6 +24,7 @@ jobs:
         run: |
           node tests/check_user_api_bridge.js
           node tests/check_lx_bridge_refresh.js
+          node tests/check_targeted_reliability.js
           python3 -S tests/check_lx_playback_pipeline.py
           python3 -S tests/check_targeted_update.py
           python3 -S tests/check_runtime_diagnostics.py

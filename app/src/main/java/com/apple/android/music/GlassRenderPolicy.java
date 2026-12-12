@@ -4,7 +4,8 @@ package com.apple.android.music;
 final class GlassRenderPolicy {
     private GlassRenderPolicy() {}
     static boolean liveCapture(boolean visible, boolean realTimeRefraction, boolean settled) {
-        // Scroll motion never removes the configured live material. Hidden pages still stop.
-        return visible;
+        // Non-refractive materials remain inexpensive. Pause live GPU capture
+        // during scrolling/transition, then restore the user's glass style at idle.
+        return visible && (!realTimeRefraction || settled);
     }
 }

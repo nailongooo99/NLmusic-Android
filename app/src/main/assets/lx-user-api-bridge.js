@@ -75,7 +75,13 @@
     const key = String(Math.random()) + String(Date.now());
     pending.set(key, callback);
     try {
-      const raw = JSON.stringify({ requestKey: key, url, options: options || {} });
+      // Preserve exact signed path/query and normalize URL-like input.
+      let target = typeof url === 'string' ? url : url && (url.href || url.url);
+      if (typeof target !== 'string') throw new Error('Invalid source request URL');
+      target = target.trim().replace(/^\uFEFF/, '');
+      if (target.startsWith('//')) target = 'https:' + target;
+      if (!/^https?:\/\//i.test(target)) throw new Error('Source request requires HTTP/HTTPS');
+      const raw = JSON.stringify({ requestKey: key, url: target, options: options || {} });
       if (raw.length > 2_000_000) throw new Error('HTTP request exceeds bridge limit');
       NailongJsBridge.post('http', raw);
     } catch (error) {
@@ -131,8 +137,9 @@
       // protocol: an HTTPS endpoint may not exist even when HTTP works.
       // Android validates the real URL and redirect policy before playback.
       if (typeof url !== 'string') throw new Error('音源没有返回有效播放地址');
-      const mediaUrl = url.trim();
-      if (mediaUrl.length > 2048 || !/^https?:\/\//i.test(mediaUrl))
+      let mediaUrl = url.trim();
+      if (mediaUrl.startsWith('//')) mediaUrl = 'https:' + mediaUrl;
+      if (mediaUrl.length > 8192 || !/^https?:\/\//i.test(mediaUrl))
         throw new Error('音源没有返回有效的 HTTP/HTTPS 播放地址');
       NailongJsBridge.post('musicUrl', JSON.stringify({ key, url: mediaUrl }));
     }).catch(error => {

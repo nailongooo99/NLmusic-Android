@@ -335,10 +335,12 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     internal fun cancelSpeculativeSourceLookup() {
+        // Prevent a staged crossfade from promoting a stale next track after a new tap.
+        discardStage()
         if (preloadJob?.isActive == true) {
             RuntimeLog.event("playback.preload", "cancelled for foreground playback")
-            clearPreload()
         }
+        clearPreload()
     }
 
     private fun clearPreload() {

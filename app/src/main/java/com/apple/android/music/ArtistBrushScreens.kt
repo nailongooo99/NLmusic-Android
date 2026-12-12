@@ -369,7 +369,8 @@ internal fun BrushScreen(
             }
         }
     }
-    if (animationDialog) AppAlertDialog(onDismissRequest = { animationDialog = false }, title = "刷歌歌词动画") {
+    if (animationDialog) AppAlertDialog(onDismissRequest = { animationDialog = false }, title = "刷歌歌词动画",
+        fixedHeader = true, headerContent = { AppDoneDialogHeader("刷歌歌词动画") { animationDialog = false } }) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             AppWrappingChoices(LyricAnimation.entries.map { it.name to it.label }, brushAnimation.name,
                 onSelected = {
@@ -377,10 +378,10 @@ internal fun BrushScreen(
                     user.saveBrushChoice("animation", brushAnimation.name)
                 })
             Text("字号、歌词颜色和翻译设置沿用播放页；刷歌动画单独保存。", style = AppTypography.footnote)
-            AppButton(onClick = { animationDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("完成") }
         }
     }
-    if (modeDialog) AppAlertDialog(onDismissRequest = { modeDialog = false }, title = "刷歌模式") {
+    if (modeDialog) AppAlertDialog(onDismissRequest = { modeDialog = false }, title = "刷歌模式",
+        fixedHeader = true, headerContent = { AppDoneDialogHeader("刷歌模式") { modeDialog = false } }) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             AppWrappingChoices(items = BrushSource.entries.map { it.key to it.label },
                 selected = source, onSelected = {
@@ -431,7 +432,6 @@ internal fun BrushScreen(
                     }
                 }
             }
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { modeDialog = false }) { Text("完成") }
         }
     }
 }

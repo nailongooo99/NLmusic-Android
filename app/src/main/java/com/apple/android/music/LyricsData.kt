@@ -28,8 +28,8 @@ internal object LyricsParser {
     private val lrcTime = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
     private val msTime = Regex("""\[(\d{1,9}),(\d{1,9})]""")
     private val offsetTag = Regex("""\[offset:([+-]?\d+)]""", RegexOption.IGNORE_CASE)
-    private val angle = Regex("""<(-?\d+),(\d+)(?:,\d+)?>""")
-    private val round = Regex("""\((-?\d+),(\d+)(?:,\d+)?\)""")
+    private val angle = Regex("""<(-?\d+),(-?\d+)(?:,-?\d+)?>""")
+    private val round = Regex("""\((-?\d+),(-?\d+)(?:,-?\d+)?\)""")
     // Provider JSON must never appear verbatim as a lyric; a suffix is removed without
     // sacrificing genuine, timed lyrics earlier on the SAME physical line.
     private val jsonFragment = Regex("""\{\s*"(?:t|tx|c|lyric)"\s*:|\\?"tx\\?"\s*:|"c"\s*:\s*\[""", RegexOption.IGNORE_CASE)
@@ -93,9 +93,10 @@ internal object LyricsParser {
                 val segment = raw.substring(label.range.last + 1, nextStart)
                 val body = cleanBody(segment)
                 if (format == LyricFormat.LRC) {
-                    if (useful(body)) {
+                    val plainBody = angle.replace(body, "").trim()
+                    if (useful(plainBody)) {
                         (repeated + label).forEach { tag ->
-                            out.add(LyricLine((lrcMs(tag) + offset).coerceIn(0L, 86_400_000L), body))
+                            out.add(LyricLine((lrcMs(tag) + offset).coerceIn(0L, 86_400_000L), plainBody))
                         }
                         repeated.clear()
                     } else if (segment.isBlank()) repeated.add(label)
@@ -122,7 +123,7 @@ internal object LyricsParser {
                     val duration = tag.groupValues[2].toLongOrNull()?.coerceIn(0L, 86_400_000L) ?: 0L
                     val absolute = if (format == LyricFormat.KRC || format == LyricFormat.LRCX)
                         start + time.coerceIn(-86_400_000L, 86_400_000L) else time
-                    if (!useful(value)) null else LyricWord(value,
+                    if (!useful(value) || duration <= 0L) null else LyricWord(value,
                         (absolute + offset).coerceIn(0L, 86_400_000L), duration)
                 }
                 val plain = tagPattern.replace(body, "")
@@ -136,8 +137,9 @@ internal object LyricsParser {
                     val lineStart = if (format == LyricFormat.LRCX) lrcMs(tag) else start
                     // LRCX repeated tags require the same relative word offsets.
                     val shift = lineStart - start
+                    val completeWords = words.takeIf { it.joinToString("") { word -> word.text } == rendered }.orEmpty()
                     out.add(LyricLine((lineStart + offset).coerceIn(0L, 86_400_000L), rendered,
-                        if (shift == 0L) words else words.map { it.copy(startMs = (it.startMs + shift).coerceAtLeast(0L)) }))
+                        if (shift == 0L) completeWords else completeWords.map { it.copy(startMs = (it.startMs + shift).coerceAtLeast(0L)) }))
                 }
                 repeated.clear()
             }

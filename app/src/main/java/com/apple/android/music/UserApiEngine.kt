@@ -167,6 +167,55 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
         links.firstOrNull()
     }
 
+    /** Fresh script resolver latency, excluding script download, catalog lookup and slot wait.
+     * No player start, no download, no preference or playback URL cache update. */
+    internal suspend fun measurePlatforms(link: String, onResult: (Platform, String) -> Unit) {
+        val revision = onMain {
+            check(!closed && user.sourceEnabled(link)) { "请先启用音源" }
+            check(link in cloud.sourceUrls || link in user.customScriptUrls) { "音源已移除" }
+            if (link in cloud.sourceUrls) cloud.revision else -1L
+        }
+        val bundle = withTimeoutOrNull(SourceResolutionPolicy.SCRIPT_MS + 1_000L) { prepareScript(link, revision) }
+            ?: throw IOException("音源脚本加载超时")
+        for (platform in Platform.entries) {
+            currentCoroutineContext().ensureActive()
+            if (!onMain { user.sourceEnabled(link) }) break
+            val result = try {
+                val sample = withTimeoutOrNull(8_000L) {
+                    MusicCatalogAdapters.search(platform, "晴天", 1).items.firstOrNull()
+                }
+                if (sample == null) "无测试歌曲"
+                else {
+                    val probeTrack = if (platform == Platform.QQ) {
+                        withTimeoutOrNull(7_000L) {
+                            runInterruptible(Dispatchers.IO) { MusicCatalogAdapters.completeQqMetadata(sample) }
+                        } ?: sample
+                    } else sample
+                    var elapsed: Long? = null
+                    val found = withTimeoutOrNull(30_000L) {
+                        slotPool.borrow({ it.matches(link) }) { slot ->
+                            slot.resolveOne(link, bundle, revision, probeTrack, listOf("128k"), emptySet(),
+                                false, freshProbe = true, probeElapsed = { elapsed = it }) { }
+                        }
+                    }
+                    if (found != null && elapsed != null) "${elapsed} ms" else "解析超时"
+                }
+            } catch (timeout: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                "解析超时"
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (error: Exception) {
+                val message = error.message.orEmpty()
+                when {
+                    message.contains("不支持") -> "不支持"
+                    message.contains("安全策略") || message.contains("公网") -> "地址校验失败"
+                    else -> "解析失败"
+                }
+            }
+            onResult(platform, result)
+        }
+    }
+
     /** Try groups in configured order; a preferred/cooling script can only reorder its own group. */
     suspend fun resolve(track: MusicTrack, quality: String, rejectedUrls: Set<String> = emptySet(),
                         downloadOnly: Boolean = false, downloadSource: String? = null,
@@ -384,6 +433,8 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
 
         suspend fun resolveOne(link: String, bundle: ScriptBundle, revision: Long, track: MusicTrack,
                                qualities: List<String>, rejectedUrls: Set<String>, downloadOnly: Boolean,
+                               freshProbe: Boolean = false,
+                               probeElapsed: ((Long) -> Unit)? = null,
                                phase: (String) -> Unit): MusicTrack = webMutex.withLock {
             // Acquire the slot before starting its own budget. All mutable WebView state is
             // accessed on main; suspended URL/network waits do not block the UI looper.
@@ -398,7 +449,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                             withTimeout(SourceResolutionPolicy.INIT_MS) { initialize(link, bundle, revision) }
                         phase("能力匹配")
                         RuntimeLog.event("source.capability", "id=${RuntimeLog.sourceId(link)} platform=${track.platform.key} offered=${supported[track.platform.key].orEmpty().sorted().joinToString()}")
-                        declaredQualities[link] = revision to supported
+                        if (!freshProbe) declaredQualities[link] = revision to supported
                         val requests = supported[track.platform.key]?.let { offered ->
                             qualities.mapNotNull { SourceResolutionPolicy.offeredQuality(it, offered) }.distinct()
                         }.orEmpty()
@@ -410,7 +461,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                             val gate = queryLocks[(key.hashCode() and Int.MAX_VALUE) % queryLocks.size]
                             val result = gate.withLock query@{
                                 if (!user.sourceEnabled(link)) return@query null
-                                val known = recent(key)
+                                val known = if (freshProbe) null else recent(key)
                                 if (known != null && (known.track == null || known.track.playableUri !in rejectedUrls)) {
                                     failure = known.error.ifBlank { failure }
                                     return@query known.track
@@ -428,10 +479,11 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                                 pending[id] = deferredUrl
                                 try {
                                     if (web == null || closed) throw IOException("音源 WebView 不可用")
+                                    val queryStarted = android.os.SystemClock.elapsedRealtime()
                                     evaluate("__nailongMusicUrl(${JSONObject.quote(id)}, ${JSONObject.quote(track.platform.key)}, ${track.toLxInfo()}, ${JSONObject.quote(requested)});")
-                                    val uri = withTimeoutOrNull(SourceResolutionPolicy.URL_MS) { deferredUrl.await() }
+                                    val rawUri = withTimeoutOrNull(SourceResolutionPolicy.URL_MS) { deferredUrl.await() }
                                         ?: throw IOException("当前音质播放地址解析超时")
-                                    if (!SafeNet.validAudio(uri)) throw IOException("音源返回了无效或非公网 HTTP/HTTPS 播放地址")
+                                    val uri = SafeNet.normalizeAudio(rawUri) ?: throw IOException("音源返回了无效或非公网 HTTP/HTTPS 播放地址")
                                     if (uri in rejectedUrls) throw IOException("音源返回了刚刚播放失败的旧链接")
                                     if (httpTasks.isNotEmpty()) disposeWebView()
                                     val metadata = runCatching { JSONObject(track.extra) }.getOrDefault(JSONObject())
@@ -439,14 +491,16 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                                     metadata.put("nlmusicRequestedQuality", requested)
                                     metadata.put("nlmusicSource", RuntimeLog.sourceId(link))
                                     val found = track.copy(playableUri = uri, extra = metadata.toString())
-                                    remember(key, found, "", started)
+                                    if (freshProbe) probeElapsed?.invoke(android.os.SystemClock.elapsedRealtime() - queryStarted)
+                                    else remember(key, found, "", started)
                                     found
                                 } catch (cancel: CancellationException) { throw cancel }
                                 catch (e: Exception) {
                                     failure = SourceResolutionPolicy.safeDiagnostic(e.message)
-                                    remember(key, null, failure, started)
+                                    if (!freshProbe) remember(key, null, failure, started)
                                     RuntimeLog.error("source.quality", "id=${RuntimeLog.sourceId(link)} quality=$requested detail=$failure", e)
-                                    if (closed) throw e
+                                    if (closed || failure.contains("地址格式或安全策略拒绝") ||
+                                        failure.contains("音源请求必须使用公网 HTTP/HTTPS")) throw e
                                     disposeWebView()
                                     null
                                 } finally { pending.remove(id) }
@@ -674,9 +728,9 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
         val result = JSONObject()
         val started = android.os.SystemClock.elapsedRealtime()
         try {
-            val url = request.optString("url")
             control.check()
-            if (!SafeNet.validAudio(url)) throw IOException("音源请求必须使用公网 HTTP/HTTPS")
+            val url = SafeNet.normalizeAudio(request.optString("url"))
+                ?: throw IOException("音源请求必须使用有效公网 HTTP/HTTPS（地址格式或安全策略拒绝）")
             val options = request.optJSONObject("options") ?: JSONObject()
             val verb = options.optString("method", "GET").uppercase(java.util.Locale.ROOT)
             RuntimeLog.event("source.http", "id=$sourceId method=${if (verb in setOf("GET", "POST")) verb else "unsupported"} start")

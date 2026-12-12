@@ -2002,19 +2002,22 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
     val choices = AudioQualityPolicy.expected.map(AudioQualityPolicy::label)
     fun selectedQuality(label: String) = AudioQualityPolicy.expected.first { AudioQualityPolicy.label(it) == label }
     fun measure(link: String) {
-        if (speed[link] == "测速中…") return
+        if (speed.values.any { it.startsWith("测速中") }) return
+        if (MusicRuntime.resolving) { speed[link] = "歌曲解析中，请稍后测速"; return }
+        if (!user.sourceEnabled(link)) { speed[link] = "请先启用音源"; return }
         speed[link] = "测速中…"
         scope.launch {
-            val started = android.os.SystemClock.elapsedRealtime()
+            val results = linkedMapOf<Platform, String>()
             try {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    val bytes = if (LocalSourceScripts.isLocal(link)) LocalSourceScripts.read(context, link)
-                        else SourceTransport.readScript(link, SourceResolutionPolicy.MAX_SCRIPT_BYTES)
-                    SourceResolutionPolicy.scriptBody(bytes.toString(Charsets.UTF_8))
+                MusicRuntime.sources(context).measurePlatforms(link) { platform, result ->
+                    results[platform] = result
+                    speed[link] = "测速中 · ${results.size}/${Platform.entries.size}"
                 }
-                speed[link] = "${android.os.SystemClock.elapsedRealtime() - started} ms（脚本读取）"
-            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-            catch (_: Exception) { speed[link] = "脚本读取失败" }
+                speed[link] = results.entries.joinToString(" · ") { "${it.key.title} ${it.value}" }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                speed.remove(link)
+                throw cancel
+            } catch (_: Exception) { speed[link] = "音源脚本加载或初始化失败" }
         }
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
@@ -2023,6 +2026,7 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
         item {
             AppGroupedList {
                 InfoNote("已下载歌曲 → 已缓存歌曲 → 平台授权音源 → 云端与自定义音源 → 试听。网易云默认采用 Current 直连路线。")
+                InfoNote("解析测速：使用各平台公开目录中的测试歌曲，测量所选音源返回地址的耗时。不含脚本下载、搜索和音频下载，不代表授权或播放一定成功。")
             }
         }
         item { AppPreferenceGroupTitle("期望音质") }
@@ -2069,7 +2073,9 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
                 AppSwitchPreference(title = { Text(user.customScriptLabel(link)) },
                     description = "云端奶龙服务器音源", checked = user.sourceEnabled(link),
                     showTopSeparator = false, onCheckedChange = { user.setSourceEnabled(link, it) })
-                AppListRow("测速", detail = speed[link] ?: "未测试", onClick = { measure(link) })
+                AppListRow("解析测速", detail = if (speed[link]?.startsWith("测速中") == true) speed[link]!! else "逐平台测试",
+                    onClick = { measure(link) })
+                speed[link]?.takeUnless { it.startsWith("测速中") }?.let { InfoNote(it) }
             }
         }
         item { AppPreferenceGroupTitle("用户自定义音源") }
@@ -2093,7 +2099,9 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
                 AppSwitchPreference(title = { Text(user.customScriptLabel(link)) },
                     description = "自定义音源", checked = user.sourceEnabled(link),
                     showTopSeparator = false, onCheckedChange = { user.setSourceEnabled(link, it) })
-                AppListRow("测速", detail = speed[link] ?: "未测试", onClick = { measure(link) })
+                AppListRow("解析测速", detail = if (speed[link]?.startsWith("测速中") == true) speed[link]!! else "逐平台测试",
+                    onClick = { measure(link) })
+                speed[link]?.takeUnless { it.startsWith("测速中") }?.let { InfoNote(it) }
                 AppListRow("删除音源", onClick = { user.deleteCustomScript(link) })
             }
         }

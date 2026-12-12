@@ -21,7 +21,9 @@ class CommunityMetadataPolicyTest {
 
     @Test fun animationSettingsNormalize() {
         assertEquals(11, LyricAnimation.entries.size)
-        assertEquals(LyricAnimation.CLASSIC, LyricAnimation.fromStored("unknown"))
+        assertEquals(LyricAnimation.WAVE, LyricAnimation.fromStored("unknown"))
+        assertEquals(LyricAnimation.CLASSIC, LyricAnimation.fromStored("CLASSIC"))
+        assertEquals(LyricAnimation.WAVE, PlayerLyricPreferences().animation)
         assertEquals(LyricAnimation.AMLL, LyricAnimation.fromStored("AMLL"))
         val prefs = PlayerLyricPreferences(animationSpeed = 1000, animationIntensity = -2).normalized()
         assertEquals(200, prefs.animationSpeed)

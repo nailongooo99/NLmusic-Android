@@ -905,3 +905,22 @@ Windows PowerShell：先执行 `.\gradlew.bat :app:signingReport`，比较 debug
 - 参考本地 Coda、libresoda、sodam、qishui-api、qishui-reverse-report，以及公开的抖音 Android 授权文档；没有把通用 OAuth 授权模块冒充汽水登录实现。
 
 请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包和构建出的apk安装包发我，其他地方别动，禁止修改其他任何代码！
+
+
+## 本次专项稳定性修复（2026-12）
+
+基线：NLmusic 3.4 (7)。本次不擅自修改软件包名、最低 API、签名配置或发行版本号。
+
+- 启动诊断边界增加针对性的 R8 保留规则，完整 R8 Full Release 优化仍开启。
+- 播放选歌去重、最新请求优先、过期回调防护及取消预加载；歌词共享任务按等待者计数释放。
+- 刷歌模式与歌词动画弹窗、桌面歌词设置使用 Glasmio/COUI 原有组件固定顶部操作区。
+- 歌词默认动画为“动感波光”，保留用户已保存的动画选择；酷我负数时间标签、歌词编码、空结果与封面回退专项处理。
+- 音源测速逐平台发起真实地址解析，排除脚本读取、目录搜索与媒体下载耗时；保留网络保护及授权链路。
+- 批量导入限制、后台合并、封面预热限量；液态玻璃滑动期间暂停实时折射，静止后恢复。
+- 更新启动图标、Android 13 单色主题图标和通知图标。应用内图标继续遵守 Glasmio/COUI 设计语言。
+- GitHub Actions 增加桥接回归与 R8 Release 启动烟测；原签名和校验流程不变。
+
+详细日志定位、修改清单、已执行测试、未验证项目及构建说明见
+[本次专项修复与验证报告](docs/NLMUSIC_2026_12_RELIABILITY_REPORT.zh-CN.md)。
+本次交付环境不能访问 Gradle 下载服务且无 Android SDK、原签名密钥，
+因此没有实际编译或签名 APK；请通过既有 GitHub Actions 完成构建验证。

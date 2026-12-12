@@ -18,9 +18,20 @@ import java.util.concurrent.Executors
 class NLmusicApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        runCatching { RuntimeLog.install(this) }
-        runCatching { CrashReportStore.install(this) }
-            .onFailure { android.util.Log.e("NLmusic", "Crash diagnostics unavailable", it) }
+        installRuntimeDiagnostics()
+        installCrashDiagnostics()
+    }
+
+    private fun installRuntimeDiagnostics() {
+        try { RuntimeLog.install(this) }
+        catch (error: LinkageError) { android.util.Log.e("NLmusic", "Runtime diagnostics linkage failure", error) }
+        catch (error: Exception) { android.util.Log.e("NLmusic", "Runtime diagnostics unavailable", error) }
+    }
+
+    private fun installCrashDiagnostics() {
+        try { CrashReportStore.install(this) }
+        catch (error: LinkageError) { android.util.Log.e("NLmusic", "Crash diagnostics linkage failure", error) }
+        catch (error: Exception) { android.util.Log.e("NLmusic", "Crash diagnostics unavailable", error) }
     }
 }
 

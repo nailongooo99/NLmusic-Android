@@ -45,6 +45,7 @@ internal suspend fun scanLocalFolder(context: Context, tree: Uri): List<MusicTra
             val uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
             val sibling = lyricSiblings[(name.substringBeforeLast('.') + ".lrc").lowercase(java.util.Locale.ROOT)]
                 ?.let { (siblingId, _, _) -> DocumentsContract.buildDocumentUriUsingTree(tree, siblingId) }
+            require(songs.size < 10_000) { "本地音乐歌单最多保存 10000 首，请分批选择文件夹" }
             songs += LocalAudioMetadata.readTrack(context, uri, name, sibling)
         }
     }

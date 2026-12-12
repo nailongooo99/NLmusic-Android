@@ -112,6 +112,7 @@ fun GlasmioAlertDialog(
     ),
     titleContent: (@Composable () -> Unit)? = null,
     visible: Boolean = true,
+    fixedHeader: Boolean = false,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
     val scale = remember { Animatable(IosAlertMotion.InitialScale) }
@@ -196,6 +197,7 @@ fun GlasmioAlertDialog(
                             dimAmount = 0f,
                             titleContent = titleContent,
                             scrollContent = true,
+                            fixedHeader = fixedHeader,
                         ) {
                             content()
                             if (buttons.isNotEmpty()) {
@@ -262,6 +264,7 @@ fun GlasmioAlertSurface(
     dimAmount: Float? = null,
     titleContent: (@Composable () -> Unit)? = null,
     scrollContent: Boolean = false,
+    fixedHeader: Boolean = false,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
     val materialContext = rememberGlassMaterialContext(inheritLuminance = false)
@@ -314,7 +317,7 @@ fun GlasmioAlertSurface(
                 )
                 .then(interactiveHighlight.modifier)
                 .then(interactiveHighlight.gestureModifier)
-                .then(if (scrollContent) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                .then(if (scrollContent && !fixedHeader) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 .padding(14.dp),
         ) {
             ProvideGlassMaterialContext(materialContext) {
@@ -337,7 +340,10 @@ fun GlasmioAlertSurface(
                         )
                     }
                 }
-                content()
+                if (scrollContent && fixedHeader) {
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                        content = content)
+                } else content()
             }
         }
     }

@@ -153,7 +153,7 @@ data class PlayerLyricPreferences(
     val unplayedColor: String = "auto",
     val clearBlurWhileBrowsing: Boolean = true,
     val neverBlur: Boolean = false,
-    val animation: LyricAnimation = LyricAnimation.CLASSIC,
+    val animation: LyricAnimation = LyricAnimation.WAVE,
     val animationSpeed: Int = 100,
     val animationIntensity: Int = 80,
     val coverBackground: Boolean = true,
@@ -344,7 +344,7 @@ class UserData(context: Context) {
                 unplayedColor = stringPreference("playerLyric.unplayedColor", "auto"),
                 clearBlurWhileBrowsing = boolPreference("playerLyric.clearBlurWhileBrowsing", true),
                 neverBlur = boolPreference("playerLyric.neverBlur", false),
-                animation = LyricAnimation.fromStored(stringPreference("playerLyric.animation", "CLASSIC")),
+                animation = LyricAnimation.fromStored(stringPreference("playerLyric.animation", "WAVE")),
                 animationSpeed = intPreference("playerLyric.animationSpeed", 100),
                 animationIntensity = intPreference("playerLyric.animationIntensity", 80),
                 coverBackground = boolPreference("playerLyric.coverBackground", true),
@@ -801,8 +801,10 @@ class UserData(context: Context) {
 
     internal suspend fun saveLocalPlaylist(collection: MusicCollection, songs: List<MusicTrack>) {
         withContext(Dispatchers.IO) {
+            require(songs.size <= 10_000) { "本地歌单最多保存 10000 首，请分批导入" }
             localStore.save(collection, songs)
-            ArtworkCache.warm(sequenceOf(collection.cover) + songs.asSequence().map(MusicTrack::cover), priority = true)
+            // Bulk import is metadata-only: visible rows load remaining artwork lazily.
+            ArtworkCache.warm(sequenceOf(collection.cover) + songs.asSequence().take(32).map(MusicTrack::cover), priority = true)
         }
         val index = localPlaylists.indexOfFirst { it.id == collection.id }
         if (index < 0) localPlaylists.add(0, collection) else localPlaylists[index] = collection

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="@color/nlmusic_icon_disc" android:pathData="M54,28 A26,26 0,1 1,54 80 A26,26 0,1 1,54 28 Z"/>
+    <path android:fillColor="#00000000" android:strokeColor="@color/nlmusic_icon_ring"
+        android:strokeWidth="1.6" android:pathData="M54,31 A23,23 0,1 1,54 77 A23,23 0,1 1,54 31Z"/>
+    <path android:fillColor="@color/nlmusic_icon_note" android:pathData="M50,41 L69,36 L69,59 C69,64 65,67 60,67 C55,67 53,64 53,61 C53,57 57,54 62,54 L64,54 L64,43 L55,46 L55,65 C55,70 51,73 46,73 C41,73 39,70 39,67 C39,63 43,60 48,60 L50,60 Z"/>
+</vector>

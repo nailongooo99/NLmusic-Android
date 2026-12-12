@@ -25,3 +25,13 @@
 -dontwarn com.caverock.androidsvg.SVG
 -dontwarn com.caverock.androidsvg.SVGParseException
 -dontwarn pl.droidsonroids.gif.GifDrawable
+
+# Startup-only verifier mitigation. Keep R8 Full for every other class.
+# Keep the small Application boundary intact and prevent installer inlining.
+-keep class com.apple.android.music.NLmusicApplication { *; }
+-keepclassmembers class com.apple.android.music.RuntimeLog {
+    *** install(...);
+}
+-keepclassmembers class com.apple.android.music.CrashReportStore {
+    *** install(...);
+}

@@ -50,8 +50,8 @@ fun DesktopLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
                 AppButton(onClick = onClose, size = GlasmioButtonSize.Small,
                     sampleBackdrop = false) { Text("完成") }
             }
-        }) {
-        Column(Modifier.heightIn(max = 495.dp).verticalScroll(rememberScrollState()),
+        }, fixedHeader = true) {
+        Column(Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             AppGroupedList {
                 AppSwitchPreference(title = { Text("显示桌面歌词") },
@@ -217,7 +217,7 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
                     sampleBackdrop = false) { Text("保存") }
             }
         }, fixedHeader = true) {
-        Column(Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+        Column(Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("歌词动画", style = AppTypography.title2)
             AppWrappingChoices(items = LyricAnimation.entries.map { it.name to it.label },
