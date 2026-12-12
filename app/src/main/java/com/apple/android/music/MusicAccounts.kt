@@ -82,6 +82,9 @@ internal class QishuiReportAccount(val cookie: String, val userId: String)
 internal class MusicAccountVault(private val context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("music_accounts_secure_v1", Context.MODE_PRIVATE)
     private val alias = "com.apple.android.music.account-cookie.v1"
+    private var activeKeyAlias = prefs.getString("key_alias", alias) ?: alias
+    private var unreadablePayload: String? = null
+    private var unreadableAlias: String? = null
     private val records = mutableMapOf<MusicAccountProvider, Record>()
     private var signerConfig: QishuiSignerConfig? = null
     private var signerActive by mutableStateOf(false)
@@ -379,18 +382,32 @@ internal class MusicAccountVault(private val context: Context) {
             ranks ?: old.ranks)
     }
 
-    private fun key(): SecretKey {
+    private fun key(name: String, create: Boolean): SecretKey {
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (keyStore.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.secretKey?.let { return it }
+        (keyStore.getKey(name, null) as? SecretKey)?.let { return it }
+        // Never create a replacement key merely to decrypt old ciphertext.
+        if (!create || keyStore.containsAlias(name))
+            throw java.security.InvalidKeyException("账号加密密钥不可用")
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        generator.init(KeyGenParameterSpec.Builder(alias,
+        generator.init(KeyGenParameterSpec.Builder(name,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setKeySize(128)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setRandomizedEncryptionRequired(true)
             .build())
         return generator.generateKey()
     }
+
+    private fun encrypt(name: String, plaintext: ByteArray): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key(name, create = true))
+        val iv = cipher.iv
+        check(iv.size == 12) { "Keystore 返回了不支持的 GCM IV" }
+        return Base64.encodeToString(iv + cipher.doFinal(plaintext), Base64.NO_WRAP)
+    }
+
+    private fun newKeyAlias(): String = "$alias.v2.${java.util.UUID.randomUUID()}"
 
     private fun load() {
         val encoded = runCatching { prefs.getString("payload", null) }.getOrNull()
@@ -401,7 +418,7 @@ internal class MusicAccountVault(private val context: Context) {
             require(packed.size > 12)
             val iv = packed.copyOfRange(0, 12)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
+            cipher.init(Cipher.DECRYPT_MODE, key(activeKeyAlias, create = false), GCMParameterSpec(128, iv))
             val json = JSONObject(String(cipher.doFinal(packed.copyOfRange(12, packed.size)), Charsets.UTF_8))
             json.optJSONObject("qishui_signer")?.let { saved ->
                 val url = QishuiSignerConfig.normalizeEndpoint(saved.optString("endpoint"))
@@ -422,10 +439,14 @@ internal class MusicAccountVault(private val context: Context) {
                 records[provider] = Record(cookie, item.optBoolean("enabled"),
                     profile?.nickname?.ifBlank { "已验证账号" } ?: "已保存登录态，待验证", profile)
             }
-        }.onFailure {
+        }.onFailure { error ->
             records.clear()
             signerConfig = null
-            prefs.edit().remove("payload").apply()
+            // A restore to another device, a transient provider error, or invalidated
+            // key must not silently erase all previously saved platform accounts.
+            unreadablePayload = encoded
+            unreadableAlias = activeKeyAlias
+            RuntimeLog.error("account.vault", "encrypted payload could not be opened; retained", error)
         }
         if (retiredProvider) runCatching { persist() }
         publish()
@@ -437,18 +458,35 @@ internal class MusicAccountVault(private val context: Context) {
                 .put("provider", provider.id).put("cookie", record.cookie).put("enabled", record.enabled)
                 .put("profile", record.profile?.json())) }
         }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key())
         val document = JSONObject().put("accounts", list)
         signerConfig?.let {
             document.put("qishui_signer", JSONObject().put("endpoint", it.endpoint)
                 .put("token", it.token).put("owner", it.ownerId).put("device", it.deviceId))
         }
-        val packed = cipher.iv + cipher.doFinal(document.toString().toByteArray(Charsets.UTF_8))
-        check(prefs.edit().putString("payload", Base64.encodeToString(packed, Base64.NO_WRAP)).commit()) {
-            "无法安全保存音乐平台登录态"
+        val bytes = document.toString().toByteArray(Charsets.UTF_8)
+        var targetAlias = if (unreadablePayload != null) newKeyAlias() else activeKeyAlias
+        val packed = try {
+            try { encrypt(targetAlias, bytes) }
+            catch (error: Exception) {
+                if (error !is java.security.GeneralSecurityException &&
+                    error !is java.security.ProviderException) throw error
+                RuntimeLog.error("account.vault", "Keystore encrypt failed; retry with new AES-GCM key", error)
+                targetAlias = newKeyAlias()
+                encrypt(targetAlias, bytes)
+            }
+        } finally { bytes.fill(0) }
+        val editor = prefs.edit().putString("payload", packed).putString("key_alias", targetAlias)
+        // Save at most one encrypted recovery snapshot. Never delete the old key.
+        // A user may still need to re-authenticate if the old key is permanently lost.
+        unreadablePayload?.let {
+            editor.putString("recovery_payload", it).putString("recovery_key_alias", unreadableAlias)
         }
+        if (!editor.commit()) throw IOException("无法安全保存音乐平台登录态")
+        activeKeyAlias = targetAlias
+        unreadablePayload = null
+        unreadableAlias = null
         publish()
+        RuntimeLog.event("account.vault", "encrypted save committed; providers=${records.size}")
     }
 
     private fun publish() {
@@ -917,7 +955,7 @@ private fun QishuiQRLoginDialog(vault: MusicAccountVault, enableDefaultSigner: B
                             vault.saveQishuiAccount(phase.cookie, phase.profile, enableDefaultSigner)
                         } catch (error: Exception) {
                             val code = when (error) {
-                                is java.security.GeneralSecurityException -> 1
+                                is java.security.GeneralSecurityException, is java.security.ProviderException -> 1
                                 is IllegalArgumentException -> 2
                                 is IllegalStateException -> 3
                                 is java.io.IOException -> 4
@@ -926,7 +964,7 @@ private fun QishuiQRLoginDialog(vault: MusicAccountVault, enableDefaultSigner: B
                             trace.add(QishuiLoginTrace.Stage.LOCAL_SAVE_FAILED,
                                 android.os.SystemClock.elapsedRealtime(), code, QishuiLoginTrace.Status.NONE)
                             RuntimeLog.error("account.qishui", "verified account local save failed code=$code", error)
-                            status = "汽水账号已通过平台验证，但本机加密保存失败（$code）。请复制诊断记录后重试。"
+                            status = "汽水账号已通过平台验证，但本机安全保存失败（$code）。请检查设备锁屏与系统存储状态，复制诊断记录后重试。"
                             return@LaunchedEffect
                         }
                         if (enableDefaultSigner && !vault.signerEnabled())

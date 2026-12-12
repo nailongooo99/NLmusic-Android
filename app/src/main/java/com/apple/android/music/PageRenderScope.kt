@@ -31,8 +31,7 @@ internal fun MusicPageRenderScope(active: Boolean, transitioning: Boolean = fals
         LocalGlasmioMotionAllowed provides (visible && motionAllowed), content = content)
 }
 
-/** Observe scroll/animation endpoints for decoration and live refraction.
- * A 220 ms idle delay avoids repeated GPU material rebuilds during a gesture. */
+/** Observe scroll/animation endpoints for optional decoration only. Glass capture remains live. */
 @Composable
 internal fun rememberPageMotionAllowed(list: LazyListState, busy: () -> Boolean): State<Boolean> {
     val latestBusy = rememberUpdatedState(busy)

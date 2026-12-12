@@ -1,5 +1,8 @@
 package com.apple.android.music
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -19,11 +22,13 @@ object MicRecorder {
      * 录一段麦克风音频。优先用 VOICE_RECOGNITION（关闭系统降噪 / 自动增益），
      * 设备不支持时退回普通 MIC。进度回调大约每 100ms 一次。
      */
-    @android.annotation.SuppressLint("MissingPermission")
     suspend fun record(
+        context: Context,
         seconds: Int = DEFAULT_SECONDS,
         onProgress: (progress: Float, level: Float) -> Unit,
     ): RecordedAudio = withContext(Dispatchers.IO) {
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+            throw SecurityException("麦克风权限未授予")
         val sampleRate = 44100
         val channel = AudioFormat.CHANNEL_IN_MONO
         val encoding = AudioFormat.ENCODING_PCM_16BIT
@@ -31,9 +36,11 @@ object MicRecorder {
         require(seconds in 3..12)
         check(minBuffer > 0) { "当前设备不支持录音格式" }
         val bufferSize = maxOf(minBuffer, sampleRate / 10 * 2)
-        val recorder = createRecorder(sampleRate, channel, encoding, bufferSize)
+        val recorder = createRecorder(context, sampleRate, channel, encoding, bufferSize)
         try {
             check(recorder.state == AudioRecord.STATE_INITIALIZED) { "麦克风初始化失败" }
+            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+                throw SecurityException("麦克风权限已撤回")
             recorder.startRecording()
             check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "麦克风被占用" }
             val total = sampleRate * seconds
@@ -61,12 +68,19 @@ object MicRecorder {
         }
     }
 
-    private fun createRecorder(sampleRate: Int, channel: Int, encoding: Int, bufferSize: Int): AudioRecord {
-        val preferred = runCatching {
+    private fun createRecorder(context: Context, sampleRate: Int, channel: Int, encoding: Int, bufferSize: Int): AudioRecord {
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+            throw SecurityException("麦克风权限未授予")
+        val preferred = try {
             AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, sampleRate, channel, encoding, bufferSize)
-        }.getOrNull()
+        } catch (denied: SecurityException) { throw denied }
+        catch (_: IllegalArgumentException) { null }
+        catch (_: IllegalStateException) { null }
         if (preferred != null && preferred.state == AudioRecord.STATE_INITIALIZED) return preferred
-        runCatching { preferred?.release() }
+        preferred?.release()
+        // 权限可能在初始化尝试之间被撤回，重新检查。
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+            throw SecurityException("麦克风权限已撤回")
         return AudioRecord(MediaRecorder.AudioSource.MIC, sampleRate, channel, encoding, bufferSize)
     }
 }

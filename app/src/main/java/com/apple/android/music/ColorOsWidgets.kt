@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxScope
@@ -289,13 +290,25 @@ internal fun AppAlertDialog(
     val density = LocalDensity.current
     val window = LocalWindowInfo.current.containerSize
     val windowWidth = with(density) { window.width.toDp() }
+    val windowHeight = with(density) { window.height.toDp() }
+    val fold = LocalNLFold.current?.takeIf { it.separating }
+    // Prefer the larger usable pane, never center a modal over a physical hinge.
+    val pane = if (fold == null || window.width <= 0 || window.height <= 0) null else {
+        val bounds = fold.bounds
+        DialogPanePolicy.select(window.width, window.height, fold.vertical,
+            bounds.left, bounds.top, bounds.right, bounds.bottom)
+    }
+    val paneWidth = pane?.let { with(density) { it.width().toDp() } } ?: windowWidth
+    val paneHeight = pane?.let { with(density) { it.height().toDp() } } ?: windowHeight
+    val wideDialog = paneWidth >= 600.dp || (windowWidth > windowHeight && paneWidth >= 480.dp)
+    val maxPanel = if (wideDialog) 560.dp else 360.dp
     val measure = rememberTextMeasurer()
     val actionStyle = if (LocalColorOsFluidStyle.current) COUITheme.textStyles.buttonL
         else io.github.neoruaa.glasmio.core.IosTypography.headline
     val widestAction = tapButtons.maxOfOrNull {
         measure.measure(AnnotatedString(it.label), style = actionStyle, softWrap = false, maxLines = 1).size.width
     } ?: 0
-    val availableActionWidth = ((windowWidth - 32.dp).coerceIn(1.dp, 360.dp) - 44.dp).coerceAtLeast(0.dp)
+    val availableActionWidth = ((paneWidth - 32.dp).coerceIn(1.dp, maxPanel) - 44.dp).coerceAtLeast(0.dp)
     val stackActions = tapButtons.size > 1 && !AdaptiveButtonLayout.fits(
         with(density) { availableActionWidth.roundToPx() }, tapButtons.size,
         with(density) { 8.dp.roundToPx() }, with(density) { 32.dp.roundToPx() }, widestAction)
@@ -312,34 +325,62 @@ internal fun AppAlertDialog(
     val header = headerContent ?: titleContent
     // COUI DialogContentLayout gives customContent a bounded, weighted viewport.
     // Use the current scaled density rather than Configuration.screenWidthDp.
-    val margin = if (windowWidth < 320.dp) 10.dp else 16.dp
-    val panelWidth = (windowWidth - margin * 2).coerceIn(1.dp, 360.dp)
+    val margin = if (paneWidth < 320.dp || paneHeight < 400.dp) 10.dp else 16.dp
+    val panelWidth = (paneWidth - margin * 2).coerceIn(1.dp, maxPanel)
+    val panelHeight = (paneHeight - margin * 2 - 32.dp).coerceAtLeast(1.dp)
     val innerMargin = if (panelWidth < 280.dp) 12.dp else 20.dp
+    val centered = wideDialog || fold != null || windowWidth > windowHeight
+    val shiftX = pane?.let { with(density) { (it.centerX() - window.width / 2f).toDp() } } ?: 0.dp
+    val shiftY = pane?.let { with(density) { (it.centerY() - window.height / 2f).toDp() } } ?: 0.dp
+    val sideActions = wideDialog && panelWidth >= 440.dp && tapButtons.isNotEmpty()
     val body: @Composable () -> Unit = {
-        Column(Modifier.fillMaxWidth()
-            .then(if (fixedHeader) Modifier else Modifier.verticalScroll(rememberScrollState()))
-            .padding(horizontal = innerMargin, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            header?.invoke()
-            if (fixedHeader) {
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
-            } else content()
+        if (sideActions) {
+            // On sufficiently wide landscape windows, retain the COUI action styles
+            // but put them beside the scrolling content rather than below it.
+            Row(Modifier.fillMaxWidth().heightIn(max = panelHeight)
+                .padding(horizontal = innerMargin, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (header != null) header.invoke()
+                    else Text(title, style = COUITheme.textStyles.headlineS, color = COUITheme.colorScheme.labelPrimary)
+                    if (!message.isNullOrBlank()) Text(message, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                    content()
+                }
+                Column(Modifier.width((panelWidth * .32f).coerceIn(120.dp, 180.dp))
+                    .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (spec in tapButtons)
+                        AppAlertButton(spec.label, spec.onClick, Modifier.fillMaxWidth(), spec.role, spec.enabled)
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxWidth()
+                .then(if (fixedHeader) Modifier else Modifier.verticalScroll(rememberScrollState()))
+                .padding(horizontal = innerMargin, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                header?.invoke()
+                if (fixedHeader) {
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+                } else content()
+            }
         }
     }
     // An opaque COUI panel must use the upstream non-material dialog button
     // palette. The translucent material palette is for a genuinely blurred panel.
     OverlayDialog(
         show = visible,
-        modifier = modifier.widthIn(max = panelWidth).fillMaxWidth().appFrameRate(LocalAppFrameRate.current),
-        title = if (header != null) null else title,
+        modifier = modifier.absoluteOffset(x = shiftX, y = shiftY)
+            .widthIn(max = panelWidth).heightIn(max = panelHeight).fillMaxWidth().appFrameRate(LocalAppFrameRate.current),
+        title = if (header != null || sideActions) null else title,
         titleColor = COUITheme.colorScheme.labelPrimary,
-        summary = message,
+        summary = if (sideActions) null else message,
         summaryColor = COUITheme.colorScheme.labelSecondary,
         outsideMargin = DpSize(margin, margin),
         insideMargin = DpSize(innerMargin, 20.dp),
         maxWidth = panelWidth,
+        largeScreen = centered,
         backgroundColor = DialogDefaults.backgroundColor(),
         // COUI's custom panel is the slot that participates in its vertical spacing.
         // Prefer the newer header slot; previously it was silently dropped in ColorOS mode.
@@ -348,7 +389,7 @@ internal fun AppAlertDialog(
         materialStroke = false,
         renderInRootScaffold = true,
     ) {
-        if (tapButtons.isNotEmpty()) {
+        if (!sideActions && tapButtons.isNotEmpty()) {
             // Native COUI DialogButtonBar owns its own horizontal/vertical padding.
             // Stack narrow or multi-action dialogs so every action stays reachable.
             if (buttonLayout == GlasmioAlertButtonLayout.Stacked ||

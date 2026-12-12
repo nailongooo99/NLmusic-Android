@@ -139,6 +139,17 @@ internal class NeteaseAccountSession(context: Context, existingCookie: String? =
             profile.optString("avatarUrl"), profile.optInt("vipType", -1))
     }
 
+    fun smartEffectExpiry(): Long {
+        val uid = profile().id.toLongOrNull()?.takeIf { it > 0 } ?: throw IOException("网易云账号无效")
+        val response = eapi("/music-vip-membership/client/vip/info", JSONObject().put("userId", uid))
+        val data = response.optJSONObject("data") ?: throw IOException("网易云会员权益未返回")
+        require(response.optInt("code") == 200 && data.optLong("userId") == uid) { "网易云会员权益身份不匹配" }
+        val associator = data.optJSONObject("associator") ?: throw IOException("网易云会员权益不足")
+        val expires = associator.optLong("expireTime")
+        require(associator.optLong("vipCode") == 100L && expires > System.currentTimeMillis()) { "智能音效需要有效网易云会员权益" }
+        return expires
+    }
+
     fun playlists(profile: NeteaseAccountProfile): List<MusicCollection> {
         val result = mutableListOf<MusicCollection>()
         var offset = 0

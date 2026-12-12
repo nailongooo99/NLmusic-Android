@@ -76,7 +76,7 @@ internal object KugouAccountAdapter {
     )
     private fun call(path: String, params: Map<String,String>, f: Map<String,String>,
                      body: ByteArray? = null, web: Boolean = false, pcm: Boolean = false,
-                     router: String? = null): JSONObject {
+                     router: String? = null, extraHeaders: Map<String,String> = emptyMap()): JSONObject {
         val endpoint = path.toHttpUrl()
         require(endpoint.isHttps && endpoint.host in setOf("login-user.kugou.com","gateway.kugou.com"))
         val signedParams = params + ("signature" to signed(params, body ?: byteArrayOf(), if (web) WEB_SALT else APP_SALT))
@@ -90,6 +90,7 @@ internal object KugouAccountAdapter {
             .header("kg-rec", "1").header("kg-rf", "B9EDA08A64250DEFFBCADDEE00F8F25F")
         if (f.isNotEmpty()) builder.header("Cookie", cookie(f))
         if (router != null) builder.header("x-router", router)
+        extraHeaders.forEach { (name, value) -> builder.header(name, value) }
         if (body != null) builder.post(body.toRequestBody((if (pcm) "application/octet-stream" else "application/json").toMediaType()))
         return client.newCall(builder.build()).execute().use { response ->
             if (!response.isSuccessful) throw IOException("酷狗 HTTP ${response.code}")
@@ -146,6 +147,53 @@ internal object KugouAccountAdapter {
         val avatar = sequenceOf("pic","user_pic","userpic","avatar").map(d::optString).firstOrNull { it.isNotBlank() }.orEmpty()
         return NeteaseAccountProfile(id,nickname,MusicApi.artworkUrl(avatar),d.optInt("vip_type",d.optInt("is_vip",-1)))
     }
+    /** CurrentMusicX's live VIP/SVIP verification, with this client's verified user session. */
+    fun effectExpiry(raw: String, privilege: Int): Long {
+        val f = fields(normalize(raw))
+        val id = f.getValue("userid")
+        val token = f.getValue("token")
+        val params = common(f) + mapOf("clientappid" to APP_ID, "clienttoken" to token,
+            "kugouid" to id, "infotype" to "1", "level_flag" to "1", "tone_flag" to "1",
+            "tone_packet" to "1", "nameplate_flag" to "1", "fancy_flag" to "1",
+            "userid" to id, "token" to token)
+        val root = call("https://gateway.kugou.com/vipos/v1/vip_info/detail/query", params, f,
+            extraHeaders = mapOf("KG-TID" to "524"))
+        require(root.optInt("status", 1) != 0 && root.optInt("error_code", 0) == 0) { "酷狗会员权益校验失败" }
+        val data = root.optJSONObject("data") ?: throw IOException("酷狗会员权益未返回")
+        val reported = data.optString("userid", data.optString("kugouid"))
+        require(reported.isBlank() || reported == id) { "酷狗会员权益身份不匹配" }
+        val list = data.optJSONArray("busi_vip") ?: org.json.JSONArray()
+        val active = (0 until list.length()).mapNotNull { list.optJSONObject(it) }.filter { it.optInt("is_vip") == 1 }
+        val svip = active.any { it.optString("product_type").equals("svip", true) ||
+            it.optString("busi_type").equals("svip", true) || it.optInt("vip_type") == 6 } ||
+            data.optInt("vip_type", data.optInt("m_type")) == 6
+        val vip = data.optInt("is_vip") == 1 || data.optInt("m_is_vip") == 1 || active.isNotEmpty()
+        require(vip && (privilege < 2 || svip)) { if (privilege >= 2) "此音效需要有效酷狗 SVIP" else "此音效需要有效酷狗 VIP" }
+        val rawExpiry = if (privilege >= 2) data.optString("su_vip_end_time").ifBlank {
+            active.firstOrNull { it.optString("product_type").equals("svip", true) ||
+                it.optString("busi_type").equals("svip", true) || it.optInt("vip_type") == 6 }
+                ?.let { it.optString("vip_end_time", it.optString("end_time")) }.orEmpty()
+        } else data.optString("vip_end_time", data.optString("m_end_time"))
+        val now = System.currentTimeMillis()
+        val expiry = parseEffectExpiry(rawExpiry)
+        require(rawExpiry.isBlank() || rawExpiry == "null" || expiry != null) { "酷狗会员有效期格式无法核实" }
+        require(expiry == null || expiry > now) { "酷狗会员权益已过期" }
+        // Missing/ambiguous expiration must not become an indefinite grant.
+        return minOf(expiry ?: (now + 5 * 60_000L), now + 24 * 60 * 60_000L)
+    }
+
+    private fun parseEffectExpiry(value: String): Long? {
+        val raw = value.trim()
+        raw.toLongOrNull()?.let { return if (it <= 0L) null else if (it < 10_000_000_000L) it * 1000L else it }
+        for (pattern in listOf("yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd")) {
+            val result = runCatching { java.text.SimpleDateFormat(pattern, java.util.Locale.ROOT).apply {
+                isLenient = false; timeZone = java.util.TimeZone.getTimeZone("Asia/Shanghai")
+            }.parse(raw)?.time }.getOrNull()
+            if (result != null) return result + if (pattern == "yyyy-MM-dd") 86_399_000L else 0L
+        }
+        return null
+    }
+
     fun match(context: Context, bytes: ByteArray): List<MusicTrack> {
         require(bytes.size in 1..(12*8000*2))
         // Anonymous matching uses a stable local device; no cookie is sent for recognition.

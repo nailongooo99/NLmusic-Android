@@ -72,6 +72,8 @@ internal fun colorOsIcon(systemName: String): ImageVector = when (systemName) {
     "person.fill" -> COUIIcons.Contacts
     "person.crop.circle" -> COUIIcons.ContactsCircle
     "play.circle" -> ColorOsPlaybackIcons.playCircle
+    "slider.horizontal.3" -> ColorOsPlaybackIcons.equalizer
+    "speedometer" -> ColorOsPlaybackIcons.speedometer
     "heart" -> COUIIcons.Favorites
     "heart.fill" -> COUIIcons.FavoritesFill
     "arrow.down.circle" -> COUIIcons.Download
@@ -87,7 +89,8 @@ internal fun colorOsIcon(systemName: String): ImageVector = when (systemName) {
     "chevron.left" -> COUIIcons.ChevronBackward
     "chevron.right" -> COUIIcons.ChevronForward
     "chevron.down" -> COUIIcons.ExpandMore
-    "chevron.up.chevron.down" -> COUIIcons.ExpandMore
+    "chevron.up" -> ColorOsPlaybackIcons.chevronUp
+    "chevron.up.chevron.down" -> ColorOsPlaybackIcons.expandCollapse
     "arrow.clockwise" -> COUIIcons.Refresh
     "checkmark" -> COUIIcons.Ok
     "trash" -> COUIIcons.Delete
@@ -99,29 +102,30 @@ internal fun colorOsIcon(systemName: String): ImageVector = when (systemName) {
     "square.grid.2x2" -> ColorOsPlaybackIcons.grid
     "waveform" -> COUIIcons.Recording
     "square.and.arrow.up" -> COUIIcons.UploadCloud
-    "square.and.arrow.down" -> COUIIcons.Download
+    "square.and.arrow.down" -> ColorOsPlaybackIcons.importFile
     "text.badge.plus" -> ColorOsPlaybackIcons.addList
-    "speaker.fill" -> COUIIcons.VolumeOff
+    "speaker.fill" -> ColorOsPlaybackIcons.quietSpeaker
     "speaker.wave.2.fill" -> COUIIcons.VolumeUp
     "shuffle" -> ColorOsPlaybackIcons.shuffle
     "repeat" -> ColorOsPlaybackIcons.repeat
     "repeat.1" -> ColorOsPlaybackIcons.repeatOne
     "backward.end.fill" -> ColorOsPlaybackIcons.previous
     "forward.end.fill" -> ColorOsPlaybackIcons.next
-    "music.note.list" -> COUIIcons.Playlist
+    "music.note.list" -> ColorOsPlaybackIcons.queue
     "gearshape" -> COUIIcons.Settings
     "house" -> COUIIcons.Home
-    "text.bubble" -> COUIIcons.Messages
-    "quote.bubble" -> COUIIcons.Messages
-    "list.bullet", "list.number" -> COUIIcons.ListView
-    "desktopcomputer" -> COUIIcons.ScreenMirroring
-    "airplay.audio" -> COUIIcons.ScreenMirroring
+    "text.bubble" -> ColorOsPlaybackIcons.lyrics
+    "quote.bubble" -> ColorOsPlaybackIcons.quote
+    "list.bullet" -> COUIIcons.ListView
+    "list.number" -> ColorOsPlaybackIcons.numberedList
+    "desktopcomputer" -> ColorOsPlaybackIcons.desktop
+    "airplay.audio" -> ColorOsPlaybackIcons.airplay
     "heart.slash" -> ColorOsPlaybackIcons.heartOff
     "plus" -> COUIIcons.Add
     "minus" -> COUIIcons.Remove
     "arrow.up.arrow.down" -> COUIIcons.Sort
-    "arrow.up" -> COUIIcons.UploadCloud
-    "arrow.down" -> COUIIcons.Download
+    "arrow.up" -> ColorOsPlaybackIcons.arrowUp
+    "arrow.down" -> ColorOsPlaybackIcons.arrowDown
     "text.alignleft" -> COUIIcons.Notes
     "bubble.left" -> COUIIcons.Messages
     "house.fill" -> COUIIcons.Home
@@ -154,6 +158,20 @@ private object ColorOsPlaybackIcons {
                 strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
         }.build()
 
+    val queue by lazy { outline("COUIQueue", "M3,5H21M3,10H21M3,15H12M3,20H12M16,14V21L22,17.5Z") }
+    val chevronUp by lazy { outline("COUIChevronUp", "M6,15L12,9L18,15") }
+    val expandCollapse by lazy { outline("COUIExpandCollapse", "M7,8L12,3L17,8M7,16L12,21L17,16") }
+    val lyrics by lazy { outline("COUILyrics", "M3,4H21V17H9L4,21V17H3ZM7,8H17M7,12H14") }
+    val quote by lazy { outline("COUIQuote", "M3,4H21V18H8L4,22V18H3ZM8,8H10V12H7V10L8,8M15,8H17V12H14V10L15,8") }
+    val numberedList by lazy { outline("COUINumberedList", "M4,4H5V9M3,9H7M3,13H7L3,18H7M10,6H21M10,12H21M10,18H21") }
+    val desktop by lazy { outline("COUIDesktopLyrics", "M3,4H21V17H3ZM12,17V21M7,21H17M7,10H17M9,13H15") }
+    val airplay by lazy { outline("COUIAirplayAudio", "M7,17A8,8 0 1,1 17,17M9,13A4,4 0 1,1 15,13M12,15L6,22H18Z") }
+    val importFile by lazy { outline("COUIImportFile", "M4,14V21H20V14M12,3V16M7,11L12,16L17,11") }
+    val arrowUp by lazy { outline("COUIArrowUp", "M12,21V3M5,10L12,3L19,10") }
+    val arrowDown by lazy { outline("COUIArrowDown", "M12,3V21M5,14L12,21L19,14") }
+    val quietSpeaker by lazy { outline("COUIQuietSpeaker", "M3,9H7L13,4V20L7,15H3Z") }
+    val equalizer by lazy { outline("COUIEqualizer", "M3,6H8M12,6H21M10,3V9M3,12H15M19,12H21M17,9V15M3,18H5M9,18H21M7,15V21") }
+    val speedometer by lazy { outline("COUISpeedometer", "M3,19A10,10 0 1,1 21,19M5,13H7M12,5V7M17,9L19,7M12,16L17,10M5,19H19") }
     val playCircle by lazy { outline("COUIPlayCircle", "M12,2A10,10 0 1,0 12,22A10,10 0 1,0 12,2M10,8L16,12L10,16Z") }
     val storage by lazy { outline("COUIStorage", "M4,6H20L22,15V19H2V15ZM2,15H22M17,17H19") }
     val script by lazy { outline("COUIScript", "M8,3H6Q4,3 4,5V9Q4,12 2,12Q4,12 4,15V19Q4,21 6,21H8M16,3H18Q20,3 20,5V9Q20,12 22,12Q20,12 20,15V19Q20,21 18,21H16") }

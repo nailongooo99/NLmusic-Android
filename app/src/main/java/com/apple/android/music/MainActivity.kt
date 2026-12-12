@@ -1186,8 +1186,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         else backPage()
     }
 
-    // Gate live refraction during movement as well as hidden pages. Restore it
-    // after the existing idle/debounce gate, without changing the saved theme.
+    // Idle gating applies only to decorative work. Visible glass samples stay live during scrolling.
     val settledMotionAllowed by rememberPageMotionAllowed(activeState) {
         val search = searchProgress.value
         val compact = navScroll.compactProgress.value
@@ -1200,13 +1199,12 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     val motionAllowed = settledMotionAllowed && !DebugRender.pauseDecoration
     val materialAllowed = MusicRuntime.isForeground && !playerExpanded && !launchOverlayVisible
     val configuredAppearance = LocalGlassAppearance.current
-    val glassCaptureAllowed = GlassRenderPolicy.liveCapture(
-        materialAllowed, configuredAppearance.usesRefraction, motionAllowed)
+    val glassCaptureAllowed = GlassRenderPolicy.liveCapture(materialAllowed, !DebugRender.disableMaterial)
     val pageAppearance = remember(configuredAppearance, glassCaptureAllowed) {
         if (glassCaptureAllowed) configuredAppearance else configuredAppearance.copy(
             liquidGlassEnabled = false, reduceTransparency = true)
     }
-    val pageCouiBlur = LocalCouiBlurEnabled.current && materialAllowed && motionAllowed
+    val pageCouiBlur = LocalCouiBlurEnabled.current && materialAllowed && !DebugRender.disableMaterial
     // Only the page itself is recorded. The navigation bar, mini-player and floating search
     // must be sibling overlays, NEVER descendants of their own backdrop source.
     // COUI uses its own blur capture; Glasmio layers exist only for Glasmio mode.

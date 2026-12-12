@@ -11,7 +11,7 @@ checks=[
 ("four postures and hardware source", all(s in read("FoldWindow.kt") for s in ["Normal","Flat","Book","Tabletop","WindowInfoTracker","FoldingFeature"])),
 ("fold player components", "FoldRow(" in read("FullPlayer.kt") and "FoldColumn(" in read("FullPlayer.kt") and "TabletopClock()" in read("FullPlayer.kt")),
 ("runtime-only debugging and measured frames", "FrameMetrics.TOTAL_DURATION" in read("DeveloperOverlay.kt") and "TYPE_APPLICATION_OVERLAY" in read("DeveloperOverlay.kt") and "versionTapCount>=7" in read("SettingsDetail.kt")),
-("render gates", "materialAllowed && motionAllowed" in read("MainActivity.kt") and "DebugRender.lyrics" in read("FullPlayer.kt")),
+("render gates", "val motionAllowed = settledMotionAllowed && !DebugRender.pauseDecoration" in read("MainActivity.kt") and "materialAllowed && !DebugRender.disableMaterial" in read("MainActivity.kt") and "GlassRenderPolicy.liveCapture(materialAllowed, !DebugRender.disableMaterial)" in read("MainActivity.kt") and "DebugRender.lyrics" in read("FullPlayer.kt")),
 ("real PCM bridge", "NeteaseOriginalAudioProcessor(" in read("LyricRhythmRenderers.kt") and "KugouOriginalAudioProcessor(" in read("LyricRhythmRenderers.kt")),
 ("account-scoped prediction", "preloadedAccount" in read("AudioPlayer.kt") and "stillAuthorized()" in read("MusicRuntime.kt") and "AudioProbe.inspect" in read("MusicRuntime.kt")),
 ("authorized VIP route and ten minute cooldown", "vipHint" in read("QishuiProvider.kt") and "10 * 60_000L" in read("QishuiProvider.kt") and "useSigner = signed" in read("QishuiProvider.kt")),

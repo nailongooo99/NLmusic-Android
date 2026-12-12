@@ -913,6 +913,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
 
     fun play(song: MusicTrack, resumePositionMs: Int? = null, queueOrigin: MusicTrack = song): Boolean {
         CrashReportStore.phase("audio.play.${song.platform.key}")
+        RuntimeLog.track("playback.request", queueOrigin, "candidatePlatform=${song.platform.key} speed=$playbackSpeed resumeMs=${resumePositionMs ?: -1}")
         val uri = song.playableUri.trim()
         if (!(uri.startsWith("content://") || SafeNet.validAudio(uri))) {
             message = "播放地址无效：请选择已授权的本地文件或有效的公网 HTTP/HTTPS 音源"
@@ -927,6 +928,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             engine = player
             lyricRhythmAnalyzer.onNewSong()
             track = song
+            RuntimeLog.track("playback.selected", song, "local=$local")
             queueIdentity = queueOrigin
             markQueueChanged()
             MusicRuntime.desktopLyrics(context).onTrackChanged(song)

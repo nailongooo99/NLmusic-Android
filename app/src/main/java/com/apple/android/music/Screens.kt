@@ -549,13 +549,13 @@ internal fun CollectionDisplayMenu(user: UserData) {
     fun setColumns(value: Int) { feedback(); user.updateSettings(user.settings.copy(columns = value)) }
     fun setGrid(value: Boolean) { feedback(); user.updateSettings(user.settings.copy(homeGrid = value)) }
     if (LocalColorOsFluidStyle.current) {
-        OverlayIconDropdownMenu(entries = listOf(
-            DropdownEntry(title = "展示列数（宫格）", items = (2..4).map { n ->
-                DropdownItem(text = "${n}列", selected = n == columns, onClick = { setColumns(n) }) }),
-            DropdownEntry(title = "列表样式", items = listOf(false, true).map { value ->
+        OverlayIconDropdownMenu(entries = buildList {
+            add(DropdownEntry(title = "列表样式", items = listOf(false, true).map { value ->
                 DropdownItem(text = if (value) "宫格" else "列表", selected = grid == value,
-                    onClick = { setGrid(value) }) })
-        )) { AppIcon("square.grid.2x2", "展示设置", size = 20.dp) }
+                    onClick = { setGrid(value) }) }))
+            if (grid) add(DropdownEntry(title = "展示列数", items = (2..4).map { n ->
+                DropdownItem(text = "${n}列", selected = n == columns, onClick = { setColumns(n) }) }))
+        }) { AppIcon("square.grid.2x2", "展示设置", size = 20.dp) }
         return
     }
     var open by remember { mutableStateOf(false) }
@@ -564,15 +564,15 @@ internal fun CollectionDisplayMenu(user: UserData) {
         AppToolbarIconButton(onClick = { open = true }) { AppIcon("square.grid.2x2", "展示设置", size = 20.dp) }
         if (open) GlasmioCascadingMenu(anchorBounds = anchor, title = "展示设置",
             expandedDescription = "展示设置", collapsedDescription = "关闭展示设置", onDismiss = { open = false },
-            items = listOf(
-                GlasmioCascadingMenuItem(title = "展示列数", subtitle = "${columns}列（宫格）",
-                    children = (2..4).map { n -> GlasmioCascadingMenuItem(title = "${n}列",
-                        systemName = if (n == columns) "checkmark" else null, onClick = { setColumns(n) }) }),
-                GlasmioCascadingMenuItem(title = "列表样式", subtitle = if (grid) "宫格" else "列表",
+            items = buildList {
+                add(GlasmioCascadingMenuItem(title = "列表样式", subtitle = if (grid) "宫格" else "列表",
                     children = listOf(false, true).map { value -> GlasmioCascadingMenuItem(
                         title = if (value) "宫格" else "列表", systemName = if (grid == value) "checkmark" else null,
-                        onClick = { setGrid(value) }) })
-            ))
+                        onClick = { setGrid(value) }) }))
+                if (grid) add(GlasmioCascadingMenuItem(title = "展示列数", subtitle = "${columns}列",
+                    children = (2..4).map { n -> GlasmioCascadingMenuItem(title = "${n}列",
+                        systemName = if (n == columns) "checkmark" else null, onClick = { setColumns(n) }) }))
+            })
     }
 }
 
@@ -1235,7 +1235,7 @@ fun CollectionScreen(
                 }) { Text(if (localBusy) "正在保存…" else "导入为本地歌单（仅歌曲信息）") }
             }
             if (page.items.any(SongDownloads::canDownload)) item(key = "batch-download-tools") {
-                val candidates = page.items.filter(SongDownloads::canDownload)
+                val candidates = remember(page.items) { page.items.filter(SongDownloads::canDownload) }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                         batchMode = !batchMode
@@ -1571,7 +1571,7 @@ internal fun MineScreen(
         if (favoritesExpanded) {
             if (user.favorites.isEmpty()) item(key = "favorite-empty") { InfoNote("暂无收藏歌曲") }
             if (user.favorites.any(SongDownloads::canDownload)) item(key = "favorite-batch") {
-                val candidates = user.favorites.filter(SongDownloads::canDownload)
+                val candidates by remember(user) { derivedStateOf { user.favorites.filter(SongDownloads::canDownload) } }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                         favoriteBatch = !favoriteBatch; favoriteKeys = emptySet()

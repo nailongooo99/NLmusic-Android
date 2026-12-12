@@ -111,7 +111,7 @@ internal fun RecognitionDialog(player:AudioPlayer,onPlay:(MusicTrack)->Unit,onCl
                     val previous=player.track
                     val wasPlaying=player.playing
                     if(wasPlaying)player.pause()
-                    try { MicRecorder.record { progress,level ->
+                    try { MicRecorder.record(context.applicationContext) { progress,level ->
                         flow.value=RecognitionUi("listening",progress,level)
                     } } finally {
                         if(wasPlaying && player.track==previous && !player.playing)player.playCurrent()
@@ -127,6 +127,7 @@ internal fun RecognitionDialog(player:AudioPlayer,onPlay:(MusicTrack)->Unit,onCl
                 flow.value=RecognitionUi(if(result.songs.isEmpty()) "error" else "done",
                     message=if(result.songs.isEmpty()) "未找到匹配歌曲\n$note" else note,songs=result.songs)
             }catch(c:CancellationException){throw c}
+            catch(e:SecurityException){RuntimeLog.error("recognition","permission denied",e);flow.value=RecognitionUi("error",message="麦克风或本地文件访问权限不足，请检查系统授权")}
             catch(e:Exception){RuntimeLog.error("recognition","capture failed",e);flow.value=RecognitionUi("error",message="录音、解码或识别失败，请重试")}
         }
     }
@@ -164,7 +165,6 @@ internal fun RecognitionDialog(player:AudioPlayer,onPlay:(MusicTrack)->Unit,onCl
                 "error"->{Text("没有识别到歌曲",style=AppTypography.headline);InfoNote(state.message)}
             }
             if(state.phase in setOf("idle","done","error")){
-                InfoNote("麦克风录制12秒，或选择本地音频。网易云接收3秒指纹，酷狗接收最多12秒PCM；仅在你主动选择时上传识别数据。")
                 AppButton(modifier=Modifier.fillMaxWidth(),onClick={
                     if(ContextCompat.checkSelfPermission(context,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)start(null)
                     else mic.launch(Manifest.permission.RECORD_AUDIO)

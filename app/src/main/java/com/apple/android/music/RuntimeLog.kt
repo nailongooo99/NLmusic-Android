@@ -67,6 +67,7 @@ internal object RuntimeLog {
 
     /** Settings calls these on IO, never on a frame callback. */
     fun isEnabled(): Boolean = directory?.let { readConfig(it).enabled } ?: false
+    fun enabledFast(): Boolean = config.enabled
 
     @Synchronized fun setEnabled(enabled: Boolean) {
         val dir = checkNotNull(directory) { "日志尚未初始化" }
@@ -103,6 +104,13 @@ internal object RuntimeLog {
     } catch (_: Exception) { emptyList() }
 
     fun event(area: String, detail: String) = enqueue(area, detail, null)
+
+    fun track(area: String, song: MusicTrack, detail: String = "") {
+        if (!config.enabled) return
+        // Song metadata is user-authorized diagnostics; never serialize the full
+        // MusicTrack (extra/playableUri/cover may contain credentials or paths).
+        enqueue(area, "platform=${song.platform.key} id=${song.id.take(160)} title=${song.title.take(320)} artist=${song.artist.take(320)} durationMs=${song.duration} $detail", null)
+    }
 
     fun error(area: String, detail: String, error: Throwable) = enqueue(area, detail, error)
 

@@ -56,9 +56,11 @@ internal object DeveloperOverlay {
     private val dropped=AtomicLong()
     private var sampleAt=0L
     private var awaitingPermission=false
+    private var minimized=false
     private val update=object:Runnable{
         override fun run(){
             val label=status?:return
+            if(minimized){frames.set(0);nanos.set(0);slow.set(0);dropped.set(0);sampleAt=SystemClock.elapsedRealtime();main.postDelayed(this,1000L);return}
             val now=SystemClock.elapsedRealtime()
             val dt=(now-sampleAt).coerceAtLeast(1)
             sampleAt=now
@@ -74,10 +76,22 @@ internal object DeveloperOverlay {
                 appendLine("平均帧耗时：${"%.2f".format(avg)} ms · >16.7ms ${slow.getAndSet(0)} · 监听丢帧 ${dropped.getAndSet(0)}")
                 appendLine("真实姿态：${actual.posture} · 当前姿态：${effective.posture}")
                 appendLine("折痕窗口坐标：$fold · 遮挡=${effective?.occluding==true}")
-                appendLine("Java 堆：${heap} MiB · 音效：${VendorAudioEffects.status}")
+                appendLine("Java 堆：${heap} MiB / ${Runtime.getRuntime().maxMemory()/1024/1024} MiB · 音效：${VendorAudioEffects.status}")
+                val nativeHeap=android.os.Debug.getNativeHeapAllocatedSize()/1024/1024
+                appendLine("Native 堆：${nativeHeap} MiB · 线程：${Thread.activeCount()}")
+                appendLine("窗口：${activity.get()?.windowManager?.currentWindowMetrics?.bounds?.let{"${it.width()}×${it.height()}"} ?: "未知"} px")
+                appendLine("系统：${android.os.Build.VERSION.SDK_INT} · ABI：${android.os.Build.SUPPORTED_ABIS.joinToString()}")
+                val owner=activity.get()
+                if(owner!=null){
+                    val player=MusicRuntime.player(owner.applicationContext)
+                    val track=player.track
+                    appendLine("播放：${if(player.playing)"播放中" else if(player.buffering)"缓冲中" else "暂停"} · ${player.playbackSpeed}x")
+                    appendLine("歌曲：${track?.title.orEmpty()} / ${track?.artist.orEmpty()} · ${track?.platform?.title.orEmpty()}")
+                }
                 appendLine("网络：${SourceRouteDiagnostics.snapshot()}")
                 append("预判：${NextAddressDiagnostics.snapshot()}")
             }
+            RuntimeLog.event("debug.metrics","frames=$count intervalMs=$dt avgFrameMs=$avg refreshHz=$hz javaHeapMiB=$heap posture=${effective.posture}")
             main.postDelayed(this,1000L)
         }
     }
@@ -176,6 +190,64 @@ internal object DeveloperOverlay {
             })
         }
         val user=MusicRuntime.user(ctx)
+        var normalX=lp.x;var normalY=lp.y
+        val minimize=Button(ctx).apply{text="缩小"}
+        fun resizeWindow(small:Boolean){
+            minimized=small
+            val b=wm.currentWindowMetrics.bounds
+            if(small){
+                normalX=lp.x;normalY=lp.y
+                title.visibility=android.view.View.GONE;sc.visibility=android.view.View.GONE
+                minimize.text="调试"
+                panel.setPadding(dp(2),dp(2),dp(2),dp(2))
+                lp.width=dp(72);lp.height=dp(54)
+                lp.x=(b.width()-lp.width-dp(6)).coerceAtLeast(0)
+                lp.y=lp.y.coerceIn(0,(b.height()-lp.height).coerceAtLeast(0))
+            }else{
+                title.visibility=android.view.View.VISIBLE;sc.visibility=android.view.View.VISIBLE
+                minimize.text="缩小"
+                panel.setPadding(dp(12),dp(8),dp(12),dp(8))
+                lp.width=minOf(dp(350),b.width()-dp(16)).coerceAtLeast(dp(160))
+                lp.height=minOf(dp(480),b.height()-dp(32)).coerceAtLeast(dp(180))
+                lp.x=normalX.coerceIn(0,(b.width()-lp.width).coerceAtLeast(0))
+                lp.y=normalY.coerceIn(0,(b.height()-lp.height).coerceAtLeast(0))
+                frames.set(0);nanos.set(0);slow.set(0);dropped.set(0)
+                sampleAt=SystemClock.elapsedRealtime()
+            }
+            runCatching{wm.updateViewLayout(panel,lp)}
+        }
+        minimize.setOnClickListener{resizeWindow(!minimized)}
+        panel.addView(minimize,LinearLayout.LayoutParams(-1,-2))
+        // 调试日志开关在后台执行，避免同步磁盘 IO 阻塞触摸。
+        val logSwitch=Switch(ctx).apply{
+            text="全局详细运行日志";setTextColor(android.graphics.Color.WHITE)
+            isChecked=RuntimeLog.enabledFast()
+            setOnCheckedChangeListener{_,enabled->
+                isEnabled=false
+                kotlin.concurrent.thread(name="NLmusic-debug-log-config"){
+                    val ok=runCatching{RuntimeLog.setEnabled(enabled)}.isSuccess
+                    main.post{
+                        isEnabled=true
+                        if(!ok)Toast.makeText(ctx,"日志设置失败，请在设置中重试",Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+        body.addView(logSwitch)
+        body.addView(text("播放器与音频处理"))
+        button("暂停/继续当前歌曲"){
+            val player=MusicRuntime.player(ctx)
+            if(player.playing)player.pause() else player.playCurrent()
+        }
+        button("恢复 1× 播放速度"){MusicRuntime.player(ctx).changePlaybackSpeed(1f)}
+        button("记录当前歌曲与播放状态"){
+            val player=MusicRuntime.player(ctx)
+            player.track?.let{RuntimeLog.track("debug.playback",it,"playing=${player.playing} buffering=${player.buffering} speed=${player.playbackSpeed}")}
+        }
+        button("记录当前设备与渲染诊断"){
+            RuntimeLog.event("debug.snapshot","${readout.text}")
+            Toast.makeText(ctx,"已请求记录当前诊断（须开启全局日志）",Toast.LENGTH_SHORT).show()
+        }
         toggle("暂停玻璃/模糊材质",DebugRender.disableMaterial){DebugRender.disableMaterial=it}
         toggle("暂停装饰动画",DebugRender.pauseDecoration){DebugRender.pauseDecoration=it}
         slider("UI 缩放 %",70,130,DebugRender.uiScale.takeIf{it>0}?:user.settings.uiScalePercent){DebugRender.uiScale=it}
@@ -201,7 +273,7 @@ internal object DeveloperOverlay {
     fun hide(){
         main.removeCallbacks(update);detachMetrics()
         view?.let{runCatching{manager?.removeView(it)}}
-        view=null;status=null;params=null;manager=null;DebugRender.reset()
+        view=null;status=null;params=null;manager=null;minimized=false;DebugRender.reset()
     }
 }
 

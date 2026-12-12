@@ -944,3 +944,8 @@ Windows PowerShell：先执行 `.\gradlew.bat :app:signingReport`，比较 debug
 [本次专项修复与验证报告](docs/NLMUSIC_2026_12_RELIABILITY_REPORT.zh-CN.md)。
 本次交付环境不能访问 Gradle 下载服务且无 Android SDK、原签名密钥，
 因此没有实际编译或签名 APK；请通过既有 GitHub Actions 完成构建验证。
+
+
+## Actions16 专项修复候选
+
+本轮以 Actions15 完整源码为基线，保持 `applicationId=com.apple.android.music`、`minSdk=33`、原 Release 签名及 R8 Full 配置。实际改动、构建环境限制、回归测试结果、剩余项目与发行步骤见 [Actions16 交付说明](ACTIONS16_DELIVERY.zh-CN.md)。候选版尚未通过 Android SDK 编译与真机验收，不应标记为已验证正式发行版。
