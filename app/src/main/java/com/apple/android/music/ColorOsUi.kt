@@ -149,7 +149,7 @@ import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.basic.Search
 import io.github.suqi8.coui.kmp.icon.basic.Close
 import io.github.suqi8.coui.kmp.icon.extended.Back
-import io.github.suqi8.coui.kmp.icon.extended.Favorites
+import io.github.suqi8.coui.kmp.icon.extended.Contacts
 import io.github.suqi8.coui.kmp.icon.extended.Home
 import io.github.suqi8.coui.kmp.icon.extended.Music
 import io.github.suqi8.coui.kmp.icon.extended.Playlist
@@ -549,8 +549,8 @@ internal fun ColorOsFloatingNavigationBar(
                     horizontalOutSidePadding = 0.dp,
                 ) {
                     ColorOsNavigationItem("home", "首页", COUIIcons.Home, selectedKey, onSelected, labelMode)
-                    ColorOsNavigationItem("brush", "刷歌", COUIIcons.Music, selectedKey, onSelected, labelMode)
-                    ColorOsNavigationItem("mine", "我的", COUIIcons.Favorites, selectedKey, onSelected, labelMode)
+                    ColorOsNavigationItem("brush", "刷歌", colorOsIcon("music.note.tv"), selectedKey, onSelected, labelMode)
+                    ColorOsNavigationItem("mine", "我的", COUIIcons.Contacts, selectedKey, onSelected, labelMode)
                     ColorOsNavigationItem("settings", "设置", COUIIcons.Settings, selectedKey, onSelected, labelMode)
                 }
                 Spacer(Modifier.width(FloatingNavigationBarDefaults.ExpansionSpacing))
@@ -721,8 +721,8 @@ internal fun ColorOsNavigationRail(
                 else NavigationRailDisplayMode.IconAndText,
         ) {
             ColorOsRailItem("home", "首页", COUIIcons.Home, selectedKey, onSelected, labelMode)
-            ColorOsRailItem("brush", "刷歌", COUIIcons.Music, selectedKey, onSelected, labelMode)
-            ColorOsRailItem("mine", "我的", COUIIcons.Favorites, selectedKey, onSelected, labelMode)
+            ColorOsRailItem("brush", "刷歌", colorOsIcon("music.note.tv"), selectedKey, onSelected, labelMode)
+            ColorOsRailItem("mine", "我的", COUIIcons.Contacts, selectedKey, onSelected, labelMode)
             ColorOsRailItem("settings", "设置", COUIIcons.Settings, selectedKey, onSelected, labelMode)
         }
     }

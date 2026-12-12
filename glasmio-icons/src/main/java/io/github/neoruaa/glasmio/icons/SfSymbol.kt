@@ -42,6 +42,7 @@ enum class SfSymbol(
     InfoCircle("info.circle", 0x100174),
     Sparkles("sparkles", 0x1001BF),
     MusicNote("music.note", 0x10046A),
+    MusicNoteTv("music.note.tv", 0x1003B5),
     MusicNoteSquareStackFilled("music.note.square.stack.fill", 0x10343A),
     RadioWaves("dot.radiowaves.left.and.right", 0x100319),
     RadioFilled("radio.fill", 0x100A95),

@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import io.github.currencortex.music.core.media.*
 import io.github.currencortex.music.data.effects.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -31,11 +32,24 @@ internal enum class VendorEffect(val label:String){
     NETEASE("网易云智能音效")
 }
 internal object VendorAudioEffects{
-    private data class Grant(val provider:MusicAccountProvider,val session:String,val expires:Long) {
-        fun valid() = expires > System.currentTimeMillis() && MusicAccountVault.verifiedSession(provider)==session
+    private data class Grant(val provider:MusicAccountProvider,val session:String,val expires:Long,
+                             val privilege:Int,val recheckAt:Long) {
+        fun valid() = EffectRuntimePolicy.grantValid(System.currentTimeMillis(),
+            android.os.SystemClock.elapsedRealtime(),expires,recheckAt,
+            MusicAccountVault.verifiedSession(provider)==session)
     }
-    private data class Selection(val choice:VendorEffect,val kg:KugouOriginalPreset?=null,val wy:NeteaseOriginalPreset?=null,val grant:Grant?=null)
-    @Volatile private var selection=Selection(VendorEffect.NONE)
+    private data class Selection(val choice:VendorEffect,val kg:KugouOriginalPreset?=null,val wy:NeteaseOriginalPreset?=null,val grant:Grant?=null,val smartSongId:String?=null)
+    private val emptySelection=Selection(VendorEffect.NONE)
+    @Volatile private var selection=emptySelection
+    private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
+    private var requestGeneration=0L
+    private var smartJob:Job?=null
+    private var renewalJob:Job?=null
+    private var currentSong:MusicTrack?=null
+    private var requestedSmart=false
+    private var requestedSmartSession:String?=null
+    private val preparationLock=kotlinx.coroutines.sync.Mutex()
+
     var selected by mutableStateOf(VendorEffect.NONE)
         private set
     var status by mutableStateOf("原始 PCM")
@@ -48,16 +62,21 @@ internal object VendorAudioEffects{
         if(revokePending.compareAndSet(false,true))handler.post{
             try {
                 if(selection===current){
-                    selection=Selection(VendorEffect.NONE);selected=VendorEffect.NONE
+                    selection=emptySelection;selected=VendorEffect.NONE
+                    requestedSmart=false;requestedSmartSession=null;renewalJob?.cancel()
                     status="会员权益已失效或账号已切换；已恢复原始 PCM"
                     RuntimeLog.event("audiofx","entitlement revoked")
                 }
             } finally {revokePending.set(false)}
         }
-        return Selection(VendorEffect.NONE)
+        return emptySelection
     }
     fun kugou(platform:Platform):KugouOriginalPreset?=if(platform==Platform.KUGOU||platform==Platform.NETEASE) authorizedSelection().kg else null
-    fun netease(platform:Platform):NeteaseOriginalPreset?=if(platform==Platform.KUGOU||platform==Platform.NETEASE) authorizedSelection().wy else null
+    fun netease(platform:Platform,songId:String):NeteaseOriginalPreset? {
+        if(platform!=Platform.NETEASE)return null
+        val current=authorizedSelection()
+        return current.wy.takeIf{EffectRuntimePolicy.smartMatches(current.smartSongId,songId,platform==Platform.NETEASE)}
+    }
     private fun verifyGrant(context:Context,provider:MusicAccountProvider,privilege:Int):Grant {
         val session=MusicAccountVault.verifiedSession(provider)?:throw IOException("请先登录对应音乐平台账号")
         val expiry=when(provider){
@@ -65,15 +84,108 @@ internal object VendorAudioEffects{
             MusicAccountProvider.NETEASE->NeteaseAccountSession(context,session).smartEffectExpiry()
             else->throw IOException("音效权益平台不支持")
         }
-        return Grant(provider,session,expiry).also{check(it.valid()){"音效权益已失效，请重新登录"}}
+        return Grant(provider,session,expiry,privilege,
+            android.os.SystemClock.elapsedRealtime()+5*60_000L).also{check(it.valid()){"音效权益已失效，请重新登录"}}
     }
+    /** Main-thread lifecycle; keep renewal/network work out of audio callbacks. */
+    private fun scheduleRenewal(context:Context,expected:Selection){
+        renewalJob?.cancel()
+        if(expected.grant==null)return
+        renewalJob=scope.launch{
+            var current=expected
+            while(isActive && selection===current){
+                val grant=current.grant?:break
+                val remain=minOf(grant.expires-System.currentTimeMillis(),
+                    grant.recheckAt-android.os.SystemClock.elapsedRealtime())
+                delay((remain-30_000L).coerceIn(1000L,240_000L))
+                if(selection!==current)break
+                try{
+                    check(grant.valid()){"音效权益已过期"}
+                    val renewed=withContext(Dispatchers.IO){verifyGrant(context,grant.provider,grant.privilege)}
+                    if(selection!==current)break
+                    check(renewed.session==grant.session && renewed.valid()){"账号已切换"}
+                    current=current.copy(grant=renewed)
+                    selection=current
+                }catch(c:CancellationException){throw c}
+                catch(e:Exception){
+                    if(selection===current){
+                        selection=emptySelection;selected=VendorEffect.NONE
+                        requestedSmart=false;requestedSmartSession=null
+                        status="会员权益重新核验失败；已恢复原始 PCM"
+                        RuntimeLog.error("audiofx.entitlement","renewal failed",e)
+                    }
+                    break
+                }
+            }
+        }
+    }
+
+    fun onTrackChanged(context:Context,song:MusicTrack?){
+        val previous=currentSong
+        currentSong=song
+        if(!requestedSmart)return
+        if(previous?.platform==song?.platform && previous?.id==song?.id &&
+            (smartJob?.isActive==true || (selection.smartSongId==song?.id && selection.grant?.valid()==true)))return
+        smartJob?.cancel()
+        renewalJob?.cancel()
+        val generation=++requestGeneration
+        val owner=requestedSmartSession
+        selection=emptySelection
+        if(owner==null || MusicAccountVault.verifiedSession(MusicAccountProvider.NETEASE)!=owner){
+            requestedSmart=false;requestedSmartSession=null;selected=VendorEffect.NONE
+            status="网易云账号已切换，请重新启用智能音效";return
+        }
+        if(song==null||song.platform!=Platform.NETEASE){
+            status="智能音效已开启，仅在网易云歌曲播放时匹配";return
+        }
+        status="正在匹配当前歌曲原版智能音效"
+        smartJob=scope.launch{
+            try{
+                val prepared=withContext(Dispatchers.IO){prepareSmart(context,song,owner)}
+                if(!requestedSmart || !EffectRuntimePolicy.currentRequest(generation,requestGeneration,
+                    MusicAccountVault.verifiedSession(MusicAccountProvider.NETEASE)==owner,
+                    currentSong?.platform==song.platform && currentSong?.id==song.id))return@launch
+                check(prepared.grant?.valid()==true)
+                selection=prepared
+                selected=VendorEffect.NETEASE
+                status="原版智能音效已匹配，等待 PCM 处理"
+                scheduleRenewal(context,prepared)
+            }catch(c:CancellationException){throw c}
+            catch(e:Exception){
+                if(generation==requestGeneration){
+                    selection=emptySelection
+                    status="智能音效匹配失败；本曲使用原始 PCM"
+                    RuntimeLog.error("audiofx.smart","song match failed",e)
+                }
+            }catch(e:LinkageError){
+                if(generation==requestGeneration){
+                    selection=emptySelection;requestedSmart=false;requestedSmartSession=null
+                    selected=VendorEffect.NONE;status="原版音效引擎不兼容"
+                }
+            }
+        }
+    }
+    private suspend fun prepareSmart(context:Context,song:MusicTrack,owner:String):Selection =
+        preparationLock.withLock {
+            val grant=verifyGrant(context,MusicAccountProvider.NETEASE,1)
+            check(grant.session==owner && song.platform==Platform.NETEASE)
+            val key=NeteaseAccountSession(context,owner).smartEffectKey(song.id)
+            currentCoroutineContext().ensureActive()
+            NeteaseEngineLibraries.prepare(context)
+            val preset=NeteaseEngineLibraries.smartPreset(key)
+            check(grant.valid())
+            RuntimeLog.event("audiofx.smart","songId=${song.id} category=$key")
+            Selection(VendorEffect.NETEASE,wy=preset,grant=grant,smartSongId=song.id)
+        }
+
     fun failed(preset:Any?,message:String){
         if(preset==null)return
         handler.post{
             val current=selection
             if(current.kg===preset||current.wy===preset){
-                selection=Selection(VendorEffect.NONE);selected=VendorEffect.NONE
+                selection=emptySelection;selected=VendorEffect.NONE
                 status="$message；已旁路原始 PCM"
+                requestedSmart=false;requestedSmartSession=null;renewalJob?.cancel()
                 RuntimeLog.event("audiofx","vendor processor failed")
             }
         }
@@ -159,7 +271,8 @@ internal object VendorAudioEffects{
             require(imported>0){"压缩包内未找到受支持的授权资源"}
             for(tmp in staging.listFiles().orEmpty()){
                 val target=File(dest,tmp.name)
-                if(target.exists())check(target.delete())
+                if(target.isFile && allowed[tmp.name]?.let{OfficialEffectCache.verified(target,it,128L*1024*1024)}==true)
+                    continue
                 check(tmp.renameTo(target))
             }
         }finally{staging.deleteRecursively()}
@@ -178,9 +291,9 @@ internal object VendorAudioEffects{
         checkNotNull(first){"原版模型清单为空"}
     }.getOrNull()
 
-    private suspend fun plusModel(context:Context):File{
+    private suspend fun plusModel(context:Context,session:String):File{
         val archiveHash="09b291e3fc3f929df4bef78096f4b5e0"
-        val archive=file(context,"$archiveHash.zip",archiveHash,128*1024*1024)
+        val archive=OfficialEffectCache.pinnedComponent(optionalDir(context),session,OfficialEffectCache.PLUS_MODEL)
         val dir=optionalDir(context)
         val root=File(dir,"model-v2")
         // The imported archive is checked on every selection. Reuse extracted
@@ -218,20 +331,39 @@ internal object VendorAudioEffects{
             val verified=checkNotNull(verifiedModel(staging)){"原版模型清单校验失败"}
             val relative=verified.relativeTo(staging).path
             File(staging,".nlmusic-archive-md5").writeText(archiveHash)
-            // Publish only a complete, verified extraction.
-            if(root.exists())check(root.deleteRecursively())
-            check(staging.renameTo(root))
+            // Publish only a complete, verified extraction; retain the old
+            // directory until the new one has been installed successfully.
+            val retired=File(dir,"model-retired-${System.nanoTime()}")
+            val hadOld=root.exists()
+            if(hadOld)check(root.renameTo(retired))
+            if(!staging.renameTo(root)){
+                if(hadOld)check(retired.renameTo(root)){"模型缓存恢复失败"}
+                error("模型缓存发布失败")
+            }
+            if(hadOld)retired.deleteRecursively()
             return File(root,relative)
         }finally{staging.deleteRecursively()}
     }
     suspend fun choose(context:Context,choice:VendorEffect,eq:KugouSoundEffect=KugouSoundEffect.EQ_POP){
+        val generation=++requestGeneration
+        smartJob?.cancel()
+        if(requestedSmart){
+            requestedSmart=false;requestedSmartSession=null
+            renewalJob?.cancel()
+            selection=emptySelection;selected=VendorEffect.NONE
+            status="原始 PCM（等待选择新音效）"
+        }
+        val song=MusicRuntime.player(context).track
+        currentSong=song
+        val owner=if(choice==VendorEffect.NETEASE) MusicAccountVault.verifiedSession(MusicAccountProvider.NETEASE)
+            ?:throw IOException("请先登录网易云音乐账号") else null
         val prepared=withContext(Dispatchers.IO){
             if(choice==VendorEffect.NONE)return@withContext Selection(choice)
             check(supported()){"原版组件仅支持已知 ARM64 / 4KiB 页环境"}
             if(choice==VendorEffect.NETEASE){
-                val grant=verifyGrant(context,MusicAccountProvider.NETEASE,1)
-                NeteaseEngineLibraries.prepare(context)
-                return@withContext Selection(choice,wy=NeteaseEngineLibraries.smartPreset(),grant=grant)
+                val target=song?.takeIf{it.platform==Platform.NETEASE}
+                    ?:throw IOException("请先播放一首网易云歌曲")
+                return@withContext prepareSmart(context,target,checkNotNull(owner))
             }
             val speaker=isSpeaker(context)
             val effect=when(choice){
@@ -247,32 +379,60 @@ internal object VendorAudioEffects{
             val grant=if(effect.privilege>0)verifyGrant(context,MusicAccountProvider.KUGOU,effect.privilege) else null
             KugouEngineLibraries.prepare(context)
             val original=when(choice){
-                VendorEffect.VIPER->KugouOriginalPreset(effect,speaker,
-                    KugouVpfParser.parseCommands(VendorEffectAssets.file("3d_spatial_lower.vpf").readBytes(),preferFreestyle=speaker))
+                VendorEffect.VIPER->{
+                    val session=checkNotNull(grant).session
+                    val material=try{OfficialKugouPresets.creativeCore(optionalDir(context),session,"3D环绕",effect.privilege)}
+                    catch(c:CancellationException){throw c}
+                    catch(e:Exception){
+                        RuntimeLog.error("audiofx.catalog","3D official configuration unavailable; use reference fallback",e)
+                        null
+                    }
+                    if(material!=null)KugouOriginalPreset(effect.id,effect.displayName,effect.privilege,effect,speaker,
+                        creativeCore=material)
+                    else KugouOriginalPreset(effect,speaker,
+                        KugouVpfParser.parseCommands(VendorEffectAssets.file("3d_spatial_lower.vpf").readBytes(),preferFreestyle=speaker))
+                }
                 VendorEffect.BLACK->KugouOriginalPreset(effect.id,effect.displayName,effect.privilege,effect,speaker,
                     v4aIrsPath=VendorEffectAssets.file(if(speaker)"viper_blackdiamond.irs" else "viper_blackdiamond_headset.irs").absolutePath)
                 VendorEffect.PLUS->KugouOriginalPreset(effect.id,effect.displayName,effect.privilege,effect,speaker,
-                    liyinPlusModelPath=plusModel(context).absolutePath,
+                    liyinPlusModelPath=plusModel(context,checkNotNull(grant).session).absolutePath,
                     liyinPlusMnnPath=OfficialEffectCache.mnnLibrary(optionalDir(context)).absolutePath,
                     liyinPlusSAudioPath=VendorEffectAssets.file("libSAudio.so").absolutePath)
                 VendorEffect.DTS->{
-                    val library=file(context,"c3ef2115c4229eb4dc8c6b76b55bd7c5.so","c3ef2115c4229eb4dc8c6b76b55bd7c5")
+                    val library=OfficialEffectCache.pinnedComponent(optionalDir(context),checkNotNull(grant).session,OfficialEffectCache.DTS_ENGINE)
                     val license=OfficialEffectCache.dtsLicense(optionalDir(context))
                     KugouEngineLibraries.prepareDts(library)
                     KugouOriginalPreset(effect.id,effect.displayName,effect.privilege,effect,speaker,
                         dtsMode=checkNotNull(KugouSoundEffect.dtsModeForCode("C4")),dtsLicense=license.readBytes())
                 }
                 VendorEffect.LIVE->{
-                    val config=File(optionalDir(context),"livehouse.xml").takeIf{it.isFile}?:File(optionalDir(context),"livehouse.zip")
+                    val right=checkNotNull(grant)
+                    val material=try {
+                        OfficialKugouPresets.creativeCore(optionalDir(context),right.session,"Livehouse",effect.privilege)
+                    } catch(c:CancellationException){throw c}
+                    catch(e:Exception){
+                        check(right.valid()){"音效会员权益已失效"}
+                        val imported=listOf("livehouse.xml","livehouse.zip").map{File(optionalDir(context),it)}
+                            .firstOrNull{it.isFile}?:throw e
+                        RuntimeLog.event("audiofx.catalog","using previously imported authorized Livehouse data")
+                        KugouCreativeCoreParser.parseXmlOrZip(bounded(imported,8*1024*1024))
+                    }
                     KugouOriginalPreset(effect.id,effect.displayName,effect.privilege,effect,speaker,
-                        creativeCore=KugouCreativeCoreParser.parseXmlOrZip(bounded(config,8*1024*1024)))
+                        creativeCore=material)
                 }
                 else->KugouOriginalPreset(effect,speaker)
             }
             Selection(choice,kg=original,grant=grant)
         }
+        currentCoroutineContext().ensureActive()
+        if(generation!=requestGeneration)throw CancellationException("音效请求已被新请求替代")
         check(prepared.grant?.valid()!=false){"音效权益已失效，请重新选择"}
+        if(choice==VendorEffect.NETEASE)check(currentSong?.id==prepared.smartSongId &&
+            currentSong?.platform==Platform.NETEASE){"歌曲已切换，请重新选择音效"}
+        requestedSmart=choice==VendorEffect.NETEASE
+        requestedSmartSession=owner
         selection=prepared;selected=choice
+        scheduleRenewal(context,prepared)
         status=if(choice==VendorEffect.NONE)"原始 PCM" else "组件已就绪，等待 PCM 处理回调"
     }
 }
@@ -322,7 +482,7 @@ internal fun VendorEffectsDialog(onClose:()->Unit){
                     Text(preset.displayName+if(eq==preset&&VendorAudioEffects.selected==VendorEffect.EQ)" ✓" else "")
                 }
             }
-            InfoNote("会员音效须实时核验对应平台权益。DTS 许可和 Plus 推理库按需从官方地址下载并校验；其他模型、DTS 引擎和 Livehouse 配置仍需导入合法授权资源。")
+            InfoNote("会员音效先核验对应账号权益，再按需获取官方 DTS、Plus 模型及 Livehouse 配置并校验缓存；网易云智能音效按当前歌曲匹配。下载失败不会绕过权益或伪造音效。")
             AppButton(modifier=Modifier.fillMaxWidth(),enabled=!busy,onClick={importer.launch(arrayOf("application/zip","application/octet-stream"))}){Text("导入原版授权资源 ZIP")}
             if(notice.isNotBlank())InfoNote(notice)
             AppButton(modifier=Modifier.fillMaxWidth(),enabled=!busy,onClick=onClose){Text("关闭")}

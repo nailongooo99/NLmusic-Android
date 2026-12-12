@@ -30,24 +30,52 @@ internal object VendorEffectAssets {
     @Volatile var runtimeReady=false
         private set
     fun configure(value:Context){context=value.applicationContext}
-    fun supported() = Process.is64Bit() && Build.SUPPORTED_ABIS.firstOrNull()=="arm64-v8a" &&
-        runCatching { android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE) == 4096L }.getOrDefault(false)
-    private fun digest(data:ByteArray)=MessageDigest.getInstance("SHA-256").digest(data).joinToString(""){"%02x".format(it.toInt() and 255)}
+    private val processSupported by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        Process.is64Bit() && Build.SUPPORTED_ABIS.firstOrNull()=="arm64-v8a" &&
+            runCatching { android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE) == 4096L }.getOrDefault(false)
+    }
+    fun supported() = processSupported
+    private fun verified(target:File,expected:String):Boolean = runCatching {
+        if(!target.isFile || target.length() !in 1L..128L*1024*1024)return@runCatching false
+        val digest=MessageDigest.getInstance("SHA-256")
+        target.inputStream().use{input->
+            val buffer=ByteArray(32768)
+            var total=0L
+            while(true){
+                val n=input.read(buffer);if(n<0)break
+                total+=n;require(total<=128L*1024*1024)
+                digest.update(buffer,0,n)
+            }
+        }
+        digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}==expected
+    }.getOrDefault(false)
+
     @Synchronized fun file(name:String):File {
         val owner=checkNotNull(context)
         val expected=checkNotNull(hashes[name])
         val folder=owner.getDir("nlmusic-vendor-fx-v1",Context.MODE_PRIVATE)
         val target=File(folder,name)
-        if(target.isFile && digest(target.readBytes())==expected)return target
-        val bytes=owner.assets.open("nlmusic-native/$name").use{it.readBytes()}
-        check(digest(bytes)==expected){"原生组件校验失败"}
+        if(verified(target,expected))return target
         val tmp=File(folder,"$name.tmp")
-        if(tmp.exists())check(tmp.delete())
-        tmp.outputStream().use{out->out.write(bytes);out.fd.sync()}
-        check(tmp.setReadOnly())
-        if(target.exists())check(target.delete())
-        check(tmp.renameTo(target))
-        return target
+        try{
+            if(tmp.exists())check(tmp.delete())
+            owner.assets.open("nlmusic-native/$name").use{input->
+                tmp.outputStream().use{out->
+                    val buffer=ByteArray(32768)
+                    var total=0L
+                    while(true){
+                        val n=input.read(buffer);if(n<0)break
+                        total+=n;require(total<=128L*1024*1024)
+                        out.write(buffer,0,n)
+                    }
+                    out.fd.sync()
+                }
+            }
+            check(verified(tmp,expected)){"原生组件校验失败"}
+            check(tmp.setReadOnly())
+            check(tmp.renameTo(target))
+            return target
+        }finally{tmp.delete()}
     }
     @Synchronized fun loadRuntime(){
         check(supported()){"原版厂商库仅支持已知的 arm64-v8a / 4KiB 页环境"}
@@ -65,9 +93,17 @@ internal object NeteaseEngineLibraries {
         System.loadLibrary("currentmusic_netease_bridge")
         ready=true
     }
-    fun smartPreset():NeteaseOriginalPreset {
-        val decoded=NcaeDecoder.decode(VendorEffectAssets.file("smartae.ncae").readBytes())
-        return NeteaseOriginalPreset(-110L,"网易云智能音效",decoded.type,decoded.bytes)
+    private var smartDefinition: org.json.JSONObject? = null
+    @Synchronized fun smartPreset(soundKey: String):NeteaseOriginalPreset {
+        require(soundKey.matches(Regex("[0-9]{1,8}")))
+        val root = smartDefinition ?: NcaeDecoder.decode(VendorEffectAssets.file("smartae.ncae").readBytes()).let {
+            require(it.type == 1 && it.bytes.size <= 256 * 1024)
+            org.json.JSONObject(it.bytes.toString(Charsets.UTF_8)).also { parsed -> smartDefinition = parsed }
+        }
+        val selected = root.optJSONObject(soundKey) ?: root.getJSONObject("0")
+        val json = selected.toString()
+        NeteasePresetParameters.fromJson(json)
+        return NeteaseOriginalPreset(-110L,"网易云智能音效",1,json.toByteArray(Charsets.UTF_8))
     }
 }
 internal object KugouEngineLibraries {

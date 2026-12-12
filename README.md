@@ -949,3 +949,8 @@ Windows PowerShell：先执行 `.\gradlew.bat :app:signingReport`，比较 debug
 ## Actions16 专项修复候选
 
 本轮以 Actions15 完整源码为基线，保持 `applicationId=com.apple.android.music`、`minSdk=33`、原 Release 签名及 R8 Full 配置。实际改动、构建环境限制、回归测试结果、剩余项目与发行步骤见 [Actions16 交付说明](ACTIONS16_DELIVERY.zh-CN.md)。候选版尚未通过 Android SDK 编译与真机验收，不应标记为已验证正式发行版。
+
+
+## Actions17 · 原版音效、图标及一级页面性能深度优化
+
+以 Actions16 候选版为基线，保留固定必看提示词、包名、最低系统版本、Glasmio/COUI、R8 Full 与原签名流程。详见 [Actions17 交付及验收说明](ACTIONS17_DELIVERY.zh-CN.md)。本包尚未通过 Android 完整构建与真机联机验收。

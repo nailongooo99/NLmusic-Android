@@ -139,6 +139,16 @@ internal class NeteaseAccountSession(context: Context, existingCookie: String? =
             profile.optString("avatarUrl"), profile.optInt("vipType", -1))
     }
 
+    fun smartEffectKey(songId: String): String {
+        authenticatedCookie()
+        require(songId.matches(Regex("[0-9]{1,20}")))
+        val response = eapi("/usertool/smart/sound/get", JSONObject().put("songId", songId))
+        require(response.optInt("code") == 200) { "网易云智能音效分类请求失败" }
+        val key = response.optJSONObject("data")?.optString("soundKey").orEmpty().trim()
+        require(key.matches(Regex("[0-9]{1,8}"))) { "平台未返回有效音效分类" }
+        return key
+    }
+
     fun smartEffectExpiry(): Long {
         val uid = profile().id.toLongOrNull()?.takeIf { it > 0 } ?: throw IOException("网易云账号无效")
         val response = eapi("/music-vip-membership/client/vip/info", JSONObject().put("userId", uid))

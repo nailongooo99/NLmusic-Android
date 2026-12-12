@@ -403,6 +403,10 @@ class UserData(context: Context) {
     val hasCustomAudioSources: Boolean get() = customScriptUrls.any(::sourceEnabled)
     val allowsCloudAudioSources: Boolean get() = true
     val importedPlaylists = mutableStateListOf<MusicCollection>()
+    private data class SavedCollectionKey(val platform: Platform, val kind: CollectionKind, val id: String)
+    private val savedCollectionKeys by derivedStateOf {
+        importedPlaylists.mapTo(HashSet()) { SavedCollectionKey(it.platform, it.kind, it.id) }
+    }
     val preferredSources = mutableStateMapOf<String, MusicTrack>()
     private var libraryMetadata by mutableStateOf<Map<String, LibraryMetadata>>(emptyMap())
 
@@ -822,9 +826,7 @@ class UserData(context: Context) {
         ArtworkCache.warm(sequenceOf(collection.cover), priority = true)
     }
 
-    fun isCollectionSaved(collection: MusicCollection): Boolean = importedPlaylists.any {
-        it.id == collection.id && it.platform == collection.platform && it.kind == collection.kind
-    }
+    fun isCollectionSaved(collection: MusicCollection): Boolean = SavedCollectionKey(collection.platform, collection.kind, collection.id) in savedCollectionKeys
 
     fun renameSavedCollection(collection: MusicCollection, name: String): Boolean {
         val clean = name.trim().take(80)

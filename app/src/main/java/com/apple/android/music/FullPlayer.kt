@@ -104,7 +104,7 @@ import kotlinx.coroutines.flow.first
 
 private enum class PlayerPane(val label: String, val symbol: String) {
     COVER("封面", "music.note"), LYRICS("歌词", "text.alignleft"),
-    COMMENTS("评论", "bubble.left"), QUEUE("列表", "list.bullet")
+    COMMENTS("评论", "bubble.left"), QUEUE("播放队列", "music.note.list")
 }
 
 private fun timeString(ms: Int): String {
@@ -1430,15 +1430,12 @@ private fun PlayerPaneButtons(pane: PlayerPane, onPane: (PlayerPane) -> Unit,
         listOf(PlayerPane.LYRICS, PlayerPane.COMMENTS, PlayerPane.QUEUE).forEach { item ->
             AppIconButton(onClick = { onPane(if (pane == item) PlayerPane.COVER else item) },
                 backdrop = backdrop, size = if (compact) 40.dp else 48.dp) {
-                if (item == PlayerPane.COMMENTS && LocalColorOsFluidStyle.current) Text("评", style = AppTypography.title2,
-                    color = if (pane == item) (if (LocalColorOsFluidStyle.current) COUITheme.colorScheme.primary else Color(0xFFFF4245)) else playerTextColor(.86f))
-                else AppIcon(item.symbol, item.label,
+                AppIcon(item.symbol, item.label,
                     tint = if (pane == item) (if (LocalColorOsFluidStyle.current) COUITheme.colorScheme.primary else Color(0xFFFF4245)) else playerTextColor(.86f), size = 24.dp)
             }
         }
         AppIconButton(onClick = onDesktop, backdrop = backdrop, size = if (compact) 40.dp else 48.dp) {
-            if (LocalColorOsFluidStyle.current) Text("词", style = AppTypography.title2, color = playerTextColor(.86f))
-            else AppIcon("desktopcomputer", "桌面歌词", tint = playerTextColor(.86f), size = 24.dp)
+            AppIcon("desktopcomputer", "桌面歌词", tint = playerTextColor(.86f), size = 24.dp)
         }
         AppIconButton(onClick = onSleep, backdrop = backdrop, size = if (compact) 40.dp else 48.dp) {
             AppIcon("timer", "睡眠定时", tint = if (sleepActive) LocalGlassColors.current.accent

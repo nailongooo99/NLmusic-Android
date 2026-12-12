@@ -34,6 +34,10 @@ jobs:
           python3 -S tests/check_actions15_candidate.py
       - name: NLmusic live material and fold pane policy tests
         run: bash tests/check_actions16_policies.sh
+      - name: NLmusic original effects, icon and performance regression tests
+        run: |
+          bash tests/check_actions17_policies.sh
+          python3 -S tests/check_actions17_candidate.py
       - name: Offline release orchestration regression tests
         run: python3 -S tests/check_github_release.py
       - name: NLmusic playback and QR trace regression tests

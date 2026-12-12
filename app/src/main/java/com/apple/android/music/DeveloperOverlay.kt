@@ -53,6 +53,14 @@ internal object DeveloperOverlay {
     private val frames=AtomicLong()
     private val nanos=AtomicLong()
     private val slow=AtomicLong()
+    private val frameBudgetNanos=AtomicLong(16_666_667L)
+    private val measureNanos=AtomicLong()
+    private val drawNanos=AtomicLong()
+    private val gpuNanos=AtomicLong()
+    private val peakNanos=AtomicLong()
+    private fun resetFramePhases(){
+        measureNanos.set(0);drawNanos.set(0);gpuNanos.set(0);peakNanos.set(0)
+    }
     private val dropped=AtomicLong()
     private var sampleAt=0L
     private var awaitingPermission=false
@@ -60,20 +68,29 @@ internal object DeveloperOverlay {
     private val update=object:Runnable{
         override fun run(){
             val label=status?:return
-            if(minimized){frames.set(0);nanos.set(0);slow.set(0);dropped.set(0);sampleAt=SystemClock.elapsedRealtime();main.postDelayed(this,1000L);return}
+            if(minimized){frames.set(0);nanos.set(0);slow.set(0);dropped.set(0);resetFramePhases();sampleAt=SystemClock.elapsedRealtime();main.postDelayed(this,1000L);return}
             val now=SystemClock.elapsedRealtime()
             val dt=(now-sampleAt).coerceAtLeast(1)
             sampleAt=now
             val count=frames.getAndSet(0);val total=nanos.getAndSet(0)
             val hz=activity.get()?.display?.refreshRate?:0f
+            frameBudgetNanos.set(EffectRuntimePolicy.frameBudget(0,hz))
             val actual=DebugFold.actual;val effective=DebugFold.effective
             val avg=if(count>0)total/count/1e6 else 0.0
             val fold=effective?.bounds?.let{"${it.left.roundToInt()},${it.top.roundToInt()}–${it.right.roundToInt()},${it.bottom.roundToInt()}"}?:"无"
             val heap=Runtime.getRuntime().let{(it.totalMemory()-it.freeMemory())/1024/1024}
+            val measureMs=measureNanos.getAndSet(0)/1e6/count.coerceAtLeast(1)
+            val drawMs=drawNanos.getAndSet(0)/1e6/count.coerceAtLeast(1)
+            val gpuMs=gpuNanos.getAndSet(0)/1e6/count.coerceAtLeast(1)
+            val peakMs=peakNanos.getAndSet(0)/1e6
+            val over=slow.getAndSet(0)
+            val lost=dropped.getAndSet(0)
             label.text=buildString{
                 appendLine("屏幕模式：${"%.1f".format(hz)} Hz")
                 appendLine("窗口实际提交：${"%.1f".format(count*1000.0/dt)} fps")
-                appendLine("平均帧耗时：${"%.2f".format(avg)} ms · >16.7ms ${slow.getAndSet(0)} · 监听丢帧 ${dropped.getAndSet(0)}")
+                appendLine("平均帧耗时：${"%.2f".format(avg)} ms · 超帧预算 $over · 监听丢帧 $lost")
+                appendLine("布局 ${"%.2f".format(measureMs)}ms · 绘制 ${"%.2f".format(drawMs)}ms · GPU ${"%.2f".format(gpuMs)}ms")
+                appendLine("区间峰值 ${"%.2f".format(peakMs)}ms · 超预算比例 ${if(count>0) "%.1f".format(100.0*over/count) else "0"}%")
                 appendLine("真实姿态：${actual.posture} · 当前姿态：${effective.posture}")
                 appendLine("折痕窗口坐标：$fold · 遮挡=${effective?.occluding==true}")
                 appendLine("Java 堆：${heap} MiB / ${Runtime.getRuntime().maxMemory()/1024/1024} MiB · 音效：${VendorAudioEffects.status}")
@@ -91,7 +108,7 @@ internal object DeveloperOverlay {
                 appendLine("网络：${SourceRouteDiagnostics.snapshot()}")
                 append("预判：${NextAddressDiagnostics.snapshot()}")
             }
-            RuntimeLog.event("debug.metrics","frames=$count intervalMs=$dt avgFrameMs=$avg refreshHz=$hz javaHeapMiB=$heap posture=${effective.posture}")
+            RuntimeLog.event("debug.metrics","frames=$count intervalMs=$dt avgFrameMs=$avg refreshHz=$hz overBudget=$over droppedCallbacks=$lost layoutMs=$measureMs drawMs=$drawMs gpuMs=$gpuMs peakMs=$peakMs javaHeapMiB=$heap posture=${effective.posture}")
             main.postDelayed(this,1000L)
         }
     }
@@ -120,7 +137,15 @@ internal object DeveloperOverlay {
         thread=worker
         val callback=Window.OnFrameMetricsAvailableListener{_,metrics,drop->
             val t=metrics.getMetric(FrameMetrics.TOTAL_DURATION)
-            if(t>=0){frames.incrementAndGet();nanos.addAndGet(t);if(t>16_666_667L)slow.incrementAndGet()}
+            if(t>=0){
+                frames.incrementAndGet();nanos.addAndGet(t)
+                val deadline=metrics.getMetric(FrameMetrics.DEADLINE).takeIf{it>0}?:frameBudgetNanos.get()
+                if(t>deadline)slow.incrementAndGet()
+                measureNanos.addAndGet(metrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION).coerceAtLeast(0))
+                drawNanos.addAndGet(metrics.getMetric(FrameMetrics.DRAW_DURATION).coerceAtLeast(0))
+                gpuNanos.addAndGet(metrics.getMetric(FrameMetrics.GPU_DURATION).coerceAtLeast(0))
+                peakNanos.accumulateAndGet(t){a,b->maxOf(a,b)}
+            }
             dropped.addAndGet(drop.toLong())
         }
         listener=callback;measuredWindow=owner.window
@@ -211,7 +236,7 @@ internal object DeveloperOverlay {
                 lp.height=minOf(dp(480),b.height()-dp(32)).coerceAtLeast(dp(180))
                 lp.x=normalX.coerceIn(0,(b.width()-lp.width).coerceAtLeast(0))
                 lp.y=normalY.coerceIn(0,(b.height()-lp.height).coerceAtLeast(0))
-                frames.set(0);nanos.set(0);slow.set(0);dropped.set(0)
+                frames.set(0);nanos.set(0);slow.set(0);dropped.set(0);resetFramePhases()
                 sampleAt=SystemClock.elapsedRealtime()
             }
             runCatching{wm.updateViewLayout(panel,lp)}

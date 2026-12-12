@@ -613,18 +613,33 @@ internal object KugouCreativeCoreParser {
     }
 
     private fun extractXmlFromZip(zipBytes: ByteArray): ByteArray {
+        require(zipBytes.size <= MAX_XML_BYTES)
         var fallbackXml: ByteArray? = null
+        var entries = 0
+        var total = 0L
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
-            var entry = zis.nextEntry
-            while (entry != null) {
+            while (true) {
+                val entry = zis.nextEntry ?: break
+                require(++entries <= 128) { "CreativeCore 压缩包条目过多" }
                 val name = entry.name.replace('\\', '/').lowercase()
-                if (!entry.isDirectory && !name.contains("..") && name.endsWith(".xml")) {
-                    val content = zis.readBounded(MAX_XML_BYTES)
+                val isXml = !entry.isDirectory && !name.contains("..") && name.endsWith(".xml")
+                val out = if (isXml) java.io.ByteArrayOutputStream() else null
+                val buf = ByteArray(8192)
+                while (true) {
+                    val n = zis.read(buf); if (n < 0) break
+                    total += n
+                    require(total <= 16L * 1024 * 1024) { "CreativeCore 解压超出大小限制" }
+                    if (out != null) {
+                        require(out.size() + n <= MAX_XML_BYTES)
+                        out.write(buf, 0, n)
+                    }
+                }
+                if (out != null) {
+                    val content = out.toByteArray()
                     if (name == "kugou.xml" || name.endsWith("/kugou.xml")) return content
                     if (fallbackXml == null) fallbackXml = content
                 }
                 zis.closeEntry()
-                entry = zis.nextEntry
             }
         }
         return fallbackXml ?: throw IllegalArgumentException("CreativeCore 压缩包中缺少 XML 配置")
@@ -639,7 +654,9 @@ internal object KugouCreativeCoreParser {
             runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
             runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
         }
-        val doc = factory.newDocumentBuilder().parse(ByteArrayInputStream(xmlBytes))
+        val builder = factory.newDocumentBuilder()
+        builder.setEntityResolver { _, _ -> throw org.xml.sax.SAXException("禁止外部 XML 实体") }
+        val doc = builder.parse(ByteArrayInputStream(xmlBytes))
         val root = doc.documentElement ?: throw IllegalArgumentException("CreativeCore XML 缺少根节点")
         require(root.tagName == "ViPERCreativeStudio") { "不支持的 CreativeCore 根节点: ${root.tagName}" }
         val audioEffect = firstChildElement(root, "AudioEffect")
@@ -661,7 +678,7 @@ internal object KugouCreativeCoreParser {
         val code = Base64.getMimeDecoder().decode(codeText)
 
         val blocks = childText(audioEffect, "Blocks").toIntOrNull() ?: 0
-        require(blocks > 0) { "CreativeCore Blocks 无效" }
+        require(blocks in 1..4096) { "CreativeCore Blocks 无效" }
         val pipeMain = java.io.ByteArrayOutputStream()
         for (i in 0 until blocks) {
             val blockB64 = childText(audioEffect, "Main$i")

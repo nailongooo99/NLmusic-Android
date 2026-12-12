@@ -1236,12 +1236,14 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             isLeftEdge = rtl,
         )
     } else emptyBackdrop()
-    val tabs = if (colorOsStyle) emptyList() else listOf(
-        GlasmioTabItem("home", "首页", SfSymbol.House),
-        GlasmioTabItem("brush", "刷歌", SfSymbol.MusicNote),
-        GlasmioTabItem("mine", "我的", SfSymbol.PersonFilled),
-        GlasmioTabItem("settings", "设置", SfSymbol.Gearshape),
-    )
+    val tabs = remember(colorOsStyle) {
+        if (colorOsStyle) emptyList() else listOf(
+            GlasmioTabItem("home", "首页", SfSymbol.House),
+            GlasmioTabItem("brush", "刷歌", SfSymbol.MusicNoteTv),
+            GlasmioTabItem("mine", "我的", SfSymbol.PersonFilled),
+            GlasmioTabItem("settings", "设置", SfSymbol.Gearshape),
+        )
+    }
     val navigationFeedback = rememberTapFeedback()
     val selectTab: (String) -> Unit = { key ->
         navigationFeedback()
@@ -1479,7 +1481,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                             } else if (screen.key == destination.key && screen.collection == null &&
                                 screen.secondary == null && screen.tab == "home") {
                                 AppToolbarIconButton(onClick = { recognitionVisible = true }) {
-                                    AppIcon("waveform", "听歌识曲", size = 20.dp)
+                                    AppIcon("waveform.badge.magnifyingglass", "听歌识曲", size = 20.dp)
                                 }
                                 CollectionDisplayMenu(user)
                                 PlatformSelector(platform) {
@@ -1503,7 +1505,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 AppToolbarIconButton(onClick = {
                                     importPlatform = platform; importLink = ""; importError = ""; importDialog = true
                                 }) {
-                                    AppIcon("text.badge.plus", "导入在线歌单")
+                                    AppIcon("square.and.arrow.down.on.square", "导入在线歌单")
                                 }
                                 AppToolbarIconButton(onClick = {
                                     if (libraryScanJob == null && duplicateReview == null && !folderScanning) confirmLibraryRefresh = true

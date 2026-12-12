@@ -78,7 +78,7 @@ internal object KugouAccountAdapter {
                      body: ByteArray? = null, web: Boolean = false, pcm: Boolean = false,
                      router: String? = null, extraHeaders: Map<String,String> = emptyMap()): JSONObject {
         val endpoint = path.toHttpUrl()
-        require(endpoint.isHttps && endpoint.host in setOf("login-user.kugou.com","gateway.kugou.com"))
+        require(endpoint.isHttps && endpoint.host in setOf("login-user.kugou.com","gateway.kugou.com","mobiles.kugou.com","bsstrackercdngz.kugou.com"))
         val signedParams = params + ("signature" to signed(params, body ?: byteArrayOf(), if (web) WEB_SALT else APP_SALT))
         val url = endpoint.newBuilder().apply { signedParams.forEach { (k,v) -> addQueryParameter(k,v) } }.build()
         val builder = Request.Builder().url(url)
@@ -180,6 +180,51 @@ internal object KugouAccountAdapter {
         require(expiry == null || expiry > now) { "酷狗会员权益已过期" }
         // Missing/ambiguous expiration must not become an indefinite grant.
         return minOf(expiry ?: (now + 5 * 60_000L), now + 24 * 60 * 60_000L)
+    }
+
+    private fun effectFields(raw: String): Map<String,String> = fields(normalize(raw))
+
+    private fun effectParams(f: Map<String,String>) = common(f) +
+        mapOf("userid" to f.getValue("userid"), "token" to f.getValue("token"))
+
+    /** Adapt the reference's official catalog to NLmusic's existing account session. */
+    fun effectCatalog(raw: String, query: String? = null): JSONObject {
+        val f = effectFields(raw)
+        val response = if (query == null) call("https://gateway.kugou.com/ocean/v5/sound/vip_sound_list",
+            effectParams(f) + mapOf("page" to "1", "pagesize" to "30", "ver" to "2"), f)
+        else call("https://mobiles.kugou.com/api/v5/sound/search",
+            effectParams(f) + mapOf("keyword" to query.take(60), "sound_ver" to "2",
+                "page" to "1", "pagesize" to "20", "api_ver" to "1", "plat" to "0"), f)
+        require(response.optInt("status", 1) != 0 && response.optInt("error_code", 0) == 0) { "官方音效目录请求失败" }
+        return response
+    }
+
+    /** Only the two exact reference-pinned files are resolved. A live, authorized
+     * account must be supplied; a rejection is never replaced by a fabricated grant. */
+    fun effectAssetUrls(raw: String, filename: String): List<String> {
+        val privilege = when (filename) {
+            "c3ef2115c4229eb4dc8c6b76b55bd7c5.so" -> 1
+            "09b291e3fc3f929df4bef78096f4b5e0.zip" -> 2
+            else -> throw IOException("未列入音效资源清单")
+        }
+        // Recheck before resolving a protected download, including callers outside the UI.
+        effectExpiry(raw, privilege)
+        val f = effectFields(raw)
+        val bucket = "bizcommon"
+        val pid = "20335"
+        // Static client-protocol field from the supplied CurrentMusicX reference.
+        val trackerSign = md5((bucket + filename + pid + "4255a3b7b7fd1e4c2d375bfb6adf27f96b370768").toByteArray())
+        val response = call("https://bsstrackercdngz.kugou.com/v1/limit_query_url",
+            effectParams(f) + mapOf("bucket" to bucket, "filename" to filename, "sign" to trackerSign,
+                "pid" to pid, "serverid" to "65535", "is_hash" to "0", "biz_level" to "1",
+                "instant_req" to "1", "s_dep" to "0", "page_id" to "547735225", "try_num" to "0"),
+            f)
+        require(response.optInt("status", 1) != 0 && response.optInt("error_code", 0) == 0) { "官方组件地址解析失败" }
+        val data = response.optJSONObject("data")
+        val urls = listOfNotNull(data?.optString("url"), data?.optString("backup_url"), response.optString("url"))
+            .filter { it.isNotBlank() && it != "null" }.distinct()
+        require(urls.isNotEmpty()) { "平台未返回授权组件下载地址" }
+        return urls
     }
 
     private fun parseEffectExpiry(value: String): Long? {

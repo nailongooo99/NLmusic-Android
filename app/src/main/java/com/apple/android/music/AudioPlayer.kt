@@ -557,6 +557,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         // primary; the staged player intentionally did not request focus.
         updateAudioFocusPreference()
         track = next.song
+        VendorAudioEffects.onTrackChanged(context,next.song)
         queueIdentity = next.song
         markQueueChanged()
         position = next.player.currentPosition.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
@@ -766,7 +767,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                 }
         return ExoPlayer.Builder(context)
                 .setRenderersFactory(LyricRhythmRenderers(context, lyricRhythmAnalyzer,
-                    if (speculative) 1 - lyricRhythmSource else lyricRhythmSource, song.platform).setEnableDecoderFallback(true))
+                    if (speculative) 1 - lyricRhythmSource else lyricRhythmSource, song.platform, song.id).setEnableDecoderFallback(true))
                 .setMediaSourceFactory(DefaultMediaSourceFactory(cachedData))
                 .setAudioAttributes(AudioAttributes.Builder()
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -928,6 +929,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             engine = player
             lyricRhythmAnalyzer.onNewSong()
             track = song
+            VendorAudioEffects.onTrackChanged(context,song)
             RuntimeLog.track("playback.selected", song, "local=$local")
             queueIdentity = queueOrigin
             markQueueChanged()
@@ -1170,6 +1172,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         runCatching { context.applicationContext.unregisterReceiver(volumeReceiver) }
         runCatching { audioManager.unregisterAudioDeviceCallback(bluetoothDeviceCallback) }
         track = null
+        VendorAudioEffects.onTrackChanged(context,null)
         onTrackRequest = null
         onRemotePlaybackFailure = null
         onPlaybackReady = null

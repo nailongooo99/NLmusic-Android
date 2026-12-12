@@ -60,6 +60,18 @@ object MaterialGlasmioIconResolver : GlasmioIconResolver {
         systemName == "music.note.square.stack.fill" -> Icons.Default.LibraryMusic
         systemName == "music.note" -> Icons.Outlined.MusicNote
         systemName == "waveform" -> Icons.Outlined.GraphicEq
+        systemName == "waveform.badge.magnifyingglass" -> Icons.Outlined.Hearing
+        systemName == "music.note.tv" -> Icons.Outlined.MusicVideo
+        systemName == "folder" -> Icons.Outlined.Folder
+        systemName == "tray.and.arrow.down" -> Icons.Outlined.FileOpen
+        systemName == "square.and.arrow.down.on.square" -> Icons.Outlined.PlaylistPlay
+        systemName == "externaldrive.badge.icloud" -> Icons.Outlined.Backup
+        systemName == "chart.bar.doc.horizontal" -> Icons.Outlined.DataUsage
+        systemName == "speedometer" -> Icons.Outlined.Speed
+        systemName == "slider.horizontal.3" -> Icons.Outlined.Tune
+        systemName == "timer" -> Icons.Outlined.Timer
+        systemName == "play.circle" -> Icons.Outlined.PlayCircleOutline
+        systemName == "speaker.fill" -> Icons.Default.VolumeMute
         systemName == "list.bullet" -> Icons.Outlined.FormatListBulleted
         systemName == "list.number" -> Icons.Outlined.FormatListNumbered
         systemName == "square.grid.2x2" -> Icons.Outlined.GridView
@@ -70,13 +82,13 @@ object MaterialGlasmioIconResolver : GlasmioIconResolver {
         systemName == "repeat.1" -> Icons.Outlined.RepeatOne
         systemName == "backward.end.fill" || systemName == "backward.fill" -> Icons.Default.SkipPrevious
         systemName == "forward.end.fill" || systemName == "forward.fill" -> Icons.Default.SkipNext
-        systemName == "speaker.fill" -> Icons.Default.VolumeMute
         systemName == "speaker.wave.2.fill" -> Icons.Default.VolumeUp
         systemName == "speaker.slash.fill" -> Icons.Default.VolumeOff
         systemName == "airplay.audio" -> Icons.Outlined.SpeakerGroup
         systemName == "desktopcomputer" -> Icons.Outlined.DesktopWindows
         systemName == "text.alignleft" -> Icons.Outlined.FormatAlignLeft
-        systemName == "text.bubble" || systemName == "bubble.left" -> Icons.Outlined.ChatBubbleOutline
+        systemName == "text.bubble" -> Icons.Outlined.Subtitles
+        systemName == "bubble.left" -> Icons.Outlined.ChatBubbleOutline
         systemName == "quote.bubble" -> Icons.Outlined.Forum
         systemName == "megaphone" -> Icons.Outlined.Campaign
         systemName == "externaldrive" -> Icons.Outlined.Storage

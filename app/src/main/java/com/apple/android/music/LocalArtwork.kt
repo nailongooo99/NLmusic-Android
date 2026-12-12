@@ -13,18 +13,28 @@ internal object LocalArtwork {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
 
+    private val misses = LruCache<String,Long>(256)
+
+    fun cached(uri:String,thumbnailPx:Int):Bitmap? = synchronized(cache) {
+        cache.get("$thumbnailPx:$uri") ?: if(thumbnailPx<360)cache.get("360:$uri") else null
+    }
+
     fun load(context: Context, uri: String, thumbnailPx: Int = 360): Bitmap? {
         if (!uri.startsWith("content://")) return null
         val key = "$thumbnailPx:$uri"
-        synchronized(cache) { (cache.get(key) ?: if (thumbnailPx < 360) cache.get("360:$uri") else null)?.let { return it } }
+        cached(uri,thumbnailPx)?.let { return it }
+        if((misses.get(uri)?:0L)>android.os.SystemClock.elapsedRealtime())return null
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(context, Uri.parse(uri))
-            val bytes = retriever.embeddedPicture ?: return null
+            val bytes = retriever.embeddedPicture ?: run {
+                misses.put(uri,android.os.SystemClock.elapsedRealtime()+120_000L)
+                return null
+            }
             if (bytes.size > 4 * 1024 * 1024) return null
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-            if (options.outWidth <= 0 || options.outHeight <= 0) return null
+            if (options.outWidth !in 1..32768 || options.outHeight !in 1..32768) return null
             var downscale = 1
             while (options.outWidth / downscale > thumbnailPx || options.outHeight / downscale > thumbnailPx)
                 downscale *= 2
@@ -34,6 +44,7 @@ internal object LocalArtwork {
                 synchronized(cache) { cache.put(key, it) }
             }
         } catch (_: Exception) { null }
+        catch (_: OutOfMemoryError) { cache.evictAll(); null }
         finally { runCatching { retriever.release() } }
     }
 }

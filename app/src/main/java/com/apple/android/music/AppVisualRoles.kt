@@ -100,7 +100,14 @@ internal fun colorOsIcon(systemName: String): ImageVector = when (systemName) {
     "curlybraces" -> ColorOsPlaybackIcons.script
     "chart.bar.xaxis" -> ColorOsPlaybackIcons.chart
     "square.grid.2x2" -> ColorOsPlaybackIcons.grid
-    "waveform" -> COUIIcons.Recording
+    "waveform" -> ColorOsPlaybackIcons.waveform
+    "waveform.badge.magnifyingglass" -> ColorOsPlaybackIcons.recognition
+    "music.note.tv" -> ColorOsPlaybackIcons.discovery
+    "folder" -> ColorOsPlaybackIcons.folder
+    "tray.and.arrow.down" -> ColorOsPlaybackIcons.localImport
+    "square.and.arrow.down.on.square" -> ColorOsPlaybackIcons.playlistImport
+    "externaldrive.badge.icloud" -> ColorOsPlaybackIcons.backup
+    "chart.bar.doc.horizontal" -> ColorOsPlaybackIcons.networkUsage
     "square.and.arrow.up" -> COUIIcons.UploadCloud
     "square.and.arrow.down" -> ColorOsPlaybackIcons.importFile
     "text.badge.plus" -> ColorOsPlaybackIcons.addList
@@ -136,8 +143,13 @@ internal fun colorOsIcon(systemName: String): ImageVector = when (systemName) {
     "timer" -> COUIIcons.Timer
     "mic" -> COUIIcons.Mic
     "square.3.layers.3d" -> COUIIcons.Layers
-    "dot.radiowaves.left.and.right", "radio.fill" -> COUIIcons.Carrier
-    else -> COUIIcons.Info
+    "dot.radiowaves.left.and.right", "radio.fill" -> ColorOsPlaybackIcons.radio
+    "star" -> ColorOsPlaybackIcons.star
+    "star.fill" -> ColorOsPlaybackIcons.starFilled
+    "sparkles" -> ColorOsPlaybackIcons.sparkles
+    "safari", "safari.fill" -> ColorOsPlaybackIcons.compass
+    "exclamationmark.triangle" -> ColorOsPlaybackIcons.warning
+    else -> ColorOsPlaybackIcons.unknown
 }
 
 /**
@@ -158,6 +170,22 @@ private object ColorOsPlaybackIcons {
                 strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
         }.build()
 
+    val waveform by lazy { outline("COUIWaveform", "M3,12H5M7,8V16M11,4V20M15,7V17M19,10V14M21,12H22") }
+    val recognition by lazy { outline("COUIRecognition", "M3,11V15M6,7V17M9,4V19M12,8V15M17,11A4,4 0 1,0 17,19A4,4 0 1,0 17,11M20,18L23,21") }
+    val discovery by lazy { outline("COUIDiscoverMusic", "M4,4H20V19H4ZM8,22H16M10,9V15M10,9L16,7V13M7.5,16A2,1.5 0 1,0 11.5,16A2,1.5 0 1,0 7.5,16M13.5,14A2,1.5 0 1,0 17.5,14A2,1.5 0 1,0 13.5,14") }
+    val folder by lazy { outline("COUIFolder", "M3,6H10L12,8H21V20H3Z") }
+    val localImport by lazy { outline("COUILocalImport", "M3,13H7L9,17H15L17,13H21V21H3ZM12,2V12M8,8L12,12L16,8") }
+    val playlistImport by lazy { outline("COUIPlaylistImport", "M3,4H21M3,9H21M3,14H12M3,19H12M18,12V21M14,17L18,21L22,17") }
+    val backup by lazy { outline("COUIBackup", "M3,15H21V21H3ZM6,18H8M7,12A4,4 0 0,1 7,4A5,5 0 0,1 16,5A3.5,3.5 0 0,1 19,12") }
+    val networkUsage by lazy { outline("COUINetworkUsage", "M3,21H21M6,17V10M12,17V4M18,17V7M4,6L6,4L8,6M16,12L18,14L20,12") }
+    val radio by lazy { outline("COUIRadio", "M4,8H20V21H4ZM6,8L18,3M7,12H17M8,16A2,2 0 1,0 12,16A2,2 0 1,0 8,16M15,15H18M15,18H18") }
+    private const val STAR_PATH="M12,2L15,9L22,9L17,14L19,22L12,17L5,22L7,14L2,9L9,9Z"
+    val star by lazy { outline("COUIStar", STAR_PATH) }
+    val starFilled by lazy { fill("COUIStarFilled", STAR_PATH) }
+    val sparkles by lazy { outline("COUISparkles", "M10,3L12,9L18,11L12,13L10,19L8,13L2,11L8,9ZM20,2V8M17,5H23M20,16V22M17,19H23") }
+    val compass by lazy { outline("COUICompass", "M12,2A10,10 0 1,0 12,22A10,10 0 1,0 12,2M16,7L14,14L7,17L10,10Z") }
+    val warning by lazy { outline("COUIWarning", "M12,3L22,21H2ZM12,9V14M12,17V18") }
+    val unknown by lazy { outline("COUIUnknownRole", "M4,4H20V20H4ZM9,9A3,3 0 1,1 14,11L12,13V14M12,17V18") }
     val queue by lazy { outline("COUIQueue", "M3,5H21M3,10H21M3,15H12M3,20H12M16,14V21L22,17.5Z") }
     val chevronUp by lazy { outline("COUIChevronUp", "M6,15L12,9L18,15") }
     val expandCollapse by lazy { outline("COUIExpandCollapse", "M7,8L12,3L17,8M7,16L12,21L17,16") }

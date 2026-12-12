@@ -47,9 +47,9 @@ internal class KugouOriginalAudioProcessor(
     override fun queueInput(inputBuffer: ByteBuffer) {
         if (!inputBuffer.hasRemaining()) return
         val selected = selection()
-        if (selected != active) {
+        if (selected !== active) {
             release()
-            if (selected != failed && selected != null) {
+            if (selected !== failed && selected != null) {
                 try {
                     require(
                         inputAudioFormat.encoding == C.ENCODING_PCM_16BIT &&
@@ -76,7 +76,7 @@ internal class KugouOriginalAudioProcessor(
             check(count >= 0 && count % inputAudioFormat.bytesPerFrame == 0)
             inputBuffer.position(inputBuffer.limit())
             output.limit(count)
-            if (count > 0 && selected != null && reported != selected) {
+            if (count > 0 && selected != null && reported !== selected) {
                 reported = selected
                 processing(selected)
             }

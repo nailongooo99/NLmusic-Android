@@ -14,13 +14,13 @@ import java.nio.ByteBuffer
 /** Media3 PCM observation only. Keep normal device audio capabilities and output parameters. */
 @UnstableApi
 internal class LyricRhythmRenderers(context: Context, private val analyzer: RhythmAnalyzer,
-                                    private val source: Int, private val platform: Platform) : DefaultRenderersFactory(context) {
+                                    private val source: Int, private val platform: Platform, private val songId: String) : DefaultRenderersFactory(context) {
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean,
                                 enableAudioOutputPlaybackParams: Boolean): AudioSink {
         val supportsEffects = platform in setOf(Platform.NETEASE, Platform.KUGOU) && VendorAudioEffects.supported()
         val processors = if (supportsEffects) arrayOf<androidx.media3.common.audio.AudioProcessor>(
             io.github.currencortex.music.core.media.NeteaseOriginalAudioProcessor(
-                { VendorAudioEffects.netease(platform) }, { preset, message -> VendorAudioEffects.failed(preset,message) },
+                { VendorAudioEffects.netease(platform, songId) }, { preset, message -> VendorAudioEffects.failed(preset,message) },
                 { VendorAudioEffects.processing(it) }),
             io.github.currencortex.music.core.media.KugouOriginalAudioProcessor(
                 { VendorAudioEffects.kugou(platform) }, { preset, message -> VendorAudioEffects.failed(preset,message) },
