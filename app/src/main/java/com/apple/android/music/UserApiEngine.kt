@@ -380,7 +380,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
             }?.let { return it.bundle }
         }
         val bytes = if (LocalSourceScripts.isLocal(link)) runInterruptible { LocalSourceScripts.read(context, link) }
-            else SourceTransport.readScript(link, SourceResolutionPolicy.MAX_SCRIPT_BYTES)
+            else SourceTransport.readScript(link, SourceResolutionPolicy.MAX_SCRIPT_BYTES, direct = link in cloud.sourceUrls)
         val js = SourceResolutionPolicy.scriptBody(bytes.toString(Charsets.UTF_8))
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") {
             "%02x".format(it.toInt() and 255)
@@ -661,7 +661,8 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                             val job = scope.launch(start = CoroutineStart.LAZY) {
                                 try {
                                     val sourceId = RuntimeLog.sourceId(activeScript)
-                                    val result = runInterruptible(Dispatchers.IO) { fetchScriptRequest(request, control, sourceId) }
+                                    val direct = activeScript in cloud.sourceUrls
+                                    val result = runInterruptible(Dispatchers.IO) { fetchScriptRequest(request, control, sourceId, direct) }
                                     if (web === owner && httpTasks[key]?.control === control) {
                                         httpTasks.remove(key)
                                         try { owner.evaluateJavascript("__nailongHttpResponse(${JSONObject.quote(key)}, $result);", null) }
@@ -724,7 +725,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
     }
 
     /** Source requests follow LX UserApi v2: public HTTP(S), JSON/form/multipart and bounded binary responses. */
-    private fun fetchScriptRequest(request: JSONObject, control: ScriptRequestControl, sourceId: String): JSONObject {
+    private fun fetchScriptRequest(request: JSONObject, control: ScriptRequestControl, sourceId: String, direct: Boolean): JSONObject {
         val result = JSONObject()
         val started = android.os.SystemClock.elapsedRealtime()
         try {
@@ -797,7 +798,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                     headers.forEach { (name, value) -> requestBuilder.header(name, value) }
                     requestBuilder.method(currentMethod, if (currentMethod == "POST")
                         (currentBody ?: byteArrayOf()).toRequestBody(null) else null)
-                    val call = SourceTransport.client(minOf(remaining, 10_000), remaining).newBuilder()
+                    val call = SourceTransport.client(minOf(remaining, 10_000), remaining, direct = direct).newBuilder()
                         .callTimeout(remaining.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
                         .build().newCall(requestBuilder.build())
                     activeCall = call

@@ -152,7 +152,7 @@ object MusicRuntime {
             PlaybackNetwork.observe(context) { audio?.updateNextTrackSettings() }
         })
             .apply {
-                onTrackRequest = { song -> playOrResolve(context.applicationContext, song) }
+                onTrackRequest = { song, validated -> playOrResolve(context.applicationContext, song, validated) }
                 onResolveNextTrack = { song -> resolveForNextTrack(context.applicationContext, song) }
                 onTransitionPromoted = { song ->
                     // A dual-player transition changes the business track without a new playOrResolve.
@@ -252,12 +252,23 @@ object MusicRuntime {
         val copies = PlaybackSources.local(context, song)
         copies.sortedWith(compareBy<PlaybackSources.LocalCopy> { !it.downloaded }
             .thenBy { order.indexOf(it.quality).let { n -> if (n < 0) Int.MAX_VALUE else n } })
-            .firstOrNull()?.let { return it.track }
+            .forEach { copy ->
+                if (AudioProbe.inspect(context, copy.track)?.format?.let { it != "未知" } == true) {
+                    NextAddressDiagnostics.record("本地文件/完整缓存已验证")
+                    return copy.track
+                }
+            }
         if (!NextTrackPolicy.canPreload(context, settings.preloadOnMetered)) return null
-        // Do not retain private Qishui URLs as speculative streams.
-        if (song.platform == Platform.QISHUI) return null
+        val account = if (song.platform == Platform.QISHUI) MusicAccountVault.qishuiSession() ?: return null else null
+        fun stillAuthorized() = song.platform != Platform.QISHUI || MusicAccountVault.qishuiSession() == account
         InteractionNetworkGate.awaitIdle()
-        return PlaybackSources.online(context, song, order, emptySet())
+        val first = PlaybackSources.online(context, song, order, emptySet()) ?: return null
+        if (AudioProbe.inspect(context, first)?.format?.let { it != "未知" } == true && stillAuthorized()) return first
+        if (!stillAuthorized()) return null
+        RuntimeLog.event("playback.preload", "first address validation failed; retrying")
+        NextAddressDiagnostics.record("首次地址失效，排除旧地址重试")
+        val retry = PlaybackSources.online(context, song, order, setOf(first.playableUri)) ?: return null
+        return if (AudioProbe.inspect(context, retry)?.format?.let { it != "未知" } == true && stillAuthorized()) retry else null
     }
 
     private var queueFill: Job? = null
@@ -291,7 +302,7 @@ object MusicRuntime {
 
     private val failedQueueKeys = linkedSetOf<String>()
 
-    fun playOrResolve(context: Context, song: MusicTrack) {
+    fun playOrResolve(context: Context, song: MusicTrack, validatedNext: MusicTrack? = null) {
         if (request?.isActive == true && pendingRequestKey == song.libraryKey) {
             val now = android.os.SystemClock.elapsedRealtime()
             if (now - lastDuplicateNoticeAt >= 800L) {
@@ -301,7 +312,7 @@ object MusicRuntime {
             return
         }
         failedQueueKeys.clear()
-        selectSong(context, song)
+        selectSong(context, song, validatedNext)
     }
 
     internal fun playSelectedSource(context: Context, origin: MusicTrack, candidate: MusicTrack) {
@@ -323,7 +334,7 @@ object MusicRuntime {
         }
     }
 
-    private fun selectSong(context: Context, song: MusicTrack) {
+    private fun selectSong(context: Context, song: MusicTrack, validatedNext: MusicTrack? = null) {
         val original = user(context).withLibraryCover(song)
         val music = player(context)
         // A currently playing/transitioning older selection cannot auto-advance over
@@ -337,16 +348,17 @@ object MusicRuntime {
         resetPreview(original)
         val session = PlaybackRecoverySession(original.libraryKey, maxStreamFailures = 24)
         activeSession = session
-        resolveInternal(context.applicationContext, original, session)
+        resolveInternal(context.applicationContext, original, session, validatedNext)
     }
 
     /** Resolve from the selected queue identity, never from stale account/CDN URLs.
      * A failed local file or CDN stream enters the same recovery chain.
      */
-    private fun resolveInternal(context: Context, song: MusicTrack, session: PlaybackRecoverySession) {
+    private fun resolveInternal(context: Context, song: MusicTrack, session: PlaybackRecoverySession, validatedNext: MusicTrack? = null) {
         val app = context.applicationContext
         val music = player(app)
         val origin = preferredOrigin ?: song
+        val preparedAccount = if (origin.platform == Platform.QISHUI) MusicAccountVault.qishuiSession() else null
         val generation = ++requestGeneration
         val previous = request
         previous?.cancel()
@@ -382,6 +394,12 @@ object MusicRuntime {
                         if (tryPlay(copy.track)) return@withTimeoutOrNull true
                     }
                     if (!current()) return@withTimeoutOrNull false
+                    // Only the player-owned speculative result is eligible; ordinary catalog URLs are never trusted.
+                    val prepared = validatedNext?.takeIf {
+                        it.sameSong(origin) && SafeNet.validAudio(it.playableUri) &&
+                            (it.platform != Platform.QISHUI || (preparedAccount != null && MusicAccountVault.qishuiSession() == preparedAccount))
+                    }
+                    if (prepared != null && tryPlay(prepared)) return@withTimeoutOrNull true
                     // Only the known authorized platform route can supply private streams.
                     val full = PlaybackSources.online(app, origin, order, session.rejectedUrls) {
                         if (sample == null) sample = it

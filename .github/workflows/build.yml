@@ -29,6 +29,9 @@ jobs:
           python3 -S tests/check_targeted_update.py
           python3 -S tests/check_runtime_diagnostics.py
           python3 -S tests/check_source_refactor.py
+          python3 -S tests/check_actions14_candidate.py
+          node tests/check_song_recognition_wasm.js
+          python3 -S tests/check_actions15_candidate.py
       - name: Offline release orchestration regression tests
         run: python3 -S tests/check_github_release.py
       - name: NLmusic playback and QR trace regression tests

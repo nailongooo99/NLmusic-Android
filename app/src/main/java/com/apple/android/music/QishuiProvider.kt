@@ -39,6 +39,8 @@ internal object QishuiProvider {
         "uid_tt", "uid_tt_ss", "ssid_ucp_v1", "ssid_ucp_v1_ss", "session_tlb_tag",
         "odin_tt", "passport_csrf_token", "passport_csrf_token_default")
     private val baseQuery = mapOf("aid" to "386088")
+    private val unsignedTrackCooldown = java.util.concurrent.atomic.AtomicLong(0L)
+    private const val TRACK_COOLDOWN_MS = 10 * 60_000L
     private val passport = baseQuery + mapOf("passport_jssdk_version" to "2.4.13",
         "passport_jssdk_type" to "normal", "is_from_ttaccountsdk" to "1")
     private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
@@ -106,11 +108,11 @@ internal object QishuiProvider {
                         app: Boolean = false, form: Map<String, String>? = null,
                         transport: OkHttpClient = client,
                         extraHeaders: Map<String, String> = emptyMap(),
-                        businessCheck: Boolean = true): JSONObject {
+                        businessCheck: Boolean = true, useSigner: Boolean = true): JSONObject {
         require(path.startsWith("/") && !path.contains("..") && !path.contains('?'))
         // The final business request always targets the original provider HTTPS origin.
         require(!app || cookie.isNullOrBlank())
-        val signer = if (!app && form == null && QishuiAuthorizedSigner.eligible(path, payload, cookie))
+        val signer = if (useSigner && !app && form == null && QishuiAuthorizedSigner.eligible(path, payload, cookie))
             MusicAccountVault.signerFor(cookie.orEmpty()) else null
         val signingQuery = signer?.let(QishuiAuthorizedSigner::businessQuery).orEmpty()
         val url = ((if (app) APP else PC) + path).toHttpUrl().newBuilder().apply {
@@ -152,7 +154,13 @@ internal object QishuiProvider {
             val source = response.body?.source() ?: fail("汽水接口返回空响应")
             if (source.request(2L * 1024 * 1024 + 1)) fail("汽水接口响应过大")
             val raw = source.readUtf8().removePrefix("\uFEFF").trim()
-            if (raw.isEmpty()) fail("汽水接口 HTTP ${response.code} 返回空响应；请检查账号及接口授权")
+            if (raw.isEmpty()) {
+                if (path == "/luna/pc/track_v2" && signer == null) {
+                    unsignedTrackCooldown.set(android.os.SystemClock.elapsedRealtime() + TRACK_COOLDOWN_MS)
+                    RuntimeLog.event("qishui.play", "unsigned track_v2 empty response; cooldown=${TRACK_COOLDOWN_MS}ms")
+                }
+                fail("汽水接口 HTTP ${response.code} 返回空响应；请检查账号及接口授权")
+            }
             if (!raw.startsWith("{")) fail("汽水接口 HTTP ${response.code} 未返回 JSON；请检查接口授权")
             val data = try { JSONObject(raw) } catch (_: org.json.JSONException) {
                 fail("汽水接口 HTTP ${response.code} 返回无效 JSON")
@@ -165,6 +173,7 @@ internal object QishuiProvider {
                     else -> "汽水平台拒绝请求（$code），请检查登录及接口授权"
                 })
             }
+            if (path == "/luna/pc/track_v2" && signer == null) unsignedTrackCooldown.set(0L)
             data
         }
     }
@@ -215,7 +224,9 @@ internal object QishuiProvider {
         return MusicTrack(id, title, artist, Platform.QISHUI, cover,
             duration = item.optLong("duration", item.optLong("duration_ms")).coerceAtLeast(0),
             extra = JSONObject().put("albumName", album?.text("name").orEmpty())
-                .put("albumId", album?.text("id").orEmpty()).toString())
+                .put("albumId", album?.text("id").orEmpty())
+                 .put("qishuiVip", item.flag("is_vip") || item.flag("vip") || item.flag("vip_required") ||
+                     item.obj("label_info")?.flag("is_vip") == true).toString())
     }
     private fun playlist(resource: JSONObject, kind: CollectionKind = CollectionKind.PLAYLIST): MusicCollection? {
         val entity = resource.obj("entity") ?: resource
@@ -437,21 +448,52 @@ internal object QishuiProvider {
      */
     fun entitledStream(song: MusicTrack, cookie: String, quality: String): MusicTrack? {
         require(song.id.matches(Regex("[0-9]{1,25}")))
-        val data = body(request("/luna/pc/track_v2",
-            payload = JSONObject().put("track_id", song.id).put("media_type", "track")
-                .put("queue_type", "favorite_track_playlist").put("scene_name", "library"),
-            cookie = cookie))
+        if (MusicAccountVault.qishuiSession() != cookie) return null
+        val hasSigner = MusicAccountVault.signerFor(cookie) != null
+        val vipHint = runCatching { JSONObject(song.extra).optBoolean("qishuiVip") }.getOrDefault(false)
+        val webReady = android.os.SystemClock.elapsedRealtime() >= unsignedTrackCooldown.get()
+        val routes = buildList {
+            if (hasSigner && (vipHint || !webReady)) add(true)
+            if (webReady) add(false)
+            if (hasSigner && true !in this) add(true)
+        }
+        for (signed in routes) {
+            if (MusicAccountVault.qishuiSession() != cookie) return null
+            val result = try {
+                val response = body(request("/luna/pc/track_v2",
+                    payload = JSONObject().put("track_id", song.id).put("media_type", "track")
+                        .put("queue_type", "favorite_track_playlist").put("scene_name", "library"),
+                    cookie = cookie, useSigner = signed))
+                selectEntitled(song, response, quality)
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+              catch (e: Exception) {
+                  RuntimeLog.event("qishui.play", "authorized route failed signed=$signed type=${e.javaClass.simpleName}")
+                  // An explicit login/entitlement rejection is not a reason to try other credentials.
+                  if (e is AccountLoginError && (e.message.orEmpty().contains("1000003") ||
+                          (signed && e.message.orEmpty().contains("1000005")) || e.message.orEmpty().contains("HTTP 401") ||
+                          e.message.orEmpty().contains("HTTP 403"))) return null
+                  null
+              }
+            if (result != null && MusicAccountVault.qishuiSession() == cookie) {
+                RuntimeLog.event("qishui.play", "authorized clear stream signed=$signed")
+                return result
+            }
+        }
+        return null
+    }
+
+    private fun selectEntitled(song: MusicTrack, data: JSONObject, quality: String): MusicTrack? {
         val seo = data.obj("seo_track")
-        val metadata = data.obj("track") ?: seo?.obj("track") ?: return null
+        val metadata = data.obj("track") ?: seo?.obj("track") ?: data.obj("track_wrapper")?.obj("track") ?: return null
         if (metadata.text("id", "track_id") != song.id) return null
         val full = metadata.optLong("duration", metadata.optLong("duration_ms"))
         if (full <= 0) return null
-        val range = metadata.obj("playable_range")
+        val range = metadata.obj("playable_range") ?: data.obj("playable_range")
         if (range != null && (range.optLong("start") != 0L ||
                 (range.optLong("duration") in 1L until (full - 1000L).coerceAtLeast(1L)))) return null
-        val player = data.obj("track_player") ?: seo?.obj("track_player") ?: return null
+        val player = data.obj("track_player") ?: seo?.obj("track_player") ?: data.obj("track_wrapper")?.obj("track_player") ?: return null
         if (player.flag("is_preview") || player.flag("preview_only")) return null
-        val expiry = player.optLong("expire_at")
+        val expiry = player.optLong("expire_at").let { if (it > 10_000_000_000L) it / 1000 else it }
         if (expiry in 1L..(System.currentTimeMillis() / 1000L)) return null
         val model = when (val value = player.opt("video_model")) {
             is JSONObject, is JSONArray -> value
@@ -478,7 +520,7 @@ internal object QishuiProvider {
                     val url = node.text("main_url", "main_play_url", "MainPlayUrl", "MainUrl", "backup_url")
                     if (duration >= full - 1000 && authorizedMediaUrl(url)) {
                         val format = node.text("format", "Format", "codec_type", "vtype").lowercase()
-                        candidates += Candidate(url, node.optLong("bitrate", node.optLong("Bitrate")),
+                        candidates += Candidate(url, node.optLong("bitrate", node.optLong("Bitrate")).let { if (it in 1..2000) it * 1000L else it },
                             format in setOf("flac", "alac", "wav", "ape"))
                     }
                     node.keys().asSequence().forEach { key -> collect(node.opt(key), duration, depth + 1, protectedHere) }

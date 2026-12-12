@@ -61,7 +61,8 @@ internal object MusicCatalogAdapters {
 
     /** A hard response cap, HTTPS redirect validation, no media playback from metadata domains. */
     internal fun requestBytes(url: String, method: String = "GET", body: String? = null,
-                              headers: Map<String, String> = emptyMap(), foregroundPlayback: Boolean = false): ByteArray {
+                              headers: Map<String, String> = emptyMap(), foregroundPlayback: Boolean = false,
+                              directNetwork: Boolean = false): ByteArray {
         if (!foregroundPlayback) InteractionNetworkGate.awaitIdleOnWorker()
         var target = url
         var verb = method
@@ -71,7 +72,7 @@ internal object MusicCatalogAdapters {
         repeat(maxAttempts) { attempt ->
             if (!SafeNet.validHttps(target)) throw IOException("元数据接口必须为公网 HTTPS")
             SafeNet.requirePublicHost(target)
-            val c = SafeNet.openConnection(target)
+            val c = if (directNetwork) DirectSourceNetwork.open(target) else SafeNet.openConnection(target)
             try {
                 c.connectTimeout = if (foregroundPlayback) 2500 else 8000
                 c.readTimeout = if (foregroundPlayback) 3500 else 12000

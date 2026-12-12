@@ -79,6 +79,8 @@ internal class PassportVerificationActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        runCatching { RuntimeLog.install(applicationContext) }
+        runCatching { CrashReportStore.install(applicationContext) }
         setResult(Activity.RESULT_CANCELED)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (savedInstanceState != null || active) {

@@ -45,7 +45,7 @@ class RemoteSources(context: Context) {
                         .header("User-Agent", "NLmusic/Android LX UserApi")
                         .header("Accept", "text/markdown,text/plain,*/*")
                         .header("Cache-Control", "no-cache").build()
-                    SourceTransport.client(7_000, 9_000, redirects = true).newBuilder()
+                    SourceTransport.client(7_000, 9_000, redirects = true, direct = true).newBuilder()
                         .callTimeout(SourceResolutionPolicy.INDEX_MS, TimeUnit.MILLISECONDS)
                         .build().newCall(request).execute().use { response ->
                             if (!response.isSuccessful) {

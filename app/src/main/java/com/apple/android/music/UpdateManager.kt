@@ -33,7 +33,7 @@ sealed interface VersionGate {
 
 data class UpdateChannel(val name: String, val url: String)
 data class UpdateRelease(val message: String, val channels: List<UpdateChannel>, val sha256: String?)
-/** Only metadata read/download. Android's own package installer owns every install decision. */
+/** Metadata, verified download and Android PackageInstaller Session self-update. */
 class UpdateManager(private val context: Context) {
     companion object {
         const val VERSION_URL = "https://www.nailong.link/nlmusic/banbenhao.md"
@@ -101,6 +101,8 @@ class UpdateManager(private val context: Context) {
         if (busy) return
         busy = true
         progress = -1
+        UpdateInstallStatusReceiver.clear(context)
+        downloaded = null
         status = "正在下载：${channel.name}"
         try {
             val uri = withContext(Dispatchers.IO) {
@@ -267,8 +269,14 @@ class UpdateManager(private val context: Context) {
         }
     }
 
-    /** Both actions use a content:// URI and grant read access; never file:// on Android 13+. */
-    fun openInstaller(otherApps: Boolean = false): Boolean {
+    fun refreshInstallStatus() {
+        if (!busy && downloaded != null) UpdateInstallStatusReceiver.message(context).takeIf { it.isNotBlank() }?.let { status = it }
+    }
+
+    fun continueInstallConfirmation(): Boolean = UpdateInstallStatusReceiver.confirm(context)
+
+    /** Default path streams a verified content:// APK into a PackageInstaller Session. */
+    suspend fun openInstaller(otherApps: Boolean = false): Boolean {
         val uri = downloaded ?: return false
         return try {
             if (!otherApps && !context.packageManager.canRequestPackageInstalls()) {
@@ -279,6 +287,21 @@ class UpdateManager(private val context: Context) {
                 })
                 return false
             }
+            if (!otherApps) {
+                if (busy) return false
+                if (UpdateInstallStatusReceiver.hasActiveSession(context)) {
+                    status = UpdateInstallStatusReceiver.message(context)
+                    UpdateInstallStatusReceiver.confirm(context)
+                    return true
+                }
+                busy = true
+                try {
+                    UpdateInstallStatusReceiver.clear(context)
+                    withContext(Dispatchers.IO) { UpdateInstallSession.submit(context, uri) }
+                    status = UpdateInstallStatusReceiver.message(context).ifBlank { "安装会话已提交" }
+                    return true
+                } finally { busy = false }
+            }
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -288,7 +311,8 @@ class UpdateManager(private val context: Context) {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } else intent)
             true
-        } catch (e: Exception) {
+        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (e: Exception) {
             status = "安装包位于 ${FOLDER}，无法自动打开：${e.message?.take(90)}；可尝试其他应用打开。"
             false
         }

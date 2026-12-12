@@ -1,0 +1,147 @@
+NLmusic Actions14 candidate — actual offline results
+No Android build, R8 build, emulator or device execution took place.
+Gradle wrapper --version: FAILED — java.net.UnknownHostException: services.gradle.org (Gradle 9.6.0 download).
+
+$ node tests/check_user_api_bridge.js
+Exit code: 0
+PASS LX standard status-free init, song/quality mapping, signed HTTP+HTTPS URLs, POST callback and binary response
+
+$ node tests/check_lx_bridge_refresh.js
+Exit code: 0
+PASS LX raw script, new script instance, callback this, cancel/duplicate response, HTTP status, syntax/rejection, oversized request fixtures
+
+$ node tests/check_targeted_reliability.js
+Exit code: 0
+PASS normalized URL forms, signed query, invalid protocol, abort and stale callback
+
+$ python3 -S tests/check_lx_playback_pipeline.py
+Exit code: 0
+PASS AndroidManifest.xml parses and permits LX HTTP media
+PASS LX standard inited event accepted without status field
+PASS LX sources validated by advertised action and quality
+PASS actual HTTP(S) music URL is not rewritten
+PASS private/local music hosts rejected
+PASS configured user/cloud group order
+PASS cloud Markdown links and cached plain JS URLs both parsed
+PASS HTTPS-only source JS downloads
+PASS HTTP source API GET/POST form and multipart supported
+PASS binary source HTTP response round-trips as bytes
+PASS source callback response includes url, source, and type
+PASS failed expired URL is not reused
+PASS cloud refresh bounded to one retry
+PASS same-URL cloud update invalidates script cache and WebView
+PASS foreground playback does not wait for the interaction gate
+PASS source failures are surfaced after initialization
+PASS outer budget uses shared resolution policy
+PASS cross-platform alternatives require song/artist/duration match
+PASS NetEase 128/320/FLAC quality maps to actual request levels
+PASS Media3 accepts HTTP(S) and evicts invalid cache
+PASS Kotlin error diagnostics support HTTP status
+PASS original readme prompt untouched
+PASS 22 offline LX playback pipeline checks; live licensed source still required.
+
+$ python3 -S tests/check_targeted_update.py
+Exit code: 0
+PASS mine platform persisted
+PASS brush settings persisted
+PASS brush active-track identity and bounded feed memory
+PASS brush lyric stage reused
+PASS full-window stage and measured rail
+PASS stage honors explicit text palette
+PASS fixed save header
+PASS bounded feed pagination
+PASS no public substitution for authenticated recommendation
+PASS home preference mode routed
+PASS welfare current session and explicit eligibility
+PASS cache URL bytes isolated
+PASS private media and playlists not cached
+PASS merge history without double-counting ranks
+PASS wall preview/export share tile generator
+PASS multiple qualities use one source traversal
+PASS new COUI glyphs are not generic info
+PASS minimum SDK/R8 preserved
+18 targeted source-level assertions passed.
+
+$ python3 -S tests/check_runtime_diagnostics.py
+Exit code: 0
+PASS exact nested R8 bridge
+PASS bounded continuous worker dispatch
+PASS per-quality timeout not outer cancellation
+PASS cold script download cancellable
+PASS foreground cancels speculative lookup
+PASS bounded optional log
+PASS snapshot and disk write outside Compose
+PASS independent process log files
+PASS privacy rules present
+PASS TXT export with SAF
+PASS lazy log display
+PASS large scrollable banners for both UI styles
+PASS existing release guarantees
+PASS 13 source-level runtime diagnostics assertions (not an Android compile).
+
+$ python3 -S tests/check_source_refactor.py
+Exit code: 0
+PASS safe COUI default matches model, persistence and JVM test
+PASS per-source budget covers initialization and URL
+PASS cold group budget includes actual 1s script preparation grace
+PASS outer budgets allow both groups
+PASS downloaded before complete cache
+PASS cache marked offline-only
+PASS shared source resolution
+PASS network policy uses current capabilities
+PASS independent desired quality fields
+PASS bounded inspection
+PASS unknown actual quality remains possible
+PASS provider authorization retained
+PASS startup renderer repair marker
+PASS source enable state retained
+PASS source inspector present
+PASS 15 source-level refactor assertions; Android compilation and live playback are still required.
+
+$ python3 -S tests/check_github_release.py
+Exit code: 0
+PASS valid_tag
+PASS valid_manual_branch
+PASS colon_uppercase_fingerprint
+PASS missing_secret
+PASS malformed_base64
+PASS missing_fingerprint
+PASS malformed_fingerprint
+PASS wrong_original_certificate
+PASS wrong_keystore_password
+PASS wrong_alias
+PASS gradle_failed
+PASS missing_r8_mapping
+PASS wrong_application_id
+PASS wrong_tag
+PASS apk_verification_failure
+PASS wrong_apk_certificate
+PASS extra_apk_signer
+17 offline release orchestration cases passed (mocked Gradle/apksigner).
+
+$ bash tests/check_nlmusic_signer_policy.sh
+Exit code: 0
+PASS 19 signer policy assertions (no network or real credentials)
+
+$ bash tests/check_nlmusic_soda_sdk.sh
+Exit code: 0
+PASS 34 SDK session/origin/device assertions
+PASS 6 exact SDK asset hashes, all JS/HTML script syntax checks, 5 mocked challenge cases
+
+$ bash tests/check_nlmusic_playback_clock.sh
+Exit code: 0
+PASS QishuiPlaybackClock: audible duration, pause, resume, count once, 15-second cadence, new session
+PASS: 42 Qishui diagnostic assertions
+
+$ bash tests/check_nlmusic_playback_clock.sh
+Exit code: 0
+PASS QishuiPlaybackClock: audible duration, pause, resume, count once, 15-second cadence, new session
+PASS: 48 Qishui diagnostic assertions
+
+$ python3 -S tests/check_actions14_candidate.py
+Exit code: 0
+PASS: Actions14 candidate source wiring checks (not Android compilation)
+
+$ bash -n scripts/check_release_startup.sh
+Exit code: 0
+

@@ -1724,7 +1724,7 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
         item { AppPreferenceGroupTitle("音源设置") }
         item {
             AppGroupedList {
-                AppListRow("音源设置", subtitle = "音源管理、期望音质、歌词来源",
+                AppListRow("音源设置",
                     showTopSeparator = false, onClick = onNetwork,
                     leading = { AppIcon("antenna.radiowaves.left.and.right", "音源设置") },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
@@ -2013,7 +2013,7 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
                     results[platform] = result
                     speed[link] = "测速中 · ${results.size}/${Platform.entries.size}"
                 }
-                speed[link] = results.entries.joinToString(" · ") { "${it.key.title} ${it.value}" }
+                speed[link] = results.entries.joinToString("\n") { "${it.key.title} ${it.value}" }
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 speed.remove(link)
                 throw cancel
@@ -2023,12 +2023,6 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { LargeTitle("音源设置", collapse) }
-        item {
-            AppGroupedList {
-                InfoNote("已下载歌曲 → 已缓存歌曲 → 平台授权音源 → 云端与自定义音源 → 试听。网易云默认采用 Current 直连路线。")
-                InfoNote("解析测速：使用各平台公开目录中的测试歌曲，测量所选音源返回地址的耗时。不含脚本下载、搜索和音频下载，不代表授权或播放一定成功。")
-            }
-        }
         item { AppPreferenceGroupTitle("期望音质") }
         item {
             AppGroupedList {
@@ -2070,12 +2064,20 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
         }
         items(cloudLinks, key = { "cloud:$it" }) { link ->
             AppGroupedList {
-                AppSwitchPreference(title = { Text(user.customScriptLabel(link)) },
+                AppSwitchPreference(title = { Text("服务器音源${cloudLinks.indexOf(link) + 1}") },
                     description = "云端奶龙服务器音源", checked = user.sourceEnabled(link),
                     showTopSeparator = false, onCheckedChange = { user.setSourceEnabled(link, it) })
                 AppListRow("解析测速", detail = if (speed[link]?.startsWith("测速中") == true) speed[link]!! else "逐平台测试",
                     onClick = { measure(link) })
-                speed[link]?.takeUnless { it.startsWith("测速中") }?.let { InfoNote(it) }
+                speed[link]?.takeUnless { it.startsWith("测速中") }?.let { result ->
+                    result.lineSequence().forEach { line ->
+                        Text(line, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp),
+                            style = AppTypography.footnote,
+                            color = if (line.contains("失败") || line.contains("无测试歌曲") || line.contains("超时") ||
+                                line.contains("不支持") || line.contains("未返回"))
+                                Color(0xFFD32F2F) else LocalGlassColors.current.secondaryContent)
+                    }
+                }
             }
         }
         item { AppPreferenceGroupTitle("用户自定义音源") }
@@ -2101,7 +2103,15 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
                     showTopSeparator = false, onCheckedChange = { user.setSourceEnabled(link, it) })
                 AppListRow("解析测速", detail = if (speed[link]?.startsWith("测速中") == true) speed[link]!! else "逐平台测试",
                     onClick = { measure(link) })
-                speed[link]?.takeUnless { it.startsWith("测速中") }?.let { InfoNote(it) }
+                speed[link]?.takeUnless { it.startsWith("测速中") }?.let { result ->
+                    result.lineSequence().forEach { line ->
+                        Text(line, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp),
+                            style = AppTypography.footnote,
+                            color = if (line.contains("失败") || line.contains("无测试歌曲") || line.contains("超时") ||
+                                line.contains("不支持") || line.contains("未返回"))
+                                Color(0xFFD32F2F) else LocalGlassColors.current.secondaryContent)
+                    }
+                }
                 AppListRow("删除音源", onClick = { user.deleteCustomScript(link) })
             }
         }
@@ -2111,7 +2121,6 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
                 GlasmioCascadeChoiceRow("歌词来源", settings.lyricSource,
                     listOf("自动择优·逐字优先", "平台原生歌词", "CurrentMusic歌词", "LRCLIB歌词"),
                     showTopSeparator = false) { user.updateSettings(user.settings.copy(lyricSource = it)) }
-                InfoNote("自动比较平台歌词与 CurrentMusic 歌词，并在缺失时匹配其他平台和公开歌词。")
             }
         }
     }

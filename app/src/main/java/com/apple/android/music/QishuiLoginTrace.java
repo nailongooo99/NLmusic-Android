@@ -13,7 +13,7 @@ final class QishuiLoginTrace {
         QR_REQUEST, QR_RESPONSE, QR_READY, POLL_RESPONSE,
         VERIFICATION_READY, VERIFICATION_UNAVAILABLE, VERIFICATION_RETURN,
         CONFIRMATION_REPORTED, SESSION_NOT_ISSUED, PROFILE_CHECK, PROFILE_OK,
-        SAVED, REJECTED, EXPIRED, CANCELLED, NETWORK_FAILURE, INVALID_RESPONSE, LOCAL_FAILURE
+        LOCAL_SAVE_STARTED, LOCAL_SAVE_FAILED, SIGNER_DEFERRED, SAVED, REJECTED, EXPIRED, CANCELLED, NETWORK_FAILURE, INVALID_RESPONSE, LOCAL_FAILURE
     }
     enum Status { NONE, WAITING, SCANNED, CONFIRMED, EXPIRED, OTHER }
     private static final int LIMIT = 32;
@@ -80,7 +80,7 @@ final class QishuiLoginTrace {
         if (last == null || !(last.contains(" SAVED") || last.contains(" REJECTED") ||
             last.contains(" EXPIRED") || last.contains(" CANCELLED") ||
             last.contains(" NETWORK_FAILURE") || last.contains(" INVALID_RESPONSE") ||
-            last.contains(" VERIFICATION_UNAVAILABLE") || last.contains(" LOCAL_FAILURE")))
+            last.contains(" VERIFICATION_UNAVAILABLE") || last.contains(" LOCAL_FAILURE") || last.contains(" LOCAL_SAVE_FAILED")))
             add(Stage.LOCAL_FAILURE, now);
     }
 

@@ -1,3 +1,23 @@
+# NLmusic Actions15 专项升级候选
+
+本轮源码范围、缺失资源、兼容限制与实际测试见 [专项升级与验收](docs/NLMUSIC_ACTIONS15_专项升级与验收.md) 及 [离线测试结果](docs/ACTIONS15_TEST_RESULTS.txt)。本包未通过 Android 编译和真机验收；未生成 APK。
+
+本软件所有代码由 ChatGPT 辅助生成。
+
+Git 提交：`feat: 接入双通道识曲、折叠屏与原生音效，完善酷狗登录、实时调试及播放预判`
+
+---
+
+# NLmusic — Actions14 专项升级候选
+
+本软件所有代码由 ChatGPT 辅助生成。原包名 `com.apple.android.music`、最低 Android 13、3.4 / 7、原发行签名、R8 Full Release 配置均保留。已通过离线回归，尚未完成 Android 编译与真机验收，未生成 APK；本轮仍有未完成需求。
+
+[本轮专项升级、逐项完成状态、构建与验收指南](docs/NLMUSIC_ACTIONS14_专项升级说明.md) · [实际离线测试结果](docs/ACTIONS14_TEST_RESULTS.txt)
+
+Git 提交描述：`fix: 加固启动崩溃诊断与日志隐私，优化汽水登录、音源直连、播放预判及更新安装`
+
+---
+
 # NLmusic — GitHub Actions #13 单元测试热修复
 
 本轮仅针对用户提供的 Release #13 构建日志修复两项失败测试：保留 COUI 模糊默认关闭的启动兼容策略，更新对应旧断言；将单组音源超时从 72 秒调整为 80 秒、两组查询总超时从 150 秒调整为 170 秒，保留单次 URL 25 秒及播放总时限 210 秒。补充超时预算的 JVM 回归断言与已有快速源码检查。未关闭、删除或跳过单元测试。

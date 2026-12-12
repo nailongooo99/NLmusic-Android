@@ -1,0 +1,189 @@
+package com.apple.android.music
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.os.SystemClock
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import okhttp3.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.io.IOException
+import java.math.BigInteger
+import java.security.KeyFactory
+import java.security.MessageDigest
+import java.security.interfaces.RSAPublicKey
+import java.security.spec.X509EncodedKeySpec
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+/** Port of the supplied myMusic KugouProvider account and recognition contracts.
+ * Credentials stay scoped to the provider, authenticated profile required before saving. */
+internal object KugouAccountAdapter {
+    private const val WEB_SALT = "NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt"
+    private const val APP_SALT = "LnT6xpN3khm36zse0QzvmgTZ3waWdRSA"
+    private const val PUBLIC_KEY = "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDECi0Np2UR87scwrvTr72L6oO01rBbbBPriSDFPxr3Z5syug0O24QyQO8bg27+0+4kBzTBTBOZ/WWU0WryL1JSXRTXLgFVxtzIY41Pe7lPOgsfTCn5kZcvKhYKJesKnnJDNr5/abvTGf+rHG3YRwsCHcQ08/q6ifSioBszvb3QiwIDAQAB"
+    private const val APP_ID = "3116"
+    private const val APP_VERSION = "11440"
+    private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+        .connectTimeout(8, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(18, TimeUnit.SECONDS).build()
+
+    private fun md5(vararg chunks: ByteArray): String {
+        val digest = MessageDigest.getInstance("MD5")
+        chunks.forEach { digest.update(it) }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+    }
+    private fun signed(p: Map<String,String>, data: ByteArray, salt: String): String =
+        md5(salt.toByteArray(), p.toSortedMap().entries.joinToString("") { "${it.key}=${it.value}" }.toByteArray(),
+            data, salt.toByteArray())
+    private fun cookie(values: Map<String,String>) = values.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    private fun fields(raw: String): MutableMap<String,String> {
+        require(raw.length <= 40_000 && raw.none { it.isISOControl() })
+        return raw.removePrefix("Cookie:").split(';').mapNotNull {
+            val k = it.substringBefore('=').trim(); val v = it.substringAfter('=', "").trim()
+            if (k.matches(Regex("[A-Za-z0-9_-]{1,64}")) && v.isNotBlank()) k to v else null
+        }.toMap().toMutableMap()
+    }
+    fun normalize(raw: String): String {
+        val f = fields(raw)
+        val id = f["userid"] ?: f["userId"] ?: ""
+        require(id.toLongOrNull()?.let { it > 0 } == true && !f["token"].isNullOrBlank())
+        f["userid"] = id
+        return cookie(f.filterKeys { it in setOf("userid","token","dfid","mid","kg_mid","kg_dfid",
+            "KUGOU_API_GUID","KUGOU_API_MID","KUGOU_API_MAC","KUGOU_API_DEV","KUGOU_API_DFID") })
+    }
+    fun device(context: Context): MutableMap<String,String> {
+        val prefs = context.getSharedPreferences("kugou_qr_device_v2", Context.MODE_PRIVATE)
+        val seed = prefs.getString("seed", null) ?: UUID.randomUUID().toString().also {
+            check(prefs.edit().putString("seed", it).commit())
+        }
+        val guid = UUID.nameUUIDFromBytes(seed.toByteArray()).toString()
+        return linkedMapOf("KUGOU_API_GUID" to guid,
+            "KUGOU_API_MID" to BigInteger(md5(guid.toByteArray()), 16).toString(),
+            "KUGOU_API_MAC" to md5(("mac|"+seed).toByteArray()).take(12).uppercase(),
+            "KUGOU_API_DEV" to md5(("dev|"+seed).toByteArray()).take(16).uppercase(),
+            "dfid" to md5(("dfid|"+seed).toByteArray()).take(24).uppercase())
+    }
+    private fun common(f: Map<String,String>) = linkedMapOf(
+        "dfid" to (f["dfid"] ?: f["KUGOU_API_DFID"] ?: f["kg_dfid"] ?: "-"),
+        "mid" to (f["KUGOU_API_MID"] ?: f["kg_mid"] ?: f["mid"] ?: "-"),
+        "uuid" to "-", "appid" to APP_ID, "clientver" to APP_VERSION,
+        "clienttime" to (System.currentTimeMillis()/1000L).toString()
+    )
+    private fun call(path: String, params: Map<String,String>, f: Map<String,String>,
+                     body: ByteArray? = null, web: Boolean = false, pcm: Boolean = false,
+                     router: String? = null): JSONObject {
+        val endpoint = path.toHttpUrl()
+        require(endpoint.isHttps && endpoint.host in setOf("login-user.kugou.com","gateway.kugou.com"))
+        val signedParams = params + ("signature" to signed(params, body ?: byteArrayOf(), if (web) WEB_SALT else APP_SALT))
+        val url = endpoint.newBuilder().apply { signedParams.forEach { (k,v) -> addQueryParameter(k,v) } }.build()
+        val builder = Request.Builder().url(url)
+            .header("User-Agent", if (pcm) "KuGou/11490 (Android)" else "Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi")
+            .header("Accept", "application/json")
+            .header("dfid", params["dfid"] ?: "-").header("mid", params["mid"] ?: "-")
+            .header("clienttime", params["clienttime"] ?: "")
+            .header("kg-rc", "1").header("kg-thash", "5d816a0")
+            .header("kg-rec", "1").header("kg-rf", "B9EDA08A64250DEFFBCADDEE00F8F25F")
+        if (f.isNotEmpty()) builder.header("Cookie", cookie(f))
+        if (router != null) builder.header("x-router", router)
+        if (body != null) builder.post(body.toRequestBody((if (pcm) "application/octet-stream" else "application/json").toMediaType()))
+        return client.newCall(builder.build()).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("酷狗 HTTP ${response.code}")
+            val source = response.body?.source() ?: throw IOException("酷狗返回空响应")
+            if (source.request(2L*1024*1024+1)) throw IOException("酷狗响应过大")
+            JSONObject(source.readUtf8())
+        }
+    }
+    fun create(f: Map<String,String>): String {
+        val root = call("https://login-user.kugou.com/v2/qrcode", common(f) + mapOf(
+            "appid" to "1001", "type" to "1", "plat" to "4", "srcappid" to "2919",
+            "qrcode_txt" to "https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=3116&"), f, web = true)
+        return root.optJSONObject("data")?.optString("qrcode").orEmpty().takeIf { it.isNotBlank() && it.length < 2048 }
+            ?: throw IOException("酷狗未返回二维码")
+    }
+    fun poll(f: MutableMap<String,String>, key: String): NativeAccountQr.Scan {
+        val response = call("https://login-user.kugou.com/v2/get_userinfo_qrcode",
+            common(f) + mapOf("plat" to "4", "srcappid" to "2919", "qrcode" to key), f, web = true)
+        val d = response.optJSONObject("data") ?: throw IOException("酷狗扫码响应缺失")
+        return when (d.optInt("status",-99)) {
+            0,1 -> NativeAccountQr.Scan.Waiting
+            2,3 -> NativeAccountQr.Scan.Scanned
+            -1,5,6 -> NativeAccountQr.Scan.Expired
+            4 -> {
+                f["token"] = d.optString("token"); f["userid"] = d.optString("userid")
+                val normalized = normalize(cookie(f))
+                NativeAccountQr.Scan.Success(normalized, profile(normalized))
+            }
+            else -> throw IOException("酷狗未返回有效授权状态")
+        }
+    }
+    fun profile(raw: String): NeteaseAccountProfile {
+        val normalized = normalize(raw)
+        val f = fields(normalized)
+        val id = f.getValue("userid")
+        val token = f.getValue("token")
+        val p = common(f) + mapOf("token" to token,"userid" to id,"plat" to "1")
+        val ts = p.getValue("clienttime").toLong()
+        val data = JSONObject().put("token",token).put("clienttime",ts).toString()
+        val key = KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(PUBLIC_KEY))) as RSAPublicKey
+        val input = BigInteger(1,data.toByteArray())
+        require(input < key.modulus) { "酷狗账号凭证格式异常" }
+        val encrypted = input.modPow(key.publicExponent,key.modulus).toString(16).padStart(256,'0').uppercase()
+        val body = JSONObject().put("visit_time",ts).put("usertype",1).put("p",encrypted)
+            .put("userid",id.toLong()).toString().toByteArray()
+        val root = call("https://gateway.kugou.com/v3/get_my_info",p,f,body,router="usercenter.kugou.com")
+        if (root.optInt("status", 1) == 0 || root.optInt("error_code", 0) != 0)
+            throw IOException("酷狗账号验证失败")
+        val d = root.optJSONObject("data") ?: throw IOException("酷狗账号资料为空")
+        val reported = d.optString("userid", d.optString("user_id"))
+        if (reported.isNotBlank() && reported != id) throw IOException("酷狗账号资料不匹配")
+        val nickname = sequenceOf("nickname","username","user_name","nick_name").map(d::optString)
+            .firstOrNull { it.isNotBlank() } ?: throw IOException("酷狗未返回认证资料")
+        val avatar = sequenceOf("pic","user_pic","userpic","avatar").map(d::optString).firstOrNull { it.isNotBlank() }.orEmpty()
+        return NeteaseAccountProfile(id,nickname,MusicApi.artworkUrl(avatar),d.optInt("vip_type",d.optInt("is_vip",-1)))
+    }
+    fun match(context: Context, bytes: ByteArray): List<MusicTrack> {
+        require(bytes.size in 1..(12*8000*2))
+        // Anonymous matching uses a stable local device; no cookie is sent for recognition.
+        val p = common(device(context)) + mapOf("fpid" to System.currentTimeMillis().toString(),
+            "area_code" to "1", "include_unpublish" to "1", "useid" to "0", "multi_result" to "1")
+        val root = call("https://gateway.kugou.com/fingerprint.service/v1/music_trackid_mulit",p,emptyMap(),bytes,pcm=true)
+        val rows = root.optJSONArray("data") ?: return emptyList()
+        return (0 until rows.length()).mapNotNull { index ->
+            val x = rows.optJSONObject(index) ?: return@mapNotNull null
+            val id = sequenceOf("hash_128","hash_320","hash_flac","hash_high").map(x::optString)
+                .firstOrNull { it.matches(Regex("[a-fA-F0-9]{32}")) } ?: return@mapNotNull null
+            val title=x.optString("songname"); if(title.isBlank()) return@mapNotNull null
+            val album=x.optJSONArray("album")?.optJSONObject(0)
+            val image=album?.optString("img").orEmpty()
+            val cover=if(image.isNotBlank()) "https://imge.kugou.com/stdmusic/240/$image" else x.optString("union_cover").replace("{size}","240")
+            val extra=JSONObject().put("hash",id).put("albumId",album?.optString("albumid").orEmpty())
+            for(k in listOf("hash_128","hash_320","hash_flac","hash_high")) extra.put(k,x.optString(k))
+            val duration=listOf("timelength_128","timelength_320","timelength_flac","timelength_high").map { x.optLong(it) }.firstOrNull { it>0 } ?: 0L
+            MusicTrack(id,title,x.optString("singername"),Platform.KUGOU,MusicApi.artworkUrl(cover),duration=duration,extra=extra.toString())
+        }
+    }
+}
+
+internal class KugouNativeQr(private val context: Context) : NativeAccountQr {
+    private var device: MutableMap<String,String>? = null
+    private var key = ""
+    private var deadline = 0L
+    override fun create(): Bitmap {
+        val fields = KugouAccountAdapter.device(context); device=fields
+        key=KugouAccountAdapter.create(fields); deadline=SystemClock.elapsedRealtime()+180_000L
+        val url="https://h5.kugou.com/apps/loginQRCode/html/index.html?qrcode="+java.net.URLEncoder.encode(key,"UTF-8")
+        val matrix=QRCodeWriter().encode(url,BarcodeFormat.QR_CODE,512,512)
+        val pixels=IntArray(512*512) { i -> if(matrix[i%512,i/512]) android.graphics.Color.BLACK else android.graphics.Color.WHITE }
+        return Bitmap.createBitmap(pixels,512,512,Bitmap.Config.ARGB_8888)
+    }
+    override fun poll(): NativeAccountQr.Scan {
+        if(SystemClock.elapsedRealtime()>=deadline) return NativeAccountQr.Scan.Expired
+        return KugouAccountAdapter.poll(checkNotNull(device),key)
+    }
+    override fun close() { key=""; device?.clear(); device=null }
+}

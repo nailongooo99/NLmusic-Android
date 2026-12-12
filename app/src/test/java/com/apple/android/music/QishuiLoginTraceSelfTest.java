@@ -44,6 +44,22 @@ public final class QishuiLoginTraceSelfTest {
         check(confirmed.summary().contains("confirmationReported=true"),"confirmation tracked");
         check(confirmed.summary().contains("profileVerified=true"),"profile tracked");
         check(confirmed.summary().contains(" SAVED"),"save tracked");
+        QishuiLoginTrace localSave = new QishuiLoginTrace(0);
+        localSave.add(QishuiLoginTrace.Stage.PROFILE_OK, 10);
+        localSave.add(QishuiLoginTrace.Stage.LOCAL_SAVE_STARTED, 11);
+        localSave.add(QishuiLoginTrace.Stage.LOCAL_SAVE_FAILED, 12, 1, QishuiLoginTrace.Status.NONE);
+        localSave.finish(13);
+        check(localSave.summary().contains("profileVerified=true"), "verified profile retained");
+        check(localSave.summary().contains("LOCAL_SAVE_FAILED code=1"), "specific local save failure");
+        check(!localSave.summary().contains(" LOCAL_FAILURE"), "generic failure does not overwrite save failure");
+        QishuiLoginTrace deferred = new QishuiLoginTrace(0);
+        deferred.add(QishuiLoginTrace.Stage.PROFILE_OK, 10);
+        deferred.add(QishuiLoginTrace.Stage.SIGNER_DEFERRED, 11);
+        deferred.add(QishuiLoginTrace.Stage.SAVED, 12);
+        deferred.finish(13);
+        check(deferred.summary().contains("SIGNER_DEFERRED"), "optional signer deferred");
+        check(deferred.summary().contains(" SAVED"), "account saved without optional signer");
+        check(!deferred.summary().contains(" LOCAL_FAILURE"), "successful save retained");
         QishuiLoginTrace bounded = new QishuiLoginTrace(0);
         for(int i=0;i<100;i++)
             bounded.add(QishuiLoginTrace.Stage.POLL_RESPONSE,i,0,

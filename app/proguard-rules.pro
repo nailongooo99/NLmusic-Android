@@ -26,12 +26,25 @@
 -dontwarn com.caverock.androidsvg.SVGParseException
 -dontwarn pl.droidsonroids.gif.GifDrawable
 
-# Startup-only verifier mitigation. Keep R8 Full for every other class.
-# Keep the small Application boundary intact and prevent installer inlining.
+# Keep emergency path and diagnostic boundaries intact; R8 Full remains enabled for the rest.
 -keep class com.apple.android.music.NLmusicApplication { *; }
--keepclassmembers class com.apple.android.music.RuntimeLog {
-    *** install(...);
-}
--keepclassmembers class com.apple.android.music.CrashReportStore {
-    *** install(...);
-}
+-keep class com.apple.android.music.EmergencyCrashCollector { *; }
+-keep class com.apple.android.music.RecoveryActivity { *; }
+-keep class com.apple.android.music.RuntimeLog { *; }
+-keep class com.apple.android.music.RuntimeLog$* { *; }
+-keep class com.apple.android.music.RuntimeLogBuffer { *; }
+-keep class com.apple.android.music.RuntimeLogText { *; }
+-keep class com.apple.android.music.CrashReportStore { *; }
+-keep class com.apple.android.music.CrashReportStore$* { *; }
+-keep class com.apple.android.music.CrashReportRedaction { *; }
+-keepnames class com.apple.android.music.MainActivity
+
+# Reference recognition JavaScript callback
+-keep class com.apple.android.music.NeteaseFingerprinter$Bridge { *; }
+
+# Vendor native ABI and direct buffer callbacks from CurrentMusicX.
+-keep class com.kugou.common.player.kugouplayer.** { *; }
+-keep class com.netease.cloudmusic.media.audiofx.effects.** { *; }
+-keep class com.netease.cloudmusic.core.mnn.** { *; }
+-keep class io.github.currencortex.music.core.media.KugouPcmBridge { *; }
+-keep class io.github.currencortex.music.core.media.NeteasePcmBridge { *; }

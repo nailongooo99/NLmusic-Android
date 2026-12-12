@@ -27,6 +27,12 @@ import kotlinx.coroutines.launch
 @Composable
 fun UpdateRequiredScreen(manager: UpdateManager, version: String) {
     val scope = rememberCoroutineScope()
+    androidx.compose.runtime.LaunchedEffect(manager) {
+        while (true) {
+            manager.refreshInstallStatus()
+            kotlinx.coroutines.delay(1000L)
+        }
+    }
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(horizontal = 28.dp, vertical = 46.dp),
@@ -77,11 +83,16 @@ fun UpdateRequiredScreen(manager: UpdateManager, version: String) {
             Text("安装包所在目录：手机内部存储 / Download",
                 style = AppTypography.caption1)
             Spacer(Modifier.height(12.dp))
-            AppButton(onClick = { manager.openInstaller() }, modifier = Modifier.fillMaxWidth()) {
-                Text("立即打开安装包")
+            AppButton(onClick = { scope.launch { manager.openInstaller() } }, modifier = Modifier.fillMaxWidth(), enabled = !manager.busy) {
+                Text("提交系统安装")
+            }
+            if (manager.status.contains("系统要求确认安装")) {
+                Spacer(Modifier.height(8.dp))
+                AppButton(onClick = { if (!manager.continueInstallConfirmation()) scope.launch { manager.openInstaller(otherApps = true) } },
+                    modifier = Modifier.fillMaxWidth()) { Text("继续确认安装") }
             }
             Spacer(Modifier.height(8.dp))
-            AppButton(onClick = { manager.openInstaller(otherApps = true) },
+            AppButton(onClick = { scope.launch { manager.openInstaller(otherApps = true) } },
                 modifier = Modifier.fillMaxWidth()) {
                 Text("采用其他方式打开")
             }

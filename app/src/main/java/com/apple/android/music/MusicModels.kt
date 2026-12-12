@@ -180,7 +180,7 @@ data class Preferences(
     val brushBlurStrength: Int = 3,
     val uiStyle: String = "ColorOS流体",
     val columns: Int = 3,
-    val homeGrid: Boolean = false,
+    val homeGrid: Boolean = true,
     val thirdPartyNetworkProtection: Boolean = false,
     val tapHaptics: Boolean = true,
     val floatingBarLabelMode: String = "图标+文本",
@@ -312,7 +312,7 @@ class UserData(context: Context) {
             uiStyle = stringPreference("uiStyle", "ColorOS流体")
                 .takeIf { it in setOf("iOS液态玻璃", "ColorOS流体") } ?: "ColorOS流体",
             columns = intPreference("columns", 3).coerceIn(2, 4),
-            homeGrid = boolPreference("homeGrid", false),
+            homeGrid = boolPreference("homeGrid", true),
             thirdPartyNetworkProtection = boolPreference("thirdPartyNetworkProtection", false),
             tapHaptics = boolPreference("tapHaptics", true),
             floatingBarLabelMode = stringPreference("floatingBarLabelMode", "图标+文本")

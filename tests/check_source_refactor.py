@@ -40,7 +40,7 @@ checks = {
     "provider authorization retained": "qishuiSession()" in source and "entitledStream" in source,
     "startup renderer repair marker": "source_refactor_renderer_guard_v1" in read("MainActivity.kt"),
     "source enable state retained": "disabledSourceUrls" in settings and "sourceEnabled" in engine,
-    "source inspector present": "音源优选" in read("FullPlayer.kt") and "AudioProbe.inspect" in read("SourceInspector.kt"),
+    "source inspector present": "PlayerSourceSpeedRow" in read("FullPlayer.kt") and "音源优选" in read("PlayerSourceSpeedRow.kt") and "AudioProbe.inspect" in read("SourceInspector.kt"),
 }
 for label, ok in checks.items():
     print(("PASS " if ok else "FAIL ") + label)

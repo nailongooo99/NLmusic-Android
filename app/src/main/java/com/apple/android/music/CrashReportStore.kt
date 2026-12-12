@@ -14,36 +14,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.Executors
 
-/** Installs before Activity/Compose/Media3; retains the original Android handler. */
-class NLmusicApplication : Application() {
-    override fun onCreate() {
-        super.onCreate()
-        installRuntimeDiagnostics()
-        installCrashDiagnostics()
-    }
-
-    private fun installRuntimeDiagnostics() {
-        try { RuntimeLog.install(this) }
-        catch (error: LinkageError) { android.util.Log.e("NLmusic", "Runtime diagnostics linkage failure", error) }
-        catch (error: Exception) { android.util.Log.e("NLmusic", "Runtime diagnostics unavailable", error) }
-    }
-
-    private fun installCrashDiagnostics() {
-        try { CrashReportStore.install(this) }
-        catch (error: LinkageError) { android.util.Log.e("NLmusic", "Crash diagnostics linkage failure", error) }
-        catch (error: Exception) { android.util.Log.e("NLmusic", "Crash diagnostics unavailable", error) }
-    }
-}
-
 internal object CrashReportStore {
-    private var installedHandler: Thread.UncaughtExceptionHandler? = null
     @Volatile private var appContext: Context? = null
     private val phaseRevision = AtomicLong(0)
     private val phaseWriteScheduled = AtomicBoolean(false)
     private val phaseWriter = Executors.newSingleThreadExecutor { task ->
         Thread(task, "NLmusic-crash-phase").apply { isDaemon = true }
     }
-    private val capturing = AtomicBoolean(false)
     private val crumbs = ConcurrentLinkedQueue<String>()
     private fun prefs(context: Context) = context.getSharedPreferences("nlmusic_crash_report", Context.MODE_PRIVATE)
     private fun file(context: Context) = AtomicFile(File(context.filesDir, "last_uncaught_crash.txt"))
@@ -51,7 +28,7 @@ internal object CrashReportStore {
     /** Call only with fixed, non-personal diagnostic phase names, never track or account data. */
     fun phase(label: String) {
         if (!label.matches(Regex("[A-Za-z0-9_.-]{1,100}"))) return
-        RuntimeLog.event("phase", label)
+        runCatching { RuntimeLog.event("phase", label) }
         crumbs.add("${Instant.now()} $label")
         while (crumbs.size > 40) crumbs.poll()
         phaseRevision.incrementAndGet()
@@ -83,38 +60,9 @@ internal object CrashReportStore {
     }
 
     @Synchronized fun install(context: Context) {
-        val app = context.applicationContext
-        appContext = app
-        val previous = Thread.getDefaultUncaughtExceptionHandler()
-        if (installedHandler != null && previous === installedHandler) return
-        val handler = Thread.UncaughtExceptionHandler { thread, error ->
-            try {
-                if (capturing.compareAndSet(false, true)) {
-                    try {
-                        runCatching { RuntimeLog.error("crash", "uncaught exception", error) }
-                        capture(app, thread, error)
-                    }
-                    catch (_: Throwable) {
-                        // A small independent file helps when allocation or AtomicFile fails.
-                        runCatching {
-                            val now = System.currentTimeMillis()
-                            File(app.filesDir, "last_uncaught_crash_minimal.txt").writeText(
-                                "$now\nNLmusic ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n" +
-                                    "Process PID=${Process.myPid()}\nCaptured: ${Instant.ofEpochMilli(now)}\n" +
-                                    error.javaClass.name + "\n" + error.stackTrace.take(24).joinToString("\n") { "  at $it" },
-                                Charsets.UTF_8)
-                        }
-                    }
-                }
-            } finally {
-                if (previous != null) previous.uncaughtException(thread, error)
-                else { Process.killProcess(Process.myPid()); kotlin.system.exitProcess(10) }
-            }
-        }
-        val first = installedHandler == null
-        Thread.setDefaultUncaughtExceptionHandler(handler)
-        installedHandler = handler
-        phase(if (first) "application.start" else "application.crash_handler_restored")
+        if (appContext != null) return
+        appContext = context.applicationContext
+        phase("application.start")
     }
 
     private fun device(context: Context): String = buildString {
@@ -126,42 +74,6 @@ internal object CrashReportStore {
         appendLine("Process: ${Application.getProcessName()} (pid=${Process.myPid()})")
         val runtime = Runtime.getRuntime()
         appendLine("Java heap: free=${runtime.freeMemory()} total=${runtime.totalMemory()} max=${runtime.maxMemory()}")
-    }
-
-    private fun capture(context: Context, thread: Thread, error: Throwable) {
-        val time = System.currentTimeMillis()
-        val details = buildString {
-            append(device(context))
-            appendLine("Captured: ${Instant.ofEpochMilli(time)}")
-            appendLine("Thread: ${thread.name} (#${thread.id})")
-            appendLine("Exception chain / stack frames (redacted):")
-            val visited = java.util.IdentityHashMap<Throwable, Boolean>()
-            fun trace(e: Throwable, level: Int, prefix: String) {
-                if (level > 12 || visited.size >= 32 || visited.put(e, true) != null || length > 110_000) return
-                // Exception messages can contain account or user content. Keep type and frames only.
-                appendLine("$prefix${e.javaClass.name}")
-                // Diagnostic JVM-generated structural messages are useful after R8.
-                if (e is IndexOutOfBoundsException || e is ClassCastException || e is NoSuchMethodError ||
-                    e is NoClassDefFoundError || e is VerifyError || e is OutOfMemoryError) {
-                    e.message?.take(320)?.let { appendLine("  detail: ${CrashReportRedaction.clean(it)}") }
-                }
-                e.stackTrace.take(160).forEach { appendLine("  at $it") }
-                e.suppressed.take(4).forEach { trace(it, level + 1, "Suppressed: ") }
-                e.cause?.let { trace(it, level + 1, "Caused by: ") }
-            }
-            trace(error, 0, "")
-            appendLine("Recent application diagnostic events (in memory):")
-            RuntimeLog.recentInMemory(40).forEach { appendLine(it) }
-            appendLine("Recent non-personal phases:")
-            crumbs.toList().takeLast(40).forEach { appendLine(it) }
-            appendLine("User credentials, arbitrary exception messages, track names and network payloads omitted. Structural JVM error detail may be included.")
-        }
-        val store = file(context)
-        val output = store.startWrite()
-        try {
-            output.write(("$time\n" + CrashReportRedaction.clean(details)).toByteArray(Charsets.UTF_8))
-            store.finishWrite(output)
-        } catch (failure: Throwable) { store.failWrite(output); throw failure }
     }
 
     data class Pending(val timestamp: Long, val text: String)

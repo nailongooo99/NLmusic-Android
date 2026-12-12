@@ -127,6 +127,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        runCatching { DeveloperOverlay.resumed(this) }
         CrashReportStore.install(applicationContext)
         CrashReportStore.phase("activity.resume")
         runCatching { DesktopLyricBackdrop.foreground(window) }
@@ -134,6 +135,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        DeveloperOverlay.pause(this)
         runCatching { DesktopLyricBackdrop.background(window) }
         super.onPause()
     }
@@ -158,13 +160,17 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        if (!isChangingConfigurations) ActivityAnalytics.endSession()
+        if (!isChangingConfigurations) {
+            DeveloperOverlay.hide()
+            ActivityAnalytics.endSession()
+        }
         super.onDestroy()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        CrashReportStore.install(applicationContext)
+        runCatching { RuntimeLog.install(applicationContext) }
+        runCatching { CrashReportStore.install(applicationContext) }
         CrashReportStore.phase("activity.create")
         // Respect the saved COUI preference, including service-retained UserData.
         // Independent boot marker: catches interrupted intro/first-screen composition,
@@ -201,9 +207,11 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
         )
         setContent {
-            NailongApplication(rootViewModel, onFirstScreenStable = {
-                if (bootPending && AppStartupGuard.finish(glassStore)) bootPending = false
-            })
+            FoldWindowHost {
+                NailongApplication(rootViewModel, onFirstScreenStable = {
+                    if (bootPending && AppStartupGuard.finish(glassStore)) bootPending = false
+                })
+            }
         }
     }
 }
@@ -400,7 +408,7 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
     }
 
     val colorOsStyle = user.settings.uiStyle == "ColorOS流体"
-    val liquidGlassEnabled = !colorOsStyle && user.settings.liquidGlassEnabled &&
+    val liquidGlassEnabled = !DebugRender.disableMaterial && !colorOsStyle && user.settings.liquidGlassEnabled &&
         MusicRuntime.glassStartupReady && !MusicRuntime.glassCompatibilityFallback
     // Load the music/settings shell using the opaque Glasmio material first. Only after
     // the root route exists and frames have passed do we opt into expensive refraction.
@@ -427,7 +435,7 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
         }
     }
 
-    val couiBlurEnabled = colorOsStyle && user.settings.couiBlurEnabled &&
+    val couiBlurEnabled = !DebugRender.disableMaterial && colorOsStyle && user.settings.couiBlurEnabled &&
         MusicRuntime.couiBlurReady && !MusicRuntime.couiCompatibilityFallback &&
         !MusicRuntime.startupCompatibilityFallback &&
         io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported()
@@ -481,12 +489,13 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
         }
     }
     val baseDensity = LocalDensity.current
-    val scaledDensity = remember(baseDensity, user.settings.uiScalePercent) {
-        Density(baseDensity.density * (user.settings.uiScalePercent / 100f), baseDensity.fontScale)
+    val uiScale = DebugRender.uiScale.takeIf { it > 0 } ?: user.settings.uiScalePercent
+    val scaledDensity = remember(baseDensity, uiScale) {
+        Density(baseDensity.density * (uiScale / 100f), baseDensity.fontScale)
     }
     // Observe on the Initial pass so child scrolls/sliders still receive their gestures.
     // No pointer is consumed here; streaming audio and local UI never wait on network.
-    val refreshPreference = user.settings.refreshRateHz
+    val refreshPreference = DebugRender.refresh.takeIf { it >= 0 } ?: user.settings.refreshRateHz
     val refreshStatus = rememberAppRefreshRate(refreshPreference)
     val requestedRate by remember(refreshStatus) { derivedStateOf { refreshStatus.value.requested } }
     val touchGate = Modifier.fillMaxSize().appFrameRate(requestedRate).pointerInput(Unit) {
@@ -549,7 +558,7 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
                     liquidGlassEnabled = liquidGlassEnabled,
                     reduceTransparency = !liquidGlassEnabled,
                     // Level 0 is the upstream Glasmio look, with unchanged shader parameters.
-                    blurMultiplier = 1f + user.settings.glassClarityLevel.coerceIn(0, 4) * 0.35f,
+                    blurMultiplier = 1f + (DebugRender.glassClarity.takeIf { it >= 0 } ?: user.settings.glassClarityLevel).coerceIn(0, 4) * 0.35f,
                 ),
             ) {
                 val canvasColor = LocalGlassColors.current.groupedBackground
@@ -597,7 +606,21 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         catch (error: LinkageError) { RuntimeLog.error("startup.download", "Download dependency unavailable", error) }
     }
     val colorOsStyle = LocalColorOsFluidStyle.current
-    val accountVault = remember(context.applicationContext) { MusicAccountVault(context.applicationContext) }
+    val accountVaultState by produceState<MusicAccountVault?>(null, context.applicationContext) {
+        value = withContext(Dispatchers.IO) {
+            androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+                MusicAccountVault(context.applicationContext)
+            }
+        }
+    }
+    val accountVault = accountVaultState ?: run {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("正在加载账号…") }
+        return
+    }
+    var recognitionVisible by remember { mutableStateOf(false) }
+    if (recognitionVisible) RecognitionDialog(player,
+        onPlay = { MusicRuntime.playOrResolve(context.applicationContext,it) },
+        onClose = { recognitionVisible=false })
     val accountSummaries = accountVault.accounts()
     val qqAccountCookie = accountSummaries.firstOrNull {
         it.provider == MusicAccountProvider.QQ && it.enabled && it.neteaseProfile != null
@@ -613,7 +636,10 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     }?.let { accountVault.sessionCookie(MusicAccountProvider.NETEASE) }
     // Retained Activity handles orientation updates, so portrait/landscape navigation
     // can animate instead of jumping between two newly-created Compose trees.
-    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val fold = LocalNLFold.current
+    val landscape = fold?.separating != true &&
+        (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE ||
+            (fold.posture == Posture.Flat && LocalConfiguration.current.screenWidthDp >= 600))
     var tab by rememberSaveable { mutableStateOf("home") }
     LaunchedEffect(tab) { if (tab !in setOf("home", "brush", "mine", "settings")) tab = "home" }
     var qishuiModes by remember(qishuiAccountCookie) { mutableStateOf(QISHUI_BASE_MODES) }
@@ -1162,7 +1188,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
 
     // Gate live refraction during movement as well as hidden pages. Restore it
     // after the existing idle/debounce gate, without changing the saved theme.
-    val motionAllowed by rememberPageMotionAllowed(activeState) {
+    val settledMotionAllowed by rememberPageMotionAllowed(activeState) {
         val search = searchProgress.value
         val compact = navScroll.compactProgress.value
         !MusicRuntime.isForeground || playerExpanded || launchOverlayVisible ||
@@ -1171,6 +1197,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     }
     // Preserve visibility and startup protection; user/theme and GPU safety gates
     // remain in the configured appearance and LocalCouiBlurEnabled.
+    val motionAllowed = settledMotionAllowed && !DebugRender.pauseDecoration
     val materialAllowed = MusicRuntime.isForeground && !playerExpanded && !launchOverlayVisible
     val configuredAppearance = LocalGlassAppearance.current
     val glassCaptureAllowed = GlassRenderPolicy.liveCapture(
@@ -1179,7 +1206,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         if (glassCaptureAllowed) configuredAppearance else configuredAppearance.copy(
             liquidGlassEnabled = false, reduceTransparency = true)
     }
-    val pageCouiBlur = LocalCouiBlurEnabled.current && materialAllowed
+    val pageCouiBlur = LocalCouiBlurEnabled.current && materialAllowed && motionAllowed
     // Only the page itself is recorded. The navigation bar, mini-player and floating search
     // must be sibling overlays, NEVER descendants of their own backdrop source.
     // COUI uses its own blur capture; Glasmio layers exist only for Glasmio mode.
@@ -1245,10 +1272,12 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     ) {
     // Keep the page composed and measured for back navigation/shared artwork. Once
     // the opaque player has completed its entrance, omit underlying display-list replay.
-    Box(Modifier.fillMaxSize().drawWithContent {
+    FoldMainLayout(Modifier.fillMaxSize().drawWithContent {
         val covered = playerExpanded && fullPlayerVisibility.currentState &&
             fullPlayerVisibility.targetState && fullPlayerVisibility.isIdle
         if (!covered) drawContent()
+    }, secondary = {
+        if (!playerExpanded) FoldCompanionPane(player,user,onExpand={playerExpanded=true})
     }) {
     AppFloatingSearch(
         active = searchActive,
@@ -1451,6 +1480,9 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 }
                             } else if (screen.key == destination.key && screen.collection == null &&
                                 screen.secondary == null && screen.tab == "home") {
+                                AppToolbarIconButton(onClick = { recognitionVisible = true }) {
+                                    AppIcon("waveform", "听歌识曲", size = 20.dp)
+                                }
                                 CollectionDisplayMenu(user)
                                 PlatformSelector(platform) {
                                     platform = it
@@ -1902,8 +1934,9 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         visibilityState = fullPlayerVisibility,
         artworkTransitionActive = sharedArtworkFlightActive,
         onArtworkBoundsChanged = { bounds -> playerArtworkBounds.value = bounds })
-    PlayerArtworkFlight(player.track, playerExpanded, miniArtworkBounds, playerArtworkBounds,
+    if (fold?.separating != true) PlayerArtworkFlight(player.track, playerExpanded, miniArtworkBounds, playerArtworkBounds,
         onActiveChanged = { sharedArtworkFlightActive = it })
+    else SideEffect { sharedArtworkFlightActive = false }
     if (tab == "mine" && collection == null && secondary == null && !searchActive && !playerExpanded && !importDialog) {
         duplicateReview?.let { scan ->
             LibraryDuplicateDialog(scan.duplicates, onDismiss = { duplicateReview = null }, onConfirm = {

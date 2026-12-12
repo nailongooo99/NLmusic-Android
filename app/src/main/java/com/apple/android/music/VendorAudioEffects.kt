@@ -1,0 +1,266 @@
+package com.apple.android.music
+
+import android.content.Context
+import android.media.AudioManager
+import android.media.AudioDeviceInfo
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import io.github.currencortex.music.core.media.*
+import io.github.currencortex.music.data.effects.*
+import kotlinx.coroutines.*
+import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
+import java.util.zip.ZipInputStream
+import org.json.JSONObject
+
+internal enum class VendorEffect(val label:String){
+    NONE("关闭音效"), VIPER("蝰蛇音效"), BLACK("黑钻蝰蛇"), PLUS("3D 丽音 Plus"),
+    DTS("DTS 音效"), LIVE("Livehouse"), VINYL("黑胶音效"), EQ("十段均衡器"),
+    NETEASE("网易云智能音效")
+}
+internal object VendorAudioEffects{
+    private data class Selection(val choice:VendorEffect,val kg:KugouOriginalPreset?=null,val wy:NeteaseOriginalPreset?=null)
+    @Volatile private var selection=Selection(VendorEffect.NONE)
+    var selected by mutableStateOf(VendorEffect.NONE)
+        private set
+    var status by mutableStateOf("原始 PCM")
+        private set
+    private val handler=Handler(Looper.getMainLooper())
+    fun kugou(platform:Platform):KugouOriginalPreset?=if(platform in setOf(Platform.KUGOU,Platform.NETEASE)) selection.kg else null
+    fun netease(platform:Platform):NeteaseOriginalPreset?=if(platform in setOf(Platform.KUGOU,Platform.NETEASE)) selection.wy else null
+    fun failed(preset:Any?,message:String){
+        if(preset==null)return
+        handler.post{
+            val current=selection
+            if(current.kg===preset||current.wy===preset){
+                selection=Selection(VendorEffect.NONE);selected=VendorEffect.NONE
+                status="$message；已旁路原始 PCM"
+                RuntimeLog.event("audiofx","vendor processor failed")
+            }
+        }
+    }
+    @Volatile private var notifiedPreset:Any?=null
+    fun processing(preset:Any){
+        if (notifiedPreset === preset) return
+        notifiedPreset=preset
+        handler.post{
+            if(selection.kg===preset||selection.wy===preset)status="原版 JNI 正在实时处理 PCM"
+        }
+    }
+    fun supported()=VendorEffectAssets.supported()
+    private fun isSpeaker(context:Context):Boolean{
+        val manager=context.getSystemService(AudioManager::class.java)
+        return manager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.none{
+            it.type in setOf(AudioDeviceInfo.TYPE_WIRED_HEADPHONES,AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,AudioDeviceInfo.TYPE_BLE_HEADSET,AudioDeviceInfo.TYPE_USB_HEADSET)
+        } ?: true
+    }
+    private fun md5(bytes:ByteArray)=MessageDigest.getInstance("MD5").digest(bytes).joinToString(""){"%02x".format(it.toInt() and 255)}
+    private fun bounded(file:File,max:Int):ByteArray{
+        require(file.isFile && file.length() in 1..max.toLong()){"缺少原版授权资源：${file.name}"}
+        return file.readBytes()
+    }
+    private fun optionalDir(context:Context)=context.getDir("nlmusic-fx-authorized",Context.MODE_PRIVATE)
+    private fun file(context:Context,name:String,expected:String?=null,max:Int=32*1024*1024):File{
+        val file=File(optionalDir(context),name)
+        val bytes=bounded(file,max)
+        if(expected!=null)require(md5(bytes)==expected){"原版组件校验失败：$name"}
+        return file
+    }
+    /** Import from an explicitly selected ZIP. Only declared resource names are accepted.
+     * Executable components are pinned to the CurrentMusicX reference hashes. */
+    suspend fun importAuthorized(context:Context,uri:Uri)=withContext(Dispatchers.IO){
+        require(uri.scheme=="content")
+        val dest=optionalDir(context)
+        val allowed=mapOf(
+            "c3ef2115c4229eb4dc8c6b76b55bd7c5.so" to "c3ef2115c4229eb4dc8c6b76b55bd7c5",
+            "c35f04a6419530c9b727ea7de0d4daa8.lic" to "c35f04a6419530c9b727ea7de0d4daa8",
+            "libMNN_dl.so" to "70dc92cad0405acc252427bb44a08b6b",
+            "09b291e3fc3f929df4bef78096f4b5e0.zip" to "09b291e3fc3f929df4bef78096f4b5e0",
+            "livehouse.xml" to null,"livehouse.zip" to null
+        )
+        val staging=File(dest,"staging-${System.nanoTime()}").apply{mkdirs()}
+        try{
+            val input=context.contentResolver.openInputStream(uri)?:error("无法读取授权资源")
+            var total=0L;var imported=0
+            ZipInputStream(input).use{zip->
+                var entries=0
+                while(true){
+                    ensureActive()
+                    val entry=zip.nextEntry?:break
+                    require(++entries<=128)
+                    val name=entry.name
+                    if(!entry.isDirectory && name in allowed){
+                        val tmp=File(staging,name)
+                        require(!tmp.exists())
+                        tmp.outputStream().use{out->
+                            val buf=ByteArray(32768)
+                            while(true){ensureActive();val n=zip.read(buf);if(n<0)break
+                                total+=n;require(total<=160L*1024*1024)
+                                out.write(buf,0,n)
+                            }
+                            out.fd.sync()
+                        }
+                        val data=bounded(tmp,128*1024*1024)
+                        allowed[name]?.let{require(md5(data)==it){"授权资源校验不符：$name"}}
+                        if(name.startsWith("livehouse")) KugouCreativeCoreParser.parseXmlOrZip(data)
+                        require(tmp.setReadOnly())
+                        imported++
+                    }
+                    zip.closeEntry()
+                }
+            }
+            require(imported>0){"压缩包内未找到受支持的授权资源"}
+            for(tmp in staging.listFiles().orEmpty()){
+                val target=File(dest,tmp.name)
+                if(target.exists())check(target.delete())
+                check(tmp.renameTo(target))
+            }
+        }finally{staging.deleteRecursively()}
+    }
+    private fun plusModel(context:Context):File{
+        val archive=file(context,"09b291e3fc3f929df4bef78096f4b5e0.zip","09b291e3fc3f929df4bef78096f4b5e0",128*1024*1024)
+        val root=File(optionalDir(context),"model-v2").apply{mkdirs()}
+        // The whole model archive is pinned; paths are confined and every manifest file is checked.
+        ZipInputStream(archive.inputStream()).use{zip->
+            var total=0L;var entries=0
+            while(true){
+                val e=zip.nextEntry?:break
+                require(++entries<=256)
+                val target=File(root,e.name).canonicalFile
+                require(target.path.startsWith(root.canonicalPath+File.separator))
+                if(e.isDirectory)target.mkdirs()
+                else{
+                    target.parentFile?.mkdirs()
+                    target.outputStream().use{out->
+                        val buf=ByteArray(32768)
+                        while(true){val n=zip.read(buf);if(n<0)break;total+=n;require(total<=256L*1024*1024);out.write(buf,0,n)}
+                    }
+                }
+                zip.closeEntry()
+            }
+        }
+        val manifest=JSONObject(bounded(File(root,"manifest.json"),1024*1024).toString(Charsets.UTF_8))
+        require(manifest.optInt("version")>0)
+        val files=manifest.getJSONObject("files")
+        var first:File?=null
+        for(key in files.keys()){
+            val target=File(root,key).canonicalFile
+            require(target.path.startsWith(root.canonicalPath+File.separator))
+            require(md5(bounded(target,128*1024*1024))==files.getString(key))
+            if(first==null)first=target
+        }
+        return checkNotNull(first){"原版模型清单为空"}
+    }
+    suspend fun choose(context:Context,choice:VendorEffect,eq:KugouSoundEffect=KugouSoundEffect.EQ_POP){
+        val prepared=withContext(Dispatchers.IO){
+            if(choice==VendorEffect.NONE)return@withContext Selection(choice)
+            check(supported()){"原版组件仅支持已知 ARM64 / 4KiB 页环境"}
+            if(choice==VendorEffect.NETEASE){
+                NeteaseEngineLibraries.prepare(context)
+                return@withContext Selection(choice,wy=NeteaseEngineLibraries.smartPreset())
+            }
+            KugouEngineLibraries.prepare(context)
+            val speaker=isSpeaker(context)
+            val effect=when(choice){
+                VendorEffect.VIPER->KugouSoundEffect.SPATIAL_3D
+                VendorEffect.BLACK->KugouSoundEffect.BLACK_DIAMOND
+                VendorEffect.PLUS->KugouSoundEffect.STEREO_3D_PLUS
+                VendorEffect.DTS->KugouSoundEffect.DTS_THEATER
+                VendorEffect.LIVE->KugouSoundEffect.LIVEHOUSE
+                VendorEffect.VINYL->KugouSoundEffect.VINYL_LP
+                VendorEffect.EQ->eq
+                else->error("unsupported")
+            }
+            val original=when(choice){
+                VendorEffect.VIPER->KugouOriginalPreset(effect,speaker,
+                    KugouVpfParser.parseCommands(VendorEffectAssets.file("3d_spatial_lower.vpf").readBytes(),preferFreestyle=speaker))
+                VendorEffect.BLACK->KugouOriginalPreset(effect.id,effect.displayName,effect.privilege,effect,speaker,
+                    v4aIrsPath=VendorEffectAssets.file(if(speaker)"viper_blackdiamond.irs" else "viper_blackdiamond_headset.irs").absolutePath)
+                VendorEffect.PLUS->KugouOriginalPreset(effect.id,effect.displayName,effect.privilege,effect,speaker,
+                    liyinPlusModelPath=plusModel(context).absolutePath,
+                    liyinPlusMnnPath=file(context,"libMNN_dl.so","70dc92cad0405acc252427bb44a08b6b").absolutePath,
+                    liyinPlusSAudioPath=VendorEffectAssets.file("libSAudio.so").absolutePath)
+                VendorEffect.DTS->{
+                    val library=file(context,"c3ef2115c4229eb4dc8c6b76b55bd7c5.so","c3ef2115c4229eb4dc8c6b76b55bd7c5")
+                    val license=file(context,"c35f04a6419530c9b727ea7de0d4daa8.lic","c35f04a6419530c9b727ea7de0d4daa8")
+                    KugouEngineLibraries.prepareDts(library)
+                    KugouOriginalPreset(effect.id,effect.displayName,effect.privilege,effect,speaker,
+                        dtsMode=checkNotNull(KugouSoundEffect.dtsModeForCode("C4")),dtsLicense=license.readBytes())
+                }
+                VendorEffect.LIVE->{
+                    val config=File(optionalDir(context),"livehouse.xml").takeIf{it.isFile}?:File(optionalDir(context),"livehouse.zip")
+                    KugouOriginalPreset(effect.id,effect.displayName,effect.privilege,effect,speaker,
+                        creativeCore=KugouCreativeCoreParser.parseXmlOrZip(bounded(config,8*1024*1024)))
+                }
+                else->KugouOriginalPreset(effect,speaker)
+            }
+            Selection(choice,kg=original)
+        }
+        selection=prepared;selected=choice
+        status=if(choice==VendorEffect.NONE)"原始 PCM" else "组件已就绪，等待 PCM 处理回调"
+    }
+}
+
+@Composable
+internal fun VendorEffectsDialog(onClose:()->Unit){
+    val context=LocalContext.current.applicationContext
+    val scope=rememberCoroutineScope()
+    var busy by remember{mutableStateOf(false)}
+    var notice by remember{mutableStateOf("")}
+    var eq by remember{mutableStateOf(KugouSoundEffect.EQ_POP)}
+    fun apply(choice:VendorEffect){
+        if(busy)return
+        busy=true
+        scope.launch{
+            try{VendorAudioEffects.choose(context,choice,eq);notice=VendorAudioEffects.status}
+            catch(c:CancellationException){throw c}
+            catch(e:Exception){notice=e.message?.take(150)?:"原生音效准备失败";RuntimeLog.error("audiofx","prepare failed",e)}
+            catch(e:LinkageError){notice="原生库或设备 ABI 不兼容";RuntimeLog.error("audiofx","link failed",e)}
+            finally{busy=false}
+        }
+    }
+    val importer=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        if(uri!=null&&!busy){
+            busy=true
+            scope.launch{
+                try{VendorAudioEffects.importAuthorized(context,uri);notice="授权资源已导入，请重新选择音效"}
+                catch(c:CancellationException){throw c}
+                catch(e:Exception){notice=e.message?.take(150)?:"资源导入失败"}
+                finally{busy=false}
+            }
+        }
+    }
+    AppAlertDialog(onDismissRequest={if(!busy)onClose()},title="音效选择",message="原版 JNI PCM 引擎 · 本次运行记忆"){
+        Column(Modifier.fillMaxWidth().heightIn(max=480.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            InfoNote(VendorAudioEffects.status)
+            if(!VendorAudioEffects.supported())InfoNote("设备不满足 ARM64 / 4KiB 内存页条件；为防止原版厂商库崩溃，保留原始音频。")
+            for(choice in VendorEffect.entries){
+                AppButton(modifier=Modifier.fillMaxWidth(),enabled=!busy&&(VendorAudioEffects.supported()||choice==VendorEffect.NONE),
+                    onClick={apply(choice)}){
+                    Text(choice.label+if(VendorAudioEffects.selected==choice)" ✓" else "")
+                }
+            }
+            AppListRow("十段均衡器预设",detail=eq.displayName)
+            KugouSoundEffect.entries.filter{it.category==KugouEffectCategory.EQUALIZER}.forEach{preset->
+                AppListRow(preset.displayName,detail=if(eq==preset)"已选" else null,onClick={eq=preset;apply(VendorEffect.EQ)})
+            }
+            InfoNote("蝰蛇音效使用参考项目随附原版空间 VPF；3D 丽音 Plus、DTS、Livehouse 需要另外获得原版模型、许可证或配置。仅导入已获授权的资源，不替代平台权益校验。")
+            AppButton(modifier=Modifier.fillMaxWidth(),enabled=!busy,onClick={importer.launch(arrayOf("application/zip","application/octet-stream"))}){Text("导入原版授权资源 ZIP")}
+            if(notice.isNotBlank())InfoNote(notice)
+            AppButton(modifier=Modifier.fillMaxWidth(),enabled=!busy,onClick=onClose){Text("关闭")}
+        }
+    }
+}

@@ -70,6 +70,7 @@ internal object AudioHeader {
             }
         } else if (starts(offset, "OggS")) format = "Ogg"
         else if (starts(offset + 4, "ftyp")) format = "MP4/M4A"
+        else if (starts(0, "#EXTM3U") && header.decodeToString().contains("#EXT-X-")) format = "HLS"
         else if (starts(offset, "MAC ")) { format = "APE"; lossless = true }
         else if (offset + 4 <= header.size && u(offset) == 255 && (u(offset + 1) and 0xe0) == 0xe0) {
             val layer = (u(offset + 1) shr 1) and 3
@@ -142,7 +143,8 @@ internal object AudioProbe {
             // No account cookies or signer credentials are ever sent to an arbitrary script CDN.
             val request = Request.Builder().url(uri).header("Range", "bytes=0-${LIMIT - 1}")
                 .header("Accept-Encoding", "identity").build()
-            SourceTransport.client(5_000, 8_000, redirects = true).newCall(request).execute().use { response ->
+            SourceTransport.client(5_000, 8_000, redirects = true).newBuilder()
+                .callTimeout(10, java.util.concurrent.TimeUnit.SECONDS).build().newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@withContext null
                 val size = if (response.code == 206) response.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
                     else response.header("Content-Length")?.toLongOrNull()

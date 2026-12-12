@@ -63,6 +63,7 @@ import javax.crypto.spec.GCMParameterSpec
 internal enum class MusicAccountProvider(val id: String, val title: String) {
     NETEASE("netease", "网易云音乐"),
     QQ("qq", "QQ音乐"),
+    KUGOU("kugou", "酷狗音乐"),
     QISHUI("qishui", "汽水音乐"),
 }
 
@@ -279,13 +280,13 @@ internal class MusicAccountVault(private val context: Context) {
         val nextSigner = when (enableDefaultSigner) {
             false -> null
             null -> matching
-            true -> matching ?: run {
+            true -> matching ?: runCatching {
                 val device = QishuiProvider.localReportingDevice(context)?.first
-                    ?: throw AccountLoginError("汽水登录设备标识缺失，请重新扫码")
+                    ?: throw IllegalStateException("missing local device")
                 val bundled = QishuiSignerConfig.bundledPublicToken(QishuiSignerConfig.PUBLIC_ENDPOINT)
-                check(QishuiSignerConfig.validToken(bundled)) { "默认客户端配置无效" }
+                check(QishuiSignerConfig.validToken(bundled) && QishuiSignerConfig.validDevice(device))
                 QishuiSignerConfig(QishuiSignerConfig.PUBLIC_ENDPOINT, bundled, profile.id, device)
-            }
+            }.onFailure { RuntimeLog.error("account.qishui", "optional signer configuration failed", it) }.getOrNull()
         }
         records[provider] = Record(cookie, true, profile.nickname.ifBlank { "已验证账号" }, profile)
         signerConfig = nextSigner
@@ -330,7 +331,7 @@ internal class MusicAccountVault(private val context: Context) {
     }
 
     fun saveAdditionalAccount(provider: MusicAccountProvider, credential: String, profile: NeteaseAccountProfile) {
-        require(provider == MusicAccountProvider.QQ)
+        require(provider in setOf(MusicAccountProvider.QQ, MusicAccountProvider.KUGOU))
         require(credential.length <= 40_000 && !credential.contains('\n') && !credential.contains('\r'))
         require(profile.id.isNotBlank() && profile.id != "0")
         val previous = records[provider]
@@ -414,7 +415,7 @@ internal class MusicAccountVault(private val context: Context) {
             val list = json.optJSONArray("accounts") ?: JSONArray()
             for (index in 0 until list.length()) {
                 val item = list.optJSONObject(index) ?: continue
-                if (item.optString("provider") in setOf("kuwo", "kugou")) { retiredProvider = true; continue }
+                if (item.optString("provider") == "kuwo") { retiredProvider = true; continue }
                 val provider = MusicAccountProvider.entries.firstOrNull { it.id == item.optString("provider") } ?: continue
                 val cookie = item.optString("cookie").takeIf { it.isNotBlank() && it.length <= 40_000 } ?: continue
                 val profile = item.optJSONObject("profile")?.let({ NeteaseAccountProfile.fromJson(it) })
@@ -469,7 +470,7 @@ internal class MusicAccountVault(private val context: Context) {
         } else null
         signerActive = activeSigner != null
         additionalCredentials = records.filter { (provider, record) ->
-            provider == MusicAccountProvider.QQ &&
+            provider in setOf(MusicAccountProvider.QQ, MusicAccountProvider.KUGOU, MusicAccountProvider.NETEASE) &&
                 record.enabled && record.profile != null
         }.mapValues { it.value.cookie }
         state.clear()
@@ -489,6 +490,7 @@ internal fun AccountSettingsScreen(
     collapse: () -> Float,
 ) {
     var loginProvider by remember { mutableStateOf<MusicAccountProvider?>(null) }
+    var cookieProvider by remember { mutableStateOf<MusicAccountProvider?>(null) }
     var qishuiSignerChoice by remember { mutableStateOf<Boolean?>(null) }
     var showWelfare by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
@@ -504,13 +506,14 @@ internal fun AccountSettingsScreen(
     LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding,
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { LargeTitle("账号设置", collapse) }
-        item { InfoNote("网易云、QQ、汽水提供应用内二维码登录；账号验证后由 Android Keystore 加密保存。") }
+        item { InfoNote("网易云、QQ、酷狗、汽水支持应用内扫码；网易云、QQ、酷狗支持 Cookie 登录。验证后由 Android Keystore 加密保存。") }
         items(accounts, key = { it.provider.id }) { account ->
             val profile = account.neteaseProfile
             val accountPlatform = when (account.provider) {
                 MusicAccountProvider.NETEASE -> Platform.NETEASE
                 MusicAccountProvider.QISHUI -> Platform.QISHUI
                 MusicAccountProvider.QQ -> Platform.QQ
+                MusicAccountProvider.KUGOU -> Platform.KUGOU
             }
             val accountInfo = profile?.let {
                 "${it.nickname} · " + when {
@@ -557,6 +560,8 @@ internal fun AccountSettingsScreen(
                 AppSwitchPreference(title = { Text("启用${account.provider.title}账号", softWrap = true) },
                     checked = account.enabled, isEnabled = account.hasSession,
                     onCheckedChange = { vault.setEnabled(account.provider, it) })
+                if (account.provider != MusicAccountProvider.QISHUI)
+                    AppListRow("Cookie 登录", onClick = { cookieProvider = account.provider })
                 if (account.provider == MusicAccountProvider.QISHUI) {
                     AppListRow("汽水天天送会员", subtitle = "查看平台活动状态及领取资格",
                         onClick = { showWelfare = true })
@@ -588,6 +593,10 @@ internal fun AccountSettingsScreen(
         item { InfoNote("汽水登录若触发额外安全验证，请按平台官方提示完成；整曲及会员音质必须由平台认可的播放授权链路提供。") }
         if (vault.combinedLibrary.status.isNotBlank()) item { InfoNote(vault.combinedLibrary.status) }
         if (notice.isNotBlank()) item { InfoNote(notice) }
+    }
+    cookieProvider?.let { provider ->
+        CookieAccountDialog(provider, vault, onSaved = { notice = it; cookieProvider = null },
+            onClose = { cookieProvider = null })
     }
     if (showWelfare) QishuiWelfareDialog { showWelfare = false }
     if (showSignerInfo) {
@@ -686,7 +695,7 @@ internal fun AccountSettingsScreen(
                 onSaved = { notice = it; loginProvider = null; qishuiSignerChoice = null },
                 onClose = { loginProvider = null; qishuiSignerChoice = null })
         }
-        else if (provider == MusicAccountProvider.QQ)
+        else if (provider == MusicAccountProvider.QQ || provider == MusicAccountProvider.KUGOU)
             AdditionalNativeQRDialog(provider, vault, onSaved = { notice = it; loginProvider = null },
                 onClose = { loginProvider = null })
 
@@ -903,10 +912,31 @@ private fun QishuiQRLoginDialog(vault: MusicAccountVault, enableDefaultSigner: B
                     }
                     is QishuiProvider.Login.State.Confirmed -> {
                         currentCoroutineContext().ensureActive()
-                        vault.saveQishuiAccount(phase.cookie, phase.profile, enableDefaultSigner)
+                        record(QishuiLoginTrace.Stage.LOCAL_SAVE_STARTED)
+                        try {
+                            vault.saveQishuiAccount(phase.cookie, phase.profile, enableDefaultSigner)
+                        } catch (error: Exception) {
+                            val code = when (error) {
+                                is java.security.GeneralSecurityException -> 1
+                                is IllegalArgumentException -> 2
+                                is IllegalStateException -> 3
+                                is java.io.IOException -> 4
+                                else -> 9
+                            }
+                            trace.add(QishuiLoginTrace.Stage.LOCAL_SAVE_FAILED,
+                                android.os.SystemClock.elapsedRealtime(), code, QishuiLoginTrace.Status.NONE)
+                            RuntimeLog.error("account.qishui", "verified account local save failed code=$code", error)
+                            status = "汽水账号已通过平台验证，但本机加密保存失败（$code）。请复制诊断记录后重试。"
+                            return@LaunchedEffect
+                        }
+                        if (enableDefaultSigner && !vault.signerEnabled())
+                            record(QishuiLoginTrace.Stage.SIGNER_DEFERRED)
                         record(QishuiLoginTrace.Stage.SAVED)
-                        onSaved(if (enableDefaultSigner) "汽水账号已验证，SodaM 签名器已启用"
-                            else "汽水音乐账号已验证并加密保存在本机")
+                        onSaved(when {
+                            enableDefaultSigner && vault.signerEnabled() -> "汽水账号已验证，SodaM 签名器已启用"
+                            enableDefaultSigner -> "汽水账号已保存；签名器配置暂不可用，可在账号设置重新启用"
+                            else -> "汽水音乐账号已验证并加密保存在本机"
+                        })
                         return@LaunchedEffect
                     }
                 }
@@ -920,6 +950,7 @@ private fun QishuiQRLoginDialog(vault: MusicAccountVault, enableDefaultSigner: B
         catch (error: Exception) {
             // Never log response bodies, credentials, URLs, or exception messages.
             record(QishuiLoginTrace.Stage.LOCAL_FAILURE)
+            RuntimeLog.error("account.qishui", "QR flow local failure", error)
             android.util.Log.w("NailongLogin", "Qishui login failed: " + error.javaClass.simpleName)
             status = "汽水登录响应或账号验证异常，可复制诊断记录定位失败阶段"
         }
@@ -972,6 +1003,7 @@ private fun QishuiQRLoginDialog(vault: MusicAccountVault, enableDefaultSigner: B
 @Composable
 private fun AdditionalNativeQRDialog(provider: MusicAccountProvider, vault: MusicAccountVault,
                                      onSaved: (String) -> Unit, onClose: () -> Unit) {
+    val context = LocalContext.current
     var generation by remember { mutableIntStateOf(0) }
     var image by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var status by remember { mutableStateOf("正在获取二维码…") }
@@ -989,6 +1021,7 @@ private fun AdditionalNativeQRDialog(provider: MusicAccountProvider, vault: Musi
                     "QQ音乐" -> QQMusicAppQr()
                     else -> QQNativeQr()
                 }
+                MusicAccountProvider.KUGOU -> KugouNativeQr(context.applicationContext)
                 else -> throw IOException("平台原生扫码尚未接入")
             }
             active = session
@@ -1037,7 +1070,7 @@ private fun AdditionalNativeQRDialog(provider: MusicAccountProvider, vault: Musi
         catch (error: AccountLoginError) { status = error.message.orEmpty() }
         catch (_: java.net.SocketTimeoutException) { status = "平台连接超时，请检查网络或切换扫码方式" }
         catch (_: Exception) {
-            status = "QQ音乐登录响应或账号验证异常，请刷新二维码或切换扫码方式"
+            status = "${provider.title}登录响应或账号验证异常，请刷新二维码或切换扫码方式"
         }
         finally {
             if (currentCoroutineContext().isActive) consentNeeded = false

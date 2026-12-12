@@ -1,0 +1,178 @@
+package com.apple.android.music
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import io.github.neoruaa.glasmio.core.LocalGlassColors
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import okhttp3.*
+import org.json.JSONObject
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+internal object RecognitionMerger {
+    private val separators = Regex("[\\s\\p{Punct}·・、，。！？：；“”‘’（）《》]+")
+    fun merge(netease: List<MusicTrack>, kugou: List<MusicTrack>): List<MusicTrack> {
+        val seen = HashSet<String>()
+        val out = ArrayList<MusicTrack>(8)
+        for (i in 0 until maxOf(netease.size,kugou.size)) for (song in listOfNotNull(netease.getOrNull(i),kugou.getOrNull(i))) {
+            val key = song.title.lowercase().replace(separators,"")+"|"+song.artist.lowercase().replace(separators,"")
+            if(seen.add(key)) out.add(song)
+            if(out.size>=8) return out
+        }
+        return out
+    }
+}
+
+internal object SongRecognition {
+    data class Result(val songs: List<MusicTrack>,val neteaseAvailable:Boolean,val kugouAvailable:Boolean)
+    private val client=OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+        .connectTimeout(8,TimeUnit.SECONDS).readTimeout(12,TimeUnit.SECONDS).callTimeout(18,TimeUnit.SECONDS).build()
+    private fun netease(fingerprint:String):List<MusicTrack> {
+        val form=FormBody.Builder().add("sessionId",UUID.randomUUID().toString())
+            .add("algorithmCode","shazam_v2").add("duration","3").add("rawdata",fingerprint)
+            .add("times","2").add("decrypt","1").build()
+        val request=Request.Builder().url("https://interface.music.163.com/api/music/audio/match")
+            .header("Origin","chrome-extension://pgphbbekcgpfaekhcbjamjjkegcclhhd")
+            .header("User-Agent","Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36").post(form).build()
+        return client.newCall(request).execute().use { response ->
+            check(response.isSuccessful) { "网易云识曲 HTTP ${response.code}" }
+            val source=requireNotNull(response.body).source()
+            check(!source.request(2L*1024*1024+1)) { "识曲响应过大" }
+            val root=JSONObject(source.readUtf8())
+            val results=root.optJSONObject("data")?.optJSONArray("result") ?: return@use emptyList()
+            (0 until results.length()).mapNotNull { i ->
+                val s=results.optJSONObject(i)?.optJSONObject("song") ?: return@mapNotNull null
+                val id=s.optString("id"); val title=s.optString("name")
+                if(!id.matches(Regex("[0-9]{1,25}")) || title.isBlank()) return@mapNotNull null
+                val artists=s.optJSONArray("artists")
+                val artist=(0 until (artists?.length() ?: 0)).mapNotNull { artists?.optJSONObject(it)?.optString("name") }.joinToString("、")
+                val album=s.optJSONObject("album")
+                MusicTrack(id,title,artist,Platform.NETEASE,MusicApi.artworkUrl(album?.optString("picUrl").orEmpty()),duration=s.optLong("duration"),
+                    extra=JSONObject().put("song_id",id).toString())
+            }
+        }
+    }
+    private suspend fun <T> channel(name:String,block:suspend ()->T):T? = try { block() }
+        catch(c:CancellationException){throw c}
+        catch(e:Exception){RuntimeLog.error("recognition",name,e);null}
+        catch(e:LinkageError){RuntimeLog.error("recognition",name,e);null}
+    suspend fun match(context:Context,recorded:RecordedAudio):Result=coroutineScope {
+        val samples=withContext(Dispatchers.Default){AudioResampler.toMono8k(recorded)}
+        require(samples.size>=24_000)
+        val wy=async {
+            channel("netease") {
+                val fingerprint=NeteaseFingerprinter(context).fingerprint(samples.copyOfRange(0,24_000))
+                withContext(Dispatchers.IO){netease(fingerprint)}
+            }
+        }
+        val kg=async(Dispatchers.IO) {
+            channel("kugou") {KugouAccountAdapter.match(context,AudioResampler.toPcm16(samples))}
+        }
+        val w=wy.await();val k=kg.await()
+        Result(RecognitionMerger.merge(w.orEmpty().take(3),k.orEmpty().take(5)),w!=null,k!=null)
+    }
+}
+
+private data class RecognitionUi(val phase:String="idle",val progress:Float=0f,val level:Float=0f,
+                                 val message:String="",val songs:List<MusicTrack> = emptyList())
+
+@Composable
+internal fun RecognitionDialog(player:AudioPlayer,onPlay:(MusicTrack)->Unit,onClose:()->Unit) {
+    val context=LocalContext.current
+    val scope=rememberCoroutineScope()
+    val flow=remember { MutableStateFlow(RecognitionUi()) }
+    val state by flow.collectAsState()
+    var job by remember { mutableStateOf<Job?>(null) }
+    var offset by remember { mutableStateOf("0") }
+    fun start(uri:Uri?) {
+        if(job?.isActive==true)return
+        job=scope.launch {
+            val from=offset.toLongOrNull()?.coerceIn(0,86400)?.times(1000) ?: 0L
+            try {
+                val recorded=if(uri==null){
+                    flow.value=RecognitionUi("listening")
+                    val previous=player.track
+                    val wasPlaying=player.playing
+                    if(wasPlaying)player.pause()
+                    try { MicRecorder.record { progress,level ->
+                        flow.value=RecognitionUi("listening",progress,level)
+                    } } finally {
+                        if(wasPlaying && player.track==previous && !player.playing)player.playCurrent()
+                    }
+                } else {
+                    flow.value=RecognitionUi("decoding")
+                    RecognitionAudioFile.decode(context.applicationContext,uri,from)
+                }
+                ensureActive()
+                flow.value=RecognitionUi("matching")
+                val result=SongRecognition.match(context.applicationContext,recorded)
+                val note="网易云：${if(result.neteaseAvailable) "已响应" else "不可用"} · 酷狗：${if(result.kugouAvailable) "已响应" else "不可用"}"
+                flow.value=RecognitionUi(if(result.songs.isEmpty()) "error" else "done",
+                    message=if(result.songs.isEmpty()) "未找到匹配歌曲\n$note" else note,songs=result.songs)
+            }catch(c:CancellationException){throw c}
+            catch(e:Exception){RuntimeLog.error("recognition","capture failed",e);flow.value=RecognitionUi("error",message="录音、解码或识别失败，请重试")}
+        }
+    }
+    val mic=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ granted ->
+        if(granted)start(null) else flow.value=RecognitionUi("error",message="需要麦克风权限才能录音识曲")
+    }
+    val file=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){ uri -> if(uri!=null) start(uri) }
+    fun dismiss(){job?.cancel();onClose()}
+    AppAlertDialog(onDismissRequest=::dismiss,title="听歌识曲") {
+        Column(Modifier.fillMaxWidth().heightIn(max=460.dp).verticalScroll(rememberScrollState()),
+            horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
+            val colors=LocalGlassColors.current
+            when(state.phase){
+                "listening"->{
+                    Box(Modifier.size(132.dp),contentAlignment=Alignment.Center){
+                        Box(Modifier.size((92+28*state.level).dp).background(colors.accent.copy(alpha=.14f),CircleShape))
+                        Box(Modifier.size(82.dp).background(colors.accent,CircleShape),contentAlignment=Alignment.Center){
+                            AppIcon("waveform",null,size=36.dp,tint=androidx.compose.ui.graphics.Color.White)
+                        }
+                    }
+                    Text("正在聆听…",style=AppTypography.headline)
+                    Text("剩余 ${((1f-state.progress)*12).toInt().coerceAtLeast(0)} 秒")
+                }
+                "decoding"->Text("正在解码本地音频片段…")
+                "matching"->{Text("正在识别…",style=AppTypography.headline);InfoNote("网易云和酷狗两个通道同时查询")}
+                "done"->{
+                    Text("找到 ${state.songs.size} 个结果",style=AppTypography.headline)
+                    state.songs.forEach { song ->
+                        AppListRow(song.title,subtitle=song.artist,detail=song.platform.title,
+                            leading={Artwork(song.cover,song.platform,song.title,Modifier.size(48.dp))},
+                            onClick={onPlay(song);dismiss()})
+                    }
+                    InfoNote(state.message)
+                }
+                "error"->{Text("没有识别到歌曲",style=AppTypography.headline);InfoNote(state.message)}
+            }
+            if(state.phase in setOf("idle","done","error")){
+                InfoNote("麦克风录制12秒，或选择本地音频。网易云接收3秒指纹，酷狗接收最多12秒PCM；仅在你主动选择时上传识别数据。")
+                AppButton(modifier=Modifier.fillMaxWidth(),onClick={
+                    if(ContextCompat.checkSelfPermission(context,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)start(null)
+                    else mic.launch(Manifest.permission.RECORD_AUDIO)
+                }){Text("麦克风识曲")}
+                AppTextField(offset,{offset=it.filter(Char::isDigit).take(5)},placeholder="本地片段起点（秒，默认0）")
+                AppButton(modifier=Modifier.fillMaxWidth(),onClick={file.launch(arrayOf("audio/*","video/*"))}){Text("选择本地音频片段")}
+            }
+            AppButton(modifier=Modifier.fillMaxWidth(),onClick=::dismiss){Text("关闭")}
+        }
+    }
+}

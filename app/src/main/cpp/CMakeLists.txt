@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(nlmusic_vendor_effects LANGUAGES C)
+# Build bridge on every supported ABI; proprietary engines are loaded only in arm64 processes.
+add_library(currentmusic_kugou_bridge SHARED kugou_pcm_bridge.c)
+add_library(currentmusic_netease_bridge SHARED netease_pcm_bridge.c)
+foreach(lib currentmusic_kugou_bridge currentmusic_netease_bridge)
+    set_target_properties(${lib} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_VISIBILITY_PRESET hidden)
+    target_link_options(${lib} PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--no-undefined")
+endforeach()
+target_link_libraries(currentmusic_kugou_bridge PRIVATE m)

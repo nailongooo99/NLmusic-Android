@@ -242,6 +242,27 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         schedulePreload()
     }
 
+    private fun ensureShufflePrediction() {
+        if (mode != PlaybackMode.SHUFFLE) return
+        val current = queueIdentity ?: track ?: return
+        if (shufflePending.none { !it.sameSong(current) })
+            shufflePending = queue.filterNot { it.sameSong(current) }.shuffled()
+    }
+
+    // Avoid allocating a complete upcoming queue on each playback progress tick.
+    private fun nextCandidate(): MusicTrack? {
+        val current = queueIdentity ?: track ?: return queue.firstOrNull()
+        val index = queue.indexOfFirst { it.sameSong(current) }
+        if (index < 0) return queue.firstOrNull()
+        return when (mode) {
+            PlaybackMode.REPEAT_ONE -> current
+            PlaybackMode.SHUFFLE -> shufflePending.firstOrNull { !it.sameSong(current) }
+                ?: queue.firstOrNull { !it.sameSong(current) }
+            PlaybackMode.REPEAT_ALL -> queue.getOrNull(index + 1) ?: queue.firstOrNull()
+            PlaybackMode.ORDER -> queue.getOrNull(index + 1)
+        }
+    }
+
     fun upcoming(): List<MusicTrack> {
         val current = queueIdentity ?: track ?: return queue
         val index = queue.indexOfFirst { it.sameSong(current) }
@@ -288,12 +309,13 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
 
     fun requestTrack(song: MusicTrack) {
         val candidate = preloaded(song)
+        val validated = freshPreloaded(song)
         val callback = onTrackRequest
-        if (callback != null) callback(candidate)
+        if (callback != null) callback(song, validated)
         else if (candidate.playableUri.isNotBlank()) play(candidate)
         else showMessage("请返回应用以解析歌曲的音源")
     }
-    var onTrackRequest: ((MusicTrack) -> Unit)? = null
+    var onTrackRequest: ((MusicTrack, MusicTrack?) -> Unit)? = null
     var onRemotePlaybackFailure: ((MusicTrack, String) -> Unit)? = null
     var onPlaybackReady: ((MusicTrack) -> Unit)? = null
     var onPreviewReady: ((MusicTrack, Long) -> Boolean)? = null
@@ -307,6 +329,13 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     private var preloadJob: Job? = null
     private var preloadKey: String? = null
     private var preloadedTrack: MusicTrack? = null
+    private var preloadedAt = 0L
+    private var preloadedAccount: String? = null
+    private fun freshPreloaded(song: MusicTrack): MusicTrack? = preloadedTrack?.takeIf {
+        it.sameSong(song) && (it.platform != Platform.QISHUI ||
+            (preloadedAccount != null && preloadedAccount == MusicAccountVault.qishuiSession() &&
+                android.os.SystemClock.elapsedRealtime() - preloadedAt < 45_000L))
+    }
     private class StageGate { @Volatile var active = true }
     private data class StagedNext(val song: MusicTrack, val player: ExoPlayer, val gate: StageGate, var ready: Boolean = false)
     private var staged: StagedNext? = null
@@ -343,22 +372,27 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         clearPreload()
     }
 
+    private var finalPredictionKey: String? = null
     private fun clearPreload() {
+        finalPredictionKey = null
         failedStageKey = null
         preloadJob?.cancel()
         preloadJob = null
         preloadKey = null
         preloadedTrack = null
+        preloadedAccount = null
+        preloadedAt = 0L
     }
 
     /** When disabled, only just-in-time transition preparation may resolve the next track. */
     private fun schedulePreload(justInTime: Boolean = false) {
         if (MusicRuntime.resolving) return
+        ensureShufflePrediction()
         val current = track ?: return
         val settings = library.settings
         if (!settings.preloadNext && !justInTime) return
-        if (justInTime && settings.transitionMode == SongTransition.NONE) return
-        val candidate = upcoming().firstOrNull()?.takeUnless { it.sameSong(current) } ?: return
+        if (justInTime && !settings.preloadNext && settings.transitionMode == SongTransition.NONE) return
+        val candidate = nextCandidate()?.takeUnless { it.sameSong(current) } ?: return
         val local = candidate.playableUri.startsWith("content://")
         // A repaired source is resolved against the original queue identity at handoff.
         if (!local && library.libraryAudioSource(candidate)?.let {
@@ -370,15 +404,22 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         clearPreload()
         preloadKey = identity
         val resolver = onResolveNextTrack
+        val account = if (candidate.platform == Platform.QISHUI) MusicAccountVault.qishuiSession() else null
+        NextAddressDiagnostics.record("已预测下一首，正在检查地址")
         preloadJob = nextScope.launch {
             try {
                 // Resolve on the existing LX/CurrentMusic service chain; never change queue.
-                val resolved = if (local) candidate else resolver?.invoke(candidate) ?: return@launch
+                val resolved = resolver?.invoke(candidate) ?: return@launch
                 currentCoroutineContext().ensureActive()
                 if (preloadKey != identity || track?.sameSong(current) != true ||
-                    upcoming().firstOrNull()?.sameSong(candidate) != true) return@launch
+                    nextCandidate()?.sameSong(candidate) != true) return@launch
+                if (resolved.platform == Platform.QISHUI &&
+                    (account == null || MusicAccountVault.qishuiSession() != account)) return@launch
                 preloadedTrack = resolved
-                if (settings.preloadNext && MusicResourceCache.canCacheAudio(resolved) && SafeNet.validHttps(resolved.playableUri)) {
+                preloadedAt = android.os.SystemClock.elapsedRealtime()
+                preloadedAccount = account
+                NextAddressDiagnostics.record("下一首地址已验证")
+                if (resolved.platform != Platform.QISHUI && settings.preloadNext && MusicResourceCache.canCacheAudio(resolved) && SafeNet.validHttps(resolved.playableUri)) {
                     withContext(Dispatchers.IO) {
                         MusicResourceCache.registerAudio(context, resolved,
                             runCatching { org.json.JSONObject(resolved.extra).optString("nlmusicRequestedQuality") }.getOrDefault("")
@@ -393,8 +434,8 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     private fun preloaded(candidate: MusicTrack): MusicTrack =
-        library.withLibraryCover(preloadedTrack?.takeIf { it.sameSong(candidate) } ?:
-            if (library.hasCustomAudioSources && !candidate.playableUri.startsWith("content://"))
+        library.withLibraryCover(freshPreloaded(candidate) ?:
+            if ((candidate.platform == Platform.QISHUI || library.hasCustomAudioSources) && !candidate.playableUri.startsWith("content://"))
                 candidate.copy(playableUri = "") else candidate)
 
     /** A staged decoder can safely overlap only after Media3 declares it READY. */
@@ -404,15 +445,20 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         val mode = library.settings.transitionMode
         if (mode == SongTransition.NONE || this.mode == PlaybackMode.REPEAT_ONE ||
             !playing || current.playbackState != Player.STATE_READY) { discardStage(); return }
-        val upcoming = upcoming().firstOrNull()?.takeUnless { it.sameSong(track ?: return) }
+        val upcoming = nextCandidate()?.takeUnless { it.sameSong(track ?: return) }
         if (upcoming == null || library.libraryAudioSource(upcoming)?.let {
                 MusicRuntime.verifiedVersionMatch(upcoming, it)
             } == true) { discardStage(); return }
+        if (upcoming.platform == Platform.QISHUI) { discardStage(); return }
         if (staged != null && staged?.song?.sameSong(upcoming) != true) discardStage()
         val remaining = current.duration - current.currentPosition
         if (current.duration <= 2000L || remaining > 14_000L || remaining <= 0L) return
         if (InteractionNetworkGate.isBusy()) return
-        val candidate = preloaded(upcoming)
+        val candidate = freshPreloaded(upcoming) ?: run {
+            schedulePreload(justInTime = true)
+            return
+        }
+        if (staged != null && staged?.song?.playableUri != candidate.playableUri) discardStage()
         if (stageKey(candidate) == failedStageKey) return
         if (!(candidate.playableUri.startsWith("content://") || SafeNet.validAudio(candidate.playableUri))) {
             schedulePreload(justInTime = true)
@@ -557,6 +603,18 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
 
     var track by mutableStateOf<MusicTrack?>(null)
         private set
+    var playbackSpeed by mutableFloatStateOf(1f)
+        private set
+    fun changePlaybackSpeed(speed: Float) {
+        if (speed !in listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f)) return
+        playbackSpeed = speed
+        engine?.setPlaybackSpeed(speed)
+        staged?.player?.setPlaybackSpeed(speed)
+        overlap?.outgoing?.setPlaybackSpeed(speed)
+        lyricClockRevision++
+        RuntimeLog.event("playback.speed", "speed=$speed")
+    }
+
     var playing by mutableStateOf(false)
         private set
     var buffering by mutableStateOf(false)
@@ -641,9 +699,8 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                     shufflePending = listOf(current) + shufflePending.filterNot { it.sameSong(current) }
                 } else null
             } else {
-                val remaining = shufflePending.filterNot { it.sameSong(current) }
-                shufflePending = remaining.ifEmpty { queue.filterNot { it.sameSong(current) }.shuffled() }
-                shufflePending.firstOrNull()
+                ensureShufflePrediction()
+                shufflePending.firstOrNull { !it.sameSong(current) }
             }
             index < 0 -> if (direction > 0) queue.firstOrNull() else null
             mode == PlaybackMode.REPEAT_ALL -> queue[Math.floorMod(index + direction, queue.size)]
@@ -709,13 +766,13 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                 }
         return ExoPlayer.Builder(context)
                 .setRenderersFactory(LyricRhythmRenderers(context, lyricRhythmAnalyzer,
-                    if (speculative) 1 - lyricRhythmSource else lyricRhythmSource).setEnableDecoderFallback(true))
+                    if (speculative) 1 - lyricRhythmSource else lyricRhythmSource, song.platform).setEnableDecoderFallback(true))
                 .setMediaSourceFactory(DefaultMediaSourceFactory(cachedData))
                 .setAudioAttributes(AudioAttributes.Builder()
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                     .setUsage(C.USAGE_MEDIA).build(), requestAudioFocus)
                 .setHandleAudioBecomingNoisy(true)
-                .build()
+                .build().also { it.setPlaybackSpeed(playbackSpeed) }
     }
 
     private fun attachActiveListener(player: ExoPlayer, song: MusicTrack, savedPosition: Int) {
@@ -1003,6 +1060,39 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             lastProgressWrite = now
             library.saveExitProgress(queueIdentity ?: track, position)
             persistQueueIfChanged()
+        }
+        val active = engine
+        if (library.settings.preloadNext && active?.isPlaying == true &&
+            active.duration > 2_000L && active.duration - active.currentPosition in 1L..10_000L &&
+            !MusicRuntime.resolving && !InteractionNetworkGate.isBusy()) {
+            ensureShufflePrediction()
+            val next = nextCandidate()
+            val key = next?.let { "${track?.libraryKey}/${it.libraryKey}" }
+            if (key != null && finalPredictionKey != key && preloadJob?.isActive != true) {
+                val prepared = next?.let(::freshPreloaded)
+                if (prepared == null) {
+                    clearPreload()
+                    schedulePreload(justInTime = true)
+                    finalPredictionKey = key
+                } else if (staged?.ready == true || prepared.playableUri.startsWith("content://")) {
+                    finalPredictionKey = key
+                } else {
+                    finalPredictionKey = key
+                    preloadJob = nextScope.launch {
+                        val valid = AudioProbe.inspect(context, prepared)?.format?.let { it != "未知" } == true
+                        if (valid && finalPredictionKey == key && preloadedTrack == prepared) {
+                            preloadedAt = android.os.SystemClock.elapsedRealtime()
+                            NextAddressDiagnostics.record("切歌前复核通过")
+                        }
+                        if (!valid && finalPredictionKey == key && preloadedTrack == prepared) {
+                            NextAddressDiagnostics.record("切歌前复核失败，重新解析")
+                            clearPreload()
+                            schedulePreload(justInTime = true)
+                            finalPredictionKey = key
+                        }
+                    }
+                }
+            }
         }
         tickTransition()
     }

@@ -29,12 +29,37 @@ internal object SourceTransport {
         cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
     }.getOrDefault(false)
 
-    private fun create(protect: Boolean): OkHttpClient = OkHttpClient.Builder()
+    private fun create(protect: Boolean, network: android.net.Network? = null): OkHttpClient = OkHttpClient.Builder()
+        .apply {
+            if (network != null) {
+                proxy(java.net.Proxy.NO_PROXY)
+                socketFactory(network.socketFactory)
+            }
+        }
+        .eventListenerFactory {
+            val route = if (network != null) "指定非VPN网络" else "系统网络"
+            object : okhttp3.EventListener() {
+                private var started = 0L
+                override fun callStart(call: Call) { started = android.os.SystemClock.elapsedRealtime(); SourceRouteDiagnostics.record(route, "请求开始") }
+                override fun dnsEnd(call: Call, domainName: String, inetAddressList: List<java.net.InetAddress>) {
+                    SourceRouteDiagnostics.record(route, "DNS ${inetAddressList.size} 个地址")
+                }
+                override fun connectStart(call: Call, inetSocketAddress: java.net.InetSocketAddress, proxy: java.net.Proxy) {
+                    SourceRouteDiagnostics.record(route, "连接 ${proxy.type().name}")
+                }
+                override fun responseHeadersEnd(call: Call, response: Response) {
+                    SourceRouteDiagnostics.record(route, "响应", android.os.SystemClock.elapsedRealtime() - started, response.code)
+                }
+                override fun callFailed(call: Call, ioe: IOException) {
+                    SourceRouteDiagnostics.record(route, "连接失败 ${ioe.javaClass.simpleName}", android.os.SystemClock.elapsedRealtime() - started)
+                }
+            }
+        }
         .followRedirects(false).followSslRedirects(false)
         .dns(object : Dns {
             override fun lookup(hostname: String): List<java.net.InetAddress> {
-                val addresses = Dns.SYSTEM.lookup(hostname)
-                if (protect && (addresses.isEmpty() || addresses.any { !SourceAddressPolicy.allowed(it, trustedVpn()) }))
+                val addresses = network?.getAllByName(hostname)?.toList() ?: Dns.SYSTEM.lookup(hostname)
+                if (protect && (addresses.isEmpty() || addresses.any { !SourceAddressPolicy.allowed(it, network == null && trustedVpn()) }))
                     throw UnknownHostException("第三方音源网络防护：拒绝非公网 DNS 解析结果")
                 return addresses
             }
@@ -48,8 +73,20 @@ internal object SourceTransport {
     // established with protection disabled cannot be borrowed by a protected request.
     private val normal by lazy { create(false) }
     private val guarded by lazy { create(true) }
-    fun client(connectMs: Int, readMs: Int, redirects: Boolean = false): OkHttpClient {
-        val base = if (SafeNet.protectionEnabled) guarded else normal
+    private val directClients = linkedMapOf<Pair<android.net.Network, Boolean>, OkHttpClient>()
+    @Synchronized private fun directClient(protect: Boolean): OkHttpClient {
+        val network = DirectSourceNetwork.select()
+        val key = network to protect
+        return directClients.getOrPut(key) { create(protect, network) }.also {
+            while (directClients.size > 4) {
+                val old = directClients.keys.first()
+                directClients.remove(old)?.connectionPool?.evictAll()
+            }
+        }
+    }
+    fun client(connectMs: Int, readMs: Int, redirects: Boolean = false, direct: Boolean = false): OkHttpClient {
+        val base = if (direct) directClient(SafeNet.protectionEnabled)
+            else if (SafeNet.protectionEnabled) guarded else normal
         val builder = base.newBuilder().connectTimeout(connectMs.toLong(), TimeUnit.MILLISECONDS)
             .readTimeout(readMs.toLong(), TimeUnit.MILLISECONDS).writeTimeout(readMs.toLong(), TimeUnit.MILLISECONDS)
         if (redirects) builder.addInterceptor(Interceptor { chain ->
@@ -75,13 +112,13 @@ internal object SourceTransport {
         return builder.build()
     }
 
-    suspend fun readScript(url: String, limit: Int): ByteArray {
+    suspend fun readScript(url: String, limit: Int, direct: Boolean = false): ByteArray {
         if (!SafeNet.validHttps(url)) throw IOException("音源脚本必须使用 HTTPS")
         val request = Request.Builder().url(url)
             .header("Accept", "application/javascript,text/javascript,text/plain,*/*")
             .header("User-Agent", "NLmusic/Android LX UserApi")
             .header("Cache-Control", "no-cache").build()
-        val call = client(8_000, 12_000, redirects = true).newBuilder()
+        val call = client(8_000, 12_000, redirects = true, direct = direct).newBuilder()
             .callTimeout(SourceResolutionPolicy.SCRIPT_MS, TimeUnit.MILLISECONDS)
             .build().newCall(request)
         return suspendCancellableCoroutine { continuation ->

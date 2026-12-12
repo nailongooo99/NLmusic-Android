@@ -1,0 +1,220 @@
+package com.apple.android.music
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.graphics.PixelFormat
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
+import android.net.Uri
+import android.view.FrameMetrics
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.Window
+import android.view.WindowManager
+import android.widget.*
+import androidx.compose.runtime.*
+import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.roundToInt
+
+internal object DebugRender {
+    var disableMaterial by mutableStateOf(false)
+    var pauseDecoration by mutableStateOf(false)
+    var uiScale by mutableIntStateOf(0)
+    var refresh by mutableIntStateOf(-1)
+    var glassClarity by mutableIntStateOf(-1)
+    var lyricSpeed by mutableIntStateOf(0)
+    var lyricIntensity by mutableIntStateOf(-1)
+    fun lyrics(value:PlayerLyricPreferences)=value.copy(
+        animationSpeed=lyricSpeed.takeIf{it>0}?:value.animationSpeed,
+        animationIntensity=lyricIntensity.takeIf{it>=0}?:value.animationIntensity)
+    fun reset(){
+        disableMaterial=false;pauseDecoration=false;uiScale=0;refresh=-1;glassClarity=-1
+        lyricSpeed=0;lyricIntensity=-1;DebugFold.simulation=null;DebugFold.position=.5f
+    }
+}
+
+/** Counts submitted window frames with FrameMetrics. Screen mode Hz and rendered FPS
+ * are different measurements. No callback is registered outside an open debug session. */
+internal object DeveloperOverlay {
+    private var activity=WeakReference<Activity>(null)
+    private var view:LinearLayout?=null
+    private var manager:WindowManager?=null
+    private var params:WindowManager.LayoutParams?=null
+    private var thread:HandlerThread?=null
+    private var listener:Window.OnFrameMetricsAvailableListener?=null
+    private var measuredWindow:Window?=null
+    private var status:TextView?=null
+    private val main=Handler(Looper.getMainLooper())
+    private val frames=AtomicLong()
+    private val nanos=AtomicLong()
+    private val slow=AtomicLong()
+    private val dropped=AtomicLong()
+    private var sampleAt=0L
+    private var awaitingPermission=false
+    private val update=object:Runnable{
+        override fun run(){
+            val label=status?:return
+            val now=SystemClock.elapsedRealtime()
+            val dt=(now-sampleAt).coerceAtLeast(1)
+            sampleAt=now
+            val count=frames.getAndSet(0);val total=nanos.getAndSet(0)
+            val hz=activity.get()?.display?.refreshRate?:0f
+            val actual=DebugFold.actual;val effective=DebugFold.effective
+            val avg=if(count>0)total/count/1e6 else 0.0
+            val fold=effective?.bounds?.let{"${it.left.roundToInt()},${it.top.roundToInt()}–${it.right.roundToInt()},${it.bottom.roundToInt()}"}?:"无"
+            val heap=Runtime.getRuntime().let{(it.totalMemory()-it.freeMemory())/1024/1024}
+            label.text=buildString{
+                appendLine("屏幕模式：${"%.1f".format(hz)} Hz")
+                appendLine("窗口实际提交：${"%.1f".format(count*1000.0/dt)} fps")
+                appendLine("平均帧耗时：${"%.2f".format(avg)} ms · >16.7ms ${slow.getAndSet(0)} · 监听丢帧 ${dropped.getAndSet(0)}")
+                appendLine("真实姿态：${actual.posture} · 当前姿态：${effective.posture}")
+                appendLine("折痕窗口坐标：$fold · 遮挡=${effective?.occluding==true}")
+                appendLine("Java 堆：${heap} MiB · 音效：${VendorAudioEffects.status}")
+                appendLine("网络：${SourceRouteDiagnostics.snapshot()}")
+                append("预判：${NextAddressDiagnostics.snapshot()}")
+            }
+            main.postDelayed(this,1000L)
+        }
+    }
+    fun request(owner:Activity){
+        activity=WeakReference(owner)
+        if(view!=null){hide();return}
+        if(!Settings.canDrawOverlays(owner)){
+            awaitingPermission=true
+            try{owner.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:${owner.packageName}")))}
+            catch(_:Exception){awaitingPermission=false;Toast.makeText(owner,"系统不允许悬浮窗",Toast.LENGTH_LONG).show()}
+            return
+        }
+        show(owner)
+    }
+    fun resumed(owner:Activity){
+        if(awaitingPermission){
+            awaitingPermission=false
+            if(Settings.canDrawOverlays(owner))show(owner)
+        }
+        if(view!=null){activity=WeakReference(owner);runCatching{attachMetrics(owner)}.onFailure{detachMetrics()}}
+    }
+    fun pause(owner:Activity){if(activity.get()===owner)detachMetrics()}
+    private fun attachMetrics(owner:Activity){
+        detachMetrics()
+        val worker=HandlerThread("NLmusic-frame-metrics").apply{start()}
+        thread=worker
+        val callback=Window.OnFrameMetricsAvailableListener{_,metrics,drop->
+            val t=metrics.getMetric(FrameMetrics.TOTAL_DURATION)
+            if(t>=0){frames.incrementAndGet();nanos.addAndGet(t);if(t>16_666_667L)slow.incrementAndGet()}
+            dropped.addAndGet(drop.toLong())
+        }
+        listener=callback;measuredWindow=owner.window
+        owner.window.addOnFrameMetricsAvailableListener(callback,Handler(worker.looper))
+    }
+    private fun detachMetrics(){
+        val l=listener
+        if(l!=null)runCatching{measuredWindow?.removeOnFrameMetricsAvailableListener(l)}
+        listener=null;measuredWindow=null
+        thread?.quitSafely();thread=null
+    }
+    private fun show(owner:Activity){
+        if(view!=null)return
+        val ctx=owner.applicationContext
+        val wm=ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        manager=wm
+        val density=ctx.resources.displayMetrics.density
+        fun dp(n:Int)=(n*density+.5f).toInt()
+        val panel=LinearLayout(ctx).apply{
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(12),dp(8),dp(12),dp(8))
+            background=android.graphics.drawable.GradientDrawable().apply{
+                setColor(0xee182125.toInt());cornerRadius=dp(18).toFloat()
+                setStroke(dp(1),0xff728487.toInt())
+            }
+        }
+        val bounds=wm.currentWindowMetrics.bounds
+        val lp=WindowManager.LayoutParams(
+            minOf(dp(350),bounds.width()-dp(16)).coerceAtLeast(dp(160)),
+            minOf(dp(480),bounds.height()-dp(32)).coerceAtLeast(dp(180)),
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT).apply{gravity=Gravity.TOP or Gravity.START;x=dp(8);y=dp(56)}
+        params=lp
+        fun text(value:String,size:Float=13f)=TextView(ctx).apply{this.text=value;textSize=size;setTextColor(android.graphics.Color.WHITE)}
+        val title=text("NLmusic · 开发调试（拖动）",16f)
+        var dx=0f;var dy=0f;var x=0;var y=0
+        title.setOnTouchListener{_,event->
+            when(event.actionMasked){
+                MotionEvent.ACTION_DOWN->{dx=event.rawX;dy=event.rawY;x=lp.x;y=lp.y;true}
+                MotionEvent.ACTION_MOVE->{
+                    val b=wm.currentWindowMetrics.bounds
+                    lp.x=(x+event.rawX-dx).toInt().coerceIn(0,(b.width()-lp.width).coerceAtLeast(0))
+                    lp.y=(y+event.rawY-dy).toInt().coerceIn(0,(b.height()-dp(48)).coerceAtLeast(0))
+                    runCatching{wm.updateViewLayout(panel,lp)};true}
+                else->true
+            }
+        }
+        panel.addView(title)
+        val sc=ScrollView(ctx)
+        val body=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
+        val readout=text("正在测量…");status=readout
+        body.addView(readout)
+        fun button(label:String,action:()->Unit){body.addView(Button(ctx).apply{text=label;setOnClickListener{action()}})}
+        fun toggle(label:String,initial:Boolean,change:(Boolean)->Unit){
+            body.addView(Switch(ctx).apply{text=label;setTextColor(android.graphics.Color.WHITE);isChecked=initial;setOnCheckedChangeListener{_,v->change(v)}})
+        }
+        fun slider(label:String,min:Int,max:Int,initial:Int,change:(Int)->Unit){
+            val name=text("$label：$initial");body.addView(name)
+            body.addView(SeekBar(ctx).apply{
+                this.max=max-min;progress=(initial-min).coerceIn(0,this.max)
+                setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+                    override fun onProgressChanged(bar:SeekBar?,p:Int,fromUser:Boolean){if(fromUser){name.text="$label：${p+min}";change(p+min)}}
+                    override fun onStartTrackingTouch(bar:SeekBar?){}
+                    override fun onStopTrackingTouch(bar:SeekBar?){}
+                })
+            })
+        }
+        val user=MusicRuntime.user(ctx)
+        toggle("暂停玻璃/模糊材质",DebugRender.disableMaterial){DebugRender.disableMaterial=it}
+        toggle("暂停装饰动画",DebugRender.pauseDecoration){DebugRender.pauseDecoration=it}
+        slider("UI 缩放 %",70,130,DebugRender.uiScale.takeIf{it>0}?:user.settings.uiScalePercent){DebugRender.uiScale=it}
+        slider("请求刷新率（0=系统）",0,144,DebugRender.refresh.takeIf{it>=0}?:user.settings.refreshRateHz){DebugRender.refresh=it}
+        slider("玻璃清晰度",0,4,DebugRender.glassClarity.takeIf{it>=0}?:user.settings.glassClarityLevel){DebugRender.glassClarity=it}
+        slider("歌词动画速度",25,200,DebugRender.lyricSpeed.takeIf{it>0}?:user.settings.playerLyrics.animationSpeed){DebugRender.lyricSpeed=it}
+        slider("歌词动画强度",0,100,DebugRender.lyricIntensity.takeIf{it>=0}?:user.settings.playerLyrics.animationIntensity){DebugRender.lyricIntensity=it}
+        body.addView(text("折叠屏模拟（不改变系统实际姿态）"))
+        button("使用真实设备"){DebugFold.simulation=null}
+        for(p in Posture.entries)button(p.name){DebugFold.simulation=p}
+        slider("模拟折痕位置 %",30,70,(DebugFold.position*100).roundToInt()){DebugFold.position=it/100f}
+        button("恢复原始渲染参数"){DebugRender.reset()}
+        button("关闭调试浮窗"){hide()}
+        sc.addView(body);panel.addView(sc,LinearLayout.LayoutParams(-1,0,1f))
+        try{
+            wm.addView(panel,lp);view=panel
+            attachMetrics(owner);sampleAt=SystemClock.elapsedRealtime();main.post(update)
+        }catch(e:Exception){
+            status=null;runCatching{wm.removeView(panel)};view=null;detachMetrics()
+            Toast.makeText(owner,"调试浮窗不可用，请检查系统悬浮窗限制",Toast.LENGTH_LONG).show()
+        }
+    }
+    fun hide(){
+        main.removeCallbacks(update);detachMetrics()
+        view?.let{runCatching{manager?.removeView(it)}}
+        view=null;status=null;params=null;manager=null;DebugRender.reset()
+    }
+}
+
+/** Privacy-preserving actual connection metadata; never print URLs, tokens or headers. */
+internal object SourceRouteDiagnostics{
+    @Volatile private var detail="尚未建立音源连接"
+    fun record(route:String,phase:String,ms:Long=0,code:Int?=null){
+        detail="$route / $phase${if(ms>0)" / ${ms}ms" else ""}${if(code!=null)" / HTTP $code" else ""}"
+    }
+    fun snapshot()=detail
+}
+internal object NextAddressDiagnostics{
+    @Volatile private var detail="等待预判"
+    fun record(value:String){detail=value}
+    fun snapshot()=detail
+}

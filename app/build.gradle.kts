@@ -57,6 +57,13 @@ android {
         buildConfigField("String", "SODAM_PUBLIC_CLIENT_TOKEN", "\"\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    ndkVersion = "30.0.16248370"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
@@ -112,6 +119,7 @@ dependencies {
     implementation(project(":glasmio-scaffold"))
     implementation(project(":glasmio-preference"))
     implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.window:window:1.5.1")
     implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.1")

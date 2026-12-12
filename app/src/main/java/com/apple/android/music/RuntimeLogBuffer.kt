@@ -13,6 +13,7 @@ internal class RuntimeLogBuffer(private val capacity: Int = 1000) {
         rows.clear()
         rows.addAll(merged)
     }
+    @Synchronized fun clear() = rows.clear()
     @Synchronized fun snapshot(): List<String> = rows.toList()
 }
 
@@ -29,5 +30,5 @@ internal object RuntimeLogText {
         }) {
             "${it.groupValues[1]}=[已隐藏]"
         }, "Bearer [已隐藏]"), "[长值已隐藏]")
-        .replace(Regex("""[\p{Cc}\p{Cf}]"""), " ").take(1800)
+        .replace(Regex("""[\p{Cc}\p{Cf}]"""), " ").take(8192)
 }

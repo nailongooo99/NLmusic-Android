@@ -171,15 +171,21 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
                 onDisclaimer: () -> Unit, onLicense: () -> Unit, onPrivacy: () -> Unit) {
     val context = LocalContext.current
     val refreshRate = LocalAppFrameRate.current
+    val debugActivity = androidx.activity.compose.LocalActivity.current
     val scope = rememberCoroutineScope()
+    var versionTapCount by remember { mutableIntStateOf(0) }
+    var lastVersionTap by remember { mutableLongStateOf(0L) }
     var logsExpanded by remember { mutableStateOf(false) }
+    var logsEnabled by remember { mutableStateOf(false) }
+    var logBusy by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { logsEnabled = withContext(Dispatchers.IO) { RuntimeLog.isEnabled() } }
     var logRows by remember { mutableStateOf(emptyList<String>()) }
     var exportStatus by remember { mutableStateOf("") }
     var exporting by remember { mutableStateOf(false) }
     LaunchedEffect(logsExpanded) {
         if (logsExpanded) while (true) {
             logRows = withContext(Dispatchers.IO) { RuntimeLog.snapshot() }
-            delay(1500L)
+            delay(3000L)
         }
     }
     val logExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
@@ -221,7 +227,15 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
         item {
             AppGroupedList {
                 AppListRow("软件名称", detail = "NLmusic", showTopSeparator = false)
-                AppListRow("软件版本", detail = version)
+                AppListRow("软件版本", detail = version, onClick = {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    versionTapCount = if (now-lastVersionTap > 1800L) 1 else versionTapCount + 1
+                    lastVersionTap = now
+                    if(versionTapCount>=7){
+                        versionTapCount=0
+                        debugActivity?.let(DeveloperOverlay::request)
+                    }
+                })
                 AppListRow("系统要求", detail = "Android 13 及以上")
                 AppListRow("开发者", detail = "酷安@nailongooo")
                 AppListRow("联系方式", subtitle = "nailong1229@icloud.com",
@@ -232,24 +246,48 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
         item { AppPreferenceGroupTitle("运行诊断") }
         item {
             AppGroupedList {
-                AppListRow("全局运行日志", subtitle = "最近 1000 条 · 本机保存 · 可展开查看",
-                    detail = if (logsExpanded) "收起" else "展开", showTopSeparator = false,
+                AppListRow("闪退日志", detail = "始终启用", showTopSeparator = false, onClick = {
+                    context.startActivity(android.content.Intent(context, RecoveryActivity::class.java).putExtra("history", true))
+                })
+                AppSwitchPreference(title = { Text("全局运行日志") }, checked = logsEnabled,
+                    isEnabled = !logBusy, onCheckedChange = { next ->
+                        logBusy = true
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { RuntimeLog.setEnabled(next) }
+                                logsEnabled = next
+                            } catch (cancel: CancellationException) { throw cancel }
+                            catch (_: Exception) { exportStatus = "日志设置保存失败" }
+                            finally { logBusy = false }
+                        }
+                    })
+                AppListRow("查看运行日志", detail = if (logsExpanded) "收起" else "展开",
                     onClick = { logsExpanded = !logsExpanded })
+                AppListRow("清空历史运行日志", onClick = {
+                    if (!logBusy) {
+                        logBusy = true
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { RuntimeLog.clearHistory() }
+                                logRows = emptyList()
+                                exportStatus = "历史运行日志已清空"
+                            } catch (cancel: CancellationException) { throw cancel }
+                            catch (_: Exception) { exportStatus = "日志清空失败" }
+                            finally { logBusy = false }
+                        }
+                    }
+                })
                 AppListRow("导出运行日志（TXT）", subtitle = "导出时读取最新记录",
                     onClick = { if (!exporting) logExporter.launch("NLmusic-runtime-${System.currentTimeMillis()}.txt") },
                     leading = { AppIcon("square.and.arrow.up", null) })
             }
-        }
-        item {
-            Text("记录播放、音源调度、HTTP 状态、搜索、账号验证、应用生命周期与异常等诊断事件。日志不自动上传；敏感字段及链接脱敏，不保存请求或响应原文。应用日志不等同于 Android 全系统 Logcat。",
-                style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
         }
         if (exportStatus.isNotBlank()) item {
             Text(exportStatus, style = AppTypography.subheadline, color = LocalGlassColors.current.content)
         }
         if (logsExpanded) {
             item {
-                Text("最近 ${logRows.size} / 1000 条 · 最新在前 · 每 1.5 秒更新",
+                Text("${logRows.size} 条 · 最新在前",
                     style = AppTypography.subheadline, color = LocalGlassColors.current.content)
             }
             items(logRows.asReversed()) { line ->

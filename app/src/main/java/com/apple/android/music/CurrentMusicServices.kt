@@ -159,7 +159,7 @@ internal object CurrentMusicServices {
 
     private fun getJson(url: String, maxBytes: Int, method: String = "GET", body: String? = null,
                         headers: Map<String, String> = emptyMap()): JSONObject {
-        val bytes = MusicCatalogAdapters.requestBytes(url, method, body, headers)
+        val bytes = MusicCatalogAdapters.requestBytes(url, method, body, headers, directNetwork = true)
         if (bytes.size > maxBytes) throw IOException("CurrentMusic 响应超出大小限制")
         return JSONObject(bytes.toString(Charsets.UTF_8))
     }

@@ -25,6 +25,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -193,7 +195,7 @@ fun FullPlayerSheet(player: AudioPlayer, user: UserData, visible: Boolean, onDis
             .clickable(interactionSource = clickBlocker, indication = null) { },
         enter = slideInVertically(tween(340)) { it } + fadeIn(tween(180)),
         exit = slideOutVertically(tween(270)) { it } + fadeOut(tween(220))) {
-        MusicPageRenderScope(active = visible && MusicRuntime.isForeground, transitioning = !visible && MusicRuntime.isForeground) {
+        MusicPageRenderScope(active = visible && MusicRuntime.isForeground, transitioning = !visible && MusicRuntime.isForeground, motionAllowed = !DebugRender.pauseDecoration) {
             if (song != null) FullPlayerContent(player, user, song, onDismiss, onArtistClick,
                 artworkTransitionActive, onArtworkBoundsChanged)
         }
@@ -288,7 +290,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     val (renderedLines, renderedNote) = remember(song, player.duration, player.buffering, lines, lyricMessage) {
         previewLyrics(song, player.duration.toLong(), player.buffering, lines, lyricMessage)
     }
-    val useFullStage = pane == PlayerPane.LYRICS &&
+    val useFullStage = LocalNLFold.current?.separating != true && pane == PlayerPane.LYRICS &&
         user.settings.playerLyrics.animation != LyricAnimation.CLASSIC &&
         (renderedLines.isNotEmpty() || (lyricMode.drawsWithoutLyrics && renderedNote.isBlank())) &&
         (lyricRail?.height ?: 0f) >= with(lyricDensity) { lyricMode.minTextHeight.toPx() }
@@ -303,17 +305,65 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                 key(song.platform, song.id, lyricMode.id) {
                     UpstreamLyricStage(player, song, renderedLines, position,
                         user.settings.lyricTranslation, user.settings.lyricRomanization,
-                        user.settings.playerLyrics, bitmap, base, LocalPageMotionAllowed.current,
+                        DebugRender.lyrics(user.settings.playerLyrics), bitmap, base, LocalPageMotionAllowed.current,
                         player::seekTo, Modifier.matchParentSize(), safeBoundsInRoot = lyricRail)
                 }
             }
-        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 22.dp)) {
+        val fold = LocalNLFold.current
+        val foldAnchor = rememberFoldAnchor()
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 22.dp).foldAnchor(foldAnchor)) {
             // Capture the BoxWithConstraints receiver before entering Row/Column/Box scopes.
             val availableWidth = maxWidth
             val availableHeight = maxHeight
             val horizontal = availableWidth > availableHeight && availableWidth >= 480.dp
             val small = availableHeight < 620.dp
-            if (horizontal) {
+            val split = rememberFoldSplit(foldAnchor, 96.dp)
+            if (split != null && fold.posture == Posture.Book) {
+                FoldRow(startWidth = availableWidth / 2, modifier = Modifier.fillMaxSize(), spacing = 16.dp,
+                    minPane = 96.dp, start = {
+                        BoxWithConstraints(Modifier.fillMaxSize().padding(6.dp)) {
+                            val side = minOf(maxWidth * .82f, maxHeight * .45f, 320.dp)
+                            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                                horizontalAlignment = Alignment.CenterHorizontally) {
+                                PlayerHandle(onDismiss)
+                                PlayerHeader(song,user,bitmap,expanded=true,coverSize=side,backdrop=backdrop,
+                                    onDismiss=onDismiss,modifier=Modifier.fillMaxWidth(),onArtistClick=onArtistClick,
+                                    onArtworkBoundsChanged=onArtworkBoundsChanged,hideArtwork=false)
+                                PlayerSourceSpeedRow(player,backdrop){sourceInspector=true}
+                                PlayerControls(player,backdrop,compact=true)
+                                PlayerPaneButtons(pane,{pane=it},{desktopDialog=true},{sleepDialog=true},
+                                    player.sleepDeadline>0L,backdrop,compact=true)
+                            }
+                        }
+                    }, end = {
+                        PlayerPaneBody(if(pane==PlayerPane.COVER) PlayerPane.LYRICS else pane,player,user,song,
+                            renderedLines,renderedNote,{lyricRetry++},backdrop,bitmap,Modifier.fillMaxSize().padding(8.dp),false,
+                            classicOnly=true)
+                    })
+            } else if (split != null && fold.posture == Posture.Tabletop) {
+                FoldColumn(modifier=Modifier.fillMaxSize(),top={
+                    BoxWithConstraints(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
+                        when(DebugFold.tabletopStyle){
+                            "时钟" -> TabletopClock()
+                            "封面" -> PlayerArt(song,bitmap,Modifier.size(minOf(maxWidth*.70f,maxHeight*.88f)),
+                                onBoundsChanged=onArtworkBoundsChanged,hidden=false)
+                            else -> PlayerPaneBody(PlayerPane.LYRICS,player,user,song,renderedLines,renderedNote,
+                                {lyricRetry++},backdrop,bitmap,Modifier.fillMaxSize(),false,classicOnly=true)
+                        }
+                    }
+                },bottom={
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top=4.dp),
+                        horizontalAlignment=Alignment.CenterHorizontally){
+                        PlayerHandle(onDismiss)
+                        AppSegmentedControl(items=listOf("歌词","封面","时钟").map{it to it},selected=DebugFold.tabletopStyle,
+                            onSelected={DebugFold.tabletopStyle=it})
+                        Text(song.title,style=AppTypography.headline,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        Text(song.artist,style=AppTypography.caption1,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        PlayerSourceSpeedRow(player,backdrop){sourceInspector=true}
+                        PlayerControls(player,backdrop,compact=true)
+                    }
+                })
+            } else if (horizontal || (fold.posture==Posture.Flat && availableWidth>=560.dp)) {
                 // On short landscape displays use two independently measured columns;
                 // lyrics/comments/queue keep their scroll areas rather than clipping.
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
@@ -325,7 +375,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                             onArtworkBoundsChanged = {}, hideArtwork = artworkTransitionActive,
                             onLyricSettings = if (pane == PlayerPane.LYRICS) ({ lyricSettingsDialog = true }) else null)
                         Spacer(Modifier.weight(1f))
-                        AppButton(onClick = { sourceInspector = true }) { Text("音源优选") }
+                        PlayerSourceSpeedRow(player, backdrop) { sourceInspector = true }
                 PlayerControls(player, backdrop, compact = true)
                         Spacer(Modifier.height(6.dp))
                         PlayerPaneButtons(pane, { pane = it }, { desktopDialog = true }, { sleepDialog = true },
@@ -361,7 +411,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                         { lyricRetry++ }, backdrop, bitmap,
                             Modifier.weight(1f).fillMaxWidth().then(railModifier), useFullStage,
                             classicOnly = pane == PlayerPane.LYRICS)
-                    AppButton(onClick = { sourceInspector = true }) { Text("音源优选") }
+                    PlayerSourceSpeedRow(player, backdrop) { sourceInspector = true }
                     PlayerControls(player, backdrop, compact = small)
                     PlayerPaneButtons(pane, { pane = it }, { desktopDialog = true }, { sleepDialog = true },
                             player.sleepDeadline > 0L, backdrop, compact = small)
@@ -628,8 +678,8 @@ private fun PlayerPaneBody(pane: PlayerPane, player: AudioPlayer, user: UserData
             PlayerPane.LYRICS -> if (!advancedHosted) {
                 PlayerFullLyrics(player, lines, user.settings.lyricTranslation,
                     user.settings.lyricRomanization, message, retry, player::seekTo,
-                    if (classicOnly) user.settings.playerLyrics.copy(animation = LyricAnimation.CLASSIC)
-                    else user.settings.playerLyrics, song, artwork, remember(artwork) { sampledColor(artwork) })
+                    if (classicOnly) DebugRender.lyrics(user.settings.playerLyrics).copy(animation = LyricAnimation.CLASSIC)
+                    else DebugRender.lyrics(user.settings.playerLyrics), song, artwork, remember(artwork) { sampledColor(artwork) })
             }
             PlayerPane.COMMENTS -> CommentPane(song, backdrop)
             PlayerPane.QUEUE -> QueuePane(player, backdrop)
