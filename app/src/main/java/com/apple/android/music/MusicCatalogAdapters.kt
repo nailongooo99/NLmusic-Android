@@ -161,6 +161,7 @@ internal object MusicCatalogAdapters {
         val extra = JSONObject().put("songmid", mid).put("songId", item.text("id", "songid"))
             .put("strMediaMid", mediaMid).put("albumMid", albumMid)
             .put("albumId", albumMid).put("albumName", album.text("name", "title").ifBlank { item.text("albumname", "albumName") })
+        extra.put("artistRefs", nativeArtistRefs(item.optJSONArray("singer")))
         quality(extra, "128k", file.optLong("size_128mp3", item.optLong("size_128mp3")))
         quality(extra, "320k", file.optLong("size_320mp3", item.optLong("size_320mp3")))
         quality(extra, "flac", file.optLong("size_flac", item.optLong("size_flac")))
@@ -201,6 +202,7 @@ internal object MusicCatalogAdapters {
         val id = item.text("id")
         val extra = JSONObject().put("songmid", id).put("albumId", album.text("id"))
             .put("albumName", album.text("name"))
+        extra.put("artistRefs", nativeArtistRefs(item.optJSONArray("ar") ?: item.optJSONArray("artists")))
         quality(extra, "128k", item.obj("l").optLong("size", 1L))
         quality(extra, "320k", item.obj("h").optLong("size"))
         quality(extra, "flac", item.obj("sq").optLong("size"))
@@ -255,7 +257,10 @@ internal object MusicCatalogAdapters {
         }
         val albumId = item.text("album_id").ifBlank { album.text("album_id") }
         val extra = JSONObject().put("songmid", id).put("hash", hash)
+            .put("audioId", id.takeIf { it.all(Char::isDigit) }.orEmpty())
             .put("albumId", albumId).put("albumName", album.text("album_name"))
+        extra.put("artistRefs", nativeArtistRefs(item.optJSONArray("authors")))
+        extra.put("albumAudioId", item.text("album_audio_id", "albumAudioId"))
         quality(extra, "128k", item.optLong("filesize", item.optLong("FileSize",
             audio.optLong("filesize", 1L))), hash)
         quality(extra, "320k", item.optLong("320filesize", item.optLong("HQFileSize",
@@ -281,6 +286,7 @@ internal object MusicCatalogAdapters {
         val artist = item.text("ARTIST", "artist", "singer").ifBlank { item.artists("artists") }.replace("&", "、")
         val extra = JSONObject().put("songmid", id).put("albumId", item.text("ALBUMID", "albumId"))
             .put("albumName", item.text("ALBUM", "album"))
+        extra.put("artistRefs", nativeArtistRefs(item.optJSONArray("artists")))
         val infos = item.text("N_MINFO", "n_minfo")
         val qualityInfo = Regex("bitrate:(\\d+),format:\\w+,size:([\\w.]+)")
         qualityInfo.findAll(infos).forEach { m ->
@@ -305,8 +311,12 @@ internal object MusicCatalogAdapters {
         val extra = JSONObject().put("songmid", id).put("copyrightId", item.text("copyrightId"))
             .put("albumName", item.text("album")).put("albumId", item.text("albumId"))
             .put("lrcUrl", item.text("lrcUrl")).put("mrcUrl", item.text("mrcUrl")).put("trcUrl", item.text("trcUrl"))
+        extra.put("contentId", item.text("contentId"))
+        extra.put("artistRefs", nativeArtistRefs(item.optJSONArray("singerList") ?: item.optJSONArray("artists")))
         val formats = if (item.has("audioFormats")) item.arr("audioFormats") else item.arr("newRateFormats")
+        val nativeFormats = JSONArray()
         formats.objects().forEach { f ->
+            nativeFormats.put(JSONObject().put("contentId", f.text("contentId")).put("resourceType", f.text("resourceType")).put("formatType", f.text("formatType")))
             val qualityName = when (f.text("formatType")) {
                 "PQ" -> "128k"; "HQ" -> "320k"; "SQ" -> "flac"; "ZQ", "ZQ24" -> "flac24bit"
                 else -> null
@@ -314,6 +324,7 @@ internal object MusicCatalogAdapters {
             if (qualityName != null) quality(extra, qualityName,
                 f.optLong("asize", f.optLong("size", f.optLong("androidSize", 1L))))
         }
+        extra.put("nativeFormats", nativeFormats)
         val singers = when {
             item.has("singerList") -> item.artists("singerList")
             item.has("artists") -> item.artists("artists")
@@ -592,7 +603,9 @@ internal object MusicCatalogAdapters {
                         MusicApi.artworkUrl(item.text("imgurl", "coverImgUrl", "pic", "img", "cover", "img3")
                             .ifBlank { item.obj("basic").obj("cover").text("medium_url", "default_url") }),
                         item.displayField("nickname", "creator", "userName", "username", "nickName", "txt2")
-                            .ifBlank { item.obj("creator").displayField("nickname", "nickName", "name") })
+                            .ifBlank { item.obj("creator").displayField("nickname", "nickName", "name") },
+                        item.nonnegativeCount("playCount", "playcount", "play_count", "listenNum", "listennum", "listencnt", "playNum", "playcnt")
+                            ?: item.optJSONObject("basic")?.nonnegativeCount("listen_num", "listenNum", "visitnum"))
                 }.distinctBy { it.id }
                 ResultPage(items, if (items.isEmpty() && page == 1) "未找到匹配的公开歌单，请尝试调整关键词" else "",
                     items.isNotEmpty(), page, rows.size >= limit)

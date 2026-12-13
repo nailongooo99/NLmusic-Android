@@ -128,8 +128,7 @@ internal fun SourceInspectorDialog(song: MusicTrack, user: UserData, onDismiss: 
         catch (e: Exception) { note = "音源检测失败"; RuntimeLog.error("source.inspect", "initial scan", e) }
         finally { busy = false }
     }
-    AppAlertDialog(onDismissRequest = onDismiss, title = "音源优选",
-        message = "仅显示通过媒体准备检测的非试听音源；完整播放仍受网络和授权状态影响。") {
+    AppAlertDialog(onDismissRequest = onDismiss, title = "音源优选") {
         Column(Modifier.fillMaxWidth().heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (busy) InfoNote("正在检测 $progress / $total")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

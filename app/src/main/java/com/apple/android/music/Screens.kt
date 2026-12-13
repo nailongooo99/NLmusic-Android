@@ -366,6 +366,10 @@ internal fun Artwork(
         if (image != null) {
             Image(image, contentDescription = fallback,
                 contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        } else if (platform == Platform.QISHUI && url.isBlank() && fallback == Platform.QISHUI.title && track == null) {
+            Image(androidx.compose.ui.res.painterResource(R.drawable.nlmusic_platform_soda),
+                contentDescription = fallback, modifier = Modifier.fillMaxSize(.78f),
+                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(if (colorOs) COUITheme.colorScheme.labelPrimary else Color.White))
         } else {
             if (LocalColorOsFluidStyle.current) {
                 COUIIcon(COUIIcons.Music, null, tint = COUITheme.colorScheme.labelSecondary,
@@ -392,30 +396,21 @@ private fun FavoriteButton(song: MusicTrack, user: UserData) {
 @Composable
 private fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> Unit,
                     favorite: Boolean = true, onRemove: (() -> Unit)? = null, showAlbum: Boolean = false, searchResult: Boolean = false,
-                    allowDownload: Boolean = true, onMoveFavorite: (() -> Unit)? = null) {
+                    allowDownload: Boolean = true, onMoveFavorite: (() -> Unit)? = null, shortSource: Boolean = false) {
     // Match the uploaded Glasmio IosLists grouped row (68dp / 16dp spacing),
     // but render a rich subtitle so the source prefix can really be bold.
     val badge = when {
         song.playableUri.startsWith("content://") -> "本地"
-        searchResult -> when (song.platform) {
-            Platform.QQ -> "QQ"
-            Platform.NETEASE -> "WYY"
-            Platform.KUGOU -> "KG"
-            Platform.KUWO -> "KW"
-            Platform.MIGU -> "MG"
-            Platform.QISHUI -> "QS"
-        }
-        song.platform == Platform.QQ -> "QQ"
+        shortSource -> song.platform.shortLabel
+        searchResult -> song.platform.shortLabel.uppercase(java.util.Locale.ROOT)
         song.platform == Platform.NETEASE -> "网易云"
-        song.platform == Platform.KUGOU -> "酷狗"
-        song.platform == Platform.KUWO -> "酷我"
-        else -> "咪咕"
+        else -> song.platform.title
     }
     val displayed by remember(user, song) { derivedStateOf { user.withLibraryCover(song) } }
     val alternate by remember(user, song) { derivedStateOf {
         user.libraryAudioSource(song)?.takeIf { MusicRuntime.verifiedVersionMatch(song, it) }
     } }
-    val source = alternate?.let { "$badge → ${it.platform.title}" } ?: badge
+    val source = alternate?.let { "$badge → ${if (shortSource) it.platform.shortLabel else it.platform.title}" } ?: badge
     val colors = LocalGlassColors.current
     val feedback = rememberTapFeedback()
     val rowBackground = if (LocalColorOsFluidStyle.current) {
@@ -634,7 +629,7 @@ internal fun LargeTitle(title: String, collapse: () -> Float, onBoundsChanged: (
 }
 
 @Composable
-private fun SectionHeader(title: String, detail: String = "", expanded: Boolean? = null, onToggle: (() -> Unit)? = null) {
+internal fun SectionHeader(title: String, detail: String = "", expanded: Boolean? = null, onToggle: (() -> Unit)? = null) {
     Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 2.dp)) {
         if (expanded == null || onToggle == null) {
             Text(title, style = AppTypography.title2, fontWeight = FontWeight.SemiBold)
@@ -749,12 +744,25 @@ private fun ConfirmClearSearchHistory(user: UserData, onDismiss: () -> Unit) {
 }
 
 @Composable
+private fun CollectionArtwork(card: MusicCollection, modifier: Modifier) {
+    Box(modifier.clip(RoundedCornerShape(12.dp))) {
+        Artwork(card.cover, card.platform, card.name, Modifier.matchParentSize())
+        card.playCount?.takeIf { it >= 0 && card.kind == CollectionKind.PLAYLIST }?.let { count ->
+            Text(formatPlayCount(count), modifier = Modifier.align(Alignment.BottomStart)
+                .background(Color.Black.copy(alpha = .66f), RoundedCornerShape(topEnd = 6.dp))
+                .padding(horizontal = 4.dp, vertical = 2.dp), color = Color.White,
+                style = AppTypography.caption2, maxLines = 1)
+        }
+    }
+}
+
+@Composable
 private fun CollectionCard(card: MusicCollection, onClick: () -> Unit, modifier: Modifier,
                            saved: Boolean, onSave: (MusicCollection) -> Unit) {
     AppCard(modifier = modifier, onClick = onClick) {
         Box(Modifier.fillMaxWidth().padding(5.dp)) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Artwork(card.cover, card.platform, card.name, Modifier.fillMaxWidth().aspectRatio(1f))
+                CollectionArtwork(card, Modifier.fillMaxWidth().aspectRatio(1f))
                 Text(card.name, modifier = Modifier.fillMaxWidth(), maxLines = 2,
                     overflow = TextOverflow.Ellipsis, minLines = 2, style = AppTypography.caption1)
                 if (card.subtitle.isNotBlank()) {
@@ -781,7 +789,7 @@ private fun LazyListScope.collectionGrid(
             val card = cards[i]
             AppCard(Modifier.fillMaxWidth(), onClick = { onOpen(card) }) {
                 Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Artwork(card.cover, card.platform, card.name, Modifier.size(56.dp))
+                    CollectionArtwork(card, Modifier.size(56.dp))
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(card.name, style = AppTypography.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -830,6 +838,7 @@ fun HomeScreen(
     onQishuiMode: (String) -> Unit = {},
     qishuiModes: List<QishuiListeningMode> = QISHUI_BASE_MODES,
     qishuiModesNote: String = "",
+    catalogPlatform: Platform = dailyPlatform,
 ) {
     // Only nine cards of each category enter the Glasmio lazy grid on a page.
     // The next featured API batch is fetched when the next nine are not yet cached.
@@ -852,33 +861,41 @@ fun HomeScreen(
         item(key = "daily-recommendations") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PlatformSelector(dailyPlatform, onDailyPlatform)
-                if (dailyPlatform == Platform.QISHUI) {
-                    AppWrappingChoices(qishuiModes.map { it.key to it.title }, qishuiMode, onSelected = onQishuiMode,
-                        modifier = Modifier.fillMaxWidth())
-                }
                 DailyRecommendationHero(daily, dailyLoading, currentTrack, playing, onDailyPlay, onDailyRetry, dailyPlatform)
             }
         }
-        item(key = "board-heading") { SectionHeader("音乐排行榜") }
-        item(key = "qishui-scenes") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionHeader("汽水音乐 · 听歌场景")
-                if (qishuiModesNote.isNotBlank()) InfoNote(qishuiModesNote)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(qishuiModes, key = { it.key }, contentType = { "scene-card" }) { mode ->
-                        AppCard(Modifier.width(112.dp), onClick = {
-                            onDailyPlatform(Platform.QISHUI); onQishuiMode(mode.key)
-                        }) {
-                            Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                QishuiSceneArtwork(mode)
-                                Text(mode.title, style = AppTypography.subheadline, maxLines = 2)
+        if (catalogPlatform == Platform.QISHUI) {
+            item(key = "qishui-scenes-heading") { SectionHeader("听歌场景") }
+            if (qishuiModesNote.isNotBlank()) item(key = "qishui-scenes-note") { InfoNote(qishuiModesNote) }
+            if (grid) {
+                val rows = qishuiModes.chunked(columns.coerceIn(2, 4))
+                items(rows.size, key = { "scene-grid-$it" }) { index ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        rows[index].forEach { mode ->
+                            AppCard(Modifier.weight(1f), onClick = { onDailyPlatform(Platform.QISHUI); onQishuiMode(mode.key) }) {
+                                Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    QishuiSceneArtwork(mode)
+                                    Text(mode.title + if (mode.key == qishuiMode) " · 当前" else "", style = AppTypography.caption1, maxLines = 2)
+                                }
                             }
+                        }
+                        repeat(columns.coerceIn(2, 4) - rows[index].size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            } else {
+                items(qishuiModes.size, key = { "scene-list-${qishuiModes[it].key}" }) { index ->
+                    val mode = qishuiModes[index]
+                    AppCard(Modifier.fillMaxWidth(), onClick = { onDailyPlatform(Platform.QISHUI); onQishuiMode(mode.key) }) {
+                        Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(56.dp)) { QishuiSceneArtwork(mode) }
+                            Spacer(Modifier.width(12.dp))
+                            Text(mode.title + if (mode.key == qishuiMode) " · 当前" else "", style = AppTypography.body)
                         }
                     }
                 }
-                Text("点选场景后更新上方每日推荐", style = AppTypography.subheadline)
             }
-        }
+        } else {
+        item(key = "board-heading") { SectionHeader("音乐排行榜") }
         if (charts.note.isNotBlank()) item(key = "board-note") { InfoNote(charts.note) }
         collectionGrid("charts-$currentChartPage-$columns", chartCards, columns, grid, isSaved, onSave, onOpen)
         if (charts.items.isNotEmpty()) item(key = "board-pagination") {
@@ -916,6 +933,7 @@ fun HomeScreen(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -1228,7 +1246,7 @@ fun CollectionScreen(
                 Column(Modifier.fillMaxWidth().padding(vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Artwork(coverUrl, collection.platform, collection.name, Modifier.size(156.dp))
+                    CollectionArtwork(collection.copy(cover = coverUrl), Modifier.size(156.dp))
                     if (collection.subtitle.isNotBlank()) Text(collection.subtitle,
                         style = AppTypography.footnote, maxLines = 2,
                         textAlign = TextAlign.Center,
@@ -1578,7 +1596,7 @@ internal fun MineScreen(
             if (user.recent.isEmpty()) item(key = "recent-empty") { InfoNote("暂无试听记录") }
             items(user.recent, key = { "recent:${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
                 SongRow(song, user, onSong, favorite = false, onRemove = { user.removeRecent(song) },
-                    onMoveFavorite = { user.moveRecentToFavorites(song) })
+                    onMoveFavorite = { user.moveRecentToFavorites(song) }, shortSource = true)
             }
         }
         item(key = "favorite-heading") { SectionHeader("我的收藏", "${user.favorites.size} 首", favoritesExpanded) { favoritesExpanded = !favoritesExpanded; user.saveMineSectionExpanded("favorites", favoritesExpanded) } }
@@ -1609,7 +1627,7 @@ internal fun MineScreen(
                     BatchDownloadRow(song, key in favoriteKeys) {
                         favoriteKeys = if (key in favoriteKeys) favoriteKeys - key else favoriteKeys + key
                     }
-                } else SongRow(song, user, onSong, favorite = false, onRemove = { user.removeFavorite(song) })
+                } else SongRow(song, user, onSong, favorite = false, onRemove = { user.removeFavorite(song) }, shortSource = true)
             }
         }
     }
@@ -1783,7 +1801,6 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                             user.updateSettings(user.settings.copy(couiBlurEnabled = enabled), retryCoui = enabled)
                         })
                     if (s.couiBlurEnabled && !MusicRuntime.couiCompatibilityFallback && !MusicRuntime.startupCompatibilityFallback) {
-                        InfoNote("滚动与页面切换期间临时使用轻量材质，停止操作后自动恢复实时模糊。")
                     }
                     if (MusicRuntime.couiCompatibilityFallback && !MusicRuntime.startupCompatibilityFallback) {
                         InfoNote("检测到 COUI 模糊可能异常退出，已切换原生兼容材质；不会自动重试，需要时请手动开启。")
@@ -1855,6 +1872,10 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                 AppSwitchPreference(title = { Text("记住播放进度") },
                     checked = s.rememberProgress, showTopSeparator = false,
                     onCheckedChange = { user.updateSettings(s.copy(rememberProgress = it)) })
+                AppSwitchPreference(title = { Text("允许播放试听片段") },
+                    description = "关闭时仅播放可用完整版本，并尝试匹配其他平台。",
+                    checked = s.allowPreviewPlayback,
+                    onCheckedChange = { user.updateSettings(user.settings.copy(allowPreviewPlayback = it)) })
                 AppSwitchPreference(title = { Text("显示歌词翻译") },
                     description = "歌曲提供翻译时显示",
                     checked = s.lyricTranslation,
@@ -2268,7 +2289,7 @@ fun SearchOverlay(
                     AppListRow(collection.name, subtitle = collection.subtitle.ifBlank { collection.platform.title },
                         modifier = appStandaloneRowBackground(),
                         showTopSeparator = false,
-                        leading = { Artwork(collection.cover, collection.platform, collection.name, Modifier.size(48.dp)) },
+                        leading = { CollectionArtwork(collection, Modifier.size(48.dp)) },
                         trailing = {
                             AppIconButton(onClick = { onSavePlaylist(collection) }, size = 40.dp) {
                                 AppIcon(if (user.isCollectionSaved(collection)) "heart.fill" else "heart",

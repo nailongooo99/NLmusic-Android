@@ -103,7 +103,7 @@ internal object LibraryRefresh {
                 return deferred.await()
             }
             // A fixed worker pool keeps other workers moving when one source is slow.
-            List(minOf(4, tracks.size)) {
+            List(minOf(8, tracks.size)) {
                 async {
                     while (true) {
                         val index = nextIndex.getAndIncrement()
@@ -194,28 +194,32 @@ internal object LibraryRefresh {
                                     sourceLock: Mutex): AudioMatch? {
         val qualities = PlaybackRecoverySession(track.libraryKey).qualities(settings.quality, settings.preferHighQuality)
         // A fresh catalog URL is a useful shortcut. Never trust that an expiring URL is still valid.
-        if (!MusicRuntime.user(context).hasCustomAudioSources && probeUrl(track.playableUri)) return AudioMatch(track, qualities.lastIndex)
+        if (!MusicRuntime.user(context).hasCustomAudioSources && !PlaybackSources.isPreview(track) && probeUrl(track.playableUri)) return AudioMatch(track, qualities.lastIndex)
         // A queued worker must not spend its source timeout waiting for another
         // worker's shared WebView. Direct URL probes, cover and lyric work stay concurrent.
+        if (track.platform == Platform.NETEASE || track.platform == Platform.QISHUI) {
+            for ((index, quality) in qualities.withIndex()) {
+                val direct = attempt(15_000) { PlaybackSources.official(track, quality) }
+                if (direct != null && !PlaybackSources.isPreview(direct) && probeUrl(direct.playableUri))
+                    return AudioMatch(direct, index)
+            }
+            // Do not pass private-account platforms to the generic script engine.
+            return null
+        }
         return sourceLock.withLock { attempt(if (MusicRuntime.user(context).hasCustomAudioSources) 60_000 else 36_000) {
             val rejected = mutableSetOf<String>()
             for ((index, quality) in qualities.withIndex()) {
                 val cached = if (MusicRuntime.user(context).hasCustomAudioSources) null else withContext(Dispatchers.IO) {
                     MusicResourceCache.cachedTrack(context, track, quality, settings.musicSource)
                 }
-                if (cached != null) return@attempt AudioMatch(cached, index)
-                if (!MusicRuntime.user(context).hasCustomAudioSources && settings.musicSource == "Current平台直连" && track.platform == Platform.NETEASE) {
-                    val direct = attempt(8_000) { CurrentMusicServices.resolveNetEase(track, quality) }
-                    if (direct != null && probeUrl(direct.playableUri)) return@attempt AudioMatch(direct, index)
-                    direct?.let { rejected += it.playableUri }
-                }
+                if (cached != null && !PlaybackSources.isPreview(cached)) return@attempt AudioMatch(cached, index)
                 // Let foreground playback get the shared LX resolver first.
                 while (MusicRuntime.resolving) delay(200)
                 for (retry in 0..1) {
                     val source = attempt(if (MusicRuntime.user(context).hasCustomAudioSources) 50_000 else 9_000) {
                         MusicRuntime.sources(context).resolve(track.copy(playableUri = ""), quality, rejected)
                     } ?: break
-                    if (probeUrl(source.playableUri)) return@attempt AudioMatch(source, index)
+                    if (!PlaybackSources.isPreview(source) && probeUrl(source.playableUri)) return@attempt AudioMatch(source, index)
                     rejected += source.playableUri
                 }
             }

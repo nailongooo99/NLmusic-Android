@@ -29,7 +29,7 @@ internal object BackupCodec {
         // Only LX metadata used for future resolution, not typeUrl or arbitrary script credentials.
         val allowed = listOf("songmid", "songId", "strMediaMid", "albumMid", "albumId", "albumName",
             "hash", "audioId", "copyrightId", "name", "singer", "source", "types", "_types",
-            "interval", "lrcUrl", "mrcUrl", "trcUrl", "img")
+            "interval", "lrcUrl", "mrcUrl", "trcUrl", "img", "artistRefs", "contentId", "resourceType", "formatType", "albumAudioId")
         val clean = JSONObject()
         allowed.forEach { key -> if (metadata.has(key)) clean.put(key, metadata.get(key)) }
         return song.copy(playableUri = uri, extra = clean.toString())
@@ -47,7 +47,7 @@ internal object BackupCodec {
     fun collectionsJson(collections: List<MusicCollection>): JSONArray = JSONArray().apply {
         collections.forEach { put(JSONObject().put("id", it.id).put("name", it.name)
             .put("kind", it.kind.name)
-            .put("platform", it.platform.key).put("cover", it.cover).put("subtitle", it.subtitle)) }
+            .put("platform", it.platform.key).put("cover", it.cover).put("subtitle", it.subtitle).put("playCount", it.playCount ?: JSONObject.NULL)) }
     }
 
     fun encode(favorites: List<MusicTrack>, recent: List<MusicTrack>,
@@ -105,7 +105,7 @@ internal object BackupCodec {
             val kind = runCatching { CollectionKind.valueOf(j.optString("kind", CollectionKind.PLAYLIST.name)) }
                 .getOrDefault(CollectionKind.PLAYLIST)
             MusicCollection(id, name, platform(j), kind,
-                j.optString("cover"), j.optString("subtitle"))
+                j.optString("cover"), j.optString("subtitle"), j.nonnegativeCount("playCount"))
         }.distinctBy { it.platform.key + ":" + it.id + ":" + it.kind }
         val searches = list("searches", 30)
         val words = (0 until searches.length()).map {

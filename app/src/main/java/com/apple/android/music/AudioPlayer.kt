@@ -6,9 +6,7 @@ import androidx.media3.common.util.UnstableApi
 import android.media.AudioManager
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
-import android.content.BroadcastReceiver
 import android.content.Intent
-import android.content.IntentFilter
 import androidx.compose.runtime.mutableFloatStateOf
 import android.net.Uri
 import android.os.Handler
@@ -171,23 +169,10 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             }, 300L)
         }
     }
-    var volume by mutableFloatStateOf(readVolume())
-        private set
-
-    // System volume buttons are independent of playback position. This receiver reads
-    // volume only when Android reports a change, even if music is paused.
-    private val volumeReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == "android.media.VOLUME_CHANGED_ACTION") syncVolume()
-        }
-    }
     init {
         runCatching { audioManager.registerAudioDeviceCallback(bluetoothDeviceCallback, Handler(Looper.getMainLooper())) }
             .onFailure { Log.w("NailongPlayback", "Bluetooth route callback unavailable", it) }
-        runCatching {
-            context.applicationContext.registerReceiver(volumeReceiver,
-                IntentFilter("android.media.VOLUME_CHANGED_ACTION"), Context.RECEIVER_EXPORTED)
-        }.onFailure { Log.w("NailongPlayback", "Volume broadcast unavailable", it) }
+
     }
 
     private fun isBluetoothOutput(device: AudioDeviceInfo): Boolean = when (device.type) {
@@ -210,25 +195,6 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     private var restoredTrackKey: String? = null
     private var restoredPositionMs = 0
     private var startupResumeUnused = false
-
-    private fun readVolume(): Float = runCatching {
-        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
-    }.getOrDefault(0f).coerceIn(0f, 1f)
-
-    fun syncVolume() {
-        val sampled = readVolume()
-        if (volume != sampled) volume = sampled
-    }
-
-    fun changeVolume(value: Float) {
-        val target = value.coerceIn(0f, 1f)
-        runCatching {
-            val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, kotlin.math.round(target * max).toInt(), 0)
-        }
-        volume = readVolume()
-    }
 
     fun setMode(next: PlaybackMode) {
         discardStage()
@@ -482,7 +448,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                 if (staged === next && state == Player.STATE_READY) {
                     // A preview must go through the regular fallback path instead of crossfade promotion.
                     if (!song.playableUri.startsWith("content://") &&
-                        PreviewDurationPolicy.isPreview(secondary.duration, song.duration)) {
+                        (PlaybackSources.isPreview(song) || PreviewDurationPolicy.isPreview(secondary.duration, song.duration))) {
                         failedStageKey = stageKey(song)
                         nextScope.launch { if (staged === next) discardStage() }
                     } else next.ready = true
@@ -808,7 +774,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                         Player.STATE_READY -> {
                             val available = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
                             if (available != null) duration = available.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-                            if (available != null && !local && onPreviewReady?.invoke(song, available) == true) {
+                            if (!local && onPreviewReady?.invoke(song, available ?: 0L) == true) {
                                 player.playWhenReady = false
                                 MediaPlaybackService.notifyPlayerChanged()
                                 return
@@ -920,6 +886,10 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             message = "播放地址无效：请选择已授权的本地文件或有效的公网 HTTP/HTTPS 音源"
             return false
         }
+        if (!uri.startsWith("content://") && !library.settings.allowPreviewPlayback && PlaybackSources.isPreview(song)) {
+            message = "当前设置不允许试听片段"
+            return false
+        }
         saveProgress()
         releaseEngine()
         if (resumePositionMs == null) library.statistics.restartSession()
@@ -1000,7 +970,18 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
 
     fun showMessage(text: String) { message = text }
 
+    internal fun disallowedPreview(): Boolean {
+        val current = track ?: return false
+        return !current.playableUri.startsWith("content://") && PreviewDurationPolicy.shouldBlock(
+            library.settings.allowPreviewPlayback, PlaybackSources.isPreview(current), duration.toLong(),
+            maxOf(current.duration, queueOriginTrack?.duration ?: 0L))
+    }
+
     fun playCurrent() {
+        if (disallowedPreview()) {
+            queueOriginTrack?.let(::requestTrack)
+            return
+        }
         onPreviewInterrupted?.invoke()
         val player = engine ?: return
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
@@ -1169,7 +1150,6 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         releaseEngine()
         bluetoothDisconnectHandler.removeCallbacksAndMessages(null)
         nextScope.cancel()
-        runCatching { context.applicationContext.unregisterReceiver(volumeReceiver) }
         runCatching { audioManager.unregisterAudioDeviceCallback(bluetoothDeviceCallback) }
         track = null
         VendorAudioEffects.onTrackChanged(context,null)

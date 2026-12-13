@@ -640,7 +640,7 @@ private fun PlayerHeader(song: MusicTrack, user: UserData, bitmap: Bitmap?, expa
                 Text(song.title, style = if (expanded) AppTypography.title2 else AppTypography.headline,
                     color = playerTextColor(), fontWeight = FontWeight.SemiBold, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, textAlign = if (expanded) TextAlign.Center else TextAlign.Start)
-                Text(listOf(song.artist.ifBlank { "未知歌手" }, album).filter(String::isNotBlank).joinToString(" · "),
+                Text(listOf(song.artist.ifBlank { "未知歌手" }, album, song.platform.title).filter(String::isNotBlank).joinToString(" · "),
                     style = AppTypography.subheadline, color = playerTextColor(.68f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     textAlign = if (expanded) TextAlign.Center else TextAlign.Start,
@@ -1294,13 +1294,6 @@ private fun PlayerControls(player: AudioPlayer, backdrop: Backdrop, compact: Boo
                 if (player.playing) SfSymbol.PauseFilled.systemName else SfSymbol.PlayFilled.systemName,
                 player::toggle, 35.dp)
             PlayerPlainAction("下一曲", SfSymbol.ForwardFilled.systemName, { player.skip(1) }, 32.dp)
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            AppIcon("speaker.fill", "低音量", size = 17.dp, tint = playerTextColor(.62f))
-            AppSlider(value = player.volume, onValueChange = player::changeVolume, backdrop = backdrop,
-                modifier = Modifier.weight(1f))
-            AppIcon("speaker.wave.2.fill", "高音量", size = 19.dp, tint = playerTextColor(.62f))
         }
         if (player.buffering || player.message.isNotBlank())
             Text(if (player.buffering) "正在缓冲…" else player.message, maxLines = 1,

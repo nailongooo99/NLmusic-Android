@@ -42,10 +42,10 @@ internal object PlaybackSources {
     suspend fun official(track: MusicTrack, quality: String): MusicTrack? {
         return try {
             withTimeoutOrNull(15_000L) {
-                when (track.platform) {
-                    Platform.NETEASE -> CurrentMusicServices.resolveNetEase(track, quality)
+                when (NativeProviderAdapter.primaryRoute(track.platform)) {
+                    NativePlaybackRoute.CURRENT -> CurrentMusicServices.resolveNetEase(track, quality)
                         .let { marked(it, quality, "Current") }
-                    Platform.QISHUI -> {
+                    NativePlaybackRoute.ACCOUNT -> {
                         val cookie = MusicAccountVault.qishuiSession() ?: return@withTimeoutOrNull null
                         val result = withContext(Dispatchers.IO) {
                             QishuiProvider.entitledStream(track, cookie, quality)
@@ -86,18 +86,20 @@ internal object PlaybackSources {
                 if (isPreview(found)) { onPreview(found); continue }
                 return found
             }
-            return null
+            return NativeProviderAdapter.fallback(clean, qualities, rejected, onPreview)
         }
         if (qualities.isEmpty()) return null
         return try {
             withTimeoutOrNull(SourceResolutionPolicy.LOOKUP_MS) {
                 MusicRuntime.sources(context).resolve(clean, qualities.first(), rejected,
-                    fallbackQualities = qualities.drop(1))
-            }
+                    fallbackQualities = qualities.drop(1))?.let { found ->
+                    if (isPreview(found)) { onPreview(found); null } else found
+                }
+            } ?: NativeProviderAdapter.fallback(clean, qualities, rejected, onPreview)
         } catch (cancel: CancellationException) { throw cancel }
         catch (error: Exception) {
             RuntimeLog.error("source.resolve", "platform=${track.platform.key}", error)
-            null
+            NativeProviderAdapter.fallback(clean, qualities, rejected, onPreview)
         }
     }
 }

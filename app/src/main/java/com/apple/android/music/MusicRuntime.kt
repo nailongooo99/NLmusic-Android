@@ -31,6 +31,15 @@ object MusicRuntime {
     fun onAudioFocusPreferenceChanged() { audio?.updateAudioFocusPreference() }
     fun onBluetoothDisconnectPreferenceChanged() { audio?.updateBluetoothDisconnectListener() }
     fun onNextTrackSettingsChanged() { audio?.updateNextTrackSettings() }
+    fun onPreviewPreferenceChanged() {
+        val music = audio ?: return
+        val context = appContext ?: return
+        if (music.disallowedPreview() && (music.playing || music.buffering)) {
+            val origin = music.queueOriginTrack ?: return
+            music.pause()
+            selectSong(context, origin)
+        }
+    }
     fun onSourceRunPolicyChanged() {
         if (resolving) {
             requestGeneration++
@@ -166,18 +175,15 @@ object MusicRuntime {
                 onPreviewReady = onPreviewReady@{ ready, actual ->
                     if (request?.isActive == true && pendingRequestKey != ready.libraryKey &&
                         activeSession?.trackKey != ready.libraryKey) return@onPreviewReady false
-                    if (ready.platform == Platform.QISHUI) {
-                        // The public H5 route is a preview; never try to turn it into a full track
-                        // by bypassing the provider's authorization.
-                        val kind = runCatching { JSONObject(ready.extra).optString("qishuiStreamKind") }.getOrDefault("")
-                        if (kind == "public-preview" || PreviewDurationPolicy.isPreview(actual, ready.duration))
-                            showMessage("汽水音乐 · 平台公开试听")
+                    val knownPreview = PlaybackSources.isPreview(ready) || PreviewDurationPolicy.isPreview(actual, ready.duration)
+                    if (knownPreview && user(context).settings.allowPreviewPlayback) {
+                        showMessage("${ready.platform.title} · 平台试听")
                         return@onPreviewReady false
                     }
                     val preview = previewRecovery
                     if (preview != null && !preview.complete &&
                         activeSession?.trackKey == "${ready.platform.key}:${ready.id}" &&
-                        PreviewDurationPolicy.isPreview(actual, preview.origin.duration) &&
+                        (knownPreview || PreviewDurationPolicy.isPreview(actual, preview.origin.duration)) &&
                         SafeNet.validAudio(ready.playableUri)) {
                         if (preview.firstSample?.playableUri == ready.playableUri && preview.candidate == null && previewJob?.isActive == true) return@onPreviewReady true
                         if (preview.firstSample == null) preview.firstSample = ready
@@ -185,6 +191,9 @@ object MusicRuntime {
                         preview.candidate = null
                         pendingPreferred = null
                         tryAnotherPreviewPlatform(context.applicationContext, this, preview)
+                        true
+                    } else if (!user(context).settings.allowPreviewPlayback && knownPreview) {
+                        showMessage("当前设置不允许试听片段，请重新选择可用音源")
                         true
                     } else false
                 }
@@ -202,8 +211,15 @@ object MusicRuntime {
                     previewRecovery?.let { if (it.firstSample != null && !it.complete) it.complete = true }
                     if (previewJob != null) { previewJob?.cancel(); previewJob = null; resolving = false }
                 }
-                onPlaybackReady = { ready ->
+                onPlaybackReady = onPlaybackReady@{ ready ->
                     failedQueueKeys.clear()
+                    val isSample = PlaybackSources.isPreview(ready) || PreviewDurationPolicy.isPreview(duration.toLong(),
+                        maxOf(ready.duration, queueOriginTrack?.duration ?: 0L))
+                    if (isSample) {
+                        pendingPreferred = null
+                        previewRecovery?.complete = true
+                        return@onPlaybackReady
+                    }
                     previewRecovery?.let { preview ->
                         if (preview.firstSample != null && !preview.complete && preview.candidate?.sameSong(ready) == true) {
                             preview.complete = true
@@ -316,6 +332,11 @@ object MusicRuntime {
     }
 
     internal fun playSelectedSource(context: Context, origin: MusicTrack, candidate: MusicTrack) {
+        if (!user(context).settings.allowPreviewPlayback && PlaybackSources.isPreview(candidate)) {
+            player(context).showMessage("当前设置不允许试听片段，正在查找完整音源")
+            selectSong(context, origin)
+            return
+        }
         requestGeneration++
         request?.cancel(); request = null
         resolving = false
@@ -370,7 +391,8 @@ object MusicRuntime {
             var sample: MusicTrack? = null
             fun current() = requestGeneration == generation && activeSession === session
             fun tryPlay(candidate: MusicTrack): Boolean {
-                if (!current() || candidate.playableUri in session.rejectedUrls) return false
+                if (!current() || candidate.playableUri in session.rejectedUrls ||
+                    (!user(app).settings.allowPreviewPlayback && PlaybackSources.isPreview(candidate))) return false
                 session.adoptAlternative(candidate)
                 val ok = music.play(candidate, session.resumePositionMs.takeIf { it > 0 }, queueOrigin = origin)
                 if (!ok) session.rejectFailedStream(candidate.playableUri, 0)
@@ -413,7 +435,7 @@ object MusicRuntime {
                         val refreshed = PlaybackSources.online(app, origin, order, session.rejectedUrls)
                         if (refreshed != null && tryPlay(refreshed)) return@withTimeoutOrNull true
                     }
-                    if (session.beginCrossPlatformFallback() && origin.platform != Platform.QISHUI) {
+                    if (session.beginCrossPlatformFallback()) {
                         val remembered = user(app).preferredFor(origin)?.takeIf { verifiedVersionMatch(origin, it) }
                         val alternatives = (listOfNotNull(remembered) + findVerifiedAlternatives(origin, song))
                             .distinctBy { it.libraryKey }
@@ -431,7 +453,8 @@ object MusicRuntime {
                 } == true
                 if (played || !current()) return@launch
                 // A full-track result is preferred; explicit public preview is the final audio fallback.
-                val preview = sample ?: withTimeoutOrNull(10_000L) { PlaybackSources.preview(origin) }
+                val preview = if (user(app).settings.allowPreviewPlayback)
+                    sample ?: withTimeoutOrNull(10_000L) { PlaybackSources.preview(origin) } else null
                 if (preview != null && tryPlay(preview)) {
                     previewRecovery?.complete = true
                     music.showMessage("完整音源暂不可用，正在播放平台提供的试听")
@@ -457,7 +480,7 @@ object MusicRuntime {
         if (activeSession !== session) return
         failedQueueKeys.add(origin.libraryKey)
         val music = player(context)
-        music.showMessage("本地、在线及试听音源均不可用：${origin.title}")
+        music.showMessage("没有符合当前播放设置的可用音源：${origin.title}")
         val next = music.nextAfterFailure(origin, failedQueueKeys)
         if (next != null) scope.launch {
             kotlinx.coroutines.yield()
@@ -501,7 +524,7 @@ object MusicRuntime {
                     } catch (cancel: CancellationException) { throw cancel }
                     catch (_: Exception) { null }
                     if (previewRecovery !== preview || preview.complete || generation != requestGeneration) return@launch
-                    if (resolved != null) {
+                    if (resolved != null && (user(context).settings.allowPreviewPlayback || !PlaybackSources.isPreview(resolved))) {
                         preview.candidate = resolved
                         activeSession = PlaybackRecoverySession("${resolved.platform.key}:${resolved.id}")
                         if (music.play(resolved, 0, queueOrigin = preview.origin)) return@launch
@@ -511,7 +534,12 @@ object MusicRuntime {
                 if (previewRecovery === preview && !preview.complete && generation == requestGeneration) {
                     preview.complete = true
                     pendingPreferred = null
-                    activeSession = PlaybackRecoverySession("${first.platform.key}:${first.id}")
+                    val exhausted = PlaybackRecoverySession(first.libraryKey)
+                    activeSession = exhausted
+                    if (!user(context).settings.allowPreviewPlayback) {
+                        skipUnavailable(context, preview.origin, exhausted)
+                        return@launch
+                    }
                     if (music.track?.sameSong(first) == true && music.track?.playableUri == first.playableUri) {
                         previewJob = null
                         music.playCurrent()

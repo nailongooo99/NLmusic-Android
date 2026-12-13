@@ -1,3 +1,15 @@
+# NLmusic Actions18 专项优化候选
+
+本软件所有代码由 ChatGPT 辅助生成。保留应用名 NLmusic、`com.apple.android.music`、Android 13 起、原有 Glasmio / COUI 17 与 R8 Full Release 签名流程。
+
+[本轮逐项完成状态、限制及构建指南](ACTIONS18_DELIVERY.zh-CN.md) · [实际测试日志](ACTIONS18_TEST_LOG.txt)
+
+本轮通过现有 17 个 CI 离线命令及新增纯 Kotlin 策略测试；22 个 Kotlin 文件语法检查无错误。未通过 Android 完整构建或真机验收，未生成 APK；六平台 NativeProvider 完整兜底及部分详情接口仍有未完成项。
+
+Git 提交：`feat: 优化多平台音源适配与试听回退，新增歌手专辑详情、刷歌进度及音乐库并发检查`
+
+---
+
 # NLmusic Actions15 专项升级候选
 
 本轮源码范围、缺失资源、兼容限制与实际测试见 [专项升级与验收](docs/NLMUSIC_ACTIONS15_专项升级与验收.md) 及 [离线测试结果](docs/ACTIONS15_TEST_RESULTS.txt)。本包未通过 Android 编译和真机验收；未生成 APK。
@@ -954,3 +966,8 @@ Windows PowerShell：先执行 `.\gradlew.bat :app:signingReport`，比较 debug
 ## Actions17 · 原版音效、图标及一级页面性能深度优化
 
 以 Actions16 候选版为基线，保留固定必看提示词、包名、最低系统版本、Glasmio/COUI、R8 Full 与原签名流程。详见 [Actions17 交付及验收说明](ACTIONS17_DELIVERY.zh-CN.md)。本包尚未通过 Android 完整构建与真机联机验收。
+
+
+## ChatGPT 辅助开发 · 固定必看提示词
+
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包和构建出的apk安装包发我，其他地方别动，禁止修改其他任何代码！。

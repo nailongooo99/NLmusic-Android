@@ -35,6 +35,15 @@ enum class Platform(val key: String, val title: String, val logoUrl: String, val
     QISHUI("qs", "汽水音乐", "", "https://music.douyin.com/");
 }
 
+internal val Platform.shortLabel: String get() = when (this) {
+    Platform.QQ -> "qq"
+    Platform.NETEASE -> "wyy"
+    Platform.KUGOU -> "kg"
+    Platform.KUWO -> "kw"
+    Platform.MIGU -> "mg"
+    Platform.QISHUI -> "qs"
+}
+
 enum class SortType(val label: String) { RECOMMEND("推荐"), HOT("最热"), NEW("最新"), COLLECT("热藏"), RISE("飙升") }
 enum class SearchKind(val label: String) { MUSIC("音乐"), PLAYLIST("歌单") }
 enum class PlaybackMode(val label: String, val symbol: String) {
@@ -71,7 +80,8 @@ data class MusicCollection(
     val platform: Platform,
     val kind: CollectionKind,
     val cover: String = "",
-    val subtitle: String = ""
+    val subtitle: String = "",
+    val playCount: Long? = null,
 ) {
     val isLocalPlaylist: Boolean get() = id.startsWith("local-") && kind == CollectionKind.PLAYLIST
     val officialUrl: String get() = if (isLocalPlaylist) "" else when (kind) {
@@ -198,6 +208,7 @@ data class Preferences(
     val keepPlayerScreenOn: Boolean = true,
     val preloadOnMetered: Boolean = false,
     val rememberProgress: Boolean = true,
+    val allowPreviewPlayback: Boolean = false,
     val simultaneousPlayback: Boolean = true,
     val lyricTranslation: Boolean = true,
     val lyricRomanization: Boolean = true,
@@ -335,6 +346,7 @@ class UserData(context: Context) {
             keepPlayerScreenOn = boolPreference("keepPlayerScreenOn", true),
             preloadOnMetered = boolPreference("preloadOnMetered", false),
             rememberProgress = boolPreference("rememberProgress", true),
+            allowPreviewPlayback = boolPreference("allowPreviewPlayback", false),
             simultaneousPlayback = boolPreference("simultaneousPlayback", true),
             lyricTranslation = boolPreference("lyricTranslation", true),
             lyricRomanization = boolPreference("lyricRomanization", true),
@@ -470,6 +482,7 @@ class UserData(context: Context) {
             .putBoolean("keepPlayerScreenOn", next.keepPlayerScreenOn)
             .putBoolean("preloadOnMetered", next.preloadOnMetered)
             .putBoolean("rememberProgress", next.rememberProgress)
+            .putBoolean("allowPreviewPlayback", next.allowPreviewPlayback)
             .putBoolean("simultaneousPlayback", next.simultaneousPlayback)
             .putBoolean("lyricTranslation", next.lyricTranslation)
             .putBoolean("lyricRomanization", next.lyricRomanization)
@@ -563,12 +576,13 @@ class UserData(context: Context) {
             MusicRuntime.onBluetoothDisconnectPreferenceChanged()
         if (previous.sourceRunMode != next.sourceRunMode || previous.preferHighQuality != next.preferHighQuality)
             MusicRuntime.onSourceRunPolicyChanged()
-        else if (previous.transitionMode != next.transitionMode || previous.preloadNext != next.preloadNext ||
+        else if (previous.allowPreviewPlayback != next.allowPreviewPlayback || previous.transitionMode != next.transitionMode || previous.preloadNext != next.preloadNext ||
             previous.preloadOnMetered != next.preloadOnMetered || previous.quality != next.quality ||
             previous.musicSource != next.musicSource || previous.wifiQuality != next.wifiQuality ||
              previous.cellularQuality != next.cellularQuality || previous.meteredQuality != next.meteredQuality ||
              previous.otherQuality != next.otherQuality || previous.preferAtmos != next.preferAtmos)
             MusicRuntime.onNextTrackSettingsChanged()
+        if (previous.allowPreviewPlayback != next.allowPreviewPlayback) MusicRuntime.onPreviewPreferenceChanged()
         if (previous.bluetoothFullLyrics != next.bluetoothFullLyrics || previous.lyricSource != next.lyricSource ||
             previous.playerLyrics.publicMetadata != next.playerLyrics.publicMetadata)
             MediaPlaybackService.notifyPlayerChanged()
@@ -858,7 +872,7 @@ class UserData(context: Context) {
             val kind = runCatching { CollectionKind.valueOf(j.optString("kind", CollectionKind.PLAYLIST.name)) }
                 .getOrDefault(CollectionKind.PLAYLIST)
             MusicCollection(id, j.optString("name").ifBlank { "已保存歌单 $id" },
-                platform, kind, j.optString("cover"), j.optString("subtitle"))
+                platform, kind, j.optString("cover"), j.optString("subtitle"), j.nonnegativeCount("playCount"))
         }
     } catch (_: Exception) { emptyList() }
 
@@ -868,7 +882,7 @@ class UserData(context: Context) {
             arr.put(JSONObject().put("id", collection.id).put("name", collection.name)
                 .put("kind", collection.kind.name)
                 .put("platform", collection.platform.key).put("cover", collection.cover)
-                .put("subtitle", collection.subtitle))
+                .put("subtitle", collection.subtitle).put("playCount", collection.playCount ?: JSONObject.NULL))
         }
         prefs.edit().putString("importedPlaylists", arr.toString()).apply()
     }
@@ -892,13 +906,13 @@ class UserData(context: Context) {
         val platform = Platform.entries.first { it.key == data.getString("platform") }
         MusicCollection(data.getString("id"), data.getString("name"), platform,
             CollectionKind.valueOf(data.getString("kind")), data.optString("cover"),
-            data.optString("subtitle")).takeIf { it.id.isNotBlank() }
+            data.optString("subtitle"), data.nonnegativeCount("playCount")).takeIf { it.id.isNotBlank() }
     }.getOrNull()
     internal fun saveBrushCollection(item: MusicCollection?) {
         saveBrushChoice("collection", item?.let {
             JSONObject().put("id", it.id).put("name", it.name)
                 .put("platform", it.platform.key).put("kind", it.kind.name)
-                .put("cover", it.cover).put("subtitle", it.subtitle).toString()
+                .put("cover", it.cover).put("subtitle", it.subtitle).put("playCount", it.playCount ?: JSONObject.NULL).toString()
         }.orEmpty())
     }
     // Only memory, never store account credentials or private recommendation lists on disk.

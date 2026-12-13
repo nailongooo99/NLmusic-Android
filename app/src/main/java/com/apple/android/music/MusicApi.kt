@@ -227,14 +227,16 @@ object MusicApi {
                 val basic = item.obj("Playlist").obj("basic")
                 collectionOf(basic.string("tid"), basic.string("title"),
                     Platform.QQ, basic.obj("cover").string("medium_url", "default_url"),
-                    basic.obj("creator").string("nick"))
+                    basic.obj("creator").string("nick"), basic.nonnegativeCount("listen_num", "listenNum", "listennum", "visitnum")
+                        ?: item.nonnegativeCount("listen_num", "listenNum", "listennum", "visitnum"))
             }
         } else {
             content.obj("content").arr("v_item").objects().mapNotNull { item ->
                 val basic = item.obj("basic")
                 collectionOf(basic.string("tid"), basic.string("title"),
                     Platform.QQ, basic.obj("cover").string("medium_url", "default_url"),
-                    basic.obj("creator").string("nick"))
+                    basic.obj("creator").string("nick"), basic.nonnegativeCount("listen_num", "listenNum", "listennum", "visitnum")
+                        ?: item.nonnegativeCount("listen_num", "listenNum", "listennum", "visitnum"))
             }
         }
         return fromCards(results, page, 36)
@@ -253,7 +255,7 @@ object MusicApi {
                 "Referer" to "https://music.163.com/")).toString(Charsets.UTF_8))
         val results = root.arr("playlists").objects().mapNotNull { item ->
             collectionOf(item.string("id"), item.string("name"), Platform.NETEASE,
-                item.string("coverImgUrl"), item.obj("creator").string("nickname"))
+                item.string("coverImgUrl"), item.obj("creator").string("nickname"), item.nonnegativeCount("playCount"))
         }
         return fromCards(results, page, 30, root.optInt("total"))
     }
@@ -287,7 +289,7 @@ object MusicApi {
             val items = records.mapNotNull { item ->
                 collectionOf(item.string("specialid", "global_specialid", "id"),
                     item.string("specialname", "name"), Platform.KUGOU,
-                    item.string("imgurl", "img", "cover"), item.string("nickname", "username"))
+                    item.string("imgurl", "img", "cover"), item.string("nickname", "username"), item.nonnegativeCount("playcount", "play_count", "playTimes"))
             }
             if (items.isNotEmpty()) return fromCards(items, page, 30,
                 root.obj("data").optInt("total", root.obj("plist").obj("list").optInt("total")))
@@ -301,7 +303,7 @@ object MusicApi {
         val root = get("https://wapi.kuwo.cn/api/pc/classify/playlist/getRcmPlayList?loginUid=0&loginSid=0&appUid=76039576&pn=$page&rn=36&order=$order")
         val result = root.obj("data").arr("data").objects().mapNotNull { item ->
             collectionOf(item.string("id"), item.string("name"), Platform.KUWO,
-                item.string("img"), item.string("uname"))
+                item.string("img"), item.string("uname"), item.nonnegativeCount("listencnt", "playcnt", "playnum"))
         }
         return fromCards(result, page, 36, root.obj("data").optInt("total"))
     }
@@ -314,7 +316,7 @@ object MusicApi {
             arr.objects().forEach { item ->
                 if (item.optString("resType") == "2021") {
                     collectionOf(item.string("resId"), item.string("txt"), Platform.MIGU,
-                        item.string("img"), item.string("txt2"))?.let(collected::add)
+                        item.string("img"), item.string("txt2"), item.nonnegativeCount("playNum", "play_count"))?.let(collected::add)
                 }
                 item.optJSONArray("contents")?.let(::walk)
             }
@@ -327,9 +329,9 @@ object MusicApi {
     private fun unsupported(p: Platform, s: SortType): ResultPage<MusicCollection> =
         ResultPage(emptyList(), "${p.title} 当前接口未提供「${s.label}」独立筛选，未使用其他分类冒充", false)
 
-    private fun collectionOf(id: String, name: String, p: Platform, pic: String, subtitle: String): MusicCollection? =
+    private fun collectionOf(id: String, name: String, p: Platform, pic: String, subtitle: String, playCount: Long? = null): MusicCollection? =
         if (id.isBlank() || name.isBlank()) null else
-            MusicCollection(id, name, p, CollectionKind.PLAYLIST, artworkUrl(pic), subtitle)
+            MusicCollection(id, name, p, CollectionKind.PLAYLIST, artworkUrl(pic), subtitle, playCount)
     private fun fromCards(items: List<MusicCollection>, page: Int = 1, limit: Int = 36,
                           total: Int = 0): ResultPage<MusicCollection> =
         ResultPage(items.distinctBy { it.id },
@@ -403,7 +405,7 @@ object MusicApi {
 
     private fun decodeCollection(json: JSONObject): MusicCollection = MusicCollection(
         json.getString("id"), json.getString("name"), Platform.entries.first { it.key == json.getString("platform") },
-        CollectionKind.valueOf(json.getString("kind")), json.optString("cover"), json.optString("subtitle")
+        CollectionKind.valueOf(json.getString("kind")), json.optString("cover"), json.optString("subtitle"), json.nonnegativeCount("playCount")
     )
 
     private suspend fun cachedCollections(key: String): ResultPage<MusicCollection>? = withContext(Dispatchers.IO) {

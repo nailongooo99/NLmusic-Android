@@ -301,7 +301,7 @@ internal fun AppAlertDialog(
     val paneWidth = pane?.let { with(density) { it.width().toDp() } } ?: windowWidth
     val paneHeight = pane?.let { with(density) { it.height().toDp() } } ?: windowHeight
     val wideDialog = paneWidth >= 600.dp || (windowWidth > windowHeight && paneWidth >= 480.dp)
-    val maxPanel = if (wideDialog) 560.dp else 360.dp
+    val maxPanel = if (wideDialog) 560.dp else (paneWidth * .92f).coerceIn(260.dp, 420.dp)
     val measure = rememberTextMeasurer()
     val actionStyle = if (LocalColorOsFluidStyle.current) COUITheme.textStyles.buttonL
         else io.github.neoruaa.glasmio.core.IosTypography.headline

@@ -104,7 +104,7 @@ internal fun BrushScreen(
         it.name == user.brushChoice("sort_${platform.key}", "")
     } ?: platform.availableSorts().firstOrNull() ?: SortType.HOT) }
     var brushAnimation by remember(user) { mutableStateOf(LyricAnimation.fromStored(
-        user.brushChoice("animation", LyricAnimation.CINERAMA.name))) }
+        user.brushChoice("animation", LyricAnimation.CLASSIC.name))) }
     var animationDialog by remember { mutableStateOf(false) }
     var qishuiMode by remember(user) { mutableStateOf(normalizeQishuiFeedMode(
         user.brushChoice("qishuiMode", "default"))) }
@@ -505,10 +505,26 @@ private fun BrushHero(
                 } else Text("歌词将在播放后显示", color = ink.copy(alpha = .75f),
                     style = AppTypography.footnote)
             }
+            val current = player.queueOriginTrack?.sameSong(song) == true
+            val length = if (current) player.duration.coerceAtLeast(0) else 0
+            val position = if (current) player.position.coerceIn(0, length) else 0
+            val progress = if (length > 0) position.toFloat() / length else 0f
+            Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
+                    .background(controlColors.content.copy(alpha = .25f))) {
+                    Box(Modifier.fillMaxWidth(progress).height(4.dp).background(controlColors.content))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(brushTime(position), color = controlColors.content, style = AppTypography.caption2)
+                    Text(brushTime(length), color = controlColors.content, style = AppTypography.caption2)
+                }
+            }
             BrushControls(playing, favorite, onPlay, onNext, onFavorite, controlColors)
         }
     }
 }
+
+private fun brushTime(ms: Int): String = "%d:%02d".format(java.util.Locale.ROOT, ms / 60_000, ms / 1000 % 60)
 
 @Composable
 private fun BrushControls(playing: Boolean, favorite: Boolean, onPlay: () -> Unit, onNext: () -> Unit,
@@ -583,85 +599,198 @@ internal fun LoadingNote(label: String) {
 
 @Composable
 internal fun ArtistScreen(
-    seed: MusicTrack,
-    state: LazyListState,
-    padding: PaddingValues,
-    collapse: () -> Float,
-    player: AudioPlayer,
-    onSong: (MusicTrack) -> Unit,
+    seed: MusicTrack, ref: ArtistReference, user: UserData,
+    state: LazyListState, padding: PaddingValues, collapse: () -> Float,
+    player: AudioPlayer, onSong: (MusicTrack) -> Unit, onAlbum: (AlbumReference) -> Unit,
 ) {
-    val artist = seed.artist.trim().ifBlank { "未知歌手" }
-    var page by rememberSaveable(seed.platform, seed.id, artist) { mutableIntStateOf(1) }
-    var songs by remember(seed.platform, seed.id, artist) { mutableStateOf(listOf(seed)) }
-    var hasMore by remember(seed.platform, seed.id, artist) { mutableStateOf(true) }
-    var loading by remember(seed.platform, seed.id, artist) { mutableStateOf(false) }
-    var note by remember(seed.platform, seed.id, artist) { mutableStateOf("正在读取歌手作品…") }
-    var retry by remember { mutableIntStateOf(0) }
-    val albums = remember(songs) { songs.map { it.albumName }.filter(String::isNotBlank).distinct().take(8) }
-
-    LaunchedEffect(seed.platform, seed.id, artist, page, retry) {
-        if (loading) return@LaunchedEffect
-        loading = true
-        try {
-            val result = MusicApi.search(seed.platform, artist, page)
-            val normalized = artist.lowercase().filter(Char::isLetterOrDigit)
-            val matches = result.items.filter { candidate ->
-                val names = candidate.artist.split(Regex("[、,，/＆&;；|]+"))
-                    .map { it.trim().lowercase().filter(Char::isLetterOrDigit) }
-                normalized.isBlank() || candidate.artist.contains(artist, ignoreCase = true) ||
-                    names.any { it == normalized || it.contains(normalized) || normalized.contains(it) }
-            }
-            songs = (songs + matches).distinctBy { "${it.platform.key}:${it.id}" }
-            hasMore = result.hasMore && page < 100
-            note = when {
-                result.failed && songs.size == 1 -> result.note.ifBlank { "暂时无法读取歌手作品" }
-                matches.isEmpty() && songs.size == 1 -> "平台搜索暂未返回其他歌曲，可查看原歌曲及其专辑信息"
-                else -> "${songs.size} 首已加载 · ${seed.platform.title}"
-            }
-        } catch (error: Exception) {
-            note = "读取歌手作品失败：${error.message.orEmpty().take(90)}"
-        } finally { loading = false }
+    val scope = rememberCoroutineScope()
+    val native = ArtistAlbumCatalog.supportsArtist(seed.platform, ref)
+    var profile by remember(seed.platform, ref) { mutableStateOf<ArtistProfileData?>(null) }
+    var songs by remember(seed.platform, ref) { mutableStateOf(emptyList<MusicTrack>()) }
+    var albums by remember(seed.platform, ref) { mutableStateOf(emptyList<AlbumReference>()) }
+    var page by remember(seed.platform, ref) { mutableIntStateOf(1) }
+    var albumPage by remember(seed.platform, ref) { mutableIntStateOf(1) }
+    var more by remember(seed.platform, ref) { mutableStateOf(true) }
+    var albumMore by remember(seed.platform, ref) { mutableStateOf(false) }
+    var loading by remember(seed.platform, ref) { mutableStateOf(true) }
+    var loadingAlbums by remember(seed.platform, ref) { mutableStateOf(false) }
+    var saving by remember(seed.platform, ref) { mutableStateOf(false) }
+    var note by remember(seed.platform, ref) { mutableStateOf("") }
+    var failed by remember(seed.platform, ref) { mutableStateOf(false) }
+    var retry by remember(seed.platform, ref) { mutableIntStateOf(0) }
+    var profileFailed by remember(seed.platform, ref) { mutableStateOf(false) }
+    var albumsFailed by remember(seed.platform, ref) { mutableStateOf(false) }
+    LaunchedEffect(seed.platform, ref, retry) {
+        try { profile = ArtistAlbumCatalog.profile(seed.platform, ref); profileFailed = false }
+        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (_: Exception) { profileFailed = true }
     }
-
+    LaunchedEffect(seed.platform, ref, page, retry) {
+        loading = true; failed = false
+        try {
+            val result = ArtistAlbumCatalog.songs(seed.platform, ref, page)
+            if (result.failed || !result.isLive) { failed = true; note = result.note.ifBlank { "曲目接口暂不可用" } }
+            else {
+                val before = songs.size
+                songs = ((if (page == 1) emptyList() else songs) + result.items).distinctBy { it.libraryKey }
+                more = result.hasMore
+                failed = page > 1 && songs.size == before && result.hasMore
+                note = if (native) "${songs.size} 首已加载" else "按歌手名称匹配的搜索结果 · 非完整曲库"
+            }
+        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (_: Exception) { failed = true; note = "读取歌手作品失败，请重试" }
+        finally { loading = false }
+    }
+    LaunchedEffect(seed.platform, ref, albumPage, retry) {
+        if (native) {
+            loadingAlbums = true
+            try {
+                val result = ArtistAlbumCatalog.albums(seed.platform, ref, albumPage)
+                albums = ((if (albumPage == 1) emptyList() else albums) + result.items).distinctBy { it.id }
+                albumMore = result.hasMore; albumsFailed = result.failed
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { albumsFailed = true }
+            finally { loadingAlbums = false }
+        }
+    }
+    val displayedAlbums = (albums + songs.mapNotNull { it.albumReference() } + listOfNotNull(seed.albumReference()))
+        .distinctBy { it.id }
+    val artistName = profile?.name ?: ref.name
     LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding,
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { LargeTitle("歌手", collapse) }
         item {
             AppGroupedList {
                 Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Artwork(seed.cover, seed.platform, artist, Modifier.size(68.dp).clip(RoundedCornerShape(18.dp)), track = seed)
+                    Artwork(profile?.cover?.ifBlank { seed.cover } ?: seed.cover, seed.platform, artistName,
+                        Modifier.size(68.dp).clip(RoundedCornerShape(18.dp)), circular = true)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(artist, style = AppTypography.title2, fontWeight = FontWeight.Bold,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text("${seed.platform.title} · ${songs.size} 首已加载", style = AppTypography.caption1,
-                            color = LocalGlassColors.current.secondaryContent)
+                        Text(artistName, style = AppTypography.title2, fontWeight = FontWeight.Bold)
+                        Text(seed.platform.title, style = AppTypography.caption1, color = LocalGlassColors.current.secondaryContent)
                     }
                 }
-                AppListRow("播放已加载歌曲", subtitle = note, showTopSeparator = false,
-                    onClick = { player.setQueue(songs); onSong(songs.first()) },
-                    trailing = { AppIcon("play.fill", "播放", size = 17.dp) })
+                AppListRow("歌曲数", detail = profile?.songs?.toString() ?: "未提供", showTopSeparator = false)
+                AppListRow("专辑数", detail = profile?.albums?.toString() ?: "未提供")
+                AppListRow("粉丝数", detail = profile?.fans?.toString() ?: "未提供")
+                DetailDescription("基本资料", profile?.facts.orEmpty())
+                DetailDescription("歌手介绍", profile?.intro.orEmpty().ifBlank { if (profileFailed) "资料加载失败" else "平台未提供" })
+                AppListRow("播放已加载歌曲", subtitle = note, enabled = songs.isNotEmpty(),
+                    onClick = { player.setQueue(songs); songs.firstOrNull()?.let(onSong) })
+                AppListRow(if (native) "收藏全部歌曲到我的歌单" else "收藏已加载歌曲到我的歌单",
+                    subtitle = if (saving) "正在读取及保存，请勿重复操作" else if (native) "读取完整分页后保存" else "仅保存当前已匹配曲目",
+                    enabled = !loading && !saving && songs.isNotEmpty() && !failed,
+                    onClick = {
+                        saving = true
+                        scope.launch {
+                            try {
+                                val all = linkedMapOf<String, MusicTrack>()
+                                if (native) {
+                                    var finished = false
+                                    for (index in 1..100) {
+                                        val result = ArtistAlbumCatalog.songs(seed.platform, ref, index)
+                                        require(!result.failed && result.isLive) { "分页失败" }
+                                        val before = all.size
+                                        result.items.forEach { all[it.libraryKey] = it }
+                                        if (!result.hasMore) {
+                                            require(result.total <= 0 || all.size >= result.total) { "曲目未取全" }
+                                            require(profile?.songs?.let { all.size.toLong() >= it } ?: true) { "歌手曲目未取全" }
+                                            finished = true; break
+                                        }
+                                        require(all.size > before && all.size < 10_000) { "曲目分页重复或超出上限" }
+                                    }
+                                    require(finished) { "未读取完整歌手曲库" }
+                                } else songs.forEach { all[it.libraryKey] = it }
+                                require(all.isNotEmpty())
+                                user.createLocalPlaylist("$artistName · 歌曲", all.values.toList(), seed.platform)
+                                note = "已保存 ${all.size} 首到我的歌单"
+                            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                            catch (_: Exception) { note = "收藏失败：未能完整读取或保存曲目，请重试" }
+                            finally { saving = false }
+                        }
+                    })
             }
         }
+        if (displayedAlbums.isNotEmpty() || native) {
+            item { SectionHeader("已收录专辑") }
+            items(displayedAlbums, key = { "album:${it.platform.key}:${it.id}" }) { album ->
+                AppGroupedList {
+                    AppListRow(album.name, subtitle = album.artist, showTopSeparator = false,
+                        leading = { Artwork(album.cover, album.platform, album.name, Modifier.size(44.dp)) }, onClick = { onAlbum(album) })
+                }
+            }
+            if (loadingAlbums) item { LoadingNote("正在读取专辑…") }
+            if (albumMore && !loadingAlbums) item { AppButton(onClick = { albumPage++ }) { Text("加载更多专辑") } }
+        }
+        item { SectionHeader("歌曲") }
+        items(songs, key = { it.libraryKey }) { song ->
+            BrushSongRow(song, songs.indexOf(song) + 1, onClick = { player.setQueue(songs); onSong(song) })
+        }
+        if (loading) item { LoadingNote("正在读取歌曲…") }
+        if (failed || profileFailed || albumsFailed) item { AppButton(onClick = { retry++ }, enabled = !loading && !saving) { Text("重试读取资料") } }
+        if (more && !loading && !failed) item { AppButton(onClick = { page++ }, enabled = !saving) { Text("加载更多歌曲") } }
+    }
+}
+
+@Composable
+internal fun AlbumScreen(ref: AlbumReference, user: UserData, state: LazyListState, padding: PaddingValues,
+                         collapse: () -> Float, player: AudioPlayer, onSong: (MusicTrack) -> Unit) {
+    var result by remember(ref) { mutableStateOf<AlbumPageData?>(null) }
+    var loading by remember(ref) { mutableStateOf(true) }
+    var note by remember(ref) { mutableStateOf("") }
+    var retry by remember(ref) { mutableIntStateOf(0) }
+    var saving by remember(ref) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(ref, retry) {
+        loading = true
+        try { result = ArtistAlbumCatalog.album(ref); note = result?.note.orEmpty() }
+        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (_: Exception) { note = "专辑详情暂不可用，请重试" }
+        finally { loading = false }
+    }
+    val album = result?.album ?: ref
+    val songs = result?.songs.orEmpty()
+    LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding,
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { LargeTitle("专辑", collapse) }
         item {
             AppGroupedList {
-                AppListRow("歌手资料", subtitle = "来源：${seed.platform.title} · 专辑：${albums.size} 张", showTopSeparator = false)
-                if (albums.isNotEmpty()) AppListRow("已收录专辑", subtitle = albums.joinToString("、"))
-                AppListRow("来源歌曲", subtitle = "《${seed.title}》${seed.albumName.takeIf(String::isNotBlank)?.let { " · $it" }.orEmpty()}")
+                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Artwork(album.cover, album.platform, album.name, Modifier.size(88.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(album.name, style = AppTypography.title2, fontWeight = FontWeight.Bold)
+                        Text(listOf(album.artist, album.platform.title, "${songs.size} 首已加载").filter(String::isNotBlank).joinToString(" · "), style = AppTypography.caption1)
+                    }
+                }
+                DetailDescription("专辑介绍", result?.intro.orEmpty())
+                AppListRow("播放专辑曲目", enabled = songs.isNotEmpty(), onClick = { player.setQueue(songs); songs.firstOrNull()?.let(onSong) })
+                AppListRow(if (result?.complete == true) "收藏整个专辑到我的歌单" else "收藏已加载曲目到我的歌单",
+                    subtitle = if (saving) "正在保存" else note.ifBlank { "保存为本地歌曲信息快照" }, enabled = !loading && !saving && songs.isNotEmpty(),
+                    onClick = { saving = true; scope.launch {
+                        try { user.createLocalPlaylist("${album.name} · 专辑", songs, album.platform); note = "已收藏 ${songs.size} 首" }
+                        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                        catch (_: Exception) { note = "保存失败，请重试" }
+                        finally { saving = false }
+                    } })
             }
         }
-        item { Text("歌曲", style = AppTypography.headline, fontWeight = FontWeight.SemiBold) }
-        items(songs, key = { "${it.platform.key}:${it.id}" }) { song ->
-            BrushSongRow(song, songs.indexOf(song) + 1, onClick = {
-                player.setQueue(songs); onSong(song)
-            })
+        if (loading) item { LoadingNote("正在读取专辑详情…") }
+        if (!loading && result == null) item { AppButton(onClick = { retry++ }) { Text("重试") } }
+        item { SectionHeader("专辑曲目") }
+        items(songs, key = { it.libraryKey }) { song ->
+            BrushSongRow(song, songs.indexOf(song) + 1) { player.setQueue(songs); onSong(song) }
         }
-        if (loading) item { LoadingNote("正在读取第 ${page + 1} 页…") }
-        if (hasMore && !loading) item {
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { page++ }) { Text("加载更多歌曲") }
-        }
-        if (!hasMore && !loading && songs.size <= 1) item {
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { retry++ }) { Text("重试读取") }
-        }
+    }
+}
+
+@Composable
+private fun DetailDescription(title: String, value: String) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(title, style = AppTypography.body, fontWeight = FontWeight.SemiBold,
+            color = LocalGlassColors.current.content)
+        Text(value.ifBlank { "平台未提供" }, style = AppTypography.subheadline,
+            color = LocalGlassColors.current.secondaryContent, softWrap = true)
     }
 }

@@ -672,6 +672,9 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     var secondary by rememberSaveable { mutableStateOf<String?>(null) }
     val brushFullPage = tab == "brush" && collection == null && secondary == null && !searchActive
     var artistAnchor by remember { mutableStateOf<MusicTrack?>(null) }
+    var artistReference by remember { mutableStateOf<ArtistReference?>(null) }
+    var artistSelection by remember { mutableStateOf<MusicTrack?>(null) }
+    var albumAnchor by remember { mutableStateOf<AlbumReference?>(null) }
     val playScope = rememberCoroutineScope()
     val libraryStatus = remember { mutableStateOf("") }
     var libraryScanJob by remember { mutableStateOf<Job?>(null) }
@@ -811,6 +814,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     val networkState = rememberLazyListState()
     val accountState = rememberLazyListState()
     val artistState = rememberLazyListState()
+    val albumState = rememberLazyListState()
     val searchState = rememberLazyListState()
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val showSearchNav = searchActive && !imeVisible
@@ -829,6 +833,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         secondary == "network" -> networkState
         secondary == "accounts" -> accountState
         secondary == "artist" -> artistState
+        secondary == "album" -> albumState
         tab == "home" -> homeState
         tab == "brush" -> brushState
         tab == "mine" -> mineState
@@ -1168,6 +1173,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                 searchActive = true
             }
             collection != null -> collection = null
+            secondary == "album" -> secondary = "artist"
             secondary != null -> secondary = if (secondary in setOf("disclaimer", "license", "privacy"))
                 "about" else null
             tab != "home" -> {
@@ -1423,6 +1429,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                         screen.secondary == "network" -> networkState
                         screen.secondary == "accounts" -> accountState
                         screen.secondary == "artist" -> artistState
+                        screen.secondary == "album" -> albumState
                         screen.tab == "home" -> homeState
                         screen.tab == "brush" -> brushState
                         screen.tab == "mine" -> mineState
@@ -1486,6 +1493,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 CollectionDisplayMenu(user)
                                 PlatformSelector(platform) {
                                     platform = it
+                                    if (it == Platform.QISHUI) dailyPlatform = it
                                 }
                             } else if (screen.key == destination.key && screen.collection == null &&
                                 screen.secondary == null && screen.tab == "mine") {
@@ -1586,15 +1594,24 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                             screen.secondary == "privacy" -> PrivacyScreen(user, privacyState, padding, collapse)
                             screen.secondary == "network" -> NetworkSettingsScreen(user, networkState, padding, collapse)
                             screen.secondary == "accounts" -> AccountSettingsScreen(accountVault, accountState, padding, collapse)
-                            screen.secondary == "artist" -> artistAnchor?.let {
-                                ArtistScreen(it, artistState, padding, collapse, player, onSong)
+                            screen.secondary == "artist" -> artistAnchor?.let { song ->
+                                val ref = artistReference ?: ArtistReference(song.artist)
+                                ArtistScreen(song, ref, user, artistState, padding, collapse, player, onSong, onAlbum = {
+                                    albumAnchor = it
+                                    secondary = "album"
+                                    navScroll.expand()
+                                    playScope.launch { albumState.scrollToItem(0) }
+                                })
                             } ?: AppGroupedList { AppListRow("歌手信息不可用", subtitle = "请从播放页重新打开歌手主页", showTopSeparator = false) }
+                            screen.secondary == "album" -> albumAnchor?.let {
+                                AlbumScreen(it, user, albumState, padding, collapse, player, onSong)
+                            } ?: AppGroupedList { AppListRow("专辑信息不可用", showTopSeparator = false) }
                             screen.tab == "home" -> HomeScreen(charts, recentPlaylists, chartBusy, homeState,
                                 padding, collapse, user.settings.columns, user.settings.homeGrid,
                                 daily = daily, dailyLoading = dailyBusy, currentTrack = player.track,
                                 dailyPlatform = dailyPlatform, onDailyPlatform = { dailyPlatform = it },
                                 qishuiModes = qishuiModes, qishuiModesNote = qishuiModesNote,
-                                qishuiMode = dailyQishuiMode, onQishuiMode = {
+                                catalogPlatform = platform, qishuiMode = dailyQishuiMode, onQishuiMode = {
                                     dailyQishuiMode = normalizeQishuiFeedMode(it)
                                     user.saveBrushChoice("homeQishuiMode", dailyQishuiMode)
                                 },
@@ -1921,19 +1938,38 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     }
     } // Retained page draw boundary
     } // Page material policy must not leak into the independent full player or dialogs.
+    fun openArtist(song: MusicTrack, ref: ArtistReference) {
+        artistAnchor = song
+        artistReference = ref
+        artistSelection = null
+        playerExpanded = false
+        collection = null
+        secondary = "artist"
+        searchReturns.clear()
+        searchActive = false
+        navScroll.expand()
+        playScope.launch { artistState.scrollToItem(0) }
+    }
     FullPlayerSheet(player, user, playerExpanded, onDismiss = { playerExpanded = false },
         onArtistClick = { song ->
-            artistAnchor = song
-            playerExpanded = false
-            collection = null
-            secondary = "artist"
-            searchReturns.clear()
-            searchActive = false
-            navScroll.expand()
+            val refs = artistReferences(song)
+            if (refs.size > 1) {
+                playerExpanded = false
+                artistSelection = song
+            } else refs.firstOrNull()?.let { openArtist(song, it) }
         },
         visibilityState = fullPlayerVisibility,
         artworkTransitionActive = sharedArtworkFlightActive,
         onArtworkBoundsChanged = { bounds -> playerArtworkBounds.value = bounds })
+    artistSelection?.let { song ->
+        AppAlertDialog(onDismissRequest = { artistSelection = null }, title = "选择歌手") {
+            AppGroupedList {
+                artistReferences(song).forEachIndexed { index, ref ->
+                    AppListRow(ref.name, showTopSeparator = index > 0, onClick = { openArtist(song, ref) })
+                }
+            }
+        }
+    }
     if (fold?.separating != true) PlayerArtworkFlight(player.track, playerExpanded, miniArtworkBounds, playerArtworkBounds,
         onActiveChanged = { sharedArtworkFlightActive = it })
     else SideEffect { sharedArtworkFlightActive = false }

@@ -223,7 +223,8 @@ internal object QishuiProvider {
             .asSequence().map { image(it) }.firstOrNull(String::isNotBlank).orEmpty()
         return MusicTrack(id, title, artist, Platform.QISHUI, cover,
             duration = item.optLong("duration", item.optLong("duration_ms")).coerceAtLeast(0),
-            extra = JSONObject().put("albumName", album?.text("name").orEmpty())
+            extra = JSONObject().put("artistRefs", nativeArtistRefs(item.optJSONArray("artists")))
+                .put("albumName", album?.text("name").orEmpty())
                 .put("albumId", album?.text("id").orEmpty())
                  .put("qishuiVip", item.flag("is_vip") || item.flag("vip") || item.flag("vip_required") ||
                      item.obj("label_info")?.flag("is_vip") == true).toString())
@@ -235,7 +236,8 @@ internal object QishuiProvider {
         val title = item.text("public_title", "title", "name").ifBlank { return null }
         return MusicCollection(id, title, Platform.QISHUI, kind,
             image(item.opt("url_cover") ?: item.opt("cover_url")),
-            item.text("count_tracks", "track_count").takeIf(String::isNotBlank)?.let { "$it 首" }.orEmpty())
+            item.text("count_tracks", "track_count").takeIf(String::isNotBlank)?.let { "$it 首" }.orEmpty(),
+            item.nonnegativeCount("play_count") ?: item.optJSONObject("stats")?.nonnegativeCount("count_played"))
     }
     fun baselineCharts(): List<MusicCollection> =
         listOf("7036274230471712007" to "热歌榜", "7060812597884869927" to "新歌榜",

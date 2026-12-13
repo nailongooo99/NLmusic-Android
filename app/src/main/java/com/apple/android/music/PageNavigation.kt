@@ -20,7 +20,7 @@ internal data class MusicPageDestination(
             else -> 3
         }
         val depth = when {
-            secondary in setOf("disclaimer", "license", "privacy") -> 2
+            secondary in setOf("disclaimer", "license", "privacy", "album") -> 2
             secondary != null || collection != null -> 1
             else -> 0
         }
@@ -47,6 +47,7 @@ internal fun musicDestination(
         "network" -> "音源设置"
         "accounts" -> "账号设置"
         "artist" -> "歌手主页"
+        "album" -> "专辑详情"
         else -> "设置"
     }, secondary = secondary)
     else -> MusicPageDestination("tab:$tab", tab, when (tab) {
