@@ -132,7 +132,8 @@ internal class GlobalBackupSync(private val context: Context, private val user: 
         }
     }
 
-    fun setEnabled(value: Boolean) {
+    // A delegated var enabled already owns the JVM setEnabled(Boolean) signature.
+    fun updateEnabled(value: Boolean) {
         enabled = value
         config.edit().putBoolean("enabled", value).apply()
         if (!value) status = "全局实时备份已关闭（保留历史文件）"

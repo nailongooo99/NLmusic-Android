@@ -9,6 +9,12 @@ checks = {
     "default on with scoped persistent folder grant": 'getBoolean("enabled", true)' in sync and
         'takePersistableUriPermission(uri, flags)' in sync and 'persistedUriPermissions' in store and
         'ACTION_OPEN_DOCUMENT_TREE' in store and '/storage/emulated/0/NLmusic备份' in store,
+    "backup switch JVM setter does not clash with explicit API":
+        'var enabled by mutableStateOf(' in sync and
+        'fun setEnabled(' not in sync and
+        'fun updateEnabled(value: Boolean)' in sync and
+        'onCheckedChange = sync::updateEnabled)' in ui and
+        'sync::setEnabled' not in ui,
     "no all-files access permission": "MANAGE_EXTERNAL_STORAGE" not in (root/"app/src/main/AndroidManifest.xml").read_text(),
     "library prefs and both databases tracked": all(k in sync for k in ['"favorites"', '"recent"', '"importedPlaylists"', '"searches"', '"preferredSources"']) and
         "backupRevision()" in stat and "backupRevision()" in local and "backupRevision()" in sync,

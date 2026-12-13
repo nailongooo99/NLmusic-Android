@@ -151,7 +151,7 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
                 AppSwitchPreference(title = { Text("全局实时备份同步") }, checked = sync.enabled,
                     description = "变更后自动保存独立版本，关闭不会删除已有备份。",
                     isEnabled = !busy && !sync.busy, showTopSeparator = false,
-                    onCheckedChange = sync::setEnabled)
+                    onCheckedChange = sync::updateEnabled)
                 AppListRow("备份目录", subtitle = sync.folderLabel,
                     detail = if (sync.tree == null) "待授权" else "更改",
                     onClick = { if (!busy && !sync.busy) pickDirectory() })
