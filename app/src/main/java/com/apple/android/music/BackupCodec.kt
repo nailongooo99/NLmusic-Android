@@ -136,7 +136,7 @@ internal object BackupCodec {
             (0 until arr.length()).map { index ->
                 val obj = arr.getJSONObject(index)
                 val key = obj.getString("originalKey")
-                require(key.matches(Regex("(tx|wy|kg|kw|mg):[^\\s]{1,2048}"))) { "偏好音源歌曲编号无效" }
+                require(key.matches(Regex("(tx|wy|kg|kw|mg|qs):[^\\s]{1,2048}"))) { "偏好音源歌曲编号无效" }
                 val value = obj.getJSONObject("track")
                 platform(value)
                 val track = portable(MusicTrack.fromJson(value))

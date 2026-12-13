@@ -38,6 +38,8 @@ jobs:
         run: |
           bash tests/check_actions17_policies.sh
           python3 -S tests/check_actions17_candidate.py
+      - name: NLmusic global backup version and recovery regression tests
+        run: bash tests/check_actions20_backup.sh
       - name: Offline release orchestration regression tests
         run: python3 -S tests/check_github_release.py
       - name: NLmusic playback and QR trace regression tests

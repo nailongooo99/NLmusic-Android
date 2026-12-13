@@ -12,6 +12,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -234,6 +236,11 @@ data class Preferences(
 class UserData(context: Context) {
     private val appContext = context.applicationContext
     val statistics by lazy { ListeningStatistics(appContext) }
+    internal val globalBackup by lazy { GlobalBackupSync(appContext, this) }
+    internal var backupRestoring by mutableStateOf(false)
+        private set
+    private val libraryMutationMutex = Mutex()
+    private fun libraryMutationAllowed(): Boolean = !backupRestoring && !globalBackup.restoring
     private val prefs = context.applicationContext.getSharedPreferences("nailong_music_v1", Context.MODE_PRIVATE)
     private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     // Download settings are unrelated to the first screen. Delay filename validation
@@ -448,6 +455,7 @@ class UserData(context: Context) {
                 loadedPreferred.forEach { preferredSources[it.originalKey] = it.track }
                 libraryMetadata = loadedMetadata
                 dataLoaded = true
+                globalBackup.start()
             }
         }
     }
@@ -593,6 +601,7 @@ class UserData(context: Context) {
     }
 
     fun addFavorite(song: MusicTrack) {
+        if (!libraryMutationAllowed()) return
         val existing = favorites.indexOfFirst { it.id == song.id && it.platform == song.platform }
         if (existing >= 0) favorites.removeAt(existing) else favorites.add(0, song)
         saveTracks("favorites", favorites)
@@ -601,6 +610,7 @@ class UserData(context: Context) {
     fun isFavorite(song: MusicTrack) = (song.platform to song.id) in favoriteKeys
 
     fun moveRecentToFavorites(song: MusicTrack) {
+        if (!libraryMutationAllowed()) return
         if (!isFavorite(song)) favorites.add(0, song)
         recent.removeAll { it.id == song.id && it.platform == song.platform }
         fun json(tracks: List<MusicTrack>) = JSONArray().apply { tracks.forEach { put(it.toJson()) } }.toString()
@@ -608,6 +618,7 @@ class UserData(context: Context) {
     }
 
     fun removeFavorite(song: MusicTrack) {
+        if (!libraryMutationAllowed()) return
         favorites.removeAll { it.id == song.id && it.platform == song.platform }
         saveTracks("favorites", favorites)
     }
@@ -616,6 +627,7 @@ class UserData(context: Context) {
 
     /** Batch edit is atomic from the user's perspective, reusing the existing recent list limit. */
     fun addRecentBatch(songs: List<MusicTrack>): Int {
+        if (!libraryMutationAllowed()) return 0
         val selected = songs.distinctBy { it.libraryKey }.take(100)
         if (selected.isEmpty()) return 0
         val keys = selected.map { it.libraryKey }.toSet()
@@ -627,11 +639,13 @@ class UserData(context: Context) {
     }
 
     fun removeRecent(song: MusicTrack) {
+        if (!libraryMutationAllowed()) return
         recent.removeAll { it.id == song.id && it.platform == song.platform }
         saveTracks("recent", recent)
     }
 
     fun recordSearch(text: String) {
+        if (!libraryMutationAllowed()) return
         val value = text.trim().take(80)
         if (!settings.searchHistory || value.isBlank()) return
         searches.remove(value)
@@ -640,7 +654,10 @@ class UserData(context: Context) {
         saveStrings("searches", searches)
     }
 
-    fun clearSearches() { searches.clear(); saveStrings("searches", searches) }
+    fun clearSearches() {
+        if (!libraryMutationAllowed()) return
+        searches.clear(); saveStrings("searches", searches)
+    }
 
     fun addCustomScript(url: String): Boolean {
         if (!RemoteSources.isValidJsUrl(url) || customScriptUrls.contains(url)) return false
@@ -686,6 +703,7 @@ class UserData(context: Context) {
 
     /** Successful cross-platform recovery only; this is restorable user data, not evictable cache. */
     fun rememberPreferredSource(original: MusicTrack, alternative: MusicTrack) {
+        if (!libraryMutationAllowed()) return
         if (original.platform == alternative.platform || original.id.isBlank() ||
             alternative.id.isBlank()) return
         val key = sourceKey(original)
@@ -700,7 +718,7 @@ class UserData(context: Context) {
             val item = arr.optJSONObject(index) ?: return@mapNotNull null
             val key = item.optString("originalKey")
             val track = item.optJSONObject("track")?.let(MusicTrack::fromJson) ?: return@mapNotNull null
-            if (!key.matches(Regex("(tx|wy|kg|kw|mg):[^\\s]{1,2048}")) || track.id.isBlank() ||
+            if (!key.matches(Regex("(tx|wy|kg|kw|mg|qs):[^\\s]{1,2048}")) || track.id.isBlank() ||
                 track.title.isBlank() || track.artist.isBlank()) null
             else PreferredSourceEntry(key, track.copy(playableUri = ""))
         }
@@ -732,8 +750,8 @@ class UserData(context: Context) {
         }.toMap()
     }.getOrDefault(emptyMap())
 
-    internal suspend fun applyLibraryChecks(checks: List<LibraryTrackCheck>, previousPreferred: Map<String, MusicTrack>) {
-        if (checks.isEmpty()) return
+    internal suspend fun applyLibraryChecks(checks: List<LibraryTrackCheck>, previousPreferred: Map<String, MusicTrack>) = libraryMutationMutex.withLock {
+        if (checks.isEmpty() || !libraryMutationAllowed()) return@withLock
         val existing = libraryMetadata
         val (repaired, payload) = withContext(Dispatchers.Default) {
             val updated = existing.toMutableMap()
@@ -774,7 +792,8 @@ class UserData(context: Context) {
         withContext(Dispatchers.IO) { localStore.snapshots() }
 
     /** Compare each affected list with the scan snapshot before applying an approved merge. */
-    internal suspend fun mergeLibraryDuplicates(scan: LibraryScan): Int {
+    internal suspend fun mergeLibraryDuplicates(scan: LibraryScan): Int = libraryMutationMutex.withLock {
+        check(libraryMutationAllowed()) { "音乐库正在恢复" }
         val replacements = buildMap {
             for (group in scan.duplicates) {
                 val checked = group.keep
@@ -804,7 +823,7 @@ class UserData(context: Context) {
         merge("favorites", favorites, scan.favorites)
         merge("recent", recent, scan.recent)
         editor.apply()
-        return skipped
+        skipped
     }
 
     internal suspend fun localSongs(collection: MusicCollection): List<MusicTrack> =
@@ -817,7 +836,8 @@ class UserData(context: Context) {
         return collection
     }
 
-    internal suspend fun saveLocalPlaylist(collection: MusicCollection, songs: List<MusicTrack>) {
+    internal suspend fun saveLocalPlaylist(collection: MusicCollection, songs: List<MusicTrack>): Unit = libraryMutationMutex.withLock {
+        check(libraryMutationAllowed()) { "音乐库正在恢复" }
         withContext(Dispatchers.IO) {
             require(songs.size <= 10_000) { "本地歌单最多保存 10000 首，请分批导入" }
             localStore.save(collection, songs)
@@ -828,12 +848,15 @@ class UserData(context: Context) {
         if (index < 0) localPlaylists.add(0, collection) else localPlaylists[index] = collection
     }
 
-    internal suspend fun deleteLocalPlaylist(collection: MusicCollection) {
+    internal suspend fun deleteLocalPlaylist(collection: MusicCollection): Unit = libraryMutationMutex.withLock {
+        check(libraryMutationAllowed()) { "音乐库正在恢复" }
         withContext(Dispatchers.IO) { localStore.delete(collection.id) }
         localPlaylists.removeAll { it.id == collection.id }
+        Unit
     }
 
     fun saveImportedPlaylist(collection: MusicCollection) {
+        if (!libraryMutationAllowed()) return
         importedPlaylists.removeAll { it.id == collection.id && it.platform == collection.platform && it.kind == collection.kind }
         importedPlaylists.add(0, collection)
         persistCollections()
@@ -843,6 +866,7 @@ class UserData(context: Context) {
     fun isCollectionSaved(collection: MusicCollection): Boolean = SavedCollectionKey(collection.platform, collection.kind, collection.id) in savedCollectionKeys
 
     fun renameSavedCollection(collection: MusicCollection, name: String): Boolean {
+        if (!libraryMutationAllowed()) return false
         val clean = name.trim().take(80)
         if (clean.isBlank()) return false
         val index = importedPlaylists.indexOfFirst {
@@ -855,6 +879,7 @@ class UserData(context: Context) {
     }
 
     fun deleteImportedPlaylist(collection: MusicCollection) {
+        if (!libraryMutationAllowed()) return
         importedPlaylists.removeAll { it.id == collection.id && it.platform == collection.platform && it.kind == collection.kind }
         persistCollections()
     }
@@ -939,34 +964,60 @@ class UserData(context: Context) {
         importedPlaylists.toList(), searches.toList(), statistics.records(),
         preferredSources.map { PreferredSourceEntry(it.key, it.value) }, localStore.snapshots())
 
+    internal fun backupRevision(): Long = localStore.backupRevision()
+
+    internal suspend fun exportGlobalBackup(): String = libraryMutationMutex.withLock {
+        // Compose state is read only from its owning dispatcher. SQLite and JSON
+        // work stay off-main, and no account or transient media URLs are exported.
+        val lists = withContext(Dispatchers.Main.immediate) {
+            LibraryBackup(favorites.toList(), recent.toList(), importedPlaylists.toList(), searches.toList(),
+                preferredSources = preferredSources.map { PreferredSourceEntry(it.key, it.value) }.sortedBy { it.originalKey })
+        }
+        withContext(Dispatchers.IO) {
+            BackupCodec.encode(lists.favorites, lists.recent, lists.playlists, lists.searches,
+                statistics.backupRecords(), lists.preferredSources, localStore.snapshots())
+        }
+    }
+
     /** Transactional restore: never mutate visible state until the entire file validates and saves. */
-    suspend fun restoreBackup(backup: LibraryBackup) = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-        val safeSearches = if (settings.searchHistory) backup.searches else emptyList()
-        val editor = prefs.edit()
-            .putString("favorites", BackupCodec.tracksJson(backup.favorites).toString())
-            .putString("recent", BackupCodec.tracksJson(backup.recent).toString())
-            .putString("importedPlaylists", BackupCodec.collectionsJson(backup.playlists).toString())
-            .putString("searches", JSONArray(safeSearches).toString())
-        if (backup.preferredIncluded) editor.putString("preferredSources",
-            BackupCodec.preferredJson(backup.preferredSources).toString())
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            fun persist() {
-                if (backup.statsIncluded) statistics.restore(backup.statistics) { editor.commit() }
-                else check(editor.commit()) { "保存备份失败，未更新界面" }
+    suspend fun restoreBackup(backup: LibraryBackup) = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main.immediate) {
+        libraryMutationMutex.withLock {
+            check(dataLoaded && !backupRestoring) { "音乐库正在加载或恢复" }
+            backupRestoring = true
+            try {
+                val safeSearches = if (settings.searchHistory) backup.searches else emptyList()
+                withContext(Dispatchers.IO) {
+                    val editor = prefs.edit()
+                        .putString("favorites", BackupCodec.tracksJson(backup.favorites).toString())
+                        .putString("recent", BackupCodec.tracksJson(backup.recent).toString())
+                        .putString("importedPlaylists", BackupCodec.collectionsJson(backup.playlists).toString())
+                        .putString("searches", JSONArray(safeSearches).toString())
+                    if (backup.preferredIncluded) editor.putString("preferredSources",
+                        BackupCodec.preferredJson(backup.preferredSources).toString())
+                    fun persist() {
+                        if (backup.statsIncluded) statistics.restore(backup.statistics) { editor.commit() }
+                        else check(editor.commit()) { "保存备份失败，未更新界面" }
+                    }
+                    if (backup.localIncluded) localStore.replaceAll(backup.localPlaylists) { persist() } else persist()
+                }
+                androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+                    favorites.clear(); favorites.addAll(backup.favorites)
+                    recent.clear(); recent.addAll(backup.recent)
+                    importedPlaylists.clear(); importedPlaylists.addAll(backup.playlists)
+                    if (backup.localIncluded) {
+                        localPlaylists.clear()
+                        localPlaylists.addAll(backup.localPlaylists.map { it.collection })
+                    }
+                    searches.clear(); searches.addAll(safeSearches)
+                    if (backup.preferredIncluded) {
+                        preferredSources.clear()
+                        backup.preferredSources.forEach { preferredSources[it.originalKey] = it.track }
+                    }
+                }
+            } finally {
+                backupRestoring = false
+                globalBackup.markDirty()
             }
-            if (backup.localIncluded) localStore.replaceAll(backup.localPlaylists) { persist() } else persist()
-        }
-        favorites.clear(); favorites.addAll(backup.favorites)
-        recent.clear(); recent.addAll(backup.recent)
-        importedPlaylists.clear(); importedPlaylists.addAll(backup.playlists)
-        if (backup.localIncluded) {
-            localPlaylists.clear()
-            localPlaylists.addAll(backup.localPlaylists.map { it.collection })
-        }
-        searches.clear(); searches.addAll(safeSearches)
-        if (backup.preferredIncluded) {
-            preferredSources.clear()
-            backup.preferredSources.forEach { preferredSources[it.originalKey] = it.track }
         }
     }
 

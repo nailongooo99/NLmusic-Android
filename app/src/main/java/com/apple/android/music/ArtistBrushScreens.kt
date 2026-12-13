@@ -40,6 +40,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.Role
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableFloatStateOf
@@ -87,6 +91,8 @@ internal fun BrushScreen(
     onSong: (MusicTrack) -> Unit,
     onOpenPlaylist: (MusicCollection) -> Unit,
     onOpenAccountSettings: () -> Unit,
+    onOpenArtist: (MusicTrack) -> Unit,
+    onOpenAlbum: (AlbumReference) -> Unit,
     pageActive: Boolean = true,
     onPagerMoving: (Boolean) -> Unit = {},
     qishuiModes: List<QishuiListeningMode> = QISHUI_BASE_MODES,
@@ -163,10 +169,9 @@ internal fun BrushScreen(
                 BrushSource.QISHUI.key -> MusicApi.dailyRecommendations(Platform.QISHUI, force = refresh > 0, accountCookie = cookie)
                 else -> ResultPage(emptyList(), "请选择刷歌来源", false)
             }
-            val usable = if (effectivePlatform == Platform.QISHUI) loaded.copy(
-                items = loaded.items.filter { it.cover.isNotBlank() },
-                note = if (loaded.items.isNotEmpty() && loaded.items.none { it.cover.isNotBlank() })
-                    "本批汽水歌曲均无可识别封面，请刷新" else loaded.note) else loaded
+            // A missing artwork is not a missing song; use the same bounded cover fallback
+            // as the library instead of silently deleting a playable recommendation.
+            val usable = loaded
             val previous = if (refresh == 0) user.brushFeedMemory.feed(feedKey) else null
             feed = if (usable.items.isEmpty() && previous != null) previous.copy(
                 note = "显示同一账号上次推荐；${usable.note}") else usable
@@ -183,6 +188,11 @@ internal fun BrushScreen(
         }
     }
     val tracks = feed.items
+    val brushOwner = remember { Any() }
+    DisposableEffect(player, brushOwner, pageActive, foreground, tracks.isNotEmpty()) {
+        if (pageActive && foreground && tracks.isNotEmpty()) player.enterBrushOrder(brushOwner)
+        onDispose { player.leaveBrushOrder(brushOwner) }
+    }
     androidx.compose.runtime.key(sourceKey, tracks.firstOrNull()?.libraryKey) {
         val restoredIndex = tracks.indexOfFirst { player.queueOriginTrack?.sameSong(it) == true }
             .takeIf { it >= 0 } ?: tracks.indexOfFirst {
@@ -213,12 +223,17 @@ internal fun BrushScreen(
             val bounds = it.boundsInRoot()
             if (stageBounds != bounds) stageBounds = bounds
         }) {
-            val currentSong = tracks.getOrNull(pager.currentPage)
+            val currentSong = tracks.getOrNull(pager.currentPage)?.let(user::withLibraryCover)
+            // The artwork loader already tries native metadata and the optional public
+            // metadata fallback, and caches both positive and negative lookups.
             val bitmap = if (stageBackdropActive && currentSong != null) {
                 val cover = rememberArtworkSource(currentSong.cover, currentSong)
                 rememberArtworkBitmap(cover, currentSong, currentSong.title, thumbnailPx = 720)
             } else null
-            val fallback = brushColorsFor(if (stageBackdropActive) Color(0xFF171516) else LocalGlassColors.current.groupedBackground)
+            val themeSurface = if (LocalColorOsFluidStyle.current) COUITheme.colorScheme.backgroundWithCard
+                else LocalGlassColors.current.groupedBackground
+            val themeDark = themeSurface.luminance() < .45f
+            val fallback = brushThemeColors(themeDark)
             val widthPx = with(androidx.compose.ui.platform.LocalDensity.current) { maxWidth.toPx() }
             val heightPx = with(androidx.compose.ui.platform.LocalDensity.current) { maxHeight.toPx() }
             // Key the initial result to the cover as well as the dimensions. Never show a
@@ -226,16 +241,16 @@ internal fun BrushScreen(
             val artworkColors = androidx.compose.runtime.key(bitmap, widthPx, heightPx, fallback, ownBackdrop) {
                 val result by produceState(BrushArtworkColors(fallback, fallback), bitmap, widthPx, heightPx) {
                     if (bitmap != null && !ownBackdrop) value = withContext(Dispatchers.Default) {
-                        sampleBrushArtwork(bitmap, widthPx, heightPx)
+                        sampleBrushArtwork(bitmap, widthPx, heightPx, themeDark)
                     }
                 }
                 result
             }
             // Coda DetailArtworkBackground: cover fills the page, while controls keep safe insets.
-            if (stageBackdropActive) BrushImmersiveBackdrop(bitmap, user.settings.brushBlurStrength)
+            if (stageBackdropActive) BrushImmersiveBackdrop(bitmap, user.settings.brushBlurStrength, themeDark, themeSurface)
             if (fullStage && settledSong != null) {
-                BrushLyrics(player, user, player.track ?: settledSong, brushAnimation,
-                    Color.White, modifier = Modifier.matchParentSize(), safeBoundsInRoot = lyricRail,
+                BrushLyrics(player, user, (player.track ?: settledSong).let(user::withLibraryCover), brushAnimation,
+                    fallback.content, modifier = Modifier.matchParentSize(), safeBoundsInRoot = lyricRail,
                     stageBoundsInRoot = stageBounds, pageArtwork = bitmap)
             }
             Column(Modifier.fillMaxSize().padding(padding),
@@ -248,8 +263,9 @@ internal fun BrushScreen(
                     Spacer(Modifier.width(8.dp))
                     Text(if (source == BrushSource.DAILY.key) "${platform.title} · 每日推荐"
                         else chosen?.name ?: BrushSource.entries.firstOrNull { it.key == source }?.label.orEmpty(),
-                        modifier = Modifier.weight(1f), style = AppTypography.caption1,
-                        color = if (stageBackdropActive) artworkColors.top.surface else LocalGlassColors.current.secondaryContent,
+                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                            .background(artworkColors.top.surface).padding(horizontal = 8.dp, vertical = 5.dp),
+                        style = AppTypography.caption1, color = artworkColors.top.content,
                         textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     CompositionLocalProvider(LocalBrushControlColors provides artworkColors.top) {
                         AppIconButton(onClick = { animationDialog = true }, size = 40.dp, sampleBackdrop = false) {
@@ -284,31 +300,39 @@ internal fun BrushScreen(
                         }
                         // Auto-next from the media player should advance the pager, rather than
                         // leaving a stale card selected and restarting it when re-entering.
+                        val playingTrack = player.track // observe actual Media3 promotion, including crossfade
                         val playingKey = player.queueOriginTrack?.libraryKey
-                        LaunchedEffect(playingKey, active) {
+                        LaunchedEffect(playingTrack?.libraryKey, playingKey, active) {
                             if (!active || pager.isScrollInProgress) return@LaunchedEffect
-                            val index = tracks.indexOfFirst { it.libraryKey == playingKey }
-                            if (index >= 0 && index != pager.settledPage) pager.scrollToPage(index)
+                            val index = latestTracks.indexOfFirst { it.libraryKey == playingKey }
+                            if (index >= 0 && index != pager.settledPage) pager.animateScrollToPage(index)
                         }
                         val nearEnd = pager.settledPage >= (tracks.lastIndex - 2).coerceAtLeast(0)
                         LaunchedEffect(nearEnd, tracks.size, moreRetry, active, sourceKey) {
-                            if (!active || !nearEnd || !feed.hasMore || qishuiFeedSession == null ||
-                                cookie == null || loadingMoreFeed) return@LaunchedEffect
+                            if (!active || !nearEnd || !feed.hasMore || loadingMoreFeed) return@LaunchedEffect
+                            if (qishuiFeedSession == null && chosen == null) return@LaunchedEffect
                             loadingMoreFeed = true
                             CrashReportStore.phase("brush.feed.page")
                             try {
                                 val previous = feed.items
-                                val added = withContext(Dispatchers.IO) {
+                                val added = if (qishuiFeedSession != null && cookie != null) withContext(Dispatchers.IO) {
                                     QishuiProvider.continueFeed(cookie, qishuiFeedSession,
                                         previous.map { it.id }.toSet(), target = 12, maxRequests = 3)
+                                } else chosen?.let { MusicApi.tracks(it, page = feed.page + 1, priority = true) }
+                                    ?: return@LaunchedEffect
+                                if (qishuiFeedSession != null && MusicAccountVault.qishuiSession() != cookie) return@LaunchedEffect
+                                if (added.failed || !added.isLive) {
+                                    feed = feed.copy(note = added.note.ifBlank { "推荐分页暂时失败，请重试" })
+                                    return@LaunchedEffect
                                 }
-                                if (MusicAccountVault.qishuiSession() != cookie) return@LaunchedEffect
                                 val combined = (previous + added.items).distinctBy { it.libraryKey }
                                 val selected = player.queueOriginTrack?.libraryKey ?: latestTracks.getOrNull(pager.settledPage)?.libraryKey
                                 val currentIndex = combined.indexOfFirst { it.libraryKey == selected }
-                                val drop = BrushFeedWindow.dropCount(combined.size, currentIndex)
+                                val drop = if (qishuiFeedSession != null && !pager.isScrollInProgress)
+                                    BrushFeedWindow.dropCount(combined.size, currentIndex) else 0
                                 val all = combined.drop(drop)
-                                feed = feed.copy(items = all, hasMore = added.hasMore,
+                                feed = feed.copy(items = all, page = if (qishuiFeedSession != null) feed.page else added.page,
+                                    hasMore = added.hasMore && combined.size > previous.size,
                                     note = added.note.ifBlank { feed.note })
                                 user.brushFeedMemory.save(feedKey, feed, qishuiFeedSession)
                                 if (player.queue.map { it.libraryKey } == previous.map { it.libraryKey }) {
@@ -322,11 +346,11 @@ internal fun BrushScreen(
                             beyondViewportPageCount = 1,
                             key = { index -> latestTracks.getOrNull(index)?.libraryKey ?: "unavailable:$index" }) { index ->
                             val track = latestTracks.getOrNull(index) ?: return@VerticalPager
-                            BrushHero(track, coverStyle, player, user,
+                            val displayTrack = user.withLibraryCover(track)
+                            BrushHero(displayTrack, coverStyle, player, user,
                                 showLyrics = index == pager.settledPage && pageActive && foreground && !pager.isScrollInProgress,
                                 lyricAnimation = brushAnimation,
                                 hostedStage = fullStage && index == pager.settledPage,
-                                stageOwnBackdrop = fullStage && index == pager.settledPage,
                                 onLyricBoundsChanged = if (index == pager.settledPage) ({ bounds: Rect ->
                                     if (lyricRail != bounds) lyricRail = bounds
                                 }) else null,
@@ -341,19 +365,27 @@ internal fun BrushScreen(
                                 onFavorite = {
                                     if (user.isFavorite(track)) user.removeFavorite(track) else user.addFavorite(track)
                                 },
-                                favorite = user.isFavorite(track), controlColors = artworkColors.bottom)
+                                favorite = user.isFavorite(track), controlColors = artworkColors.bottom,
+                                lyricInk = fallback.content, onArtist = { onOpenArtist(displayTrack) },
+                                onAlbum = { displayTrack.albumReference()?.let(onOpenAlbum) })
                         }
-                        Text("${pager.currentPage + 1} / ${tracks.size} · 上下滑动切歌",
-                            Modifier.fillMaxWidth().padding(bottom = 4.dp), style = AppTypography.caption2,
-                            textAlign = TextAlign.Center, color = if (stageBackdropActive) Color.White.copy(alpha = .85f)
-                            else LocalGlassColors.current.secondaryContent)
-                        if (loadingMoreFeed) Text("正在获取更多推荐…", style = AppTypography.caption2,
-                            color = if (stageBackdropActive) Color.White else LocalGlassColors.current.secondaryContent)
-                        else if (nearEnd && feed.hasMore && qishuiFeedSession != null)
-                            AppButton(onClick = { moreRetry++ }, size = GlasmioButtonSize.Small, sampleBackdrop = false) { Text("加载更多推荐") }
-                        if (feed.note.isNotBlank()) Text(feed.note, style = AppTypography.caption2,
-                            color = if (stageBackdropActive) Color.White.copy(alpha = .85f) else LocalGlassColors.current.secondaryContent, maxLines = 2,
-                            overflow = TextOverflow.Ellipsis)
+                        CompositionLocalProvider(LocalBrushControlColors provides artworkColors.bottom) {
+                            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .background(artworkColors.bottom.surface).padding(horizontal = 8.dp, vertical = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("${pager.currentPage + 1} / ${tracks.size} · 上下滑动切歌",
+                                    style = AppTypography.caption2, textAlign = TextAlign.Center,
+                                    color = artworkColors.bottom.content)
+                                if (loadingMoreFeed) Text("正在获取更多推荐…", style = AppTypography.caption2,
+                                    color = artworkColors.bottom.content)
+                                else if (nearEnd && feed.hasMore && (qishuiFeedSession != null || chosen != null))
+                                    AppButton(onClick = { moreRetry++ }, size = GlasmioButtonSize.Small, sampleBackdrop = false) {
+                                        Text("加载更多推荐", color = artworkColors.bottom.content)
+                                    }
+                                if (feed.note.isNotBlank()) Text(feed.note, style = AppTypography.caption2,
+                                    color = artworkColors.bottom.content, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
                 } else Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
@@ -437,19 +469,20 @@ internal fun BrushScreen(
 }
 
 @Composable
-private fun BrushImmersiveBackdrop(bitmap: android.graphics.Bitmap?, blurStrength: Int) {
+private fun BrushImmersiveBackdrop(bitmap: android.graphics.Bitmap?, blurStrength: Int, dark: Boolean, surface: Color) {
     val radius = with(androidx.compose.ui.platform.LocalDensity.current) {
         (blurStrength.coerceIn(0, 100) * .4f).dp.toPx()
     }
-    Box(Modifier.fillMaxSize().background(Color(0xFF171516))) {
+    Box(Modifier.fillMaxSize().background(surface)) {
         val image = remember(bitmap) { bitmap?.asImageBitmap() }
         if (image != null) Image(image, contentDescription = null,
             modifier = Modifier.fillMaxSize().graphicsLayer {
                 renderEffect = if (radius > 0f) BlurEffect(radius, radius, TileMode.Clamp) else null
             }, contentScale = ContentScale.Crop)
+        val veil = if (dark) Color.Black else Color.White
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-            0f to Color(0x65000000), .35f to Color(0x08000000),
-            .65f to Color(0x55000000), 1f to Color(0xE9000000))))
+            0f to veil.copy(alpha = .72f), .35f to veil.copy(alpha = .82f),
+            .65f to veil.copy(alpha = .86f), 1f to veil.copy(alpha = .94f))))
     }
 }
 
@@ -462,7 +495,6 @@ private fun BrushHero(
     showLyrics: Boolean,
     lyricAnimation: LyricAnimation,
     hostedStage: Boolean,
-    stageOwnBackdrop: Boolean,
     onLyricBoundsChanged: ((Rect) -> Unit)?,
     playing: Boolean,
     onPlay: () -> Unit,
@@ -470,29 +502,38 @@ private fun BrushHero(
     onFavorite: () -> Unit,
     favorite: Boolean,
     controlColors: BrushControlColors,
+    lyricInk: Color,
+    onArtist: () -> Unit,
+    onAlbum: () -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()
         .then(if (style == "blur" || hostedStage) Modifier else Modifier.clip(RoundedCornerShape(26.dp))
             .background(LocalGlassColors.current.groupedBackground))) {
         val width = maxWidth
         val height = maxHeight
-        val ink = if (style == "blur" || stageOwnBackdrop) Color.White else LocalGlassColors.current.content
+        val ink = lyricInk
         val compact = height < 300.dp
         Column(Modifier.fillMaxSize().padding(horizontal = if (compact) 12.dp else 20.dp,
             vertical = if (compact) 4.dp else 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(controlColors.surface)
+                .padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (style == "cover") {
+                if (style == "cover" || compact) {
                     val size = minOf(width * .22f, height * .20f, 86.dp).coerceAtLeast(32.dp)
                     Artwork(song.cover, song.platform, song.title,
                         Modifier.size(size).clip(RoundedCornerShape(12.dp)), track = song)
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(song.title, style = AppTypography.headline, color = ink,
+                    Text(song.title, style = AppTypography.headline, color = controlColors.content,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(song.artist, style = AppTypography.caption1, color = ink.copy(alpha = .8f),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (song.artist.isNotBlank()) Text(song.artist, style = AppTypography.caption1,
+                        modifier = Modifier.clickable(role = Role.Button, onClick = onArtist).padding(vertical = 3.dp),
+                        color = controlColors.content, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (song.albumName.isNotBlank()) Text(song.albumName, style = AppTypography.caption2,
+                        modifier = if (song.albumReference() != null) Modifier.clickable(role = Role.Button, onClick = onAlbum)
+                            .padding(vertical = 3.dp) else Modifier,
+                        color = controlColors.content, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             Box(Modifier.fillMaxWidth().weight(1f).then(if (onLyricBoundsChanged != null)
@@ -501,30 +542,15 @@ private fun BrushHero(
                 if (hostedStage) {
                     // Full-screen stage is drawn once below the pager; keep this safe rail empty.
                 } else if (showLyrics && player.queueOriginTrack?.sameSong(song) == true) {
-                    BrushLyrics(player, user, player.track ?: song, lyricAnimation, ink)
+                    BrushLyrics(player, user, (player.track ?: song).let(user::withLibraryCover), lyricAnimation, ink)
                 } else Text("歌词将在播放后显示", color = ink.copy(alpha = .75f),
                     style = AppTypography.footnote)
             }
-            val current = player.queueOriginTrack?.sameSong(song) == true
-            val length = if (current) player.duration.coerceAtLeast(0) else 0
-            val position = if (current) player.position.coerceIn(0, length) else 0
-            val progress = if (length > 0) position.toFloat() / length else 0f
-            Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
-                    .background(controlColors.content.copy(alpha = .25f))) {
-                    Box(Modifier.fillMaxWidth(progress).height(4.dp).background(controlColors.content))
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(brushTime(position), color = controlColors.content, style = AppTypography.caption2)
-                    Text(brushTime(length), color = controlColors.content, style = AppTypography.caption2)
-                }
-            }
+            BrushSeekBar(song, player, controlColors, enabled = showLyrics)
             BrushControls(playing, favorite, onPlay, onNext, onFavorite, controlColors)
         }
     }
 }
-
-private fun brushTime(ms: Int): String = "%d:%02d".format(java.util.Locale.ROOT, ms / 60_000, ms / 1000 % 60)
 
 @Composable
 private fun BrushControls(playing: Boolean, favorite: Boolean, onPlay: () -> Unit, onNext: () -> Unit,

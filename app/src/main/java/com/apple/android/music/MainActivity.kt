@@ -674,6 +674,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     var artistReference by remember { mutableStateOf<ArtistReference?>(null) }
     var artistSelection by remember { mutableStateOf<MusicTrack?>(null) }
     var albumAnchor by remember { mutableStateOf<AlbumReference?>(null) }
+    var albumReturnToArtist by remember { mutableStateOf(false) }
     val playScope = rememberCoroutineScope()
     val libraryStatus = remember { mutableStateOf("") }
     var libraryScanJob by remember { mutableStateOf<Job?>(null) }
@@ -895,6 +896,35 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     var chartBusy by remember { mutableStateOf(true) }
     var searchBusy by remember { mutableStateOf(false) }
 
+    fun openArtist(song: MusicTrack, ref: ArtistReference) {
+        artistAnchor = song
+        artistReference = ref
+        artistSelection = null
+        playerExpanded = false
+        collection = null
+        secondary = "artist"
+        searchReturns.clear()
+        searchActive = false
+        navScroll.expand()
+        playScope.launch { artistState.scrollToItem(0) }
+    }
+    fun chooseArtist(song: MusicTrack) {
+        val refs = artistReferences(song)
+        if (refs.size > 1) {
+            playerExpanded = false
+            artistSelection = song
+        } else refs.firstOrNull()?.let { openArtist(song, it) }
+    }
+    fun openBrushAlbum(album: AlbumReference) {
+        albumAnchor = album
+        albumReturnToArtist = false
+        collection = null
+        secondary = "album"
+        searchReturns.clear()
+        searchActive = false
+        navScroll.expand()
+        playScope.launch { albumState.scrollToItem(0) }
+    }
     val destination = musicDestination(tab, secondary, collection)
     val pageTransition = updateTransition(targetState = destination, label = "ios-page-navigation")
     LaunchedEffect(pageTransition, launchOverlayVisible) {
@@ -1172,7 +1202,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                 searchActive = true
             }
             collection != null -> collection = null
-            secondary == "album" -> secondary = "artist"
+            secondary == "album" -> secondary = if (albumReturnToArtist) "artist" else null
             secondary != null -> secondary = if (secondary in setOf("disclaimer", "license", "privacy"))
                 "about" else null
             tab != "home" -> {
@@ -1606,6 +1636,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 val ref = artistReference ?: ArtistReference(song.artist)
                                 ArtistScreen(song, ref, user, artistState, padding, collapse, player, onSong, onAlbum = {
                                     albumAnchor = it
+                                    albumReturnToArtist = true
                                     secondary = "album"
                                     navScroll.expand()
                                     playScope.launch { albumState.scrollToItem(0) }
@@ -1642,7 +1673,9 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 homeTitleAlpha = { launchHandoff.floatValue })
                             screen.tab == "brush" -> BrushScreen(accountVault, user, player, brushState,
                                 padding, collapse, onSong, onOpenPlaylist = { collection = it },
-                                onOpenAccountSettings = { secondary = "accounts"; navScroll.expand() }, pageActive = active,
+                                onOpenAccountSettings = { secondary = "accounts"; navScroll.expand() },
+                                 onOpenArtist = ::chooseArtist, onOpenAlbum = ::openBrushAlbum,
+                                 pageActive = active && !searchActive && !playerExpanded,
                                  onPagerMoving = { brushPagerMoving = it }, qishuiModes = qishuiModes, qishuiModesNote = qishuiModesNote)
                             screen.tab == "mine" -> MineScreen(user, player, mineState, padding, collapse,
                                 onImport = { launcher.launch(arrayOf("audio/*")) },
@@ -1946,29 +1979,19 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     }
     } // Retained page draw boundary
     } // Page material policy must not leak into the independent full player or dialogs.
-    fun openArtist(song: MusicTrack, ref: ArtistReference) {
-        artistAnchor = song
-        artistReference = ref
-        artistSelection = null
-        playerExpanded = false
-        collection = null
-        secondary = "artist"
-        searchReturns.clear()
-        searchActive = false
-        navScroll.expand()
-        playScope.launch { artistState.scrollToItem(0) }
-    }
     FullPlayerSheet(player, user, playerExpanded, onDismiss = { playerExpanded = false },
-        onArtistClick = { song ->
-            val refs = artistReferences(song)
-            if (refs.size > 1) {
-                playerExpanded = false
-                artistSelection = song
-            } else refs.firstOrNull()?.let { openArtist(song, it) }
-        },
+        onArtistClick = ::chooseArtist,
         visibilityState = fullPlayerVisibility,
         artworkTransitionActive = sharedArtworkFlightActive,
         onArtworkBoundsChanged = { bounds -> playerArtworkBounds.value = bounds })
+    if (user.globalBackup.restoring) {
+        AppAlertDialog(onDismissRequest = {}, title = "正在恢复音乐库",
+            message = "正在保存数据，请勿强制结束应用。",
+            properties = androidx.compose.ui.window.DialogProperties(dismissOnBackPress = false,
+                dismissOnClickOutside = false, usePlatformDefaultWidth = false)) {
+            LoadingNote("正在校验并恢复…")
+        }
+    }
     artistSelection?.let { song ->
         AppAlertDialog(onDismissRequest = { artistSelection = null }, title = "选择歌手") {
             AppGroupedList {

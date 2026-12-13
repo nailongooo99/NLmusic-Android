@@ -481,7 +481,7 @@ internal object QishuiProvider {
                 if (!data.has("items")) fail("汽水推荐未返回歌曲列表")
                 session.requests++
                 session.hasMore = if (data.has("has_more")) data.flag("has_more") else true
-                val batch = rawItems.mapNotNull(::track).filter { it.cover.isNotBlank() }
+                val batch = rawItems.mapNotNull(::track)
                 result.addAll(batch.filter { seen.add(it.id) })
                 RuntimeLog.event("brush.feed", "batch=${session.requests} raw=${rawItems.size} valid=${batch.size} accumulated=${result.size} hasMore=${session.hasMore}")
                 if (!session.hasMore) break

@@ -151,6 +151,22 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     val queue: List<MusicTrack> get() = queueState
     private var modeState by mutableStateOf(library.playMode())
     val mode: PlaybackMode get() = modeState
+    private var brushOrderOwner: Any? = null
+    private val automaticMode: PlaybackMode get() =
+        if (brushOrderOwner != null) PlaybackMode.ORDER else mode
+
+    internal fun enterBrushOrder(owner: Any) {
+        val changed = brushOrderOwner == null
+        brushOrderOwner = owner
+        if (changed) { discardStage(); clearPreload(); schedulePreload() }
+    }
+    internal fun leaveBrushOrder(owner: Any) {
+        if (brushOrderOwner !== owner) return
+        brushOrderOwner = null
+        discardStage(); clearPreload(); schedulePreload()
+    }
+    internal fun canSeekCurrent(): Boolean =
+        engine?.let { it.playbackState == Player.STATE_READY && it.isCurrentMediaItemSeekable } == true
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val bluetoothDisconnectHandler = Handler(Looper.getMainLooper())
     private val bluetoothDeviceCallback = object : AudioDeviceCallback() {
@@ -220,7 +236,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         val current = queueIdentity ?: track ?: return queue.firstOrNull()
         val index = queue.indexOfFirst { it.sameSong(current) }
         if (index < 0) return queue.firstOrNull()
-        return when (mode) {
+        return when (automaticMode) {
             PlaybackMode.REPEAT_ONE -> current
             PlaybackMode.SHUFFLE -> shufflePending.firstOrNull { !it.sameSong(current) }
                 ?: queue.firstOrNull { !it.sameSong(current) }
@@ -233,7 +249,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         val current = queueIdentity ?: track ?: return queue
         val index = queue.indexOfFirst { it.sameSong(current) }
         if (index < 0) return queue
-        return when (mode) {
+        return when (automaticMode) {
             PlaybackMode.REPEAT_ONE -> listOf(queue[index])
             PlaybackMode.SHUFFLE -> shufflePending.filterNot { it.sameSong(current) }.ifEmpty { queue.filterNot { it.sameSong(current) } }
             PlaybackMode.REPEAT_ALL -> queue.drop(index + 1) + queue.take(index + 1)
@@ -244,9 +260,9 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     internal fun nextAfterFailure(origin: MusicTrack, rejected: Set<String>): MusicTrack? {
         val index = queue.indexOfFirst { it.sameSong(origin) }
         val candidates = when {
-            mode == PlaybackMode.SHUFFLE -> shufflePending + queue
+            automaticMode == PlaybackMode.SHUFFLE -> shufflePending + queue
             index < 0 -> queue
-            mode == PlaybackMode.ORDER -> queue.drop(index + 1)
+            automaticMode == PlaybackMode.ORDER -> queue.drop(index + 1)
             else -> queue.drop(index + 1) + queue.take(index)
         }
         return candidates.firstOrNull { !it.sameSong(origin) && it.libraryKey !in rejected }
@@ -274,6 +290,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     fun requestTrack(song: MusicTrack) {
+        if (library.backupRestoring || library.globalBackup.restoring) return
         val candidate = preloaded(song)
         val validated = freshPreloaded(song)
         val callback = onTrackRequest
@@ -409,7 +426,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         if (overlap != null) return // A dedicated 50-ms envelope ticker is already running.
         val current = engine ?: return
         val mode = library.settings.transitionMode
-        if (mode == SongTransition.NONE || this.mode == PlaybackMode.REPEAT_ONE ||
+        if (mode == SongTransition.NONE || automaticMode == PlaybackMode.REPEAT_ONE ||
             !playing || current.playbackState != Player.STATE_READY) { discardStage(); return }
         val upcoming = nextCandidate()?.takeUnless { it.sameSong(track ?: return) }
         if (upcoming == null || library.libraryAudioSource(upcoming)?.let {
@@ -653,7 +670,8 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     fun skip(direction: Int, automatic: Boolean = false) {
         val current = queueIdentity ?: track ?: return
         // LX's single-repeat is an end-of-track policy, not a prohibition on manual skip.
-        if (automatic && mode == PlaybackMode.REPEAT_ONE) {
+        val effectiveMode = if (automatic || brushOrderOwner != null) automaticMode else mode
+        if (automatic && effectiveMode == PlaybackMode.REPEAT_ONE) {
             seekTo(0)
             playCurrent()
             return
@@ -661,7 +679,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         val index = queue.indexOfFirst { it.sameSong(current) }
         val next = when {
             queue.isEmpty() -> null
-            mode == PlaybackMode.SHUFFLE -> if (direction < 0) {
+            effectiveMode == PlaybackMode.SHUFFLE -> if (direction < 0) {
                 if (shuffleHistory.isNotEmpty()) shuffleHistory.removeLast().also {
                     shufflePending = listOf(current) + shufflePending.filterNot { it.sameSong(current) }
                 } else null
@@ -670,11 +688,11 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                 shufflePending.firstOrNull { !it.sameSong(current) }
             }
             index < 0 -> if (direction > 0) queue.firstOrNull() else null
-            mode == PlaybackMode.REPEAT_ALL -> queue[Math.floorMod(index + direction, queue.size)]
+            effectiveMode == PlaybackMode.REPEAT_ALL -> queue[Math.floorMod(index + direction, queue.size)]
             else -> queue.getOrNull(index + direction)
         }
         if (next == null) {
-            if (automatic && mode == PlaybackMode.SHUFFLE && queue.size == 1 && index == 0) {
+            if (automatic && effectiveMode == PlaybackMode.SHUFFLE && queue.size == 1 && index == 0) {
                 seekTo(0); playCurrent()
             } else if (!automatic) message = if (direction > 0) "已经是最后一首" else "已经是第一首"
             return
@@ -684,7 +702,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             seekTo(0); playCurrent()
             return
         }
-        if (mode == PlaybackMode.SHUFFLE && direction > 0) {
+        if (effectiveMode == PlaybackMode.SHUFFLE && direction > 0) {
             shuffleHistory.addLast(current)
             if (shuffleHistory.size > 500) shuffleHistory.removeFirst()
         }
@@ -879,6 +897,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     fun play(song: MusicTrack, resumePositionMs: Int? = null, queueOrigin: MusicTrack = song): Boolean {
+        if (library.backupRestoring || library.globalBackup.restoring) return false
         CrashReportStore.phase("audio.play.${song.platform.key}")
         RuntimeLog.track("playback.request", queueOrigin, "candidatePlatform=${song.platform.key} speed=$playbackSpeed resumeMs=${resumePositionMs ?: -1}")
         val uri = song.playableUri.trim()
@@ -978,6 +997,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     fun playCurrent() {
+        if (library.backupRestoring || library.globalBackup.restoring) return
         if (disallowedPreview()) {
             queueOriginTrack?.let(::requestTrack)
             return

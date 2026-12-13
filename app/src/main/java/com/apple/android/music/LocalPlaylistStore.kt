@@ -21,6 +21,8 @@ internal class LocalPlaylistStore(context: Context) :
 
     // LX keeps decoded user-list metadata available in memory. Bound the cache by the
     // number of tracks so a few large imported snapshots cannot retain unbounded data.
+    private val backupChanges = java.util.concurrent.atomic.AtomicLong()
+    internal fun backupRevision(): Long = backupChanges.get()
     private val recentSongs = object : LruCache<String, List<MusicTrack>>(12_000) {
         override fun sizeOf(key: String, value: List<MusicTrack>) = value.size.coerceAtLeast(1)
     }
@@ -55,6 +57,7 @@ internal class LocalPlaylistStore(context: Context) :
             write(db, collection, tracks).also { db.setTransactionSuccessful() }
         } finally { db.endTransaction() }
         recentSongs.put(collection.id, stored)
+        backupChanges.incrementAndGet()
     }
 
     private fun write(db: SQLiteDatabase, collection: MusicCollection, tracks: List<MusicTrack>): List<MusicTrack> {
@@ -96,6 +99,7 @@ internal class LocalPlaylistStore(context: Context) :
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
         updated.forEach { recentSongs.remove(it) }
+        if (updated.isNotEmpty()) backupChanges.incrementAndGet()
         return skipped
     }
 
@@ -108,6 +112,7 @@ internal class LocalPlaylistStore(context: Context) :
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
         recentSongs.remove(id)
+        backupChanges.incrementAndGet()
     }
 
     @Synchronized fun snapshots(): List<LocalPlaylistSnapshot> =
@@ -124,5 +129,6 @@ internal class LocalPlaylistStore(context: Context) :
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
         recentSongs.evictAll()
+        backupChanges.incrementAndGet()
     }
 }

@@ -51,6 +51,23 @@ final class BrushContrastPolicy {
         int b=(int)Math.round((argb&255)*k);
         return 0xff000000 | (r<<16) | (g<<8) | b;
     }
+    /** Match the brush page's theme veil; controls have independent opaque contrast surfaces. */
+    static int themed(int argb, double y, boolean dark) {
+        double v = Math.max(0, Math.min(1,y));
+        double[] opacity = {.72,.82,.86,.94};
+        double alpha = opacity[3];
+        for (int i=1;i<STOPS.length;i++) {
+            if (v <= STOPS[i]) {
+                alpha = opacity[i-1]+(opacity[i]-opacity[i-1])*(v-STOPS[i-1])/(STOPS[i]-STOPS[i-1]);
+                break;
+            }
+        }
+        int target = dark ? 0 : 255;
+        int r=(int)Math.round(((argb>>>16)&255)*(1-alpha)+target*alpha);
+        int g=(int)Math.round(((argb>>>8)&255)*(1-alpha)+target*alpha);
+        int b=(int)Math.round((argb&255)*(1-alpha)+target*alpha);
+        return 0xff000000 | (r<<16) | (g<<8) | b;
+    }
     /** Map a normalized destination coordinate back into a center-cropped source. */
     static int sourceCoordinate(double normalized, int sourceSize, double visibleSize) {
         if(sourceSize<=0) return 0;

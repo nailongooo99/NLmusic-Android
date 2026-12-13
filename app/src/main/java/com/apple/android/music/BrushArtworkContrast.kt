@@ -25,8 +25,12 @@ internal fun brushColorsFor(background: Color): BrushControlColors =
 /** Sample the same cover used by the visible background once per cover/viewport change.
  * Called on Dispatchers.Default. The two bands approximate the top and bottom action areas.
  */
-internal fun sampleBrushArtwork(bitmap: Bitmap, viewportWidth: Float, viewportHeight: Float): BrushArtworkColors {
-    val fallback = brushColorsFor(0.0)
+internal fun brushThemeColors(dark: Boolean): BrushControlColors =
+    brushColorsFor(if (dark) 1.0 else 0.0)
+
+internal fun sampleBrushArtwork(bitmap: Bitmap, viewportWidth: Float, viewportHeight: Float,
+                               dark: Boolean = true): BrushArtworkColors {
+    val fallback = brushThemeColors(dark)
     if (bitmap.width <= 0 || bitmap.height <= 0 || viewportWidth <= 0 || viewportHeight <= 0)
         return BrushArtworkColors(fallback, fallback)
     return try {
@@ -41,7 +45,7 @@ internal fun sampleBrushArtwork(bitmap: Bitmap, viewportWidth: Float, viewportHe
                 for (column in 0 until 9) {
                     val x = (column + .5) / 9
                     val sx = BrushContrastPolicy.sourceCoordinate(x, bitmap.width, visibleWidth.toDouble())
-                    sum += BrushContrastPolicy.luminance(BrushContrastPolicy.shaded(bitmap.getPixel(sx, sy), y))
+                    sum += BrushContrastPolicy.luminance(BrushContrastPolicy.themed(bitmap.getPixel(sx, sy), y, dark))
                 }
             }
             return brushColorsFor(sum / 45)

@@ -66,6 +66,7 @@ object MusicRuntime {
 
     fun onForegroundChanged(context: Context, foreground: Boolean) {
         isForeground = foreground
+        if (!foreground) data?.takeIf { it.dataLoaded }?.globalBackup?.onBackground()
         RuntimeLog.event("lifecycle", "foreground=$foreground")
         backgroundWarmup?.cancel()
         backgroundWarmup = null
@@ -139,6 +140,12 @@ object MusicRuntime {
 
     fun preselectCurrentService(context: Context) {
         scope.launch(Dispatchers.IO) { runCatching { CurrentMusicServices.selectBestServer(context.applicationContext) } }
+    }
+
+    internal fun pauseForLibraryRestore() {
+        cancelPendingPlaybackForSleep()
+        audio?.cancelSpeculativeSourceLookup()
+        audio?.pause()
     }
 
     /** Avoid first-use Media3 construction from Activity lifecycle callbacks. */

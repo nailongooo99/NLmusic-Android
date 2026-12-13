@@ -57,18 +57,52 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
-    var candidate by remember { mutableStateOf<LibraryBackup?>(null) }
+    val sync = user.globalBackup
+    var candidate by remember { mutableStateOf<BackupRestoreCandidate?>(null) }
+    var resumePending by remember { mutableStateOf(false) }
+    var confirmKeep by remember { mutableStateOf(false) }
+    var confirmDiscardRecovery by remember { mutableStateOf(false) }
+    var showVersions by remember { mutableStateOf(false) }
     var statisticsRowCount by remember(user) { mutableIntStateOf(-1) }
     LaunchedEffect(user, busy, status) {
         statisticsRowCount = withContext(Dispatchers.IO) { user.statistics.rowCount() }
+    }
+    val directoryPicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val uri = result.data?.data
+        if (result.resultCode == android.app.Activity.RESULT_OK && uri != null) {
+            scope.launch {
+                busy = true
+                try {
+                    sync.authorize(uri, result.data?.flags ?: 0)
+                    status = ""
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (e: Exception) { status = "目录授权失败：${e.message.orEmpty().take(100)}" }
+                finally { busy = false }
+            }
+        }
+    }
+    fun pickDirectory() {
+        try { directoryPicker.launch(BackupTreeStore.pickerIntent()) }
+        catch (e: Exception) { status = "系统文件选择器不可用，请检查系统文件管理应用" }
+    }
+    fun backupAction(action: suspend () -> Unit) {
+        if (busy || sync.busy) return
+        scope.launch {
+            busy = true
+            try { action(); status = "" }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (e: Exception) { status = "操作失败：${e.message.orEmpty().take(120)}" }
+            finally { busy = false }
+        }
     }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             scope.launch {
                 busy = true
                 try {
+                    val snapshot = user.exportGlobalBackup()
                     withContext(Dispatchers.IO) {
-                        val bytes = user.exportBackup().toByteArray(Charsets.UTF_8)
+                        val bytes = snapshot.toByteArray(Charsets.UTF_8)
                         require(bytes.size <= BackupCodec.MAX_BYTES) { "备份文件超过 32 MiB" }
                         val output = context.contentResolver.openOutputStream(uri, "wt")
                             ?: error("无法打开目标文件")
@@ -87,12 +121,9 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
                 busy = true
                 try {
                     candidate = withContext(Dispatchers.IO) {
-                        val bytes = context.contentResolver.openInputStream(uri)?.use {
-                            it.readNBytes(BackupCodec.MAX_BYTES + 1)
-                        } ?: error("无法读取备份文件")
-                        require(bytes.size <= BackupCodec.MAX_BYTES) { "文件超过 32 MiB" }
-                        BackupCodec.decode(bytes.toString(Charsets.UTF_8))
+                        BackupTreeStore.importDocument(context, uri)
                     }
+                    resumePending = false
                     status = ""
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (e: Exception) { status = "导入失败：${e.message.orEmpty().take(100)}；原有数据未被覆盖" }
@@ -114,6 +145,40 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
                 AppListRow("跨平台优选音源", detail = "${user.preferredSources.size} 条")
             }
         }
+        item { AppPreferenceGroupTitle("全局实时备份同步") }
+        item {
+            AppGroupedList {
+                AppSwitchPreference(title = { Text("全局实时备份同步") }, checked = sync.enabled,
+                    description = "变更后自动保存独立版本，关闭不会删除已有备份。",
+                    isEnabled = !busy && !sync.busy, showTopSeparator = false,
+                    onCheckedChange = sync::setEnabled)
+                AppListRow("备份目录", subtitle = sync.folderLabel,
+                    detail = if (sync.tree == null) "待授权" else "更改",
+                    onClick = { if (!busy && !sync.busy) pickDirectory() })
+                AppListRow("同步状态", subtitle = sync.status,
+                    detail = if (sync.lastSuccess > 0) java.text.DateFormat.getDateTimeInstance().format(java.util.Date(sync.lastSuccess)) else "")
+                AppListRow("立即备份", subtitle = "创建并校验一个新版本",
+                    onClick = { backupAction { sync.syncNow() } })
+                AppListRow("历史版本", subtitle = "查看并选择恢复版本 · ${sync.versions.size} 个",
+                    onClick = { backupAction { sync.refreshVersions(); showVersions = true } })
+                if (sync.needsDecision && !sync.pendingRecovery) {
+                    AppListRow("保留当前数据并开始同步", subtitle = "不会删除其他安装留下的历史备份",
+                        onClick = { if (!busy && !sync.busy) confirmKeep = true })
+                }
+                if (sync.pendingRecovery) {
+                    AppListRow("继续上次恢复", subtitle = "恢复日志尚未完成，自动同步已暂停",
+                        onClick = { backupAction { candidate = sync.readPending(); resumePending = true } })
+                    AppListRow("恢复到操作前", subtitle = "使用内部检查点回退未完成的恢复",
+                        onClick = { backupAction { candidate = sync.readCheckpoint(); resumePending = true } })
+                    AppListRow("放弃未完成的恢复", subtitle = "只在无法继续或回退时使用",
+                        onClick = { if (!busy && !sync.busy) confirmDiscardRecovery = true })
+                }
+            }
+        }
+        item {
+            Text("首次请在系统文件选择器内创建或选择 NLmusic备份 文件夹并授权（默认路径 ${BackupTreeStore.DEFAULT_PATH}）。重装后重新授权原目录，先选择历史版本恢复。收藏、历史、歌单及搜索变更通常数秒内同步；听歌统计约每30秒同步。保留最近12个版本及7个日期的代表版本；不删除其他安装留下的版本。共享目录中的备份是明文个人数据，请妥善保管。强制结束进程前尚未写入的数据无法保证恢复。",
+                style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
+        }
         item { AppPreferenceGroupTitle("导入与导出") }
         item {
             AppGroupedList {
@@ -121,7 +186,7 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
                     onClick = { if (!busy) exporter.launch("NLmusic备份-${System.currentTimeMillis()}.json") },
                     leading = { AppIcon("square.and.arrow.up", null) })
                 AppListRow("导入备份文件", subtitle = "验证文件后确认恢复",
-                    onClick = { if (!busy) importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+                    onClick = { if (!busy && !sync.busy && !sync.pendingRecovery) importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
                     leading = { AppIcon("square.and.arrow.down", null) })
             }
         }
@@ -134,9 +199,40 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
                 color = LocalGlassColors.current.content)
         }
     }
-    candidate?.let { pending ->
+    if (confirmDiscardRecovery) AppAlertDialog(onDismissRequest = { confirmDiscardRecovery = false },
+        title = "放弃恢复日志？", message = "音乐库可能处于部分恢复状态。历史文件和操作前检查点将保留，自动同步会关闭。建议优先尝试继续恢复或回退。") {
+        AppButton(onClick = { confirmDiscardRecovery = false; backupAction { sync.discardPending() } },
+            modifier = Modifier.fillMaxWidth()) { Text("放弃恢复日志") }
+        AppButton(onClick = { confirmDiscardRecovery = false }, modifier = Modifier.fillMaxWidth()) { Text("取消") }
+    }
+    if (confirmKeep) AppAlertDialog(onDismissRequest = { confirmKeep = false }, title = "保留当前数据？",
+        message = "将以当前音乐库创建新版本，不覆盖旧文件。若刚卸载重装，建议先检查并恢复以前的版本。") {
+        AppButton(onClick = { confirmKeep = false; backupAction { sync.keepCurrent() } },
+            modifier = Modifier.fillMaxWidth()) { Text("保留当前数据") }
+        AppButton(onClick = { confirmKeep = false }, modifier = Modifier.fillMaxWidth()) { Text("取消") }
+    }
+    if (showVersions) AppAlertDialog(onDismissRequest = { showVersions = false }, title = "历史备份版本",
+        fixedHeader = true, headerContent = { AppDoneDialogHeader("历史备份版本") { showVersions = false } }) {
+        if (sync.versions.isEmpty()) Text("目录中没有可识别的历史版本。")
+        else LazyColumn(Modifier.fillMaxWidth().heightIn(max = 350.dp)) {
+            items(sync.versions, key = { it.uri.toString() }) { version ->
+                AppListRow(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(version.timestamp)),
+                    subtitle = "版本 ${BackupVersionPolicy.digest(version.name).take(12)} · 点击校验后恢复",
+                    onClick = {
+                        backupAction {
+                            candidate = sync.readVersion(version)
+                            resumePending = false
+                            showVersions = false
+                        }
+                    }, showTopSeparator = true)
+            }
+        }
+        if (status.isNotBlank()) Text(status, color = LocalGlassColors.current.secondaryContent, style = AppTypography.footnote)
+    }
+    candidate?.let { selected ->
+        val pending = selected.backup
         AppAlertDialog(onDismissRequest = { if (!busy) candidate = null }, title = "确认恢复备份",
-            message = "收藏 ${pending.favorites.size} 首，播放历史 ${pending.recent.size} 首，歌单 ${pending.playlists.size} 个，搜索历史 ${pending.searches.size} 条，听歌统计 ${pending.statistics.size} 条，跨平台优选 ${pending.preferredSources.size} 条。恢复会覆盖备份中包含的本地数据。建议先导出当前备份。") {
+            message = "收藏 ${pending.favorites.size} 首，播放历史 ${pending.recent.size} 首，歌单 ${pending.playlists.size} 个，搜索历史 ${pending.searches.size} 条，听歌统计 ${pending.statistics.size} 条，跨平台优选 ${pending.preferredSources.size} 条，本地歌单 ${pending.localPlaylists.size} 个。恢复会暂停播放并覆盖备份中包含的本地数据。") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 AppButton(onClick = {
                     if (!busy) {
@@ -144,7 +240,7 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
                         scope.launch {
                             busy = true
                             try {
-                                user.restoreBackup(pending)
+                                sync.restore(selected, resumePending = resumePending)
                                 status = "备份恢复成功"
                             } catch (cancel: CancellationException) { throw cancel }
                             catch (e: Exception) { status = "恢复失败：${e.message.orEmpty().take(100)}" }

@@ -64,6 +64,8 @@ class ListeningStatistics(context: Context) : SQLiteOpenHelper(context.applicati
     }
     private val queuedRows = ArrayDeque<ListeningRecord>()
     private val queueLock = Any()
+    private val backupChanges = java.util.concurrent.atomic.AtomicLong()
+    internal fun backupRevision(): Long = backupChanges.get()
 
     /** Called on the player thread; never performs a database operation. */
     @Synchronized fun observe(song: MusicTrack?, playing: Boolean, actualDurationMs: Long = song?.duration ?: 0L) {
@@ -90,6 +92,7 @@ class ListeningStatistics(context: Context) : SQLiteOpenHelper(context.applicati
             pendingDay = clockDate
             pendingHour = hour
             pending += delta
+            backupChanges.incrementAndGet()
             sessionMillis += delta
             val threshold = if (actualDurationMs in 1..59_999)
                 (actualDurationMs / 2).coerceAtLeast(5_000L) else 30_000L
@@ -169,17 +172,22 @@ class ListeningStatistics(context: Context) : SQLiteOpenHelper(context.applicati
         }
     }
 
-    fun records(): List<ListeningRecord> {
+    fun records(): List<ListeningRecord> = readRecords(false)
+    internal fun backupRecords(): List<ListeningRecord> = readRecords(true)
+
+    private fun readRecords(requireComplete: Boolean): List<ListeningRecord> {
         synchronized(this) { flushLocked() }
         return writer.submit<List<ListeningRecord>> {
             requireFlushed()
             val rows = ArrayList<ListeningRecord>()
+            val limit = if (requireComplete) 120001 else 120000
             readableDatabase.rawQuery("""SELECT day,hour,track_key,title,artist,platform,millis,plays
-                FROM listening ORDER BY day ASC, hour ASC LIMIT 120000""", null).use { c ->
+                FROM listening ORDER BY day ASC, hour ASC, track_key ASC LIMIT $limit""", null).use { c ->
                 while (c.moveToNext()) rows.add(ListeningRecord(c.getString(0), c.getInt(1),
                     c.getString(2), c.getString(3), c.getString(4), c.getString(5),
                     c.getLong(6), c.getInt(7)))
             }
+            check(!requireComplete || rows.size <= 120000) { "听歌统计超过现有备份格式上限，旧版本已保留" }
             rows
         }.get()
     }
