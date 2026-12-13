@@ -142,7 +142,6 @@ object MusicRuntime {
     }
 
     /** Avoid first-use Media3 construction from Activity lifecycle callbacks. */
-    fun syncExistingPlayerVolume() { runCatching { audio?.syncVolume() } }
     fun persistExistingPlayerProgress() { runCatching { audio?.persistExitProgress() } }
 
     @Synchronized fun user(context: Context): UserData =

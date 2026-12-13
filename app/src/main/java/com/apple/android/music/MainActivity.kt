@@ -122,7 +122,6 @@ class MainActivity : ComponentActivity() {
             MusicRuntime.couiBlurReady = false
             MusicRuntime.couiCompatibilityFallback = true
         }
-        MusicRuntime.syncExistingPlayerVolume()
     }
 
     override fun onResume() {

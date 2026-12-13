@@ -30,9 +30,8 @@ checks = {
     'media service and existing transport controls remain':
         'MediaSession(this' in service and 'onSkipToNext()' in service and
         'onSeekTo(pos: Long)' in service and 'startForeground(' in service,
-    'volume is not coupled to progress/lyrics':
-        'volume = readVolume()\n        engine?.let' not in player and
-        'VOLUME_CHANGED_ACTION' in player and 'fun syncVolume()' in player,
+    'removed app volume feature is not coupled to progress/lyrics':
+        all(name not in player for name in ('readVolume()', 'VOLUME_CHANGED_ACTION', 'fun syncVolume()', 'fun changeVolume(')),
     'statistics use a serialized IO writer and retain failed rows':
         'newSingleThreadExecutor' in stats and 'queuedRows' in stats and
         'beginTransaction()' in stats and 'catch (error: Exception)' in stats and
@@ -77,7 +76,7 @@ checks = {
         'requestBluetoothLyrics(track)' in service and 'bluetoothLine(track)' in service,
     'playlist, favorites, playback and settings remain in source':
         all(x in screens for x in ('fun HomeScreen(', 'fun CollectionScreen(', 'fun SettingsScreen(')) and
-        all(x in player for x in ('fun changeVolume(', 'fun setMode(', 'fun pause(', 'fun seekTo(', 'fun skip(')),
+        all(x in player for x in ('fun setMode(', 'fun pause(', 'fun seekTo(', 'fun skip(')),
     'large user JSON loads on IO before publishing a single ready state':
         'CoroutineScope(SupervisorJob() + Dispatchers.IO)' in models and
         'loadScope.launch' in models and 'withContext(Dispatchers.Main.immediate)' in models and

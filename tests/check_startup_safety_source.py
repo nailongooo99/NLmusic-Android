@@ -30,7 +30,8 @@ checks = {
     "first frame renders before Player and Glasmio initialization":
         "if (!plainFrameShown)" in main and
         main.index("if (!plainFrameShown)") < main.index("MusicRuntime.player(context.applicationContext)") and
-        "syncExistingPlayerVolume()" in main,
+        "syncExistingPlayerVolume()" not in main and
+        "MusicRuntime.player(" not in main[main.index("override fun onStart()"):main.index("override fun onResume()")],
     "the independent guard arms before Compose, then finishes after the first screen":
         "bootPending = AppStartupGuard.begin(glassStore)" in main and
         main.index("bootPending = AppStartupGuard.begin(glassStore)") < main.index("setContent {") and

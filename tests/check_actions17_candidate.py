@@ -78,4 +78,16 @@ check('FrameMetrics.DEADLINE' in read("DeveloperOverlay.kt") and
       'FrameMetrics.GPU_DURATION' in read("DeveloperOverlay.kt") and
       'FrameMetrics.LAYOUT_MEASURE_DURATION' in read("DeveloperOverlay.kt"),
       "actual deadline and phase instrumentation wired")
+
+# Actions19 hotfix: volume slider/API were intentionally removed. Check the entire
+# production app for stale invocations, and retain actual crossfade gain handling.
+removed_volume_symbols = re.compile(r'\b(?:syncExistingPlayerVolume|syncVolume|changeVolume|readVolume|VOLUME_CHANGED_ACTION)\b')
+stale = [str(path.relative_to(root)) for path in (root/"app/src/main").rglob("*")
+         if path.is_file() and path.suffix in {".kt", ".java"}
+         and removed_volume_symbols.search(path.read_text(encoding="utf-8"))]
+check(not stale, "no stale app-volume references: " + ", ".join(stale))
+check(all(marker in read("AudioPlayer.kt") for marker in (
+    "fade.outgoing.volume = outGain", "fade.incoming.player.volume = inGain",
+    "engine?.volume = 1f")), "internal playback and crossfade gain retained")
+
 print("PASS Actions17 source/data checks (not Android compilation or real-device measurements)")

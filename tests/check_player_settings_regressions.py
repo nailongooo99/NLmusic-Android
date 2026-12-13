@@ -20,7 +20,7 @@ checks = {
     "comment sort and pagination": all(x in full for x in ('true to "热门"', 'false to "最新"', "page++", "data.nextCursor")),
     "four playback modes": all(x in models for x in ("ORDER", "REPEAT_ALL", "REPEAT_ONE", "SHUFFLE")),
     "end-of-track applies mode": "skip(1, automatic = true)" in player,
-    "system audio volume": "AudioManager.STREAM_MUSIC" in player and "player::changeVolume" in full,
+    "app volume slider remains removed": "AudioManager.STREAM_MUSIC" not in player and "player::changeVolume" not in full and "fun changeVolume(" not in player,
     "native backup picker and confirmation": all(x in settings for x in ("ActivityResultContracts.CreateDocument", "ActivityResultContracts.OpenDocument", "确认恢复备份")),
     "bounded and versioned backup": all(x in backup for x in ("MAX_BYTES", "VERSION", "root.getInt", "distinctBy")),
     "no temporary remote URI in backup": 'it.startsWith("content://")' in backup,
