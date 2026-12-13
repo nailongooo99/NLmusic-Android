@@ -15,7 +15,11 @@ internal interface NativeProvider {
 }
 internal data class NativeStream(val uri: String, val preview: Boolean, val actualQuality: String)
 internal object NativeProviderAdapter {
-    private val providers = java.util.concurrent.ConcurrentHashMap<Platform, NativeProvider>()
+    private val providers by lazy {
+        java.util.concurrent.ConcurrentHashMap<Platform, NativeProvider>().apply {
+            AuthorizedNativeProviders.all().forEach { put(it.platform, it) }
+        }
+    }
     fun register(provider: NativeProvider) { providers[provider.platform] = provider }
     fun primaryRoute(platform: Platform): NativePlaybackRoute = when (platform) {
         Platform.NETEASE -> NativePlaybackRoute.CURRENT
@@ -24,22 +28,26 @@ internal object NativeProviderAdapter {
     }
     fun ids(track: MusicTrack): NativeTrackIds {
         val extra = runCatching { JSONObject(track.extra) }.getOrDefault(JSONObject())
-        fun value(key: String) = extra.optString(key).takeUnless { it == "null" }.orEmpty()
-        return NativeTrackIds(track.id, value("songmid"), value("hash"), value("audioId"),
-            value("contentId"), value("copyrightId"), value("albumAudioId"))
+        fun value(vararg keys: String) = keys.firstNotNullOfOrNull { key ->
+            extra.optString(key).takeIf { it.isNotBlank() && it != "null" }
+        }.orEmpty()
+        return NativeTrackIds(track.id, value("songmid", "songMid", "song_mid"), value("hash"),
+            value("audioId", "audio_id"), value("contentId", "content_id"),
+            value("copyrightId", "copyright_id"), value("albumAudioId", "album_audio_id"))
     }
     suspend fun fallback(track: MusicTrack, qualities: List<String>, rejected: Set<String>, onPreview: (MusicTrack) -> Unit): MusicTrack? {
         val provider = providers[track.platform] ?: return null
-        for (quality in qualities) {
+        for (quality in if (track.platform == Platform.QISHUI) qualities.distinct().take(1) else qualities.distinct()) {
             val stream = try { withTimeoutOrNull(15_000L) { provider.resolve(track, ids(track), quality) } }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { null } ?: continue
             if (!SafeNet.validAudio(stream.uri) || !SafeNet.validHttps(stream.uri) || stream.uri in rejected) continue
             val metadata = runCatching { JSONObject(track.extra) }.getOrDefault(JSONObject())
-            metadata.put("nlmusicSource", "NativeProvider").put("nlmusicRequestedQuality", stream.actualQuality)
+            metadata.put("nlmusicSource", "NativeProvider").put("nlmusicRequestedQuality", quality)
+                .put("nlmusicActualQuality", stream.actualQuality)
                 .put("nlmusicPreview", stream.preview)
             val result = track.copy(playableUri = stream.uri, extra = metadata.toString())
-            if (stream.preview) onPreview(result) else return result
+            if (stream.preview) onPreview(result) else if (AudioQualityPolicy.normalize(stream.actualQuality) == AudioQualityPolicy.normalize(quality)) return result
         }
         return null
     }
@@ -53,10 +61,10 @@ internal fun JSONObject.nonnegativeCount(vararg keys: String): Long? = keys.firs
 internal fun nativeArtistRefs(rows: JSONArray?): JSONArray = JSONArray().apply {
     if (rows != null) for (i in 0 until rows.length()) {
         val row = rows.optJSONObject(i) ?: continue
-        val name = listOf("name", "author_name", "singerName", "simple_display_name").firstNotNullOfOrNull { key ->
+        val name = listOf("name", "author_name", "singerName", "singername", "simple_display_name", "artistName").firstNotNullOfOrNull { key ->
             row.optString(key).takeIf { it.isNotBlank() && it != "null" }
         } ?: continue
-        val id = listOf("mid", "id", "author_id", "singerId", "artistId").firstNotNullOfOrNull { key ->
+        val id = listOf("mid", "id", "author_id", "singerId", "singerid", "artistId", "artistid").firstNotNullOfOrNull { key ->
             row.optString(key).takeIf { it.isNotBlank() && it != "null" }
         }.orEmpty()
         put(JSONObject().put("name", name).put("id", id))

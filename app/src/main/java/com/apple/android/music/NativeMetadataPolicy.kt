@@ -6,8 +6,7 @@ internal data class NativeTrackIds(val libraryId: String, val songMid: String, v
     val audioId: String, val contentId: String, val copyrightId: String, val albumAudioId: String) {
     val kugouHash: String? get() = hash.takeIf { it.matches(Regex("[0-9a-fA-F]{32}")) }
         ?: libraryId.takeIf { it.matches(Regex("[0-9a-fA-F]{32}")) }
-    val kugouAudioId: String? get() = audioId.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
-        ?: libraryId.takeIf { it.isNotEmpty() && it.all(Char::isDigit) && it.length < 32 }
+    val kugouAudioId: String? get() = audioId.takeIf { it.isNotEmpty() && it.all(Char::isDigit) && it.length < 32 }
     val miguContentId: String? get() = contentId.takeIf { it.isNotBlank() }
     fun miguNativeId(resourceType: String, formatType: String): String? =
         miguContentId?.takeIf { '|' !in it && resourceType.matches(Regex("[0-9]+")) &&

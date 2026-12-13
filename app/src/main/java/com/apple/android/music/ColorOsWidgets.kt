@@ -296,12 +296,13 @@ internal fun AppAlertDialog(
     val pane = if (fold == null || window.width <= 0 || window.height <= 0) null else {
         val bounds = fold.bounds
         DialogPanePolicy.select(window.width, window.height, fold.vertical,
-            bounds.left, bounds.top, bounds.right, bounds.bottom)
+            bounds.left, bounds.top, bounds.right, bounds.bottom,
+            if (fold.occluding) 0 else with(density) { FoldMargin.roundToPx() })
     }
     val paneWidth = pane?.let { with(density) { it.width().toDp() } } ?: windowWidth
     val paneHeight = pane?.let { with(density) { it.height().toDp() } } ?: windowHeight
     val wideDialog = paneWidth >= 600.dp || (windowWidth > windowHeight && paneWidth >= 480.dp)
-    val maxPanel = if (wideDialog) 560.dp else (paneWidth * .92f).coerceIn(260.dp, 420.dp)
+    val maxPanel = if (wideDialog) 560.dp else (paneWidth * .92f).coerceIn(1.dp, 420.dp)
     val measure = rememberTextMeasurer()
     val actionStyle = if (LocalColorOsFluidStyle.current) COUITheme.textStyles.buttonL
         else io.github.neoruaa.glasmio.core.IosTypography.headline

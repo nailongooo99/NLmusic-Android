@@ -27,4 +27,25 @@ final class DialogPanePolicy {
             return a >= h-b ? new Pane(0,0,w,a) : new Pane(0,b,w,h);
         }
     }
+
+    /** Choose a usable pane, accounting for the fold's bend-safe margin.
+     * Return null for invalid or non-intersecting window coordinates. */
+    static Pane select(int width, int height, boolean vertical, float left, float top,
+                       float right, float bottom, int margin) {
+        if (width <= 0 || height <= 0 || !Float.isFinite(left) || !Float.isFinite(top)
+                || !Float.isFinite(right) || !Float.isFinite(bottom) || right < left || bottom < top)
+            return null;
+        float gap = Math.max(0, margin);
+        if (vertical) {
+            if (right < 0 || left > width || bottom <= 0 || top >= height) return null;
+            left -= gap;
+            right += gap;
+        } else {
+            if (bottom < 0 || top > height || right <= 0 || left >= width) return null;
+            top -= gap;
+            bottom += gap;
+        }
+        Pane pane = select(width, height, vertical, left, top, right, bottom);
+        return pane.width() > 0 && pane.height() > 0 ? pane : null;
+    }
 }

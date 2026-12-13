@@ -81,34 +81,55 @@ internal fun FoldWindowHost(content:@Composable ()->Unit) {
 /** Same window-intersection algorithm as myMusic FoldSplit. Primary content stays composed
  * when posture changes. Only the secondary pane is introduced/removed. */
 @Composable
-internal fun FoldMainLayout(modifier:Modifier=Modifier,
-                            secondary:@Composable ()->Unit,
-                            content:@Composable BoxScope.()->Unit){
-    val anchor=rememberFoldAnchor()
-    val fold=LocalNLFold.current
-    val density=LocalDensity.current
-    val split=if(fold?.separating==true)anchor.split(fold,with(density){FoldMargin.toPx()},with(density){96.dp.toPx()}) else null
-    Layout(modifier=modifier.foldAnchor(anchor),content={
-        Box(Modifier.fillMaxSize(),content=content)
-        if(split!=null)Box(Modifier.fillMaxSize().safeDrawingPadding().padding(10.dp)){secondary()}
-    }){measurables,constraints->
-        val w=constraints.maxWidth;val h=constraints.maxHeight
-        if(split==null||measurables.size!=2||!constraints.hasBoundedWidth||!constraints.hasBoundedHeight){
-            val p=measurables[0].measure(constraints)
-            layout(p.width,p.height){p.place(0,0)}
-        }else if(split.vertical){
-            val first=split.firstEnd.roundToInt().coerceIn(0,w)
-            val second=split.secondStart.roundToInt().coerceIn(first,w)
-            val p=measurables[0].measure(Constraints.fixed(first,h))
-            val q=measurables[1].measure(Constraints.fixed(w-second,h))
-            layout(w,h){p.place(0,0);q.place(second,0)}
-        }else{
-            // Primary browsing goes on the upper display; bottom screen contains controls.
-            val first=split.firstEnd.roundToInt().coerceIn(0,h)
-            val second=split.secondStart.roundToInt().coerceIn(first,h)
-            val p=measurables[0].measure(Constraints.fixed(w,first))
-            val q=measurables[1].measure(Constraints.fixed(w,h-second))
-            layout(w,h){p.place(0,0);q.place(0,second)}
+internal fun FoldMainLayout(modifier: Modifier = Modifier,
+                            secondary: @Composable () -> Unit,
+                            detailNavigation: (@Composable () -> Unit)? = null,
+                            content: @Composable BoxScope.() -> Unit) {
+    BoxWithConstraints(modifier) {
+        val anchor = rememberFoldAnchor()
+        val fold = LocalNLFold.current
+        val density = LocalDensity.current
+        val minPane = with(density) { 160.dp.toPx() }
+        val split = if (fold?.separating == true)
+            anchor.split(fold, with(density) { FoldMargin.toPx() }, minPane)
+            else null
+        val parallel = detailNavigation != null && ParallelPanePolicy.enabled(
+            maxWidth.value, maxHeight.value, fold?.separating == true, fold?.vertical == true)
+        val freeSplit = parallel && fold?.separating != true
+        val useNavigation = detailNavigation != null && (parallel || split != null)
+        val hasSide = split != null || freeSplit
+        Layout(modifier = Modifier.fillMaxSize().foldAnchor(anchor), content = {
+            Box(Modifier.fillMaxSize(), content = content)
+            if (hasSide) Box(Modifier.fillMaxSize().safeDrawingPadding().padding(8.dp)) {
+                if (useNavigation) detailNavigation?.invoke() else secondary()
+            }
+        }) { measurables, constraints ->
+            val w = constraints.maxWidth
+            val h = constraints.maxHeight
+            if (!hasSide || measurables.size != 2 || !constraints.hasBoundedWidth || !constraints.hasBoundedHeight) {
+                val primary = measurables[0].measure(constraints)
+                layout(primary.width, primary.height) { primary.place(0, 0) }
+            } else if (freeSplit || split?.vertical == true) {
+                val first = if (freeSplit) (w * .34f).roundToInt().coerceIn(0, w)
+                    else split!!.firstEnd.roundToInt().coerceIn(0, w)
+                val second = if (freeSplit) (first + 12.dp.roundToPx()).coerceIn(first, w)
+                    else split!!.secondStart.roundToInt().coerceIn(first, w)
+                if (useNavigation) {
+                    val navigation = measurables[1].measure(Constraints.fixed(first, h))
+                    val primary = measurables[0].measure(Constraints.fixed(w - second, h))
+                    layout(w, h) { navigation.place(0, 0); primary.place(second, 0) }
+                } else {
+                    val primary = measurables[0].measure(Constraints.fixed(first, h))
+                    val companion = measurables[1].measure(Constraints.fixed(w - second, h))
+                    layout(w, h) { primary.place(0, 0); companion.place(second, 0) }
+                }
+            } else {
+                val first = split!!.firstEnd.roundToInt().coerceIn(0, h)
+                val second = split.secondStart.roundToInt().coerceIn(first, h)
+                val primary = measurables[0].measure(Constraints.fixed(w, first))
+                val companion = measurables[1].measure(Constraints.fixed(w, h - second))
+                layout(w, h) { primary.place(0, 0); companion.place(0, second) }
+            }
         }
     }
 }

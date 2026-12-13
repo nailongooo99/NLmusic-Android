@@ -104,7 +104,7 @@ internal fun BrushScreen(
         it.name == user.brushChoice("sort_${platform.key}", "")
     } ?: platform.availableSorts().firstOrNull() ?: SortType.HOT) }
     var brushAnimation by remember(user) { mutableStateOf(LyricAnimation.fromStored(
-        user.brushChoice("animation", LyricAnimation.CLASSIC.name))) }
+        user.brushChoice("animation", LyricAnimation.WAVE.name))) }
     var animationDialog by remember { mutableStateOf(false) }
     var qishuiMode by remember(user) { mutableStateOf(normalizeQishuiFeedMode(
         user.brushChoice("qishuiMode", "default"))) }
@@ -605,6 +605,7 @@ internal fun ArtistScreen(
 ) {
     val scope = rememberCoroutineScope()
     val native = ArtistAlbumCatalog.supportsArtist(seed.platform, ref)
+    val completeCatalog = ArtistAlbumCatalog.completeArtistSongs(seed.platform, ref)
     var profile by remember(seed.platform, ref) { mutableStateOf<ArtistProfileData?>(null) }
     var songs by remember(seed.platform, ref) { mutableStateOf(emptyList<MusicTrack>()) }
     var albums by remember(seed.platform, ref) { mutableStateOf(emptyList<AlbumReference>()) }
@@ -635,7 +636,7 @@ internal fun ArtistScreen(
                 songs = ((if (page == 1) emptyList() else songs) + result.items).distinctBy { it.libraryKey }
                 more = result.hasMore
                 failed = page > 1 && songs.size == before && result.hasMore
-                note = if (native) "${songs.size} 首已加载" else "按歌手名称匹配的搜索结果 · 非完整曲库"
+                note = if (completeCatalog) "${songs.size} 首已加载" else "按歌手名称匹配的搜索结果 · 非完整曲库"
             }
         } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
         catch (_: Exception) { failed = true; note = "读取歌手作品失败，请重试" }
@@ -677,24 +678,26 @@ internal fun ArtistScreen(
                 DetailDescription("歌手介绍", profile?.intro.orEmpty().ifBlank { if (profileFailed) "资料加载失败" else "平台未提供" })
                 AppListRow("播放已加载歌曲", subtitle = note, enabled = songs.isNotEmpty(),
                     onClick = { player.setQueue(songs); songs.firstOrNull()?.let(onSong) })
-                AppListRow(if (native) "收藏全部歌曲到我的歌单" else "收藏已加载歌曲到我的歌单",
-                    subtitle = if (saving) "正在读取及保存，请勿重复操作" else if (native) "读取完整分页后保存" else "仅保存当前已匹配曲目",
+                AppListRow(if (completeCatalog) "收藏全部歌曲到我的歌单" else "收藏已加载歌曲到我的歌单",
+                    subtitle = if (saving) "正在读取及保存，请勿重复操作" else if (completeCatalog) "读取完整分页后保存" else "仅保存当前已匹配曲目",
                     enabled = !loading && !saving && songs.isNotEmpty() && !failed,
                     onClick = {
                         saving = true
                         scope.launch {
                             try {
                                 val all = linkedMapOf<String, MusicTrack>()
-                                if (native) {
+                                if (completeCatalog) {
                                     var finished = false
+                                    var expectedTotal = profile?.songs ?: 0L
                                     for (index in 1..100) {
                                         val result = ArtistAlbumCatalog.songs(seed.platform, ref, index)
                                         require(!result.failed && result.isLive) { "分页失败" }
                                         val before = all.size
                                         result.items.forEach { all[it.libraryKey] = it }
+                                        expectedTotal = maxOf(expectedTotal, result.total.toLong())
+                                        require(all.size <= 10_000) { "曲库超过收藏上限" }
                                         if (!result.hasMore) {
-                                            require(result.total <= 0 || all.size >= result.total) { "曲目未取全" }
-                                            require(profile?.songs?.let { all.size.toLong() >= it } ?: true) { "歌手曲目未取全" }
+                                            require(all.size.toLong() >= expectedTotal) { "曲目未取全" }
                                             finished = true; break
                                         }
                                         require(all.size > before && all.size < 10_000) { "曲目分页重复或超出上限" }

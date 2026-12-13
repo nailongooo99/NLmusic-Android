@@ -41,7 +41,11 @@ internal object ArtistAlbumCatalog {
     fun supportsArtist(platform: Platform, ref: ArtistReference): Boolean = when (platform) {
         Platform.NETEASE -> ref.id.matches(Regex("[0-9]{1,20}"))
         Platform.QQ -> ref.id.matches(Regex("[a-zA-Z0-9]{1,40}"))
-        else -> false
+        else -> ExtendedArtistAlbumCatalog.supportsArtist(platform, ref)
+    }
+    fun completeArtistSongs(platform: Platform, ref: ArtistReference): Boolean = when (platform) {
+        Platform.NETEASE, Platform.QQ -> supportsArtist(platform, ref)
+        else -> ExtendedArtistAlbumCatalog.completeArtistSongs(platform, ref)
     }
     private fun netease(path: String): JSONObject = MusicApi.get("https://music.163.com$path").also {
         require(it.optInt("code", -1) == 200) { "网易云资料接口未返回成功状态" }
@@ -66,7 +70,10 @@ internal object ArtistAlbumCatalog {
         JSONObject().put("singerMid", id).put("order", 0).put("begin", offset).put("num", limit).put("songNumTag", 1).put("singerID", 0))
     private fun qqCover(id: String) = "https://y.gtimg.cn/music/photo_new/T002R300x300M000$id.jpg"
     private fun qqRows(root: JSONObject) = root.rows("songList").mapNotNull { MusicCatalogAdapters.qqTrack(it.obj("songInfo")) }
-    suspend fun profile(platform: Platform, ref: ArtistReference): ArtistProfileData? = runInterruptible(Dispatchers.IO) {
+    suspend fun profile(platform: Platform, ref: ArtistReference): ArtistProfileData? {
+        if (platform !in setOf(Platform.NETEASE, Platform.QQ))
+            return ExtendedArtistAlbumCatalog.profile(platform, ref)
+        return runInterruptible(Dispatchers.IO) {
         if (!supportsArtist(platform, ref)) return@runInterruptible null
         when (platform) {
             Platform.NETEASE -> {
@@ -92,12 +99,14 @@ internal object ArtistAlbumCatalog {
             }
             else -> null
         }
+        }
     }
     suspend fun songs(platform: Platform, ref: ArtistReference, page: Int): ResultPage<MusicTrack> {
-        if (!supportsArtist(platform, ref)) {
+        if (!completeArtistSongs(platform, ref)) {
             val result = MusicApi.search(platform, ref.name, page)
             return result.copy(items = result.items.filter { song -> artistReferences(song).any { it.name.equals(ref.name, true) } })
         }
+        if (platform !in setOf(Platform.NETEASE, Platform.QQ)) return ExtendedArtistAlbumCatalog.songs(platform, ref, page)
         return runInterruptible(Dispatchers.IO) {
             val offset = (page - 1) * 100
             when (platform) {
@@ -117,7 +126,10 @@ internal object ArtistAlbumCatalog {
             }
         }
     }
-    suspend fun albums(platform: Platform, ref: ArtistReference, page: Int): ResultPage<AlbumReference> = runInterruptible(Dispatchers.IO) {
+    suspend fun albums(platform: Platform, ref: ArtistReference, page: Int): ResultPage<AlbumReference> {
+        if (platform !in setOf(Platform.NETEASE, Platform.QQ))
+            return if (supportsArtist(platform, ref)) ExtendedArtistAlbumCatalog.albums(platform, ref, page) else ResultPage(emptyList())
+        return runInterruptible(Dispatchers.IO) {
         if (!supportsArtist(platform, ref)) return@runInterruptible ResultPage(emptyList())
         val offset = (page - 1) * 50
         val root = if (platform == Platform.NETEASE) netease("/api/artist/albums/${ref.id}?offset=$offset&limit=50&total=true")
@@ -131,7 +143,10 @@ internal object ArtistAlbumCatalog {
         val total = if (platform == Platform.NETEASE) root.obj("artist").optInt("albumSize") else root.optInt("total")
         ResultPage(items, page = page, hasMore = if (platform == Platform.NETEASE) root.optBoolean("more") else if (total > 0) offset + rows.size < total else rows.size == 50, total = total)
     }
+    }
     suspend fun album(ref: AlbumReference): AlbumPageData {
+        if (ref.platform in setOf(Platform.KUGOU, Platform.KUWO, Platform.MIGU, Platform.QISHUI) && ref.id.matches(Regex("[0-9]{1,25}")))
+            return ExtendedArtistAlbumCatalog.album(ref)
         if (ref.platform == Platform.NETEASE && ref.id.matches(Regex("[0-9]{1,20}"))) return runInterruptible(Dispatchers.IO) {
             val root = weapi("/weapi/v1/album/${ref.id}", JSONObject().put("csrf_token", "")); val info = root.obj("album")
             require(info.optString("id") == ref.id) { "专辑 ID 不匹配" }

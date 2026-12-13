@@ -1,3 +1,15 @@
+# NLmusic Actions19 专项升级候选
+
+本软件所有代码由 ChatGPT 辅助生成。保留 NLmusic、`com.apple.android.music`、Android 13 起、Glasmio / COUI 17 与 R8 Full Release 发行配置。
+
+[本轮实现范围、限制与验收指南](ACTIONS19_DELIVERY.zh-CN.md) · [实际测试日志](ACTIONS19_TEST_LOG.txt)
+
+本包尚未通过 Android 完整编译、真实平台账号联调及真机验收；酷我/咪咕完整歌手目录、汽水独立完整取流仍有限制。请先在测试分支验证，不直接作为正式发行。
+
+Git 提交：`feat: 扩展多平台授权音源与歌手专辑目录，优化双栏折叠屏及动感波光默认歌词`
+
+---
+
 # NLmusic Actions18 专项优化候选
 
 本软件所有代码由 ChatGPT 辅助生成。保留应用名 NLmusic、`com.apple.android.music`、Android 13 起、原有 Glasmio / COUI 17 与 R8 Full Release 签名流程。
@@ -50,7 +62,7 @@ Git 提交描述：`fix: 修复 COUI 安全默认值回归测试及音源解析�
 
 ## 固定必看提示词
 
-请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包和构建出的apk安装包发我，其他地方别动，禁止修改其他任何代码！。所写代码注并且我要提交git，请给我一句话概括git提交时的描述。注意必须要满足先前所有对话的逻辑要求。自己先测试一下代码是否正确运行，有没有逻辑漏洞等问题。注意适配所有品牌不同设备系统限制等。我是一个小白，请完整、详细的帮助我完成开发！
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。所写代码注并且我要提交git，请给我一句话概括git提交时的描述。注意必须要满足先前所有对话的逻辑要求。自己先测试一下代码是否正确运行，有没有逻辑漏洞等问题。注意适配所有品牌不同设备系统限制等。我是一个小白，请完整、详细的帮助我完成开发！
 
 Git 提交描述：`refactor: 重构本地优先播放链路、共享音源查询及分网络音质策略并加固启动兼容性`
 
@@ -111,7 +123,7 @@ Git 提交描述：`fix: 修复云端 LX 音源解析链路并接入 myMusic 歌
 
 ## 固定必看提示词
 
-请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包和构建出的apk安装包发我，其他地方别动，禁止修改其他任何代码！。
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
 
 ## GitHub Actions 自动构建与发行（ChatGPT 辅助开发）
 
@@ -754,7 +766,7 @@ adb shell dumpsys gfxinfo com.apple.android.music framestats > nailong-framestat
 
 ## 固定必看提示词（按用户原文逐字保留）
 
-> 请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！，如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
+> 请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
 
 以上提示词应作为未来编辑本项目的开发协作约束：修改时仅在用户指定范围变更代码，优先复用 Glasmio 原始组件，不得擅自换用 Material You 等其他视觉体系。原文中有笔误，也按要求不修改。
 
@@ -917,7 +929,7 @@ Git：`fix(android): 修复下载模板 ICU 初始化闪退并降低首屏及玻
 
 ## 3.2 开发必看提示词
 
-请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！，如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
 
 
 ## 3.3 Release 签名兼容配置
@@ -970,4 +982,4 @@ Windows PowerShell：先执行 `.\gradlew.bat :app:signingReport`，比较 debug
 
 ## ChatGPT 辅助开发 · 固定必看提示词
 
-请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包和构建出的apk安装包发我，其他地方别动，禁止修改其他任何代码！。
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。

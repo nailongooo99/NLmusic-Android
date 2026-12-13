@@ -231,7 +231,7 @@ fun FoldColumn(
     ) { measurables, constraints ->
         val width = constraints.maxWidth
         val height = if (constraints.hasBoundedHeight) constraints.maxHeight else constraints.minHeight
-        val split = anchor.split(fold, FoldMargin.toPx())?.takeIf { !it.vertical }
+        val split = anchor.split(fold, FoldMargin.toPx(), 96.dp.toPx())?.takeIf { !it.vertical }
         val topH = split?.firstEnd?.roundToInt() ?: (height * topFraction).roundToInt()
         val bottomY = split?.secondStart?.roundToInt() ?: topH
         val first = measurables[0].measure(Constraints.fixed(width, topH.coerceIn(0, height)))

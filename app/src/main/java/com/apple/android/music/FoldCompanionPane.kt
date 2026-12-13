@@ -40,11 +40,11 @@ internal fun FoldCompanionPane(player:AudioPlayer,user:UserData,onExpand:()->Uni
 }
 
 @Composable
-internal fun TabletopClock(){
+internal fun TabletopClock(ink: androidx.compose.ui.graphics.Color = LocalGlassColors.current.content){
     var time by remember { mutableStateOf(java.time.LocalTime.now()) }
     LaunchedEffect(Unit){while(true){time=java.time.LocalTime.now();delay(1000L)}}
     Column(horizontalAlignment=Alignment.CenterHorizontally){
-        Text(time.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")),style=AppTypography.largeTitle)
-        Text(java.time.LocalDate.now().toString(),style=AppTypography.subheadline,color=LocalGlassColors.current.secondaryContent)
+        Text(time.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")),style=AppTypography.largeTitle,color=ink)
+        Text(java.time.LocalDate.now().toString(),style=AppTypography.subheadline,color=ink.copy(alpha=.75f))
     }
 }

@@ -1284,7 +1284,16 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         if (!covered) drawContent()
     }, secondary = {
         if (!playerExpanded) FoldCompanionPane(player,user,onExpand={playerExpanded=true})
-    }) {
+    }, detailNavigation = if (!playerExpanded && !searchActive && (secondary != null || collection != null)) {
+        {
+            ParallelNavigationPane(tab, secondary, collection, selectTab, onSecondary = { target ->
+                collection = null
+                searchReturns.clear()
+                secondary = target
+                navScroll.expand()
+            }, onBack = backPage)
+        }
+    } else null) {
     AppFloatingSearch(
         active = searchActive,
         query = searchQuery,

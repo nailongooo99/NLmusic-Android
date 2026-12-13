@@ -245,8 +245,8 @@ internal object MusicCatalogAdapters {
         val audio = item.obj("audio_info")
         val album = item.obj("album_info")
         val hash = item.text("hash", "FileHash").ifBlank { audio.text("hash") }
-        val id = item.text("audio_id", "Audioid", "audioid", "id")
-            .ifBlank { audio.text("audio_id") }.ifBlank { hash }
+        val audioId = item.text("audio_id", "Audioid", "audioid").ifBlank { audio.text("audio_id") }
+        val id = audioId.ifBlank { hash }.ifBlank { item.text("id") }
         val filename = item.text("filename", "FileName")
         val title = item.text("songname", "OriSongName", "SongName", "ori_audio_name")
             .ifBlank { audio.text("name") }
@@ -255,11 +255,15 @@ internal object MusicCatalogAdapters {
             item.text("SingerName", "singername", "author_name", "singer")
                 .ifBlank { filename.substringBefore(" - ").takeIf { it != filename }.orEmpty() }
         }
-        val albumId = item.text("album_id").ifBlank { album.text("album_id") }
+        val albumId = item.text("album_id", "albumid", "AlbumID").ifBlank { album.text("album_id") }
         val extra = JSONObject().put("songmid", id).put("hash", hash)
-            .put("audioId", id.takeIf { it.all(Char::isDigit) }.orEmpty())
-            .put("albumId", albumId).put("albumName", album.text("album_name"))
-        extra.put("artistRefs", nativeArtistRefs(item.optJSONArray("authors")))
+            .put("audioId", audioId.takeIf { it.isNotBlank() && it.all(Char::isDigit) && it.length < 32 }.orEmpty())
+            .put("albumId", albumId).put("albumName", album.text("album_name").ifBlank { item.text("albumname", "album_name", "AlbumName") })
+        val refs = nativeArtistRefs(item.optJSONArray("authors"))
+        val singerId = item.text("singerid", "singer_id", "SingerId")
+        if (refs.length() == 0 && singerId.all(Char::isDigit) && singerId.isNotBlank() && author.isNotBlank() && !Regex("[、,，/＆&;；|]").containsMatchIn(author))
+            refs.put(JSONObject().put("id", singerId).put("name", author))
+        extra.put("artistRefs", refs)
         extra.put("albumAudioId", item.text("album_audio_id", "albumAudioId"))
         quality(extra, "128k", item.optLong("filesize", item.optLong("FileSize",
             audio.optLong("filesize", 1L))), hash)
@@ -279,15 +283,20 @@ internal object MusicCatalogAdapters {
             extra, duration)
     }
 
-    private fun kwTrack(item: JSONObject): MusicTrack? {
+    internal fun kwTrack(item: JSONObject): MusicTrack? {
         val rawId = item.text("MUSICRID", "musicrid", "id", "rid")
         val id = rawId.removePrefix("MUSIC_")
         val title = item.text("SONGNAME", "name", "songname")
         val artist = item.text("ARTIST", "artist", "singer").ifBlank { item.artists("artists") }.replace("&", "、")
-        val extra = JSONObject().put("songmid", id).put("albumId", item.text("ALBUMID", "albumId"))
+        val extra = JSONObject().put("songmid", id).put("albumId", item.text("ALBUMID", "albumId", "albumid"))
             .put("albumName", item.text("ALBUM", "album"))
-        extra.put("artistRefs", nativeArtistRefs(item.optJSONArray("artists")))
-        val infos = item.text("N_MINFO", "n_minfo")
+        val refs = nativeArtistRefs(item.optJSONArray("artists"))
+        val artistId = item.text("ARTISTID", "artistid", "artistId")
+        if (refs.length() == 0 && artistId.isNotBlank() && artistId.all(Char::isDigit) && artist.isNotBlank() &&
+            !Regex("[、,，/＆&;；|]").containsMatchIn(artist))
+            refs.put(JSONObject().put("name", artist).put("id", artistId))
+        extra.put("artistRefs", refs)
+        val infos = item.text("N_MINFO", "n_minfo", "MINFO")
         val qualityInfo = Regex("bitrate:(\\d+),format:\\w+,size:([\\w.]+)")
         qualityInfo.findAll(infos).forEach { m ->
             val type = when (m.groupValues[1]) { "128" -> "128k"; "320" -> "320k";
@@ -306,14 +315,18 @@ internal object MusicCatalogAdapters {
             kuwoArtwork(item.text("albumPic", "pic", "img", "albumpic", "web_albumpic_short")), extra, item.optLong("DURATION", item.optLong("duration")))
     }
 
-    private fun mgTrack(item: JSONObject): MusicTrack? {
+    internal fun mgTrack(item: JSONObject): MusicTrack? {
         val id = item.text("songId", "id")
+        val album = item.arr("albums").optJSONObject(0) ?: JSONObject()
         val extra = JSONObject().put("songmid", id).put("copyrightId", item.text("copyrightId"))
-            .put("albumName", item.text("album")).put("albumId", item.text("albumId"))
+            .put("albumName", item.text("album").ifBlank { album.text("name") })
+            .put("albumId", item.text("albumId").ifBlank { album.text("id") })
             .put("lrcUrl", item.text("lrcUrl")).put("mrcUrl", item.text("mrcUrl")).put("trcUrl", item.text("trcUrl"))
         extra.put("contentId", item.text("contentId"))
-        extra.put("artistRefs", nativeArtistRefs(item.optJSONArray("singerList") ?: item.optJSONArray("artists")))
-        val formats = if (item.has("audioFormats")) item.arr("audioFormats") else item.arr("newRateFormats")
+        extra.put("nativeSongId", item.text("songId"))
+        extra.put("artistRefs", nativeArtistRefs(item.optJSONArray("singerList") ?: item.optJSONArray("artists") ?: item.optJSONArray("singers")))
+        val formats = listOf(item.arr("audioFormats"), item.arr("newRateFormats"), item.arr("rateFormats"))
+            .firstOrNull { it.length() > 0 } ?: JSONArray()
         val nativeFormats = JSONArray()
         formats.objects().forEach { f ->
             nativeFormats.put(JSONObject().put("contentId", f.text("contentId")).put("resourceType", f.text("resourceType")).put("formatType", f.text("formatType")))
@@ -328,6 +341,7 @@ internal object MusicCatalogAdapters {
         val singers = when {
             item.has("singerList") -> item.artists("singerList")
             item.has("artists") -> item.artists("artists")
+            item.has("singers") -> item.artists("singers")
             else -> item.text("singer")
         }
         val image = item.text("img3", "img2", "img1")

@@ -214,11 +214,16 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     var sourceInspector by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val colorOsStyle = LocalColorOsFluidStyle.current
-    val lightSystemBars = colorOsStyle && !COUITheme.colorScheme.isDark
+    val tabletop = LocalNLFold.current.posture == Posture.Tabletop
+    val appSurface = if (colorOsStyle) COUITheme.colorScheme.backgroundWithCard else LocalGlassColors.current.groupedBackground
+    val tabletopLight = appSurface.luminance() > .45f
+    val tabletopInk = if (colorOsStyle) COUITheme.colorScheme.labelPrimary else LocalGlassColors.current.content
+    val lightSystemBars = if (tabletop) tabletopLight else colorOsStyle && !COUITheme.colorScheme.isDark
     val dismissNow by rememberUpdatedState(onDismiss)
     BackHandler { if (sourceInspector) sourceInspector = false
         else if (sleepDialog) sleepDialog = false
         else if (desktopDialog) desktopDialog = false
+        else if (lyricSettingsDialog) lyricSettingsDialog = false
         else if (pane != PlayerPane.COVER) pane = PlayerPane.COVER else dismissNow() }
     DisposableEffect(context, lightSystemBars) {
         val activity = context as? ComponentActivity
@@ -344,7 +349,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                 FoldColumn(modifier=Modifier.fillMaxSize(),top={
                     BoxWithConstraints(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
                         when(DebugFold.tabletopStyle){
-                            "时钟" -> TabletopClock()
+                            "时钟" -> TabletopClock(tabletopInk)
                             "封面" -> PlayerArt(song,bitmap,Modifier.size(minOf(maxWidth*.70f,maxHeight*.88f)),
                                 onBoundsChanged=onArtworkBoundsChanged,hidden=false)
                             else -> PlayerPaneBody(PlayerPane.LYRICS,player,user,song,renderedLines,renderedNote,
@@ -357,10 +362,25 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                         PlayerHandle(onDismiss)
                         AppSegmentedControl(items=listOf("歌词","封面","时钟").map{it to it},selected=DebugFold.tabletopStyle,
                             onSelected={DebugFold.tabletopStyle=it})
-                        Text(song.title,style=AppTypography.headline,maxLines=1,overflow=TextOverflow.Ellipsis)
-                        Text(song.artist,style=AppTypography.caption1,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        Text(song.title, style = AppTypography.headline, color = playerTextColor(),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(listOf(song.artist, song.albumName, song.platform.title).filter(String::isNotBlank).joinToString(" · "),
+                            modifier = Modifier.fillMaxWidth().clickable { onArtistClick(song) },
+                            style = AppTypography.caption1, color = playerTextColor(.75f),
+                            textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         PlayerSourceSpeedRow(player,backdrop){sourceInspector=true}
                         PlayerControls(player,backdrop,compact=true)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                            AppIconButton(onClick = { desktopDialog = true }, backdrop = backdrop) {
+                                AppIcon("desktopcomputer", "桌面歌词", tint = playerTextColor())
+                            }
+                            AppIconButton(onClick = { lyricSettingsDialog = true }, backdrop = backdrop) {
+                                AppIcon("gearshape", "歌词设置", tint = playerTextColor())
+                            }
+                            AppIconButton(onClick = { sleepDialog = true }, backdrop = backdrop) {
+                                AppIcon("timer", "定时关闭", tint = playerTextColor())
+                            }
+                        }
                     }
                 })
             } else if (horizontal || (fold.posture==Posture.Flat && availableWidth>=560.dp)) {
@@ -421,7 +441,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         }
         }
     }
-    val useArtworkBackground = pane != PlayerPane.LYRICS || user.settings.playerLyrics.coverBackground
+    val useArtworkBackground = !tabletop && (pane != PlayerPane.LYRICS || user.settings.playerLyrics.coverBackground)
     val stageOwnBackground = useFullStage && user.settings.playerLyrics.coverBackground &&
         (lyricMode.paintsLatent || !lyricMode.hostBackground)
     val brightCover = remember(bitmap) { bitmap != null && sampledColor(bitmap, darken = false).luminance() >= .42f }
@@ -433,7 +453,8 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         Box(Modifier.fillMaxSize().background(surface)) {
             if (useArtworkBackground)
                 FluidArtworkBackground(blurred, base, fluidPhase, artworkVeil, .84f)
-            CompositionLocalProvider(LocalLyricInk provides if (useArtworkBackground) artworkInk else null) {
+            CompositionLocalProvider(LocalLyricInk provides if (tabletop) tabletopInk else if (useArtworkBackground) artworkInk else null,
+                androidx.compose.material3.LocalContentColor provides if (tabletop) tabletopInk else COUITheme.colorScheme.labelPrimary) {
                 playerContent(emptyBackdrop())
             }
         }
@@ -441,17 +462,20 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         else if (desktopDialog) DesktopLyricsSettingsDialog(user) { desktopDialog = false }
         else if (lyricSettingsDialog) PlayerLyricsSettingsDialog(user) { lyricSettingsDialog = false }
         else if (sleepDialog) SleepTimerDialog(player) { sleepDialog = false }
-    } else GlasmioTheme(isDark = !useArtworkBackground || !lightArtwork, colors = defaultGlassColors(!useArtworkBackground || !lightArtwork, if (useArtworkBackground) artworkInk else Color.White), appearance = appearance) {
+     } else GlasmioTheme(isDark = if (tabletop) !tabletopLight else !useArtworkBackground || !lightArtwork,
+        colors = if (tabletop) LocalGlassColors.current else defaultGlassColors(!useArtworkBackground || !lightArtwork, if (useArtworkBackground) artworkInk else Color.White),
+        appearance = appearance) {
         GlasmioBackdropHost(
             modifier = Modifier.fillMaxSize(),
             captureEnabled = appearance.usesBackdrop,
             sampledContent = {
                 if (useArtworkBackground)
                     FluidArtworkBackground(blurred, base, fluidPhase, artworkVeil, .84f)
-                else Box(Modifier.fillMaxSize().background(Color(0xFF111116)))
+                else Box(Modifier.fillMaxSize().background(if (tabletop) appSurface else Color(0xFF111116)))
             },
             overlayContent = { layerBackdrop ->
-                CompositionLocalProvider(LocalLyricInk provides if (useArtworkBackground) artworkInk else Color.White) {
+                CompositionLocalProvider(LocalLyricInk provides if (tabletop) tabletopInk else if (useArtworkBackground) artworkInk else Color.White,
+                    androidx.compose.material3.LocalContentColor provides if (tabletop) tabletopInk else if (useArtworkBackground) artworkInk else Color.White) {
                     playerContent(layerBackdrop)
                 }
             },

@@ -83,7 +83,11 @@ internal object CurrentMusicServices {
         } catch (_: Exception) { null }
     }
 
-    suspend fun resolveNetEase(song: MusicTrack, quality: String): MusicTrack = withContext(Dispatchers.IO) {
+    suspend fun resolveNetEase(song: MusicTrack, quality: String, accountCookie: String? = null): MusicTrack = withContext(Dispatchers.IO) {
+        if (accountCookie != null) {
+            require(accountCookie.length <= 40000 && '\r' !in accountCookie && '\n' !in accountCookie)
+            check(MusicAccountVault.verifiedSession(MusicAccountProvider.NETEASE) == accountCookie) { "网易云账号已变化" }
+        }
         require(song.platform == Platform.NETEASE && song.id.matches(Regex("[0-9]{1,20}"))) {
             "Current 平台直连仅支持有效的网易云歌曲编号"
         }
@@ -106,7 +110,8 @@ internal object CurrentMusicServices {
             maxBytes = 256 * 1024,
             method = "POST", body = body,
             headers = mapOf("Content-Type" to "application/x-www-form-urlencoded; charset=utf-8",
-                "Referer" to "https://music.163.com/", "Origin" to "https://music.163.com/"),
+                 "Referer" to "https://music.163.com/", "Origin" to "https://music.163.com/") +
+                (accountCookie?.let { mapOf("Cookie" to it) } ?: emptyMap()),
         )
         val data = response.optJSONArray("data") ?: JSONArray()
         val entry = (0 until data.length()).asSequence().mapNotNull { data.optJSONObject(it) }
@@ -116,6 +121,13 @@ internal object CurrentMusicServices {
         if (!SafeNet.validAudio(url)) throw IOException("网易云直连接口没有返回有效的公网 HTTP/HTTPS 音源")
         val metadata = runCatching { JSONObject(song.extra) }.getOrDefault(JSONObject())
         metadata.put("nlmusicPreview", entry.optJSONObject("freeTrialInfo") != null)
+        val actualQuality = when (entry.optString("level")) {
+            "standard" -> "128k"; "higher", "exhigh" -> "320k"; "lossless" -> "flac"
+            "hires" -> "flac24bit"; "jymaster" -> "master"; "sky" -> "atmos"
+            else -> ""
+        }
+        metadata.put("nlmusicActualQuality", actualQuality)
+        if (accountCookie != null) check(MusicAccountVault.verifiedSession(MusicAccountProvider.NETEASE) == accountCookie) { "网易云账号已变化" }
         song.copy(playableUri = url, extra = metadata.toString())
     }
 

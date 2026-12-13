@@ -9,7 +9,7 @@ checks=[
 ("local audio bounded decode", "MediaCodec" in read("RecognitionAudioFile.kt") and "MediaExtractor" in read("RecognitionAudioFile.kt")),
 ("Kugou QR and encrypted account storage", "KugouNativeQr" in read("MusicAccounts.kt") and "MusicAccountProvider.KUGOU" in read("CookieAccountDialog.kt") and "AES/GCM/NoPadding" in read("MusicAccounts.kt")),
 ("four postures and hardware source", all(s in read("FoldWindow.kt") for s in ["Normal","Flat","Book","Tabletop","WindowInfoTracker","FoldingFeature"])),
-("fold player components", "FoldRow(" in read("FullPlayer.kt") and "FoldColumn(" in read("FullPlayer.kt") and "TabletopClock()" in read("FullPlayer.kt")),
+("fold player components", "FoldRow(" in read("FullPlayer.kt") and "FoldColumn(" in read("FullPlayer.kt") and "TabletopClock(tabletopInk)" in read("FullPlayer.kt") and "val tabletopInk" in read("FullPlayer.kt")),
 ("runtime-only debugging and measured frames", "FrameMetrics.TOTAL_DURATION" in read("DeveloperOverlay.kt") and "TYPE_APPLICATION_OVERLAY" in read("DeveloperOverlay.kt") and "versionTapCount>=7" in read("SettingsDetail.kt")),
 ("render gates", "val motionAllowed = settledMotionAllowed && !DebugRender.pauseDecoration" in read("MainActivity.kt") and "materialAllowed && !DebugRender.disableMaterial" in read("MainActivity.kt") and "GlassRenderPolicy.liveCapture(materialAllowed, !DebugRender.disableMaterial)" in read("MainActivity.kt") and "DebugRender.lyrics" in read("FullPlayer.kt")),
 ("real PCM bridge", "NeteaseOriginalAudioProcessor(" in read("LyricRhythmRenderers.kt") and "KugouOriginalAudioProcessor(" in read("LyricRhythmRenderers.kt")),

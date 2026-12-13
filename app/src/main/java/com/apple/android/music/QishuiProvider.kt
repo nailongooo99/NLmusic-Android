@@ -304,6 +304,118 @@ internal object QishuiProvider {
                 "cursor" to cursor, "count" to "50"), cookie = cookie)
         }) { data -> (data.rows("media_resources") + data.rows("tracks")).mapNotNull(::track).distinctBy { it.id } }
     }
+
+    /** Metadata-only endpoints from the authorized myMusic SodaArtistApi reference.
+     * The caller must observe the same verified account before and after a request. */
+    private fun artistAlbumRequest(path: String, query: Map<String, String> = emptyMap(),
+                                   cookie: String?): JSONObject {
+        check(MusicAccountVault.qishuiSession() == cookie) { "汽水账号已变化" }
+        val response = body(request(path, query, cookie = cookie))
+        check(MusicAccountVault.qishuiSession() == cookie) { "汽水账号已变化" }
+        return response
+    }
+
+    private fun detailRows(data: JSONObject, vararg keys: String): List<JSONObject> {
+        val values = keys.firstNotNullOfOrNull { data.optJSONArray(it) } ?: fail("汽水未返回目录列表")
+        return (0 until values.length()).map { values.optJSONObject(it) ?: fail("汽水目录条目格式错误") }
+    }
+
+    internal fun artistProfile(id: String): ArtistProfileData {
+        require(id.matches(Regex("[0-9]{1,25}")))
+        val cookie = MusicAccountVault.qishuiSession()
+        val data = artistAlbumRequest("/luna/pc/artists/$id", cookie = cookie)
+        val info = data.obj("artist_info") ?: data.obj("artist") ?: fail("汽水未返回歌手资料")
+        check(info.text("id", "artist_id").let { it.isBlank() || it == id })
+        val name = info.text("name", "public_name")
+        check(name.isNotBlank())
+        val facts = listOf("别名" to info.text("alias", "english_name"), "地区" to info.text("region"),
+            "生日" to info.text("birthday"), "星座" to info.text("constellations"))
+            .filter { it.second.isNotBlank() }.joinToString("\n") { "${it.first}：${it.second}" }
+        return ArtistProfileData(name, image(info.opt("url_avatar") ?: info.opt("url_cover") ?: info.opt("avatar")),
+            info.text("description", "brief", "desc").take(16000),
+            info.nonnegativeCount("count_tracks", "track_count", "track_cnt", "tracks_count"),
+            info.nonnegativeCount("count_albums", "album_count", "album_cnt", "albums_count"),
+            info.nonnegativeCount("count_fans", "fans_count", "count_collected", "fans"), facts)
+    }
+
+    /** Fail rather than treating a capped or broken cursor as the end of the entire catalogue.
+     * Some responses use numeric offsets, others return an opaque next_cursor. */
+    private fun <T> artistAlbumPage(path: String, page: Int, keys: Array<String>,
+                                    convert: (JSONObject) -> T?): ResultPage<T> {
+        require(page in 1..100)
+        val cookie = MusicAccountVault.qishuiSession()
+        var cursor = ""
+        val seen = mutableSetOf<String>()
+        val count = 50
+        var previous = 0L
+        for (i in 1..page) {
+            check(seen.add(cursor)) { "汽水分页游标重复" }
+            val data = artistAlbumRequest(path, mapOf("cursor" to cursor, "count" to count.toString()), cookie)
+            val rows = detailRows(data, *keys)
+            val items = rows.map { convert(it) ?: fail("汽水目录条目缺少必要标识") }
+            val total = data.nonnegativeCount("total_num", "total", "total_count", "count_tracks", "count_albums")
+                ?.takeIf { it <= Int.MAX_VALUE }?.toInt()
+            val next = data.text("next_cursor", "cursor")
+            check(data.has("has_more") || total != null || next.isNotBlank()) { "汽水未提供分页完整性信息" }
+            previous += rows.size
+            val more = when {
+                data.has("has_more") -> data.flag("has_more")
+                total != null -> previous < total
+                next.isNotBlank() && next != cursor -> true
+                else -> rows.size == count
+            }
+            if (!more && total != null) check(previous >= total) { "汽水分页提前结束" }
+            val nextCursor = next.takeIf { it.isNotBlank() && it != cursor } ?: previous.toString()
+            if (more) check(rows.isNotEmpty() && nextCursor !in seen) { "汽水分页无法继续" }
+            if (i == page) return ResultPage(items, page = page, hasMore = more, total = total ?: 0)
+            if (!more) return ResultPage(emptyList(), page = page, total = total ?: previous.toInt())
+            cursor = nextCursor
+        }
+        error("汽水分页异常")
+    }
+
+    internal fun artistSongs(id: String, page: Int): ResultPage<MusicTrack> {
+        require(id.matches(Regex("[0-9]{1,25}")))
+        return artistAlbumPage("/luna/pc/artists/$id/tracks", page, arrayOf("tracks", "hot_tracks", "items"), ::track)
+    }
+
+    internal fun artistAlbums(id: String, page: Int): ResultPage<AlbumReference> {
+        require(id.matches(Regex("[0-9]{1,25}")))
+        return artistAlbumPage("/luna/pc/artists/$id/albums", page, arrayOf("albums", "items")) { entry ->
+            val albumId = entry.text("id").takeIf { it.matches(Regex("[0-9]{1,25}")) }
+            val name = entry.text("name")
+            if (albumId == null || name.isBlank()) null else AlbumReference(albumId, name, Platform.QISHUI,
+                image(entry.opt("url_cover") ?: entry.opt("cover")),
+                entry.rows("artists").joinToString(" / ") { it.text("name") })
+        }
+    }
+
+    internal fun albumDetails(ref: AlbumReference): AlbumPageData {
+        require(ref.id.matches(Regex("[0-9]{1,25}")))
+        val cookie = MusicAccountVault.qishuiSession()
+        val data = artistAlbumRequest("/luna/pc/albums/${ref.id}", cookie = cookie)
+        val info = data.obj("album_info") ?: data.obj("album") ?: data.obj("artist_info") ?: data.obj("artist")
+            ?: fail("汽水未返回专辑资料")
+        check(info.text("id").let { it.isBlank() || it == ref.id }) { "汽水专辑标识不匹配" }
+        val name = info.text("name")
+        check(name.isNotBlank())
+        val album = ref.copy(name = name, cover = image(info.opt("url_cover")).ifBlank { ref.cover },
+            artist = info.rows("artists").map { it.text("name") }.filter(String::isNotBlank).joinToString(" / ").ifBlank { ref.artist })
+        val description = info.text("description", "desc").ifBlank {
+            info.optJSONArray("pclines")?.let { array -> (0 until array.length()).joinToString("\n") { array.optString(it) } }.orEmpty()
+        }.take(16000)
+        val rows = detailRows(data, "tracks", "hot_tracks", "items")
+        val songs = rows.mapNotNull(::track).distinctBy { it.libraryKey }.map { song ->
+            val extra = JSONObject(song.extra).put("albumId", ref.id).put("albumName", album.name)
+            song.copy(cover = song.cover.ifBlank { album.cover }, extra = extra.toString())
+        }
+        val total = info.nonnegativeCount("count_tracks", "track_count", "track_cnt")
+        val complete = songs.size == rows.size && !data.flag("has_more") &&
+            total != null && songs.size.toLong() >= total
+        return AlbumPageData(album, description, songs, complete,
+            if (complete) "" else "汽水未返回完整专辑曲目；只能保存已加载曲目。")
+    }
+
     fun recommendedPlaylists(page: Int): ResultPage<MusicCollection> = result(page) {
         if (page > 1) return@result ResultPage(emptyList(), "已到最后一页", true, page)
         val data = body(request("/luna/discover/mix", payload = JSONObject().put("count", 30), app = true))
