@@ -1,0 +1,19 @@
+$ python3 -S tests/check_source_refactor.py
+PASS safe COUI default matches model, persistence and JVM test
+PASS per-source budget covers initialization and URL
+PASS cold group budget includes actual 1s script preparation grace
+PASS outer budgets allow both groups
+PASS downloaded before complete cache
+PASS cache marked offline-only
+PASS shared source resolution
+PASS network policy uses current capabilities
+PASS independent desired quality fields
+PASS bounded inspection
+PASS unknown actual quality remains possible
+PASS provider authorization retained
+PASS startup renderer repair marker
+PASS source enable state retained
+PASS source inspector present
+PASS 15 source-level refactor assertions; Android compilation and live playback are still required.
+
+exit=0

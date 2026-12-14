@@ -1,0 +1,4 @@
+$ node tests/check_targeted_reliability.js
+PASS normalized URL forms, signed query, invalid protocol, abort and stale callback
+
+exit=0

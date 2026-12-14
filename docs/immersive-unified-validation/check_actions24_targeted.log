@@ -1,0 +1,22 @@
+$ bash tests/check_actions24_targeted.sh
+PASS 12 executable two-song preload budget and freshness assertions
+PASS desktop lock default
+PASS single migration marker
+PASS shared daily platform
+PASS same actual card shape
+PASS independent account slots
+PASS encrypted rollback and persistence
+PASS account switch invalidation
+PASS login methods inside dialog
+PASS brush second candidate
+PASS brush original labels removed
+PASS direct speed download and favorite
+PASS landscape restore and sleep
+PASS queue contrast palette
+PASS scroll material deferral
+PASS optics switch controls effective enablement
+PASS search promotion handoff
+PASS R8 Full retained
+PASS 17 integration wiring checks (not Android runtime tests)
+
+exit=0

@@ -1,0 +1,30 @@
+$ python3 -S tests/check_actions15_candidate.py
+PASS mic permission and UI
+PASS both recognition routes
+PASS local audio bounded decode
+PASS Kugou QR and encrypted account storage
+PASS four postures and hardware source
+PASS fold player components
+PASS runtime-only debugging and measured frames
+PASS render gates
+PASS real PCM bridge
+PASS account-scoped prediction
+PASS authorized VIP route and ten minute cooldown
+PASS route telemetry
+PASS pinned asset 3d_output2.vpf
+PASS pinned asset 3d_spatial_lower.vpf
+PASS pinned asset libCore_MNN_JNI.so
+PASS pinned asset libMNN.so
+PASS pinned asset libMNN_Express.so
+PASS pinned asset libSAudio.so
+PASS pinned asset libc++_shared.so
+PASS pinned asset libeffect0.so
+PASS pinned asset libneaudioeffects.so
+PASS pinned asset libviper4android.so
+PASS pinned asset libvipercreativecore.so
+PASS pinned asset smartae.ncae
+PASS pinned asset viper_blackdiamond.irs
+PASS pinned asset viper_blackdiamond_headset.irs
+PASS source wiring + 14 pinned assets; not an Android compile or device run
+
+exit=0

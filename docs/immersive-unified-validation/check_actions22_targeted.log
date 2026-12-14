@@ -1,0 +1,22 @@
+$ bash tests/check_actions22_targeted.sh
+PASS 20480 contrast cases and 5 synthetic KuGou crypto checks
+PASS per-record search deletion
+PASS mode-specific lyric settings persistence
+PASS contrast roles and pink favorite
+PASS glass dispersion preference
+PASS player comments UI removed
+PASS landscape mode and restore
+PASS downloaded library and index
+PASS real UID sampling
+PASS early preload
+PASS linear queue extension and exit reports
+PASS startup cloud refresh and timestamp
+PASS search pending play
+PASS matching corners
+PASS IME material guard
+PASS backup grant
+PASS login modes
+PASS full R8
+17 targeted wiring assertions (not Android runtime tests)
+
+exit=0

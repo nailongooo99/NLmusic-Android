@@ -1,0 +1,22 @@
+$ python3 -S tests/check_targeted_update.py
+PASS mine platform persisted
+PASS brush source/platform persisted; one artwork style
+PASS brush active-track identity and bounded feed memory
+PASS brush lyric stage reused
+PASS full-window stage and measured rail
+PASS stage honors explicit text palette
+PASS fixed save header
+PASS bounded feed pagination
+PASS no public substitution for authenticated recommendation
+PASS home preference mode routed
+PASS welfare current session and explicit eligibility
+PASS cache URL bytes isolated
+PASS private media and playlists not cached
+PASS merge history without double-counting ranks
+PASS wall preview/export share tile generator
+PASS multiple qualities use one source traversal
+PASS new COUI glyphs are not generic info
+PASS minimum SDK/R8 preserved
+18 targeted source-level assertions passed.
+
+exit=0

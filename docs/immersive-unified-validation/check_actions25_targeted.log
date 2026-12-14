@@ -1,0 +1,23 @@
+$ bash tests/check_actions25_targeted.sh
+PASS 266 executable COUI retry, interruption and safety-gate assertions
+PASS remember progress default off (constructor and saved-preference default)
+PASS explicit setting honored at first play
+PASS QR text updated
+PASS warning red in both themes
+PASS landscape shares artwork layout and one favorite per pane
+PASS direct speed/download and retained source/sleep/desktop
+PASS landscape transport and return retained
+PASS single download confirmation host
+PASS confirmation consumes request before enqueue
+PASS single batch and retry confirmation
+PASS durable COUI guard before enabling
+PASS five-second foreground retry / circuit breaker
+PASS preference not overridden in compatibility mode
+PASS same immutable recent/favorite snapshots for keys and rows
+PASS atomic recent publication
+PASS coverflow stale index guarded
+PASS lyrics active index guarded
+PASS R8 Full kept
+PASS 18 Actions25 integration checks (source assertions, not Android runtime tests)
+
+exit=0

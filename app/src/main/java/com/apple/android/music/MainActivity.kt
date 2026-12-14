@@ -1724,9 +1724,12 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                  pageActive = active && !searchActive && !playerExpanded,
                                  onPagerMoving = { brushPagerMoving = it }, qishuiModes = qishuiModes, qishuiModesNote = qishuiModesNote)
                             screen.tab == "mine" -> MineScreen(user, player, mineState, padding, collapse,
-                                onImport = { launcher.launch(arrayOf("audio/*")) },
+                                onImport = {
+                                    if (libraryScanJob == null && duplicateReview == null && !folderScanning)
+                                        launcher.launch(arrayOf("audio/*"))
+                                },
                                 onImportFolder = {
-                                    if (libraryScanJob == null && duplicateReview == null) folderLauncher.launch(null)
+                                    if (libraryScanJob == null && duplicateReview == null && !folderScanning) folderLauncher.launch(null)
                                 }, folderScanning = folderScanning,
                                 onSong = { song ->
                                     player.setQueue((user.recent + user.favorites)
@@ -1737,7 +1740,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 onRefreshPlaylist = refreshCollection,
                                 libraryStatus = libraryStatus, refreshingLibrary = !mergingLibrary && libraryScanJob?.isActive == true,
                                 onStopLibraryRefresh = { libraryScanJob?.cancel() },
-                                remoteLibrary = accountVault.combinedLibrary)
+                                remoteLibrary = accountVault.combinedLibrary,
+                                localImportBusy = libraryScanJob != null || duplicateReview != null || folderScanning)
                             else -> SettingsScreen(user, settingsState, padding, collapse,
                                 onAnnouncement = onAnnouncement,
                                 onBackup = { secondary = "backup"; navScroll.expand() },

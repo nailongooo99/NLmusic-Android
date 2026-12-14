@@ -1,0 +1,4 @@
+$ node tests/check_lx_bridge_refresh.js
+PASS LX raw script, new script instance, callback this, cancel/duplicate response, HTTP status, syntax/rejection, oversized request fixtures
+
+exit=0

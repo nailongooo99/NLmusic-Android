@@ -1,0 +1,4 @@
+$ node tests/check_user_api_bridge.js
+PASS LX standard status-free init, song/quality mapping, signed HTTP+HTTPS URLs, POST callback and binary response
+
+exit=0

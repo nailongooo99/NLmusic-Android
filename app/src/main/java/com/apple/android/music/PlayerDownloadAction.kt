@@ -1,23 +1,18 @@
 package com.apple.android.music
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
-import io.github.neoruaa.glasmio.glass.render.Backdrop
-import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
+import androidx.compose.ui.unit.dp
 
-/** Reuse the exact download path and eligibility checks used by the song list. */
+/** All player surfaces share the existing download eligibility and confirmation host. */
 @Composable
 internal fun PlayerDownloadAction(song: MusicTrack, user: UserData,
-    backdrop: Backdrop = emptyBackdrop(), size: Dp = 44.dp) {
+    tint: Color = Color.White, modifier: Modifier = Modifier, size: Dp = 24.dp) {
     val downloading = SongDownloads.task(song)?.active == true
     val enabled = SongDownloads.canDownload(song) && !downloading
-    AppIconButton(onClick = { DownloadConfirmations.song(song, user.downloadSettings) },
-        enabled = enabled, size = size, backdrop = backdrop, sampleBackdrop = false) {
-        AppIcon(if (downloading) "arrow.down.circle.fill" else "arrow.down.circle",
-            if (downloading) "下载中" else "下载歌曲",
-            tint = (LocalBrushControlColors.current?.content ?: Color.White.copy(alpha = .9f))
-                .let { if (enabled) it else it.copy(alpha = .45f) }, size = 22.dp)
-    }
+    ImmersiveAction("arrow.down.circle", if (downloading) "下载中" else "下载歌曲",
+        tint, size, modifier, enabled = enabled,
+        onClick = { DownloadConfirmations.song(song, user.downloadSettings) })
 }

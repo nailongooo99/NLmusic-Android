@@ -16,8 +16,8 @@ checks = {
     "login methods inside dialog": "AccountLoginMethodSelector" in accounts and "methodSelector()" in accounts,
     "brush second candidate": "queue.getOrNull(index + 2)" in player and "BrushPreloadPolicy.allow" in player and "secondPreloadJob?.cancel()" in player,
     "brush original labels removed": "上下滑动切歌" not in brush and "PlayerDownloadAction" in brush,
-    "speed toolbar download and favorite": "PlayerDownloadAction" in read("PlayerSourceSpeedRow.kt") and "user.addFavorite" in read("PlayerSourceSpeedRow.kt"),
-    "landscape restore and sleep": "恢复播放控件" in full and "睡眠定时" in full and "compact) .84f" in full,
+    "direct speed download and favorite": all(x in read("player/immersive/ImmersivePlayerScreen.kt") for x in ["PlayerDownloadAction(", "PlaybackSpeedDialog(", "user.addFavorite(favoriteSong)"]),
+    "landscape restore and sleep": all(x in full for x in ["恢复播放控件", "返回沉浸式封面", "睡眠定时", "ImmersiveSeekControls(", "ImmersiveTransport("]),
     "queue contrast palette": "PlaybackSegmentPalette" in full and "LocalPlaybackSegmentColors" in read("ColorOsWidgets.kt"),
     "scroll material deferral": "scrollCaptureReady && !activeState.isScrollInProgress" in main and "delay(160L)" in main,
     "optics switch controls effective enablement": "user.settings.glassChromaticAberration &&" in main and

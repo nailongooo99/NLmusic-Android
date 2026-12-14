@@ -1,3 +1,15 @@
+# NLmusic 3.4 · Immersive Artwork 统一播放器候选
+
+本轮以用户上传的 Immersive Artwork Candidate 为基线。所有代码由 ChatGPT 辅助生成。保留包名 `com.apple.android.music`、Android 13（API 33）最低版本、Glasmio / COUI 17 双设计体系、原版本号和签名发行规则。
+
+统一沉浸式封面与刷歌页；保留完整歌词、纯净歌词、折叠屏时钟及返回封面入口；倍速、下载独立直达；本地音频导入统一为单曲/文件夹选择。沉浸式封面始终开启，高对比度新安装默认开启，已保存的高对比度偏好继续有效。
+
+交付和实际验证见 [本轮交付报告](docs/NLMUSIC_IMMERSIVE_UNIFIED_DELIVERY.zh-CN.md)。这是待 Android 构建和真机验收的源码候选，不是已经生成或验证的 APK。GitHub Actions 继续使用原签名 R8 Full Release 脚本。
+
+Git 提交：`feat: 统一沉浸式播放器与刷歌页，优化歌词返回、倍速下载入口及本地音频导入`
+
+---
+
 # NLmusic 3.4 · Actions25 专项修复候选
 
 本轮以用户上传的 Actions24 完整项目为基线，保留 `com.apple.android.music`、Android 13 最低要求、原 Glasmio / COUI 17 设计及 R8 Full Release 签名发行配置。
@@ -29,7 +41,7 @@ Git 提交：`fix: 修复动态列表越界及COUI安全恢复，优化横屏播
 
 ## 固定必看提示词
 
-请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包和构建出的apk安装包发我，其他地方别动，禁止修改其他任何代码！。所写代码注并且我要提交git，请给我一句话概括git提交时的描述。注意必须要满足先前所有对话的逻辑要求。自己先测试一下代码是否正确运行，有没有逻辑漏洞等问题。注意适配所有品牌不同设备系统限制等。我是一个小白，请完整、详细的帮助我完成开发！
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。所写代码注并且我要提交git，请给我一句话概括git提交时的描述。注意必须要满足先前所有对话的逻辑要求。自己先测试一下代码是否正确运行，有没有逻辑漏洞等问题。注意适配所有品牌不同设备系统限制等。我是一个小白，请完整、详细的帮助我完成开发！
 
 ---
 
@@ -158,7 +170,7 @@ Git 提交描述：`fix: 修复云端 LX 音源解析链路并接入 myMusic 歌
 
 ## 固定必看提示词
 
-请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。所写代码注并且我要提交git，请给我一句话概括git提交时的描述。注意必须要满足先前所有对话的逻辑要求。自己先测试一下代码是否正确运行，有没有逻辑漏洞等问题。注意适配所有品牌不同设备系统限制等。我是一个小白，请完整、详细的帮助我完成开发！
 
 ## GitHub Actions 自动构建与发行（ChatGPT 辅助开发）
 
@@ -964,7 +976,7 @@ Git：`fix(android): 修复下载模板 ICU 初始化闪退并降低首屏及玻
 
 ## 3.2 开发必看提示词
 
-请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。所写代码注并且我要提交git，请给我一句话概括git提交时的描述。注意必须要满足先前所有对话的逻辑要求。自己先测试一下代码是否正确运行，有没有逻辑漏洞等问题。注意适配所有品牌不同设备系统限制等。我是一个小白，请完整、详细的帮助我完成开发！
 
 
 ## 3.3 Release 签名兼容配置
@@ -983,7 +995,7 @@ Windows PowerShell：先执行 `.\gradlew.bat :app:signingReport`，比较 debug
 - 当前仍未完成真实汽水账号授权联调，1049 尚未确认修复。本轮诊断用于确定失败阶段，不能证明服务端具体拒绝原因。
 - 参考本地 Coda、libresoda、sodam、qishui-api、qishui-reverse-report，以及公开的抖音 Android 授权文档；没有把通用 OAuth 授权模块冒充汽水登录实现。
 
-请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包和构建出的apk安装包发我，其他地方别动，禁止修改其他任何代码！
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。所写代码注并且我要提交git，请给我一句话概括git提交时的描述。注意必须要满足先前所有对话的逻辑要求。自己先测试一下代码是否正确运行，有没有逻辑漏洞等问题。注意适配所有品牌不同设备系统限制等。我是一个小白，请完整、详细的帮助我完成开发！
 
 
 ## 本次专项稳定性修复（2026-12）
@@ -1017,4 +1029,4 @@ Windows PowerShell：先执行 `.\gradlew.bat :app:signingReport`，比较 debug
 
 ## ChatGPT 辅助开发 · 固定必看提示词
 
-请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。所写代码注并且我要提交git，请给我一句话概括git提交时的描述。注意必须要满足先前所有对话的逻辑要求。自己先测试一下代码是否正确运行，有没有逻辑漏洞等问题。注意适配所有品牌不同设备系统限制等。我是一个小白，请完整、详细的帮助我完成开发！

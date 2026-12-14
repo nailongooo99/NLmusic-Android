@@ -1,0 +1,4 @@
+$ bash tests/check_nlmusic_signer_policy.sh
+PASS 19 signer policy assertions (no network or real credentials)
+
+exit=0

@@ -1,0 +1,17 @@
+$ python3 -S tests/check_runtime_diagnostics.py
+PASS exact nested R8 bridge
+PASS bounded continuous worker dispatch
+PASS per-quality timeout not outer cancellation
+PASS cold script download cancellable
+PASS foreground cancels speculative lookup
+PASS bounded optional log
+PASS snapshot and disk write outside Compose
+PASS independent process log files
+PASS privacy rules present
+PASS TXT export with SAF
+PASS lazy log display
+PASS large scrollable banners for both UI styles
+PASS existing release guarantees
+PASS 13 source-level runtime diagnostics assertions (not an Android compile).
+
+exit=0

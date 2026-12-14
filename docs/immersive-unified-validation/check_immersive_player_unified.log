@@ -1,0 +1,23 @@
+$ bash tests/check_immersive_player_unified.sh
+PASS 27 executable immersive layout / gesture / seek assertions
+PASS all adjustable immersive settings have defaults, read/write, and UI
+PASS cover always enabled, old stored preference ignored
+PASS no obsolete cover / seek / comment UI path
+PASS all windows use same cover
+PASS brush cover and full lyrics use same renderer and real track
+PASS return to cover, pure lyrics, and back navigation
+PASS full window stage and tabletop clock preserved
+PASS artwork mask isolated, no stretch, bounded cache
+PASS real direct speed and download, no duplicate more entries
+PASS removed player share and comments
+PASS transparent accessible controls and both icon languages
+PASS lyric chrome and seek adapt to background
+PASS real lyric clock and safe current lines
+PASS guarded source-bound seek and vertical gesture handoff
+PASS one import entry and native SAF choices
+PASS playback owner / feed / navigation unchanged
+PASS no new player or clock
+PASS package/min SDK/R8 retained
+PASS 18 source integration checks (not Android compilation)
+
+exit=0

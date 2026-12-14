@@ -46,6 +46,8 @@ jobs:
         run: bash tests/check_actions24_targeted.sh
       - name: Actions25 recovery, download confirmation and list snapshot regression checks
         run: bash tests/check_actions25_targeted.sh
+      - name: Unified immersive player interaction and integration tests
+        run: bash tests/check_immersive_player_unified.sh
       - name: Offline release orchestration regression tests
         run: python3 -S tests/check_github_release.py
       - name: NLmusic playback and QR trace regression tests

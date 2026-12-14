@@ -1,0 +1,26 @@
+$ python3 -S tests/check_lx_playback_pipeline.py
+PASS AndroidManifest.xml parses and permits LX HTTP media
+PASS LX standard inited event accepted without status field
+PASS LX sources validated by advertised action and quality
+PASS actual HTTP(S) music URL is not rewritten
+PASS private/local music hosts rejected
+PASS configured user/cloud group order
+PASS cloud Markdown links and cached plain JS URLs both parsed
+PASS HTTPS-only source JS downloads
+PASS HTTP source API GET/POST form and multipart supported
+PASS binary source HTTP response round-trips as bytes
+PASS source callback response includes url, source, and type
+PASS failed expired URL is not reused
+PASS cloud refresh bounded to one retry
+PASS same-URL cloud update invalidates script cache and WebView
+PASS foreground playback does not wait for the interaction gate
+PASS source failures are surfaced after initialization
+PASS outer budget uses shared resolution policy
+PASS cross-platform alternatives require song/artist/duration match
+PASS NetEase 128/320/FLAC quality maps to actual request levels
+PASS Media3 accepts HTTP(S) and evicts invalid cache
+PASS Kotlin error diagnostics support HTTP status
+PASS original readme prompt untouched
+PASS 22 offline LX playback pipeline checks; live licensed source still required.
+
+exit=0

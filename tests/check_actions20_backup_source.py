@@ -31,7 +31,7 @@ checks = {
         'withContext(Dispatchers.Main.immediate)' in model and 'withContext(Dispatchers.IO)' in model and 'rows.size <= 120000' in stat,
     "UI native components and lifecycle": 'AppSwitchPreference' in ui and '全局实时备份同步' in ui and
         'AppListRow("历史版本"' in ui and 'globalBackup?.onBackground()' in runtime,
-    "brush seek and navigation retained": 'player.seekTo(' in read('BrushSeekBar.kt') and 'onOpenArtist' in read('ArtistBrushScreens.kt')
+    "brush seek and navigation retained": 'player.seekTo(' in read('player/immersive/ImmersiveSeekBar.kt') and 'displaySong = song, active = showLyrics' in read('ArtistBrushScreens.kt') and 'onOpenArtist' in read('ArtistBrushScreens.kt')
         and 'onOpenAlbum' in read('ArtistBrushScreens.kt') and 'enterBrushOrder' in read('AudioPlayer.kt'),
     "R8 full release": 'android.enableR8.fullMode=true' in (root/'gradle.properties').read_text(),
 }

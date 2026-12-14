@@ -6,9 +6,8 @@ def read(name): return (app / name).read_text(encoding="utf-8")
 model, main, ui, player, full, accounts, source, confirm, guard = map(read, [
     "MusicModels.kt", "MainActivity.kt", "Screens.kt", "AudioPlayer.kt", "FullPlayer.kt",
     "MusicAccounts.kt", "PlayerSourceSpeedRow.kt", "DownloadConfirmations.kt", "CouiBlurGuard.kt"])
-landscape = full.split("} else if (landscapePlayer || horizontal) {", 1)[1].split("PlayerHandle(onDismiss)", 1)[0]
-toolbar = landscape.split("val toolbar:", 1)[1].split("val metadata:", 1)[0].split("PlayerPaneBody(if (pane", 1)[0]
-bottom = landscape.split("PlayerPaneBody(if (pane", 1)[1]
+screen = read("player/immersive/ImmersivePlayerScreen.kt")
+more = screen.split('if (more) AppAlertDialog',1)[1].split('/** Equal-width',1)[0]
 direct = [p.name for p in app.glob("*.kt")
           if re.search(r"SongDownloads\.(startBatch|start|retry)\(", p.read_text(encoding="utf-8"))]
 checks = {
@@ -16,9 +15,13 @@ checks = {
     "explicit setting honored at first play": "library.settings.rememberProgress &&" in player,
     "QR text updated": "请使用已登录的汽水音乐 App 扫码" in accounts and "请使用已登录的抖音 App 扫码" not in accounts,
     "warning red in both themes": all(x in ui for x in ["0xFFFF6961", "0xFFC62828", "iOS液态玻璃UI样式目前仍处于测试阶段"]),
-    "landscape top toolbar and single favorite": "showFavorite = false, compactToolbar = true" in toolbar and toolbar.count('PlayerPlainAction(if (user.isFavorite(song))') == 1 and "if (showFavorite)" in source,
-    "landscape toolbar order": toolbar.index("PlayerSourceSpeedRow") < toolbar.index("睡眠定时") < toolbar.index("桌面歌词") < toolbar.index("取消收藏"),
-    "landscape lower controls retained": "PlayerSourceSpeedRow" not in bottom and "睡眠定时" not in bottom and "桌面歌词" not in bottom and "播放列表" in bottom and "PlayerSeekControls" in bottom,
+    "landscape shares artwork layout and one favorite per pane": "FoldRow(" in screen and "FoldColumn(" in screen
+        and screen.count("user.addFavorite(favoriteSong)") == 1 and full.count("user.addFavorite(favoriteSong)") == 1,
+    "direct speed/download and retained source/sleep/desktop": all(x in screen for x in
+        ['ImmersiveAction("speedometer"', "PlayerDownloadAction(", "onSource", "onSleep", "onDesktop"])
+        and "PlaybackSpeedDialog(" not in more and "PlayerDownloadAction(" not in more,
+    "landscape transport and return retained": all(x in full for x in
+        ["ImmersiveSeekControls(", "ImmersiveTransport(", "返回沉浸式封面", "queueDialog", "foreground = lyricInk"]),
     "single download confirmation host": direct == ["DownloadConfirmations.kt"] and "DownloadConfirmations.Host(user)" in main and "DownloadConfirmations.cancel()" in main,
     "confirmation consumes request before enqueue": "pending === request" in confirm and "cancel()\n                        if (request.accountRevision" in confirm and "request.execute(context)" in confirm,
     "single batch and retry confirmation": "DownloadConfirmations.song" in ui and "DownloadConfirmations.song" in read("PlayerDownloadAction.kt") and ui.count("DownloadConfirmations.batch(") == 2 and "DownloadConfirmations.retry(" in ui,

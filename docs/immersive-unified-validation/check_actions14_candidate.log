@@ -1,0 +1,4 @@
+$ python3 -S tests/check_actions14_candidate.py
+PASS: Actions14 candidate source wiring checks (not Android compilation)
+
+exit=0

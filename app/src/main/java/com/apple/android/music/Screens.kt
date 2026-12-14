@@ -1464,6 +1464,7 @@ internal fun MineScreen(
     onRefreshPlaylist: (MusicCollection) -> Unit,
     libraryStatus: State<String>, refreshingLibrary: Boolean, onStopLibraryRefresh: () -> Unit,
     remoteLibrary: NeteaseAccountLibrary = NeteaseAccountLibrary(),
+    localImportBusy: Boolean = false,
 ) {
     var playlistsExpanded by remember(user) { mutableStateOf(user.mineSectionExpanded("playlists")) }
     var recentExpanded by remember(user) { mutableStateOf(user.mineSectionExpanded("recent")) }
@@ -1475,6 +1476,7 @@ internal fun MineScreen(
     var renameValue by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     var localStatus by remember { mutableStateOf("") }
+    var localImportChoice by remember { mutableStateOf(false) }
     var createLocal by remember { mutableStateOf(false) }
     var localName by remember { mutableStateOf("") }
     var busyLocal by remember { mutableStateOf(false) }
@@ -1525,19 +1527,15 @@ internal fun MineScreen(
                 { item, modifier -> Artwork(item.cover, item.platform, item.name, modifier) }, onOpenPlaylist)
         }
         item(key = "local-import") {
-            AppButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
-                AppIcon("tray.and.arrow.down", "选择本地音频")
+            AppButton(onClick = { localImportChoice = true },
+                enabled = !localImportBusy && !folderScanning && !refreshingLibrary, modifier = Modifier.fillMaxWidth()) {
+                AppIcon("tray.and.arrow.down", null)
                 Spacer(Modifier.width(9.dp))
-                Text("导入本地音频（MP3 / FLAC 等）")
+                Text(if (folderScanning) "正在扫描本地文件夹…" else "导入本地音频")
             }
         }
         item(key = "create-local-playlist") {
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = { createLocal = true }) { Text("新建本地歌单") }
-        }
-        item(key = "local-folder-import") {
-            AppButton(onClick = onImportFolder, enabled = !folderScanning && !refreshingLibrary, modifier = Modifier.fillMaxWidth()) {
-                Text(if (folderScanning) "正在扫描本地文件夹…" else "扫描本地文件夹并批量导入")
-            }
         }
         if (hasRefreshStatus || refreshingLibrary) item(key = "library-refresh-status") {
             val status = libraryStatus.value
@@ -1703,6 +1701,18 @@ internal fun MineScreen(
                 }, enabled = renameValue.isNotBlank()) { Text("保存名称") }
             }
         }
+    }
+    if (localImportChoice) AppAlertDialog(onDismissRequest = { localImportChoice = false },
+        title = "导入本地音频", message = "请选择要导入的音频范围") {
+        AppButton(onClick = {
+            localImportChoice = false
+            if (!localImportBusy && !folderScanning && !refreshingLibrary) onImport()
+        }, enabled = !localImportBusy && !folderScanning && !refreshingLibrary, modifier = Modifier.fillMaxWidth()) { Text("导入单曲") }
+        AppButton(onClick = {
+            localImportChoice = false
+            if (!localImportBusy && !folderScanning && !refreshingLibrary) onImportFolder()
+        }, enabled = !localImportBusy && !folderScanning && !refreshingLibrary, modifier = Modifier.fillMaxWidth()) { Text("导入整个文件夹") }
+        AppButton(onClick = { localImportChoice = false }, modifier = Modifier.fillMaxWidth()) { Text("取消") }
     }
     if (createLocal) AppAlertDialog(onDismissRequest = { if (!busyLocal) createLocal = false }, title = "新建本地歌单") {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1954,24 +1964,22 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                     user.updateSettings(user.settings.copy(transitionMode = mode))
                 }
                 AppSwitchPreference(title = { Text("沉浸式封面播放器") },
-                    description = "全宽封面与独立配色；关闭后使用经典布局。特殊窗口自动回退。",
-                    checked = s.immersivePlayer, onCheckedChange = { user.updateSettings(user.settings.copy(immersivePlayer = it)) })
-                if (s.immersivePlayer) {
-                    AppSwitchPreference(title = { Text("封面动态取色") }, checked = s.immersivePalette,
-                        onCheckedChange = { user.updateSettings(user.settings.copy(immersivePalette = it)) })
-                    AppSwitchPreference(title = { Text("环境流体动画") }, checked = s.immersiveMotion,
-                        onCheckedChange = { user.updateSettings(user.settings.copy(immersiveMotion = it)) })
-                    AppSwitchPreference(title = { Text("进度条光束") }, checked = s.immersiveSeekGlow,
-                        onCheckedChange = { user.updateSettings(user.settings.copy(immersiveSeekGlow = it)) })
-                    AppSwitchPreference(title = { Text("副歌进度标记") }, checked = s.immersiveChorus,
-                        onCheckedChange = { user.updateSettings(user.settings.copy(immersiveChorus = it)) })
-                    AppSwitchPreference(title = { Text("三行歌词预览") }, checked = s.immersiveThreeLines,
-                        onCheckedChange = { user.updateSettings(user.settings.copy(immersiveThreeLines = it)) })
-                    AppSwitchPreference(title = { Text("显示剩余播放时间") }, checked = s.immersiveRemaining,
-                        onCheckedChange = { user.updateSettings(user.settings.copy(immersiveRemaining = it)) })
-                    AppSwitchPreference(title = { Text("沉浸式高对比度控件") }, checked = s.immersiveHighContrast,
-                        onCheckedChange = { user.updateSettings(user.settings.copy(immersiveHighContrast = it)) })
-                }
+                    description = "始终启用 · 适配所有窗口，旧版封面已移除",
+                    checked = true, onCheckedChange = {}, isEnabled = false)
+                AppSwitchPreference(title = { Text("封面动态取色") }, checked = s.immersivePalette,
+                    onCheckedChange = { user.updateSettings(user.settings.copy(immersivePalette = it)) })
+                AppSwitchPreference(title = { Text("环境流体动画") }, checked = s.immersiveMotion,
+                    onCheckedChange = { user.updateSettings(user.settings.copy(immersiveMotion = it)) })
+                AppSwitchPreference(title = { Text("进度条光束") }, checked = s.immersiveSeekGlow,
+                    onCheckedChange = { user.updateSettings(user.settings.copy(immersiveSeekGlow = it)) })
+                AppSwitchPreference(title = { Text("副歌进度标记") }, checked = s.immersiveChorus,
+                    onCheckedChange = { user.updateSettings(user.settings.copy(immersiveChorus = it)) })
+                AppSwitchPreference(title = { Text("三行歌词预览") }, checked = s.immersiveThreeLines,
+                    onCheckedChange = { user.updateSettings(user.settings.copy(immersiveThreeLines = it)) })
+                AppSwitchPreference(title = { Text("显示剩余播放时间") }, checked = s.immersiveRemaining,
+                    onCheckedChange = { user.updateSettings(user.settings.copy(immersiveRemaining = it)) })
+                AppSwitchPreference(title = { Text("沉浸式高对比度控件") }, checked = s.immersiveHighContrast,
+                    onCheckedChange = { user.updateSettings(user.settings.copy(immersiveHighContrast = it)) })
                 AppSwitchPreference(title = { Text("位于播放页时屏幕常亮") },
                     description = "仅在完整播放页显示时阻止自动熄屏",
                     checked = s.keepPlayerScreenOn,

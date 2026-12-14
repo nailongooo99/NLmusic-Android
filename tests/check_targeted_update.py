@@ -9,7 +9,7 @@ m,b,f,d,q,c,s,r,u = map(read, ("MusicModels.kt", "ArtistBrushScreens.kt", "FullP
     "StatisticsAndStorageScreens.kt", "MusicRuntime.kt", "UserApiEngine.kt"))
 checks = {
     "mine platform persisted": "minePlaylistPlatform" in m and "saveMinePlaylistPlatform" in read("Screens.kt"),
-    "brush settings persisted": all(x in b for x in ('saveBrushChoice("source"', 'saveBrushChoice("style"', 'saveBrushChoice("platform"')),
+    "brush source/platform persisted; one artwork style": all(x in b for x in ('saveBrushChoice("source"', 'saveBrushChoice("platform"', 'ImmersiveCoverLayout(')) and 'saveBrushChoice("style"' not in b,
     "brush active-track identity and bounded feed memory": "queueOriginTrack" in b and "brushFeedMemory" in b and "entries.size > 6" in read("BrushFeedMemory.kt"),
     "brush lyric stage reused": "PlayerFullLyrics(" in read("BrushLyrics.kt") and "browseEnabled = false" in read("BrushLyrics.kt"),
     "full-window stage and measured rail": "safeBoundsInRoot = lyricRail" in f and "Modifier.matchParentSize()" in f,

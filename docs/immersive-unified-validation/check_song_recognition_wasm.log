@@ -1,0 +1,8 @@
+$ node tests/check_song_recognition_wasm.js
+[afp] input samples n= [33m24000[39m
+[afp] begin fingerprinting
+[afp] input samples n= [33m24000[39m
+[afp] begin fingerprinting
+PASS reference WASM generates a deterministic fingerprint from 3 seconds of synthesized 8 kHz PCM
+
+exit=0

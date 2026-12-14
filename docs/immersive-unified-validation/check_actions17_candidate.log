@@ -1,0 +1,20 @@
+$ python3 -S tests/check_actions17_candidate.py
+PASS actual bundled smart resource contains 18 song-category objects and default 0
+PASS smart preset selects a single verified resource category
+PASS song/account/generation binding and periodic verification wired
+PASS actual playback and preloaded PCM use track-bound smart presets
+PASS official entitlement/catalog/component-resolution routes wired
+PASS bounded resource cache, digest validation, cookie isolation and redirect checks
+PASS existing DTS/Plus/CreativeCore choices use on-demand official assets
+PASS all 28 literal AppIcon names mapped in ColorOS
+PASS all 12 app-used SF enum symbols mapped in ColorOS
+PASS Glasmio exact fallback for distinct new roles
+PASS no generic Info substitution for unknown roles and queue is distinct
+PASS indexed collection membership, bounded row-cover lookup and nonrecursive list buttons
+PASS primary glass visibility and independent COUI blur gate retained
+PASS actual deadline and phase instrumentation wired
+PASS no stale app-volume references: 
+PASS internal playback and crossfade gain retained
+PASS Actions17 source/data checks (not Android compilation or real-device measurements)
+
+exit=0

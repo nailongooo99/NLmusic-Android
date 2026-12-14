@@ -1,0 +1,5 @@
+$ bash tests/check_nlmusic_soda_sdk.sh
+PASS 34 SDK session/origin/device assertions
+PASS 6 exact SDK asset hashes, all JS/HTML script syntax checks, 5 mocked challenge cases
+
+exit=0

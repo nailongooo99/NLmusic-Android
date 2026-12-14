@@ -12,7 +12,9 @@ import kotlinx.coroutines.CancellationException
 @Composable
 internal fun BrushLyrics(player: AudioPlayer, user: UserData, song: MusicTrack,
                          animation: LyricAnimation, ink: Color, modifier: Modifier = Modifier.fillMaxSize(),
-                         safeBoundsInRoot: Rect? = null, stageBoundsInRoot: Rect? = null, pageArtwork: android.graphics.Bitmap? = null) {
+                         safeBoundsInRoot: Rect? = null, stageBoundsInRoot: Rect? = null, pageArtwork: android.graphics.Bitmap? = null,
+                         previewOpen: (() -> Unit)? = null, previewContextInk: Color = ink,
+                         previewThreeLines: Boolean = user.settings.immersiveThreeLines) {
     val context = LocalContext.current
     var lines by remember(song.platform, song.id) { mutableStateOf<List<LyricLine>>(emptyList()) }
     var note by remember(song.platform, song.id) { mutableStateOf("正在获取歌词…") }
@@ -27,16 +29,21 @@ internal fun BrushLyrics(player: AudioPlayer, user: UserData, song: MusicTrack,
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { note = "歌词加载失败，点击重试" }
     }
-    val bitmap = if (safeBoundsInRoot != null) pageArtwork else rememberArtworkBitmap(song.cover, song)
     val resolved = player.track?.takeIf { it.sameSong(song) } ?: song
     val (displayLines, displayNote) = remember(resolved, player.duration, player.buffering, lines, note) {
         previewLyrics(resolved, player.duration.toLong(), player.buffering, lines, note)
     }
     CompositionLocalProvider(LocalLyricInk provides ink) {
-        PlayerFullLyrics(player, displayLines, user.settings.lyricTranslation,
+        if (previewOpen != null) {
+            ImmersiveLyricPreview(player, displayLines, displayNote, user.settings.lyricTranslation,
+                user.settings.lyricRomanization, previewThreeLines, previewContextInk, { retry++ }, previewOpen, modifier)
+        } else {
+            val bitmap = if (safeBoundsInRoot != null) pageArtwork else rememberArtworkBitmap(song.cover, song)
+            PlayerFullLyrics(player, displayLines, user.settings.lyricTranslation,
             user.settings.lyricRomanization, displayNote, { retry++ }, player::seekTo,
             preferences.selectAnimation(animation).copy(coverBackground = safeBoundsInRoot != null),
             song, bitmap, remember(bitmap) { sampledColor(bitmap) }, browseEnabled = false,
-            modifier = modifier, safeBoundsInRoot = safeBoundsInRoot, stageBoundsInRoot = stageBoundsInRoot)
+                modifier = modifier, safeBoundsInRoot = safeBoundsInRoot, stageBoundsInRoot = stageBoundsInRoot)
+        }
     }
 }

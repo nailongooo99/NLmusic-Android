@@ -1,0 +1,34 @@
+$ bash tests/check_actions20_backup.sh
+PASS SHA-256 known vector
+PASS strict immutable version naming
+PASS version metadata roundtrip
+PASS intact snapshot validates
+PASS partial snapshot rejected
+PASS corrupted snapshot rejected
+PASS unrelated paths not treated as backups
+PASS pruning never removes newest, foreign or arbitrary documents
+PASS retain twelve recent plus six older representative days
+PASS seven distinct daily representatives retained
+PASS reinstall with old versions requires explicit decision
+PASS empty or approved folder can sync
+PASS library changes are due after two seconds
+PASS rapid edits coalesced
+PASS statistics use thirty-second interval
+PASS unapproved history blocks automatic writes
+PASS unchanged library does not generate versions
+PASS interrupted restore only permits explicit replay
+PASS simulated interrupted new write leaves previous file recoverable
+19 Actions20 backup policy checks passed.
+PASS default off and require scoped read/write grant
+PASS backup switch JVM setter does not clash with explicit API
+PASS no all-files access permission
+PASS library prefs and both databases tracked
+PASS new file verified before pruning
+PASS reinstall gate and pending journal protect previous versions
+PASS private checkpoint and explicit rollback
+PASS main snapshots, IO serialization, full statistics
+PASS UI native components and lifecycle
+PASS brush seek and navigation retained
+PASS R8 full release
+
+exit=0

@@ -1,0 +1,4 @@
+$ bash tests/check_actions16_policies.sh
+PASS gesture-independent material, book/tabletop pane geometry, clipped hinge
+
+exit=0

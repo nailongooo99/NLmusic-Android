@@ -1,0 +1,4 @@
+$ bash tests/check_actions17_policies.sh
+PASS membership expiry, monotonic deadline, account/song/generation binding, hash/size/host validation, 120/144Hz budgets
+
+exit=0
