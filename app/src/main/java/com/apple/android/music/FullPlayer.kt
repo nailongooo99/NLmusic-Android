@@ -224,7 +224,17 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     val appSurface = if (colorOsStyle) COUITheme.colorScheme.backgroundWithCard else LocalGlassColors.current.groupedBackground
     val tabletopLight = appSurface.luminance() > .45f
     val tabletopInk = if (colorOsStyle) COUITheme.colorScheme.labelPrimary else LocalGlassColors.current.content
-    val lightSystemBars = if (tabletop) tabletopLight else colorOsStyle && !COUITheme.colorScheme.isDark
+    val bitmap = rememberArtworkBitmap(song.cover, song)
+    val windowSize = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+    val density = LocalDensity.current
+    val widthDp = with(density) { windowSize.width.toDp() }
+    val heightDp = with(density) { windowSize.height.toDp() }
+    val immersive = user.settings.immersivePlayer && !MusicRuntime.startupCompatibilityFallback && pane == PlayerPane.COVER && !landscapePlayer &&
+        LocalNLFold.current?.separating != true && widthDp >= 320.dp && heightDp >= 600.dp &&
+        widthDp < heightDp && widthDp < 600.dp && density.fontScale <= 1.25f
+    val immersivePalette = if (immersive) rememberImmersivePalette(bitmap,
+        "${song.platform.key}:${song.id}:${song.cover}", user.settings.immersivePalette) else ImmersiveArtworkPolicy.fallback
+    val lightSystemBars = if (immersive) immersivePalette.lightTop else if (tabletop) tabletopLight else colorOsStyle && !COUITheme.colorScheme.isDark
     val dismissNow by rememberUpdatedState(onDismiss)
     BackHandler { if (sourceInspector) sourceInspector = false
         else if (sleepDialog) sleepDialog = false
@@ -233,7 +243,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         else if (pureLyrics) pureLyrics = false
         else if (landscapePlayer && pane == PlayerPane.QUEUE) pane = PlayerPane.LYRICS
         else if (!landscapePlayer && pane != PlayerPane.COVER) pane = PlayerPane.COVER else dismissNow() }
-    DisposableEffect(context, lightSystemBars, landscapePlayer) {
+    DisposableEffect(context, lightSystemBars, landscapePlayer, immersive) {
         val activity = context as? ComponentActivity
         val controller = activity?.window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         val oldStatus = controller?.isAppearanceLightStatusBars
@@ -244,7 +254,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         } ?: true
         if (landscapePlayer) controller?.hide(statusType)
         controller?.isAppearanceLightStatusBars = lightSystemBars
-        controller?.isAppearanceLightNavigationBars = lightSystemBars
+        controller?.isAppearanceLightNavigationBars = if (immersive) false else lightSystemBars
         onDispose {
             if (landscapePlayer && wasStatusVisible) controller?.show(statusType)
             if (oldStatus != null) controller?.isAppearanceLightStatusBars = oldStatus
@@ -268,7 +278,32 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { lyricMessage = "歌词加载失败，点击重试" }
     }
-    val bitmap = rememberArtworkBitmap(song.cover, song)
+    val (renderedLines, renderedNote) = remember(song, player.duration, player.buffering, lines, lyricMessage) {
+        previewLyrics(song, player.duration.toLong(), player.buffering, lines, lyricMessage)
+    }
+    if (immersive) {
+        CompositionLocalProvider(LocalLyricInk provides Color.White) {
+            ImmersivePlayerScreen(player, user, song, bitmap, immersivePalette, artworkTransitionActive,
+                onArtworkBoundsChanged, onDismiss, { onArtistClick(song) }, { pane = PlayerPane.LYRICS },
+                { sleepDialog = true }, { sourceInspector = true }, { desktopDialog = true },
+                { lyricSettingsDialog = true }, { pane = PlayerPane.LYRICS; pureLyrics = true },
+                sourceInspector || desktopDialog || lyricSettingsDialog || sleepDialog,
+                queueContent = { QueuePane(player, emptyBackdrop()) },
+                lyrics = { modifier ->
+                    ImmersiveLyricPreview(player, renderedLines, renderedNote, user.settings.lyricTranslation,
+                        user.settings.lyricRomanization, user.settings.immersiveThreeLines,
+                        Color.White.copy(alpha = ImmersiveArtworkPolicy.inkAlpha(immersivePalette,
+                            if (user.settings.immersiveHighContrast) .8f else .48f,
+                            if (user.settings.immersiveHighContrast) 4.5 else 3.0)), { lyricRetry++ },
+                        { pane = PlayerPane.LYRICS }, modifier)
+                })
+        }
+        if (sourceInspector) SourceInspectorDialog(song, user) { sourceInspector = false }
+        else if (desktopDialog) DesktopLyricsSettingsDialog(user) { desktopDialog = false }
+        else if (lyricSettingsDialog) PlayerLyricsSettingsDialog(user) { lyricSettingsDialog = false }
+        else if (sleepDialog) SleepTimerDialog(player) { sleepDialog = false }
+        return
+    }
     val blurred by produceState<Bitmap?>(null, bitmap, song.id, song.platform, song.cover, colorOsStyle) {
         value = null
         if (bitmap != null) value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
@@ -306,9 +341,6 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     val lyricMode = com.github.mytv.music.ui.player.stage.LyricVisualizers.byId(
         user.settings.playerLyrics.animation.upstreamId)
     val lyricDensity = LocalDensity.current
-    val (renderedLines, renderedNote) = remember(song, player.duration, player.buffering, lines, lyricMessage) {
-        previewLyrics(song, player.duration.toLong(), player.buffering, lines, lyricMessage)
-    }
     val useFullStage = LocalNLFold.current?.separating != true && pane == PlayerPane.LYRICS &&
         user.settings.playerLyrics.animation != LyricAnimation.CLASSIC &&
         (renderedLines.isNotEmpty() || (lyricMode.drawsWithoutLyrics && renderedNote.isBlank())) &&
@@ -467,6 +499,14 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                             PlayerPlainAction("播放列表", "music.note.list",
                                 { pane = if (pane == PlayerPane.QUEUE) PlayerPane.LYRICS else PlayerPane.QUEUE }, 21.dp)
                         }
+                    }
+                }
+            } else if (pureLyrics && pane == PlayerPane.LYRICS) {
+                Box(Modifier.fillMaxSize()) {
+                    PlayerPaneBody(PlayerPane.LYRICS, player, user, song, renderedLines, renderedNote,
+                        { lyricRetry++ }, backdrop, bitmap, Modifier.fillMaxSize().then(railModifier), useFullStage, false)
+                    Box(Modifier.align(Alignment.TopEnd)) {
+                        PlayerPlainAction("恢复播放控件", "arrow.down.right.and.arrow.up.left", { pureLyrics = false }, 22.dp)
                     }
                 }
             } else {
@@ -646,6 +686,13 @@ internal fun PlayerArtworkFlight(
 
     val start = startBounds
     if (active && song != null && start != null) {
+        val destination = (if (expanded) playerBounds.value else miniBounds.value) ?: start
+        // The immersive endpoint is tall; drawing a scaled square would stretch the image.
+        val fullEndpoint = if (expanded) destination else start
+        if (fullEndpoint.height > fullEndpoint.width * 1.1f) {
+            ImmersiveArtworkFlight(song, start, destination, progress.value, expanded)
+            return
+        }
         val density = androidx.compose.ui.platform.LocalDensity.current
         Box(
             Modifier.offset { IntOffset(start.left.roundToInt(), start.top.roundToInt()) }
@@ -986,6 +1033,55 @@ private fun LyricsPreview(lines: List<LyricLine>, position: State<Int>, translat
                     Modifier.fillMaxWidth().padding(top = 3.dp), maxLines = 1)
             }
         }
+    }
+}
+
+/** Portrait preview uses the same lyric clock and timed-word renderer as the legacy player. */
+@Composable
+private fun ImmersiveLyricPreview(player: AudioPlayer, lines: List<LyricLine>, note: String,
+                                  translated: Boolean, roman: Boolean, threeLines: Boolean, contextInk: Color,
+                                  retry: () -> Unit, openLyrics: () -> Unit, modifier: Modifier) {
+    val position = rememberLyricPosition(player, lines)
+    if (lines.isEmpty()) {
+        Box(modifier.clickable { if (note.contains("失败")) retry() else openLyrics() }, contentAlignment = Alignment.Center) {
+            Text(note.ifBlank { "暂无歌词" }, color = Color.White.copy(alpha = .74f), fontSize = 16.sp,
+                textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        return
+    }
+    val active by remember(lines, position) { derivedStateOf { LyricsParser.activeIndex(lines, position.value.toLong()) } }
+    val current = lines.getOrNull(active)
+    val before = lines.getOrNull(active - 1)
+    val after = lines.getOrNull(active + 1)
+    val aux = current?.let { line -> listOfNotNull(line.translation.takeIf { translated && it.isNotBlank() },
+        line.romanization.takeIf { roman && it.isNotBlank() }) }.orEmpty()
+    val fade = LocalPageMotionAllowed.current
+    Column(modifier.clickable(onClick = openLyrics), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center) {
+        if (threeLines) ImmersiveContextLine(if (aux.size >= 2) aux[1] else before?.text.orEmpty(), contextInk,
+            Modifier.fillMaxWidth().weight(1f))
+        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+            androidx.compose.animation.Crossfade(targetState = current, animationSpec = tween(if (fade) 175 else 0),
+                label = "immersive lyric line") { line ->
+                if (line != null) {
+                    var layout by remember(line) { mutableStateOf<TextLayoutResult?>(null) }
+                    val timed = line == current && line.hasTimedWords
+                    Text(line.text, Modifier.fillMaxWidth().then(if (timed) Modifier.timedLyricInk(line, position, { layout }, Color.White, baseInk = contextInk) else Modifier),
+                        color = if (timed) contextInk else Color.White, fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, onTextLayout = if (timed) ({ layout = it }) else null)
+                } else Text("", fontSize = 17.sp)
+            }
+        }
+        ImmersiveContextLine(aux.firstOrNull() ?: after?.text.orEmpty(), contextInk, Modifier.fillMaxWidth().weight(1f))
+    }
+}
+
+@Composable
+private fun ImmersiveContextLine(value: String, ink: Color, modifier: Modifier) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Text(value, color = ink, fontSize = 16.sp,
+            textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

@@ -1,0 +1,24 @@
+PASS upward swipe and horizontal skip
+PASS cover palette and blur
+PASS same cover/title elements animate
+PASS mini bar and full player share a measured cover flight
+PASS immersive cover artwork uses album palette and full-screen blur
+PASS actual lyric timing
+PASS five provider cases
+FAIL comment sort and pagination
+PASS four playback modes
+PASS end-of-track applies mode
+PASS app volume slider remains removed
+PASS native backup picker and confirmation
+PASS bounded and versioned backup
+PASS no temporary remote URI in backup
+PASS all settings subroutes
+PASS detail and search share scroll state
+PASS upstream side glass and reflected backdrop
+PASS live original declaration
+PASS markdown parser plugins
+Traceback (most recent call last):
+  File "/tmp/nlm-work/tests/check_player_settings_regressions.py", line 35, in <module>
+    assert all(checks.values())
+           ~~~^^^^^^^^^^^^^^^^^
+AssertionError

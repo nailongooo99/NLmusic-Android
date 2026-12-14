@@ -1,0 +1,32 @@
+PASS default leaves mode selection to system
+PASS manual 90Hz selects advertised mode
+PASS manual 60Hz selects advertised mode
+PASS manual mode on an unsupported display selects nearest
+PASS invalid saved rate follows system
+PASS same resolution menu excludes invalid and other-resolution modes
+PASS 60Hz-only screen has 60Hz choice without explicit vote
+PASS matching rates prefer current display mode
+PASS invalid display modes produce no vote
+PASS advertised fractional rates are rounded only in labels
+PASS stable following keeps word motion
+PASS drag pauses word motion immediately
+PASS playback-driven scroll keeps word motion
+PASS user fling pauses word motion
+PASS stopped manual browsing restores word motion
+PASS return to current lyric keeps word motion during the animation
+PASS white background chooses black
+PASS black background chooses white
+PASS light gray background chooses black
+PASS dark gray background chooses white
+PASS majority background ignores minority dark text
+PASS mostly transparent background falls back
+PASS empty sample falls back
+PASS near crossover keeps previous black
+PASS near crossover keeps previous white
+PASS large background changes override hysteresis
+PASS external apps fallback by system appearance
+PASS explicit black/white survive settings reload
+PASS arbitrary RGB colors survive settings reload
+PASS malformed and alpha-containing colors do not override auto
+PASS legacy and malformed color settings fall back to auto
+31 lyric display policy assertions passed

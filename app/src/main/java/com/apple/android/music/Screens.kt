@@ -1953,6 +1953,25 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                     val mode = SongTransition.entries.first { it.label == label }
                     user.updateSettings(user.settings.copy(transitionMode = mode))
                 }
+                AppSwitchPreference(title = { Text("沉浸式封面播放器") },
+                    description = "全宽封面与独立配色；关闭后使用经典布局。特殊窗口自动回退。",
+                    checked = s.immersivePlayer, onCheckedChange = { user.updateSettings(user.settings.copy(immersivePlayer = it)) })
+                if (s.immersivePlayer) {
+                    AppSwitchPreference(title = { Text("封面动态取色") }, checked = s.immersivePalette,
+                        onCheckedChange = { user.updateSettings(user.settings.copy(immersivePalette = it)) })
+                    AppSwitchPreference(title = { Text("环境流体动画") }, checked = s.immersiveMotion,
+                        onCheckedChange = { user.updateSettings(user.settings.copy(immersiveMotion = it)) })
+                    AppSwitchPreference(title = { Text("进度条光束") }, checked = s.immersiveSeekGlow,
+                        onCheckedChange = { user.updateSettings(user.settings.copy(immersiveSeekGlow = it)) })
+                    AppSwitchPreference(title = { Text("副歌进度标记") }, checked = s.immersiveChorus,
+                        onCheckedChange = { user.updateSettings(user.settings.copy(immersiveChorus = it)) })
+                    AppSwitchPreference(title = { Text("三行歌词预览") }, checked = s.immersiveThreeLines,
+                        onCheckedChange = { user.updateSettings(user.settings.copy(immersiveThreeLines = it)) })
+                    AppSwitchPreference(title = { Text("显示剩余播放时间") }, checked = s.immersiveRemaining,
+                        onCheckedChange = { user.updateSettings(user.settings.copy(immersiveRemaining = it)) })
+                    AppSwitchPreference(title = { Text("沉浸式高对比度控件") }, checked = s.immersiveHighContrast,
+                        onCheckedChange = { user.updateSettings(user.settings.copy(immersiveHighContrast = it)) })
+                }
                 AppSwitchPreference(title = { Text("位于播放页时屏幕常亮") },
                     description = "仅在完整播放页显示时阻止自动熄屏",
                     checked = s.keepPlayerScreenOn,

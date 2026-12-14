@@ -1,0 +1,1041 @@
+--- a/app/src/main/java/com/apple/android/music/FullPlayer.kt
++++ b/app/src/main/java/com/apple/android/music/FullPlayer.kt
+@@ -224,7 +224,17 @@
+     val appSurface = if (colorOsStyle) COUITheme.colorScheme.backgroundWithCard else LocalGlassColors.current.groupedBackground
+     val tabletopLight = appSurface.luminance() > .45f
+     val tabletopInk = if (colorOsStyle) COUITheme.colorScheme.labelPrimary else LocalGlassColors.current.content
+-    val lightSystemBars = if (tabletop) tabletopLight else colorOsStyle && !COUITheme.colorScheme.isDark
++    val bitmap = rememberArtworkBitmap(song.cover, song)
++    val windowSize = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
++    val density = LocalDensity.current
++    val widthDp = with(density) { windowSize.width.toDp() }
++    val heightDp = with(density) { windowSize.height.toDp() }
++    val immersive = user.settings.immersivePlayer && !MusicRuntime.startupCompatibilityFallback && pane == PlayerPane.COVER && !landscapePlayer &&
++        LocalNLFold.current?.separating != true && widthDp >= 320.dp && heightDp >= 600.dp &&
++        widthDp < heightDp && widthDp < 600.dp && density.fontScale <= 1.25f
++    val immersivePalette = if (immersive) rememberImmersivePalette(bitmap,
++        "${song.platform.key}:${song.id}:${song.cover}", user.settings.immersivePalette) else ImmersiveArtworkPolicy.fallback
++    val lightSystemBars = if (immersive) immersivePalette.lightTop else if (tabletop) tabletopLight else colorOsStyle && !COUITheme.colorScheme.isDark
+     val dismissNow by rememberUpdatedState(onDismiss)
+     BackHandler { if (sourceInspector) sourceInspector = false
+         else if (sleepDialog) sleepDialog = false
+@@ -233,7 +243,7 @@
+         else if (pureLyrics) pureLyrics = false
+         else if (landscapePlayer && pane == PlayerPane.QUEUE) pane = PlayerPane.LYRICS
+         else if (!landscapePlayer && pane != PlayerPane.COVER) pane = PlayerPane.COVER else dismissNow() }
+-    DisposableEffect(context, lightSystemBars, landscapePlayer) {
++    DisposableEffect(context, lightSystemBars, landscapePlayer, immersive) {
+         val activity = context as? ComponentActivity
+         val controller = activity?.window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+         val oldStatus = controller?.isAppearanceLightStatusBars
+@@ -244,7 +254,7 @@
+         } ?: true
+         if (landscapePlayer) controller?.hide(statusType)
+         controller?.isAppearanceLightStatusBars = lightSystemBars
+-        controller?.isAppearanceLightNavigationBars = lightSystemBars
++        controller?.isAppearanceLightNavigationBars = if (immersive) false else lightSystemBars
+         onDispose {
+             if (landscapePlayer && wasStatusVisible) controller?.show(statusType)
+             if (oldStatus != null) controller?.isAppearanceLightStatusBars = oldStatus
+@@ -268,7 +278,32 @@
+         } catch (cancel: CancellationException) { throw cancel }
+         catch (_: Exception) { lyricMessage = "歌词加载失败，点击重试" }
+     }
+-    val bitmap = rememberArtworkBitmap(song.cover, song)
++    val (renderedLines, renderedNote) = remember(song, player.duration, player.buffering, lines, lyricMessage) {
++        previewLyrics(song, player.duration.toLong(), player.buffering, lines, lyricMessage)
++    }
++    if (immersive) {
++        CompositionLocalProvider(LocalLyricInk provides Color.White) {
++            ImmersivePlayerScreen(player, user, song, bitmap, immersivePalette, artworkTransitionActive,
++                onArtworkBoundsChanged, onDismiss, { onArtistClick(song) }, { pane = PlayerPane.LYRICS },
++                { sleepDialog = true }, { sourceInspector = true }, { desktopDialog = true },
++                { lyricSettingsDialog = true }, { pane = PlayerPane.LYRICS; pureLyrics = true },
++                sourceInspector || desktopDialog || lyricSettingsDialog || sleepDialog,
++                queueContent = { QueuePane(player, emptyBackdrop()) },
++                lyrics = { modifier ->
++                    ImmersiveLyricPreview(player, renderedLines, renderedNote, user.settings.lyricTranslation,
++                        user.settings.lyricRomanization, user.settings.immersiveThreeLines,
++                        Color.White.copy(alpha = ImmersiveArtworkPolicy.inkAlpha(immersivePalette,
++                            if (user.settings.immersiveHighContrast) .8f else .48f,
++                            if (user.settings.immersiveHighContrast) 4.5 else 3.0)), { lyricRetry++ },
++                        { pane = PlayerPane.LYRICS }, modifier)
++                })
++        }
++        if (sourceInspector) SourceInspectorDialog(song, user) { sourceInspector = false }
++        else if (desktopDialog) DesktopLyricsSettingsDialog(user) { desktopDialog = false }
++        else if (lyricSettingsDialog) PlayerLyricsSettingsDialog(user) { lyricSettingsDialog = false }
++        else if (sleepDialog) SleepTimerDialog(player) { sleepDialog = false }
++        return
++    }
+     val blurred by produceState<Bitmap?>(null, bitmap, song.id, song.platform, song.cover, colorOsStyle) {
+         value = null
+         if (bitmap != null) value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+@@ -306,9 +341,6 @@
+     val lyricMode = com.github.mytv.music.ui.player.stage.LyricVisualizers.byId(
+         user.settings.playerLyrics.animation.upstreamId)
+     val lyricDensity = LocalDensity.current
+-    val (renderedLines, renderedNote) = remember(song, player.duration, player.buffering, lines, lyricMessage) {
+-        previewLyrics(song, player.duration.toLong(), player.buffering, lines, lyricMessage)
+-    }
+     val useFullStage = LocalNLFold.current?.separating != true && pane == PlayerPane.LYRICS &&
+         user.settings.playerLyrics.animation != LyricAnimation.CLASSIC &&
+         (renderedLines.isNotEmpty() || (lyricMode.drawsWithoutLyrics && renderedNote.isBlank())) &&
+@@ -469,6 +501,14 @@
+                         }
+                     }
+                 }
++            } else if (pureLyrics && pane == PlayerPane.LYRICS) {
++                Box(Modifier.fillMaxSize()) {
++                    PlayerPaneBody(PlayerPane.LYRICS, player, user, song, renderedLines, renderedNote,
++                        { lyricRetry++ }, backdrop, bitmap, Modifier.fillMaxSize().then(railModifier), useFullStage, false)
++                    Box(Modifier.align(Alignment.TopEnd)) {
++                        PlayerPlainAction("恢复播放控件", "arrow.down.right.and.arrow.up.left", { pureLyrics = false }, 22.dp)
++                    }
++                }
+             } else {
+                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                     PlayerHandle(onDismiss)
+@@ -646,6 +686,13 @@
+ 
+     val start = startBounds
+     if (active && song != null && start != null) {
++        val destination = (if (expanded) playerBounds.value else miniBounds.value) ?: start
++        // The immersive endpoint is tall; drawing a scaled square would stretch the image.
++        val fullEndpoint = if (expanded) destination else start
++        if (fullEndpoint.height > fullEndpoint.width * 1.1f) {
++            ImmersiveArtworkFlight(song, start, destination, progress.value, expanded)
++            return
++        }
+         val density = androidx.compose.ui.platform.LocalDensity.current
+         Box(
+             Modifier.offset { IntOffset(start.left.roundToInt(), start.top.roundToInt()) }
+@@ -986,6 +1033,55 @@
+                     Modifier.fillMaxWidth().padding(top = 3.dp), maxLines = 1)
+             }
+         }
++    }
++}
++
++/** Portrait preview uses the same lyric clock and timed-word renderer as the legacy player. */
++@Composable
++private fun ImmersiveLyricPreview(player: AudioPlayer, lines: List<LyricLine>, note: String,
++                                  translated: Boolean, roman: Boolean, threeLines: Boolean, contextInk: Color,
++                                  retry: () -> Unit, openLyrics: () -> Unit, modifier: Modifier) {
++    val position = rememberLyricPosition(player, lines)
++    if (lines.isEmpty()) {
++        Box(modifier.clickable { if (note.contains("失败")) retry() else openLyrics() }, contentAlignment = Alignment.Center) {
++            Text(note.ifBlank { "暂无歌词" }, color = Color.White.copy(alpha = .74f), fontSize = 16.sp,
++                textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
++        }
++        return
++    }
++    val active by remember(lines, position) { derivedStateOf { LyricsParser.activeIndex(lines, position.value.toLong()) } }
++    val current = lines.getOrNull(active)
++    val before = lines.getOrNull(active - 1)
++    val after = lines.getOrNull(active + 1)
++    val aux = current?.let { line -> listOfNotNull(line.translation.takeIf { translated && it.isNotBlank() },
++        line.romanization.takeIf { roman && it.isNotBlank() }) }.orEmpty()
++    val fade = LocalPageMotionAllowed.current
++    Column(modifier.clickable(onClick = openLyrics), horizontalAlignment = Alignment.CenterHorizontally,
++        verticalArrangement = Arrangement.Center) {
++        if (threeLines) ImmersiveContextLine(if (aux.size >= 2) aux[1] else before?.text.orEmpty(), contextInk,
++            Modifier.fillMaxWidth().weight(1f))
++        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
++            androidx.compose.animation.Crossfade(targetState = current, animationSpec = tween(if (fade) 175 else 0),
++                label = "immersive lyric line") { line ->
++                if (line != null) {
++                    var layout by remember(line) { mutableStateOf<TextLayoutResult?>(null) }
++                    val timed = line == current && line.hasTimedWords
++                    Text(line.text, Modifier.fillMaxWidth().then(if (timed) Modifier.timedLyricInk(line, position, { layout }, Color.White, baseInk = contextInk) else Modifier),
++                        color = if (timed) contextInk else Color.White, fontSize = 17.sp,
++                        fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 1,
++                        overflow = TextOverflow.Ellipsis, onTextLayout = if (timed) ({ layout = it }) else null)
++                } else Text("", fontSize = 17.sp)
++            }
++        }
++        ImmersiveContextLine(aux.firstOrNull() ?: after?.text.orEmpty(), contextInk, Modifier.fillMaxWidth().weight(1f))
++    }
++}
++
++@Composable
++private fun ImmersiveContextLine(value: String, ink: Color, modifier: Modifier) {
++    Box(modifier, contentAlignment = Alignment.Center) {
++        Text(value, color = ink, fontSize = 16.sp,
++            textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+     }
+ }
+ 
+--- a/app/src/main/java/com/apple/android/music/MusicModels.kt
++++ b/app/src/main/java/com/apple/android/music/MusicModels.kt
+@@ -225,6 +225,14 @@
+     val transitionMode: SongTransition = SongTransition.NONE,
+     val preloadNext: Boolean = true,
+     val keepPlayerScreenOn: Boolean = true,
++    val immersivePlayer: Boolean = true,
++    val immersivePalette: Boolean = true,
++    val immersiveMotion: Boolean = true,
++    val immersiveSeekGlow: Boolean = true,
++    val immersiveChorus: Boolean = true,
++    val immersiveThreeLines: Boolean = true,
++    val immersiveRemaining: Boolean = true,
++    val immersiveHighContrast: Boolean = false,
+     val preloadOnMetered: Boolean = false,
+     val rememberProgress: Boolean = false,
+     val allowPreviewPlayback: Boolean = false,
+@@ -381,6 +389,14 @@
+             } ?: SongTransition.NONE,
+             preloadNext = boolPreference("preloadNext", true),
+             keepPlayerScreenOn = boolPreference("keepPlayerScreenOn", true),
++            immersivePlayer = boolPreference("immersivePlayer", true),
++            immersivePalette = boolPreference("immersivePalette", true),
++            immersiveMotion = boolPreference("immersiveMotion", true),
++            immersiveSeekGlow = boolPreference("immersiveSeekGlow", true),
++            immersiveChorus = boolPreference("immersiveChorus", true),
++            immersiveThreeLines = boolPreference("immersiveThreeLines", true),
++            immersiveRemaining = boolPreference("immersiveRemaining", true),
++            immersiveHighContrast = boolPreference("immersiveHighContrast", false),
+             preloadOnMetered = boolPreference("preloadOnMetered", false),
+             rememberProgress = boolPreference("rememberProgress", false),
+             allowPreviewPlayback = boolPreference("allowPreviewPlayback", false),
+@@ -527,6 +543,14 @@
+             .putString("transitionMode", next.transitionMode.name)
+             .putBoolean("preloadNext", next.preloadNext)
+             .putBoolean("keepPlayerScreenOn", next.keepPlayerScreenOn)
++            .putBoolean("immersivePlayer", next.immersivePlayer)
++            .putBoolean("immersivePalette", next.immersivePalette)
++            .putBoolean("immersiveMotion", next.immersiveMotion)
++            .putBoolean("immersiveSeekGlow", next.immersiveSeekGlow)
++            .putBoolean("immersiveChorus", next.immersiveChorus)
++            .putBoolean("immersiveThreeLines", next.immersiveThreeLines)
++            .putBoolean("immersiveRemaining", next.immersiveRemaining)
++            .putBoolean("immersiveHighContrast", next.immersiveHighContrast)
+             .putBoolean("preloadOnMetered", next.preloadOnMetered)
+             .putBoolean("rememberProgress", next.rememberProgress)
+             .putBoolean("allowPreviewPlayback", next.allowPreviewPlayback)
+--- a/app/src/main/java/com/apple/android/music/Screens.kt
++++ b/app/src/main/java/com/apple/android/music/Screens.kt
+@@ -1953,6 +1953,25 @@
+                     val mode = SongTransition.entries.first { it.label == label }
+                     user.updateSettings(user.settings.copy(transitionMode = mode))
+                 }
++                AppSwitchPreference(title = { Text("沉浸式封面播放器") },
++                    description = "全宽封面与独立配色；关闭后使用经典布局。特殊窗口自动回退。",
++                    checked = s.immersivePlayer, onCheckedChange = { user.updateSettings(user.settings.copy(immersivePlayer = it)) })
++                if (s.immersivePlayer) {
++                    AppSwitchPreference(title = { Text("封面动态取色") }, checked = s.immersivePalette,
++                        onCheckedChange = { user.updateSettings(user.settings.copy(immersivePalette = it)) })
++                    AppSwitchPreference(title = { Text("环境流体动画") }, checked = s.immersiveMotion,
++                        onCheckedChange = { user.updateSettings(user.settings.copy(immersiveMotion = it)) })
++                    AppSwitchPreference(title = { Text("进度条光束") }, checked = s.immersiveSeekGlow,
++                        onCheckedChange = { user.updateSettings(user.settings.copy(immersiveSeekGlow = it)) })
++                    AppSwitchPreference(title = { Text("副歌进度标记") }, checked = s.immersiveChorus,
++                        onCheckedChange = { user.updateSettings(user.settings.copy(immersiveChorus = it)) })
++                    AppSwitchPreference(title = { Text("三行歌词预览") }, checked = s.immersiveThreeLines,
++                        onCheckedChange = { user.updateSettings(user.settings.copy(immersiveThreeLines = it)) })
++                    AppSwitchPreference(title = { Text("显示剩余播放时间") }, checked = s.immersiveRemaining,
++                        onCheckedChange = { user.updateSettings(user.settings.copy(immersiveRemaining = it)) })
++                    AppSwitchPreference(title = { Text("沉浸式高对比度控件") }, checked = s.immersiveHighContrast,
++                        onCheckedChange = { user.updateSettings(user.settings.copy(immersiveHighContrast = it)) })
++                }
+                 AppSwitchPreference(title = { Text("位于播放页时屏幕常亮") },
+                     description = "仅在完整播放页显示时阻止自动熄屏",
+                     checked = s.keepPlayerScreenOn,
+--- /dev/null
++++ b/app/src/main/java/com/apple/android/music/player/immersive/ImmersiveArtworkPolicy.kt
+@@ -0,0 +1,114 @@
++package com.apple.android.music
++
++import kotlin.math.*
++
++/** Pure colour/geometry policy; no Compose, bitmap or playback dependency. */
++internal object ImmersiveArtworkPolicy {
++    data class Palette(val middle: Int, val bottom: Int, val accent: Int, val secondary: Int,
++                       val lightTop: Boolean)
++    data class Range(val start: Long, val end: Long)
++    private data class Hsl(val h: Float, val s: Float, val l: Float)
++    val fallback = Palette(0xff343946.toInt(), 0xff20242c.toInt(), 0xffaabbd3.toInt(),
++        0xff465269.toInt(), false)
++
++    fun fade(t: Float): Float {
++        val x = t.coerceIn(0f, 1f)
++        return 1f - x * x * (3f - 2f * x)
++    }
++    private fun hsl(pixel: Int): Hsl {
++        val r = (pixel ushr 16 and 255) / 255f
++        val g = (pixel ushr 8 and 255) / 255f
++        val b = (pixel and 255) / 255f
++        val hi = maxOf(r,g,b); val lo = minOf(r,g,b); val d = hi-lo; val l = (hi+lo)/2
++        if (d < 0.0001f) return Hsl(0f,0f,l)
++        val h = when(hi) { r -> (g-b)/d; g -> (b-r)/d+2; else -> (r-g)/d+4 }
++        return Hsl(((h+6)%6)/6, d/(1-abs(2*l-1)), l)
++    }
++    private fun rgb(h: Float, s: Float, l: Float): Int {
++        val a = s * min(l,1-l)
++        fun channel(n: Float): Int {
++            val k = (n + h*12) % 12
++            return ((l-a*max(-1f,minOf(k-3,9-k,1f)))*255).roundToInt().coerceIn(0,255)
++        }
++        return (255 shl 24) or (channel(0f) shl 16) or (channel(8f) shl 8) or channel(4f)
++    }
++    private fun linear(v: Int): Double {
++        val f = v / 255.0
++        return if (f <= .04045) f / 12.92 else ((f + .055) / 1.055).pow(2.4)
++    }
++    fun luminance(pixel: Int): Double = .2126*linear(pixel ushr 16 and 255) +
++        .7152*linear(pixel ushr 8 and 255) + .0722*linear(pixel and 255)
++    /** Quantized weighted hue, not global RGB mean. Neutral pixels contribute to lightness,
++     * but don't erase an otherwise coherent hue. Lower image gets extra influence. */
++    fun extract(pixels: IntArray, width: Int, height: Int): Palette {
++        if(width <= 0 || height <= 0 || width.toLong()*height != pixels.size.toLong()) return fallback
++        val bins = DoubleArray(24); val sat = DoubleArray(24)
++        var weight = 0.0; var chroma = 0.0; var lum = 0.0; var top = 0.0; var topWeight = 0.0
++        for (i in pixels.indices) {
++            val p = pixels[i]; val alpha = (p ushr 24) / 255.0
++            if(alpha < .08) continue
++            val y = (i/width+.5)/height
++            val h = hsl(p)
++            val w = alpha * (1 + if(y > .60) 1.2 else 0.0)
++            weight += w; lum += h.l*w
++            if(y < .22) { top += luminance(p)*alpha; topWeight += alpha }
++            val c = h.s * (1-abs(2*h.l-1))
++            if(c < .025) continue
++            val bin = (h.h*24).toInt().coerceIn(0,23)
++            val cw = w * c
++            chroma += cw; bins[bin] += cw; sat[bin] += h.s*cw
++        }
++        if(weight <= 0) return fallback
++        val peak = bins.indices.maxByOrNull { bins[it] + .5*(bins[(it+23)%24]+bins[(it+1)%24]) } ?: 0
++        val runner = bins.indices.filter { min(abs(it-peak),24-abs(it-peak)) >= 3 }.maxByOrNull { bins[it] } ?: peak
++        val colored = chroma/weight >= .018 && bins[peak] > 0
++        fun hue(i:Int) = (i+.5f)/24
++        val s = if(colored) (sat[peak]/bins[peak]).toFloat().coerceIn(.12f,.46f) else .035f
++        val h = if(colored) hue(peak) else .62f
++        val l = (.19f + (lum/weight).toFloat()*.09f).coerceIn(.19f,.28f)
++        val h2 = if(colored && bins[runner] > bins[peak]*.24) hue(runner) else h
++        return Palette(rgb(h,s,l),rgb(h,s*.8f,l*.57f),rgb(h,(s*.95f).coerceAtMost(.48f),.73f),
++            rgb(h2,s*.8f,(l+.07f).coerceAtMost(.31f)), topWeight>0 && top/topWeight>.45)
++    }
++    /** Minimum white foreground alpha, checked after sRGB compositing. Estimate against
++     * the brightest palette tone (more conservative than the actual .24-alpha atmosphere). */
++    fun inkAlpha(palette: Palette, preferred: Float, contrast: Double): Float {
++        val backgrounds = listOf(palette.middle,palette.bottom,palette.secondary)
++        fun ratio(bg: Int, a: Float): Double {
++            fun channel(shift: Int): Int { val c = bg ushr shift and 255; return (c+(255-c)*a).roundToInt().coerceIn(0,255) }
++            val fg=(255 shl 24) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
++            return (luminance(fg)+.05)/(luminance(bg)+.05)
++        }
++        fun passes(a: Float)=backgrounds.all { ratio(it,a)>=contrast }
++        var lo=preferred.coerceIn(0f,1f); var hi=1f
++        if(passes(lo)) return lo
++        repeat(12) { val mid=(lo+hi)/2; if(passes(mid)) hi=mid else lo=mid }
++        return hi
++    }
++    fun merge(ranges: List<Range>, duration: Long): List<Range> {
++        if(duration<=0) return emptyList()
++        val result = mutableListOf<Range>()
++        for (r in ranges.sortedBy { it.start }) {
++            val start = r.start.coerceAtLeast(0); val end = r.end.coerceAtMost(duration)
++            if(start>=end || start>=duration) continue
++            val last = result.lastOrNull()
++            if(last != null && start<=last.end) result[result.lastIndex]=Range(last.start,maxOf(last.end,end))
++            else result+=Range(start,end)
++        }
++        return result
++    }
++    fun fraction(x: Float, width: Float, inset: Float, rtl: Boolean): Float {
++        if(!x.isFinite() || !width.isFinite() || width<=2*inset) return 0f
++        val f = ((x-inset)/(width-2*inset)).coerceIn(0f,1f)
++        return if(rtl) 1-f else f
++    }
++    /** Small, reusable beam mask. A narrowing tip and cubic boundary envelope avoid a rectangle. */
++    fun beamAlpha(x: Float,y: Float): Int {
++        val u=x.coerceIn(0f,1f); val v=abs(y).coerceIn(0f,1f)
++        val behind=1-u
++        val spread=.055f+.58f*behind
++        val falloff=exp(-3.1f*behind*behind-.5f*(v/spread).pow(2))
++        val edge=(1-fade(u/.18f))*fade(v)*fade((u-.94f)/.06f)
++        return (255*falloff*edge*.75f).roundToInt().coerceIn(0,255)
++    }
++}
+--- /dev/null
++++ b/app/src/main/java/com/apple/android/music/player/immersive/ImmersivePlayerArtwork.kt
+@@ -0,0 +1,132 @@
++package com.apple.android.music
++
++import android.graphics.Bitmap
++import androidx.compose.animation.animateColorAsState
++import androidx.compose.animation.core.tween
++import androidx.compose.foundation.Image
++import androidx.compose.foundation.Canvas
++import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.*
++import androidx.compose.runtime.*
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.drawWithCache
++import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.geometry.Rect
++import androidx.compose.ui.graphics.*
++import androidx.compose.ui.layout.ContentScale
++import androidx.compose.ui.layout.boundsInRoot
++import androidx.compose.ui.layout.onGloballyPositioned
++import androidx.compose.ui.unit.Dp
++import androidx.compose.ui.unit.dp
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.withContext
++import kotlin.math.cos
++import kotlin.math.sin
++
++private val paletteCache = object : LinkedHashMap<String, ImmersiveArtworkPolicy.Palette>(32,.75f,true) {
++    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImmersiveArtworkPolicy.Palette>?) = size > 32
++}
++
++@Composable
++internal fun rememberImmersivePalette(bitmap: Bitmap?, identity: String, enabled: Boolean): ImmersiveArtworkPolicy.Palette {
++    val cacheKey = remember(identity, bitmap) { "$identity:${bitmap?.let { System.identityHashCode(it) }}" }
++    var palette by remember(cacheKey) { mutableStateOf(synchronized(paletteCache) { paletteCache[cacheKey] } ?: ImmersiveArtworkPolicy.fallback) }
++    LaunchedEffect(cacheKey, bitmap) {
++        if (bitmap == null || bitmap.isRecycled) return@LaunchedEffect
++        val cached = synchronized(paletteCache) { paletteCache[cacheKey] }
++        val extracted = cached ?: withContext(Dispatchers.Default) {
++            runCatching {
++                val small = Bitmap.createScaledBitmap(bitmap, 64, 64, true)
++                val readable = if (small.config == Bitmap.Config.HARDWARE) (small.copy(Bitmap.Config.ARGB_8888,false) ?: return@runCatching ImmersiveArtworkPolicy.fallback) else small
++                try {
++                    val pixels = IntArray(64*64)
++                    readable.getPixels(pixels,0,64,0,0,64,64)
++                    ImmersiveArtworkPolicy.extract(pixels,64,64)
++                } finally {
++                    if (readable !== small && readable !== bitmap) readable.recycle()
++                    if (small !== bitmap) small.recycle()
++                }
++            }.getOrDefault(ImmersiveArtworkPolicy.fallback)
++        }
++        synchronized(paletteCache) { paletteCache[cacheKey] = extracted }
++        palette = extracted
++    }
++    return if(enabled) palette else ImmersiveArtworkPolicy.fallback.copy(lightTop=palette.lightTop)
++}
++
++@Composable
++internal fun ImmersiveBackdrop(palette: ImmersiveArtworkPolicy.Palette, running: Boolean, motion: Boolean) {
++    val middle = animateColorAsState(Color(palette.middle),tween(if(motion) 600 else 0),label="immersive middle")
++    val bottom = animateColorAsState(Color(palette.bottom),tween(if(motion) 600 else 0),label="immersive bottom")
++    val secondary = animateColorAsState(Color(palette.secondary),tween(if(motion) 600 else 0),label="immersive atmosphere")
++    val phase = remember { mutableFloatStateOf(0f) }
++    LaunchedEffect(running,motion) {
++        if(running && motion) while(true) {
++            delay(100)
++            if(!android.animation.ValueAnimator.areAnimatorsEnabled()) break
++            phase.floatValue = (phase.floatValue + .025f) % (2*Math.PI.toFloat())
++        }
++    }
++    Canvas(Modifier.fillMaxSize()) {
++        drawRect(Brush.verticalGradient(listOf(bottom.value,middle.value,middle.value,bottom.value),endY=size.height))
++        val t=phase.floatValue
++        val radius=maxOf(size.width,size.height)*.72f
++        drawCircle(Brush.radialGradient(listOf(secondary.value.copy(alpha=.24f),Color.Transparent),
++            center=Offset(size.width*(.12f+.05f*sin(t)),size.height*(.44f+.04f*cos(t))),radius=radius),radius,
++            center=Offset(size.width*(.12f+.05f*sin(t)),size.height*(.44f+.04f*cos(t))))
++    }
++}
++
++/** The mask belongs only to the offscreen image, never to its background or controls. */
++@Composable
++internal fun ImmersiveArtwork(bitmap: Bitmap?, height: Dp, fadeEnd: Dp, hidden: Boolean,
++                              onBounds: (Rect?) -> Unit, modifier: Modifier = Modifier, motion: Boolean = true) {
++    val stops = remember { Array(33) { i -> val x=i/32f; x to Color.White.copy(alpha=ImmersiveArtworkPolicy.fade(x)) } }
++    Box(modifier.fillMaxWidth().height(height).onGloballyPositioned { onBounds(it.boundsInRoot()) }
++        .graphicsLayer { compositingStrategy=CompositingStrategy.Offscreen; alpha=if(hidden) 0f else 1f }
++        .drawWithCache {
++            val end = fadeEnd.toPx().coerceIn(1f,size.height.coerceAtLeast(1f))
++            val mask = Brush.verticalGradient(*stops,startY=end*.48f,endY=end)
++            onDrawWithContent { drawContent(); drawRect(mask,blendMode=BlendMode.DstIn) }
++        }) {
++        androidx.compose.animation.Crossfade(targetState=bitmap,modifier=Modifier.fillMaxSize(),
++            animationSpec=tween(if(motion) 360 else 0),label="artwork crossfade") { art ->
++            val image=remember(art) { art?.asImageBitmap() }
++            if(image!=null) Image(image,contentDescription=null,modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
++            else Box(Modifier.fillMaxSize(),contentAlignment=androidx.compose.ui.Alignment.Center) {
++                io.github.neoruaa.glasmio.icons.SfIcon("music.note",null,tint=Color.White.copy(alpha=.2f),size=64.dp)
++            }
++        }
++    }
++}
++
++@Composable
++internal fun ImmersiveArtworkFlight(song: MusicTrack, from: Rect, to: Rect, progress: Float, opening: Boolean) {
++    val t=progress.coerceIn(0f,1f)
++    val density=androidx.compose.ui.platform.LocalDensity.current
++    val w=from.width+(to.width-from.width)*t
++    val h=from.height+(to.height-from.height)*t
++    val x=from.left+(to.left-from.left)*t
++    val y=from.top+(to.top-from.top)*t
++    val immersive=if(opening)t else 1-t
++    val thumbnail=rememberArtworkBitmap(song.cover,song)
++    val hd=rememberArtworkBitmap(song.cover,song,thumbnailPx=1200)
++    val image=remember(hd,thumbnail) { (hd?:thumbnail)?.asImageBitmap() }
++    if(w<=0f || h<=0f) return
++    val radius=(14*(1-immersive)).dp
++    Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(x.toInt(),y.toInt()) }
++        .size(with(density){w.toDp()},with(density){h.toDp()})
++        .graphicsLayer { compositingStrategy=CompositingStrategy.Offscreen; clip=true
++            shape=androidx.compose.foundation.shape.RoundedCornerShape(radius) }
++        .drawWithCache {
++            val end=size.height*(1-.24f*immersive)
++            val start=end*(1-.52f*immersive)
++            val mask=Brush.verticalGradient(*Array(33){i->val f=i/32f;f to Color.White.copy(alpha=1-immersive*(1-ImmersiveArtworkPolicy.fade(f)))},
++                startY=start.coerceAtMost(end-.1f),endY=end)
++            onDrawWithContent { drawContent(); if(immersive>0f) drawRect(mask,blendMode=BlendMode.DstIn) }
++        }) {
++        if(image!=null) Image(image,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
++        else Box(Modifier.fillMaxSize().background(Color(0xff343946)))
++    }
++}
+--- /dev/null
++++ b/app/src/main/java/com/apple/android/music/player/immersive/ImmersivePlayerOverlays.kt
+@@ -0,0 +1,89 @@
++package com.apple.android.music
++
++import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.interaction.MutableInteractionSource
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.items
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material3.Text
++import androidx.compose.runtime.*
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import androidx.compose.ui.window.Dialog
++import androidx.compose.ui.window.DialogProperties
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.withTimeout
++
++@Composable
++internal fun ImmersiveQueueDialog(onClose: () -> Unit, palette: ImmersiveArtworkPolicy.Palette,
++                                  content: @Composable () -> Unit) {
++    Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
++        ApplyDialogRefreshRate()
++        BoxWithConstraints(Modifier.fillMaxSize()) {
++            Box(Modifier.fillMaxSize().clickable(indication=null,interactionSource=remember { MutableInteractionSource() },onClick=onClose))
++            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(maxHeight*.77f)
++                .clip(RoundedCornerShape(topStart=28.dp,topEnd=28.dp)).background(Color(palette.bottom))
++                .clickable(indication=null,interactionSource=remember { MutableInteractionSource() }) { }
++                .navigationBarsPadding().padding(horizontal=20.dp,vertical=12.dp)) {
++                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
++                    Text("播放队列",Modifier.weight(1f),color=Color.White,fontSize=20.sp,fontWeight=FontWeight.SemiBold)
++                    Box(Modifier.size(48.dp).clickable(onClick=onClose),contentAlignment=Alignment.Center) {
++                        AppIcon("xmark","关闭播放队列",tint=Color.White,size=20.dp)
++                    }
++                }
++                Box(Modifier.weight(1f).fillMaxWidth()) {
++                    CompositionLocalProvider(LocalLyricInk provides Color.White,
++                        LocalBrushControlColors provides brushColorsFor(Color(palette.bottom))) { content() }
++                }
++            }
++        }
++    }
++}
++
++@Composable
++internal fun ImmersiveCommentsDialog(song: MusicTrack, onClose: () -> Unit) {
++    var hot by remember(song.platform,song.id) { mutableStateOf(true) }
++    var page by remember(song.platform,song.id,hot) { mutableIntStateOf(1) }
++    var retry by remember(song.platform,song.id,hot,page) { mutableIntStateOf(0) }
++    var rows by remember(song.platform,song.id,hot) { mutableStateOf(emptyList<SongComment>()) }
++    var data by remember(song.platform,song.id,hot) { mutableStateOf<CommentPage?>(null) }
++    var loading by remember(song.platform,song.id,hot,page,retry) { mutableStateOf(true) }
++    var failure by remember(song.platform,song.id,hot,page,retry) { mutableStateOf(false) }
++    LaunchedEffect(song.platform,song.id,hot,page,retry) {
++        loading=true; failure=false
++        try {
++            val next=withTimeout(20_000L) { MusicDetailApi.comments(song,hot,page,if(page==1)null else data?.nextCursor) }
++            rows=(if(page==1) next.items else rows+next.items).distinctBy { it.id }
++            data=next
++        } catch(e:kotlinx.coroutines.TimeoutCancellationException) { failure=true }
++        catch(c:CancellationException) { throw c }
++        catch(_:Exception) { failure=true }
++        finally { loading=false }
++    }
++    AppAlertDialog(onDismissRequest=onClose,title="歌曲评论",message=song.title) {
++        AppSegmentedControl(items=listOf(true to "热门",false to "最新"),selected=hot,onSelected={hot=it},modifier=Modifier.fillMaxWidth())
++        data?.total?.takeIf { it>0 }?.let { Text("${it} 条",style=AppTypography.caption1) }
++        if(rows.isNotEmpty()) LazyColumn(Modifier.fillMaxWidth().heightIn(min=100.dp,max=300.dp),
++            verticalArrangement=Arrangement.spacedBy(12.dp)) {
++            items(rows,key={it.id}) { comment ->
++                Column(Modifier.fillMaxWidth()) {
++                    Text(comment.author.ifBlank { "匿名用户" },fontWeight=FontWeight.SemiBold,style=AppTypography.subheadline)
++                    Text(comment.text,style=AppTypography.body)
++                    Text(listOf(comment.time,"赞 ${comment.likes}").filter { it.isNotBlank() }.joinToString(" · "),style=AppTypography.caption2)
++                }
++            }
++        }
++        if(loading) Text("正在加载评论…",style=AppTypography.subheadline)
++        else if(failure) AppButton(onClick={retry++},modifier=Modifier.fillMaxWidth()){Text("加载失败，点击重试")}
++        else if(rows.isEmpty()) Text("暂无评论",style=AppTypography.subheadline)
++        if(!loading && !failure && data?.hasMore==true) AppButton(onClick={page++},modifier=Modifier.fillMaxWidth()){Text("加载更多")}
++        AppButton(onClick=onClose,modifier=Modifier.fillMaxWidth()){Text("关闭")}
++    }
++}
+--- /dev/null
++++ b/app/src/main/java/com/apple/android/music/player/immersive/ImmersivePlayerScreen.kt
+@@ -0,0 +1,198 @@
++package com.apple.android.music
++
++import android.content.Intent
++import android.graphics.Bitmap
++import android.widget.Toast
++import androidx.compose.animation.core.animateFloatAsState
++import androidx.compose.animation.core.tween
++import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.gestures.detectDragGestures
++import androidx.compose.foundation.interaction.MutableInteractionSource
++import androidx.compose.foundation.interaction.collectIsPressedAsState
++import androidx.compose.foundation.layout.*
++import androidx.compose.material3.Text
++import androidx.compose.runtime.*
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.Brush
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.graphicsLayer
++import androidx.compose.ui.geometry.Rect
++import androidx.compose.ui.input.pointer.pointerInput
++import androidx.compose.ui.layout.onGloballyPositioned
++import androidx.compose.ui.layout.positionInParent
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.semantics.Role
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.Dp
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import io.github.neoruaa.glasmio.icons.SfIcon
++import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
++import kotlin.math.abs
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.launch
++import androidx.compose.animation.core.Animatable
++
++/** New portrait surface only. Audio, lyric, source and queue ownership stays with FullPlayerContent. */
++@Composable
++internal fun ImmersivePlayerScreen(
++    player: AudioPlayer, user: UserData, song: MusicTrack, previewBitmap: Bitmap?,
++    palette: ImmersiveArtworkPolicy.Palette,
++    artworkTransitionActive: Boolean, onArtworkBoundsChanged: (Rect?) -> Unit,
++    onDismiss: () -> Unit, onArtist: () -> Unit, onLyrics: () -> Unit,
++    onSleep: () -> Unit, onSource: () -> Unit, onDesktop: () -> Unit,
++    onLyricSettings: () -> Unit, onPureLyrics: () -> Unit,
++    parentModal: Boolean, queueContent: @Composable () -> Unit,
++    lyrics: @Composable (Modifier) -> Unit,
++) {
++    val context=LocalContext.current
++    val settings=user.settings
++    var more by remember { mutableStateOf(false) }
++    var comments by remember(song.platform,song.id) { mutableStateOf(false) }
++    var effects by remember { mutableStateOf(false) }
++    var queue by remember { mutableStateOf(false) }
++    var titleInfo by remember(song.platform,song.id) { mutableStateOf(false) }
++    val canComment=song.platform!=Platform.QISHUI && !song.playableUri.startsWith("content://")
++    val canEffects=player.track?.platform in setOf(Platform.NETEASE,Platform.KUGOU)
++    val modal=more || comments || effects || queue || titleInfo || parentModal
++    val motion=LocalPageMotionAllowed.current && android.animation.ValueAnimator.areAnimatorsEnabled() && !modal
++    val dismiss by rememberUpdatedState(onDismiss)
++    val openLyrics by rememberUpdatedState(onLyrics)
++    val secondaryText=remember(palette,settings.immersiveHighContrast) {
++        Color.White.copy(alpha=ImmersiveArtworkPolicy.inkAlpha(palette,if(settings.immersiveHighContrast).88f else .72f,4.5))
++    }
++    val controlTint=remember(palette,settings.immersiveHighContrast) {
++        Color.White.copy(alpha=ImmersiveArtworkPolicy.inkAlpha(palette,if(settings.immersiveHighContrast).90f else .68f,if(settings.immersiveHighContrast)4.5 else 3.0))
++    }
++    val topInk=if(palette.lightTop) Color(0xff18212b) else Color.White
++    val dragOffset=remember { mutableFloatStateOf(0f) }
++    val scope=rememberCoroutineScope()
++    var rebound by remember { mutableStateOf<Job?>(null) }
++    val reboundNow by rememberUpdatedState {
++        rebound?.cancel()
++        if(motion) rebound=scope.launch {
++            Animatable(dragOffset.floatValue).animateTo(0f,tween(220)) { dragOffset.floatValue=value }
++        } else dragOffset.floatValue=0f
++    }
++    BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { translationY=dragOffset.floatValue }) {
++        val width=maxWidth; val height=maxHeight
++        val density=LocalDensity.current
++        val inset=if(width<360.dp) 20.dp else 34.dp
++        val artHeight=minOf(width*1.55f,height*.72f)
++        var boundary by remember(width,height) { mutableStateOf(height*.55f) }
++        val fadeEnd=minOf(boundary,artHeight).coerceAtLeast(1.dp)
++        val requestPx=with(density) { width.toPx().toInt().coerceIn(960,1600) }
++        val hd=rememberArtworkBitmap(song.cover,song,thumbnailPx=if(requestPx>1200)1600 else 1200)
++        ImmersiveBackdrop(palette,player.playing && MusicRuntime.isForeground && settings.immersiveMotion && !artworkTransitionActive,motion)
++        ImmersiveArtwork(hd ?: previewBitmap,artHeight,fadeEnd,artworkTransitionActive,onArtworkBoundsChanged,motion=motion)
++        // Local top protection only. Never veil the full-resolution picture to force one bar colour.
++        Box(Modifier.fillMaxWidth().height(120.dp).background(Brush.verticalGradient(listOf(
++            (if(palette.lightTop) Color.White else Color.Black).copy(alpha=.25f),Color.Transparent))))
++        // Direction locks to the user's first meaningful movement. The seek and lyric controls are siblings.
++        Box(Modifier.fillMaxWidth().height(fadeEnd).pointerInput(song.platform,song.id) {
++            var dx=0f; var dy=0f; var direction=0
++            detectDragGestures(onDragStart={ rebound?.cancel(); dx=0f;dy=0f;direction=0 },
++                onDragCancel={dx=0f;dy=0f;reboundNow()},onDragEnd={
++                if(direction==2 && dy>minOf(128.dp.toPx(),size.height*.28f)) dismiss()
++                else { reboundNow(); if(direction==1 && abs(dx)>64.dp.toPx()) openLyrics() }
++            }) { change, drag ->
++                dx+=drag.x;dy+=drag.y
++                if(direction==0 && maxOf(abs(dx),abs(dy))>12.dp.toPx()) direction=if(abs(dx)>abs(dy)) 1 else 2
++                if(direction==2) dragOffset.floatValue=dy.coerceAtLeast(0f)*.85f
++                if(direction!=0) change.consume()
++            }
++        })
++        Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding()
++            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).padding(horizontal=inset),
++            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
++            ImmersiveAction("chevron.down","收起播放器",topInk,24.dp,onClick=onDismiss)
++            ImmersiveAction("square.and.arrow.up","分享歌曲",topInk,24.dp,onClick={
++                val share=Intent(Intent.ACTION_SEND).setType("text/plain")
++                    .putExtra(Intent.EXTRA_TEXT,"${song.title} — ${song.artist}")
++                runCatching { context.startActivity(Intent.createChooser(share,"分享歌曲")) }
++                    .onFailure { Toast.makeText(context,"无法打开分享面板",Toast.LENGTH_SHORT).show() }
++            })
++        }
++        Column(Modifier.align(Alignment.BottomCenter).widthIn(max=600.dp).fillMaxWidth().onGloballyPositioned {
++            val y=with(density) { it.positionInParent().y.toDp() }.coerceAtLeast(1.dp)
++            if(boundary!=y) boundary=y
++        }.navigationBarsPadding().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
++            .padding(horizontal=inset),
++            horizontalAlignment=Alignment.CenterHorizontally) {
++            Column(Modifier.fillMaxWidth()) {
++                Text(song.title.ifBlank { "未知歌曲" },Modifier.fillMaxWidth().clickable { titleInfo=true },
++                    color=Color.White,fontSize=27.sp,fontWeight=FontWeight.Bold,lineHeight=32.sp,
++                    maxLines=1,overflow=TextOverflow.Ellipsis)
++                Spacer(Modifier.height(4.dp))
++                Text(song.artist.ifBlank { "未知歌手" },Modifier.fillMaxWidth().heightIn(min=26.dp).clickable(onClick=onArtist),
++                    color=secondaryText,fontSize=18.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
++            }
++            Spacer(Modifier.height(4.dp))
++            lyrics(Modifier.fillMaxWidth().height(if(settings.immersiveThreeLines) 78.dp else 54.dp))
++            Spacer(Modifier.height(if(height>=740.dp) 9.dp else 3.dp))
++            val favoriteSong=player.queueOriginTrack ?: song
++            val favorite=user.isFavorite(favoriteSong)
++            val secondary=controlTint
++            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
++                ImmersiveAction(if(favorite) "heart.fill" else "heart",if(favorite) "取消收藏" else "收藏",
++                    if(favorite) Color(0xffff6b83) else secondary,24.dp,Modifier.weight(1f),onClick={user.addFavorite(favoriteSong)})
++                ImmersiveAction("bubble.left",if(canComment) "歌曲评论" else "当前音源不支持评论",secondary,24.dp,
++                    Modifier.weight(1f),enabled=canComment,onClick={comments=true})
++                ImmersiveAction("timer",if(player.sleepDeadline>0L) "睡眠定时已开启" else "睡眠定时",
++                    if(player.sleepDeadline>0L) Color(0xffe9c77d) else secondary,24.dp,Modifier.weight(1f),onClick=onSleep)
++                ImmersiveAction("waveform",if(canEffects) "音效" else "音源优选",secondary,24.dp,Modifier.weight(1f),
++                    onClick={if(canEffects) effects=true else onSource()})
++                ImmersiveAction("ellipsis","更多操作",secondary,24.dp,Modifier.weight(1f),onClick={more=true})
++            }
++            Spacer(Modifier.height(if(height>=740.dp) 4.dp else 0.dp))
++            ImmersiveSeekControls(player,palette,settings,onSource)
++            Row(Modifier.fillMaxWidth().height(64.dp),verticalAlignment=Alignment.CenterVertically) {
++                ImmersiveAction(player.mode.symbol,"${player.mode.label}，点击切换",secondary,25.dp,Modifier.weight(1f),
++                    onClick={val modes=PlaybackMode.entries;val next=modes[(player.mode.ordinal+1)%modes.size]
++                        player.setMode(next);Toast.makeText(context,next.label,Toast.LENGTH_SHORT).show()})
++                ImmersiveAction("backward.fill","上一曲",Color.White,31.dp,Modifier.weight(1f),onClick={player.skip(-1)})
++                ImmersiveAction(if(player.playing) "pause.fill" else "play.fill",if(player.playing) "暂停" else "播放",
++                    Color.White,39.dp,Modifier.weight(1f),slot=64.dp,onClick=player::toggle)
++                ImmersiveAction("forward.fill","下一曲",Color.White,31.dp,Modifier.weight(1f),onClick={player.skip(1)})
++                ImmersiveAction("music.note.list","播放队列",secondary,25.dp,Modifier.weight(1f),onClick={queue=true})
++            }
++            val current=player.track
++            val attribution=if(current?.playableUri?.startsWith("content://")==true) "本地音乐" else (current?.platform ?: song.platform).title
++            Text(if(player.buffering) "正在缓冲…" else player.message.ifBlank { attribution },
++                color=secondaryText,fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis,
++                modifier=Modifier.padding(vertical=3.dp))
++        }
++    }
++    if(queue) ImmersiveQueueDialog(onClose={queue=false},palette=palette,content=queueContent)
++    if(comments) ImmersiveCommentsDialog(song){comments=false}
++    if(effects) VendorEffectsDialog { effects=false }
++    if(titleInfo) AppAlertDialog(onDismissRequest={titleInfo=false},title=song.title,
++        message=listOf(song.artist,song.albumName,song.platform.title).filter { it.isNotBlank() }.joinToString(" · ")) {
++        AppButton(onClick={titleInfo=false}) { Text("完成") }
++    }
++    if(more) AppAlertDialog(onDismissRequest={more=false},title="更多播放选项") {
++        PlayerSourceSpeedRow(player,emptyBackdrop(),user,showFavorite=false,onSource={more=false;onSource()})
++        AppButton(onClick={more=false;onLyrics()},modifier=Modifier.fillMaxWidth()){Text("完整歌词")}
++        AppButton(onClick={more=false;onPureLyrics()},modifier=Modifier.fillMaxWidth()){Text("纯净歌词")}
++        AppButton(onClick={more=false;onDesktop()},modifier=Modifier.fillMaxWidth()){Text("桌面歌词")}
++        AppButton(onClick={more=false;onLyricSettings()},modifier=Modifier.fillMaxWidth()){Text("歌词设置")}
++        AppButton(onClick={more=false;user.updateSettings(user.settings.copy(immersivePlayer=false))},modifier=Modifier.fillMaxWidth()){Text("切换为经典播放器")}
++    }
++}
++
++@Composable
++private fun ImmersiveAction(symbol:String,label:String,tint:Color,iconSize:Dp,modifier:Modifier=Modifier,
++                            slot:Dp=48.dp,enabled:Boolean=true,onClick:()->Unit) {
++    val source=remember { MutableInteractionSource() }
++    val pressed by source.collectIsPressedAsState()
++    val scale by animateFloatAsState(if(pressed) .92f else 1f,tween(if(LocalPageMotionAllowed.current)120 else 0),label="player tap")
++    val feedback=rememberTapFeedback()
++    Box(modifier.height(slot).widthIn(min=48.dp).clickable(interactionSource=source,indication=null,
++        enabled=enabled,role=Role.Button,onClick={feedback();onClick()}),contentAlignment=Alignment.Center) {
++        SfIcon(symbol,label,modifier=Modifier.graphicsLayer { scaleX=scale;scaleY=scale },tint=if(enabled)tint else tint.copy(alpha=.38f),size=iconSize)
++    }
++}
+--- /dev/null
++++ b/app/src/main/java/com/apple/android/music/player/immersive/ImmersiveSeekBar.kt
+@@ -0,0 +1,155 @@
++package com.apple.android.music
++
++import android.graphics.Bitmap
++import androidx.compose.animation.animateColorAsState
++import androidx.compose.animation.core.animateDpAsState
++import androidx.compose.animation.core.tween
++import androidx.compose.foundation.Canvas
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.gestures.awaitEachGesture
++import androidx.compose.foundation.gestures.awaitFirstDown
++import androidx.compose.foundation.layout.*
++import androidx.compose.material3.Text
++import androidx.compose.runtime.*
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.graphics.*
++import androidx.compose.ui.graphics.drawscope.clipRect
++import androidx.compose.ui.graphics.drawscope.withTransform
++import androidx.compose.ui.input.pointer.pointerInput
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.platform.LocalLayoutDirection
++import androidx.compose.ui.semantics.*
++import androidx.compose.ui.text.TextStyle
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.IntOffset
++import androidx.compose.ui.unit.IntSize
++import androidx.compose.ui.unit.LayoutDirection
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.withTimeoutOrNull
++import kotlin.math.roundToInt
++
++private val seekBeamMask by lazy {
++    val w=128; val h=64
++    val pixels=IntArray(w*h) { i ->
++        val a=ImmersiveArtworkPolicy.beamAlpha((i%w)/(w-1f),(i/w)/(h-1f)*2-1)
++        (a shl 24) or 0x00ffffff
++    }
++    Bitmap.createBitmap(pixels,w,h,Bitmap.Config.ARGB_8888).asImageBitmap()
++}
++private fun seekTime(ms: Int): String {
++    val sec=ms.coerceAtLeast(0)/1000
++    return if(sec>=3600) "%d:%02d:%02d".format(sec/3600,sec/60%60,sec%60) else "%d:%02d".format(sec/60,sec%60)
++}
++
++@Composable
++internal fun ImmersiveSeekControls(player: AudioPlayer, palette: ImmersiveArtworkPolicy.Palette,
++                                   settings: Preferences, onSource: () -> Unit) {
++    val song=player.track
++    val identity=remember(song?.id,song?.platform,song?.playableUri) { Triple(song?.platform,song?.id,song?.playableUri) }
++    val context=LocalContext.current.applicationContext
++    var segments by remember(identity) { mutableStateOf(emptyList<ChorusSegment>()) }
++    LaunchedEffect(identity,settings.immersiveChorus) {
++        segments=emptyList()
++        if(song!=null && settings.immersiveChorus) segments=withTimeoutOrNull(5000L) {
++            try { CurrentMusicServices.chorus(context,song) }
++            catch(c: CancellationException) { throw c }
++            catch(_: Exception) { emptyList() }
++        }.orEmpty()
++    }
++    val duration=player.duration
++    val enabled=duration>0
++    val merged=remember(segments,duration,settings.immersiveChorus) {
++        if(!settings.immersiveChorus) emptyList() else ImmersiveArtworkPolicy.merge(segments.map {
++            ImmersiveArtworkPolicy.Range(it.startMs,it.endMs)
++        },duration.toLong())
++    }
++    var pending by remember(identity,duration) { mutableStateOf<Float?>(null) }
++    val position=pending?.let { (it*duration).roundToInt() } ?: player.position.coerceIn(0,duration.coerceAtLeast(0))
++    val fraction=if(enabled) (position.toFloat()/duration).coerceIn(0f,1f) else 0f
++    val inChorus=merged.any { position.toLong() in it.start until it.end }
++    val motion=LocalPageMotionAllowed.current
++    val gold=Color(0xffe9c77d)
++    val ink=animateColorAsState(if(inChorus) gold else Color(palette.accent),tween(if(motion) 280 else 0),label="seek tint")
++    val strokeDp=animateDpAsState(if(pending!=null) 6.dp else 4.dp,tween(if(motion) 100 else 0),label="seek thickness")
++    val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
++    val feedback=rememberTapFeedback()
++    val seek by rememberUpdatedState<(Float)->Unit>({ f -> if(enabled) player.seekTo((f.coerceIn(0f,1f)*duration).roundToInt()) })
++    val quality=remember(song?.extra) { runCatching {
++        val raw=org.json.JSONObject(song?.extra.orEmpty()).optString("nlmusicActualQuality")
++        AudioQualityPolicy.normalize(raw).takeUnless { it == "highest" }?.let { AudioQualityPolicy.labels[it] }
++    }.getOrNull() ?: "音质" }
++    val timeStyle=TextStyle(fontSize=12.sp,fontFeatureSettings="tnum")
++    val timeInk=remember(palette,settings.immersiveHighContrast) { Color.White.copy(alpha=
++        ImmersiveArtworkPolicy.inkAlpha(palette,if(settings.immersiveHighContrast).88f else .68f,4.5)) }
++    val glow=settings.immersiveSeekGlow
++    val playing=player.playing
++    Column(Modifier.fillMaxWidth()) {
++        Canvas(Modifier.fillMaxWidth().height(48.dp)
++            .semantics {
++                contentDescription="播放进度"
++                stateDescription="${seekTime(position)} / ${seekTime(duration)}"
++                progressBarRangeInfo=ProgressBarRangeInfo(fraction,0f..1f)
++                if(enabled) setProgress { seek(it); true } else disabled()
++            }
++            .pointerInput(identity,duration,enabled,rtl) {
++                if(!enabled) return@pointerInput
++                awaitEachGesture {
++                    val down=awaitFirstDown(requireUnconsumed=false)
++                    if(down.isConsumed) return@awaitEachGesture
++                    fun ratio(x:Float)=ImmersiveArtworkPolicy.fraction(x,size.width.toFloat(),3.dp.toPx(),rtl)
++                    down.consume()
++                    pending=ratio(down.position.x)
++                    try {
++                        while(true) {
++                            val event=awaitPointerEvent()
++                            val change=event.changes.firstOrNull { it.id==down.id } ?: break
++                            if(change.isConsumed) break
++                            if(!change.pressed) {
++                                // Use the final pointer coordinate, not a service progress update.
++                                if(change.previousPressed) { seek(ratio(change.position.x)); change.consume() }
++                                break
++                            }
++                            pending=ratio(change.position.x)
++                            change.consume()
++                        }
++                    } finally { pending=null }
++                }
++            }) {
++            val inset=3.dp.toPx(); val w=(size.width-2*inset).coerceAtLeast(0f)
++            if(w<=0) return@Canvas
++            val y=size.height/2; val stroke=strokeDp.value.toPx(); val end=inset+w*fraction
++            withTransform({ if(rtl) scale(-1f,1f,pivot=Offset(size.width/2,y)) }) {
++                clipRect(0f,0f,size.width,size.height) {
++                    drawLine(Color.White.copy(alpha=.28f),Offset(inset,y),Offset(inset+w,y),stroke,StrokeCap.Round)
++                    if(enabled) merged.forEach { r ->
++                        drawLine(gold.copy(alpha=.74f),Offset(inset+w*(r.start.toDouble()/duration).toFloat(),y),
++                            Offset(inset+w*(r.end.toDouble()/duration).toFloat(),y),stroke,StrokeCap.Round)
++                    }
++                    if(enabled && fraction>0) {
++                        if(glow) {
++                            val len=minOf(68.dp.toPx(),w)*minOf(1f,(end-inset)/20.dp.toPx())
++                            if(len>1f) drawImage(seekBeamMask,dstOffset=IntOffset((end-len).roundToInt(),(y-19.dp.toPx()).roundToInt()),
++                                dstSize=IntSize(len.roundToInt().coerceAtLeast(1),(38.dp.toPx()).roundToInt().coerceAtLeast(1)),
++                                alpha=if(playing || pending!=null) .9f else .42f,colorFilter=ColorFilter.tint(ink.value))
++                        }
++                        drawLine(Brush.horizontalGradient(listOf(ink.value,Color.White),startX=inset,endX=end.coerceAtLeast(inset+1f)),
++                            Offset(inset,y),Offset(end,y),stroke,StrokeCap.Round)
++                        if(glow) drawLine(Color.White,Offset(maxOf(inset,end-5.dp.toPx()),y),Offset(end,y),stroke,StrokeCap.Round)
++                    }
++                }
++            }
++        }
++        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
++            Text(seekTime(position),Modifier.weight(1f),color=timeInk,style=timeStyle,maxLines=1)
++            Box(Modifier.heightIn(min=48.dp).widthIn(min=64.dp).clickable { feedback(); onSource() },contentAlignment=Alignment.Center) {
++                Text(if(player.buffering) "音质" else quality,color=timeInk,style=timeStyle,maxLines=1,overflow=TextOverflow.Ellipsis)
++            }
++            Text(if(settings.immersiveRemaining) "−${seekTime((duration-position).coerceAtLeast(0))}" else seekTime(duration),
++                Modifier.weight(1f),color=timeInk,style=timeStyle,textAlign=androidx.compose.ui.text.style.TextAlign.End,maxLines=1)
++        }
++    }
++}
+--- /dev/null
++++ b/tests/ImmersiveArtworkPolicyTest.kt
+@@ -0,0 +1,52 @@
++package com.apple.android.music
++
++import kotlin.math.abs
++
++/** CPU-only tests: never claim these verify Android rendering or gesture dispatch. */
++fun main() {
++    val p=ImmersiveArtworkPolicy
++    fun checkColor(argb: Int): ImmersiveArtworkPolicy.Palette {
++        val palette=p.extract(IntArray(4096){argb},64,64)
++        check(p.luminance(palette.middle)<.13)
++        check(p.luminance(palette.bottom)<p.luminance(palette.middle))
++        check(1.05/(p.luminance(palette.middle)+.05)>4.5)
++        val alpha=p.inkAlpha(palette,.48f,4.5)
++        check(alpha in .48f..1f)
++        for(bg in listOf(palette.middle,palette.bottom,palette.secondary)) {
++            fun ch(shift:Int):Int { val c=bg ushr shift and 255; return kotlin.math.round(c+(255-c)*alpha).toInt() }
++            val fg=(255 shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
++            check((p.luminance(fg)+.05)/(p.luminance(bg)+.05)>=4.49)
++        }
++        return palette
++    }
++    fun red(c:Int)=c ushr 16 and 255
++    fun blue(c:Int)=c and 255
++    val cold=checkColor(0xff587693.toInt());check(blue(cold.middle)>red(cold.middle))
++    val copper=checkColor(0xffaa6951.toInt());check(red(copper.middle)>blue(copper.middle))
++    val white=checkColor(0xffffffff.toInt());check(white.lightTop)
++    val black=checkColor(0xff000000.toInt());check(!black.lightTop)
++    checkColor(0xffff0000.toInt());checkColor(0xff00ff00.toInt());checkColor(0xff0000ff.toInt())
++    val snow=p.extract(IntArray(4096){if(it/64<42)0xfff4f7fa.toInt() else 0xff6d94b0.toInt()},64,64)
++    check(snow.lightTop && blue(snow.middle)>red(snow.middle))
++    check(p.extract(IntArray(4){0},2,2)==p.fallback)
++    check(p.extract(IntArray(4),0,2)==p.fallback)
++    check(p.extract(IntArray(4),3,2)==p.fallback)
++    check(p.fade(-1f)==1f && p.fade(0f)==1f && p.fade(1f)==0f && p.fade(2f)==0f)
++    check(abs(p.fade(.5f)-.5f)<1e-5)
++    val fades=(0..1000).map { p.fade(it/1000f) }
++    check(fades.zipWithNext().all { (a,b)->a>=b && b in 0f..1f })
++    check(fades[0]-fades[1]<.00001 && fades[999]-fades[1000]<.00001)
++    val ranges=listOf(ImmersiveArtworkPolicy.Range(-20,10),ImmersiveArtworkPolicy.Range(9,20),
++        ImmersiveArtworkPolicy.Range(21,30),ImmersiveArtworkPolicy.Range(29,130),
++        ImmersiveArtworkPolicy.Range(44,40),ImmersiveArtworkPolicy.Range(180,200))
++    check(p.merge(ranges,100)==listOf(ImmersiveArtworkPolicy.Range(0,20),ImmersiveArtworkPolicy.Range(21,100)))
++    check(p.merge(ranges,0).isEmpty())
++    check(p.fraction(3f,100f,3f,false)==0f && p.fraction(97f,100f,3f,false)==1f)
++    check(p.fraction(3f,100f,3f,true)==1f && p.fraction(97f,100f,3f,true)==0f)
++    check(p.fraction(50f,100f,3f,false)==.5f && p.fraction(50f,0f,3f,false)==0f)
++    check(p.fraction(Float.NaN,100f,3f,false)==0f)
++    check(p.beamAlpha(0f,0f)==0 && p.beamAlpha(1f,0f)==0 && p.beamAlpha(.8f,1f)==0)
++    check(p.beamAlpha(.8f,0f)>p.beamAlpha(.8f,.4f))
++    for(i in 0..64)for(j in 0..64)check(p.beamAlpha(i/64f,j/32f-1) in 0..255)
++    println("PASS immersive palette, extreme artwork, fade endpoints/monotonicity, chorus normalization, RTL seek geometry, beam boundaries")
++}
+--- /dev/null
++++ b/tests/check_immersive_player_integration.py
+@@ -0,0 +1,26 @@
++#!/usr/bin/env python3
++"""Source assertions only; Android build and device tests remain separately required."""
++from pathlib import Path
++root = Path(__file__).resolve().parents[1]
++app = root / 'app/src/main/java/com/apple/android/music'
++read = lambda f: (app / f).read_text(encoding='utf-8')
++full, model, settings = map(read, ['FullPlayer.kt','MusicModels.kt','Screens.kt'])
++base = 'player/immersive/'
++art, seek, screen, overlays = [read(base+f) for f in ['ImmersivePlayerArtwork.kt','ImmersiveSeekBar.kt','ImmersivePlayerScreen.kt','ImmersivePlayerOverlays.kt']]
++keys = ('immersivePlayer','immersivePalette','immersiveMotion','immersiveSeekGlow','immersiveChorus','immersiveThreeLines','immersiveRemaining')
++checks = {
++ 'new appearance settings constructor/read/write and controls': all(f'val {k}: Boolean = true' in model and f'boolPreference("{k}", true)' in model and f'.putBoolean("{k}", next.{k})' in model and f'copy({k} = it)' in settings for k in keys),
++ 'high contrast persistence and actual palette use': 'val immersiveHighContrast: Boolean = false' in model and 'boolPreference("immersiveHighContrast", false)' in model and '.putBoolean("immersiveHighContrast", next.immersiveHighContrast)' in model and 'copy(immersiveHighContrast = it)' in settings and 'ImmersiveArtworkPolicy.inkAlpha' in full+screen+seek,
++ 'legacy fallback and stage entry remain': all(t in full for t in ['ImmersivePlayerScreen(', 'LocalNLFold.current?.separating != true','density.fontScale <= 1.25f','PlayerHeader(', 'UpstreamLyricStage(','PlayerArtworkFlight(']),
++ 'isolated artwork mask and no stretch': all(t in art for t in ['CompositingStrategy.Offscreen','BlendMode.DstIn','ContentScale.Crop','ImmersiveArtworkFlight(']),
++ 'bounded off-thread palette and image cache': all(t in art for t in ['size > 32','withContext(Dispatchers.Default)','LaunchedEffect(cacheKey, bitmap)']) and 'rememberArtworkBitmap(song.cover,song,thumbnailPx=' in screen,
++ 'existing lyric clock reused and safe line access': 'ImmersiveLyricPreview(' in full and 'val position = rememberLyricPosition(player, lines)' in full and 'lines.getOrNull(active)' in full and 'Modifier.timedLyricInk(line, position' in full,
++ 'seek cancellation, accessibility and real source': all(t in seek for t in ['awaitEachGesture','if(change.isConsumed) break','finally { pending=null }','setProgress { seek(it); true }','player.seekTo(','nlmusicActualQuality','CurrentMusicServices.chorus']),
++ 'five actual action/transport entries and overlay functions': all(t in screen for t in ['user.addFavorite(favoriteSong)','onSleep','VendorEffectsDialog','PlayerSourceSpeedRow','player.setMode(next)','player::toggle','player.skip(-1)','player.skip(1)','ImmersiveQueueDialog','ImmersiveCommentsDialog']),
++ 'actual comments with sorting and paging': all(t in overlays for t in ['MusicDetailApi.comments(song,hot,page','true to "热门"','false to "最新"','data?.nextCursor','page++','加载失败']),
++ 'UI gesture confined to artwork; insets and motion scope': all(t in screen for t in ['height(fadeEnd).pointerInput','statusBarsPadding()','navigationBarsPadding()','LocalPageMotionAllowed.current','ValueAnimator.areAnimatorsEnabled()','parentModal','dragOffset']),
++ 'no media player or separate clock created by new modules': 'ExoPlayer' not in art+seek+screen+overlays and 'MediaPlayer(' not in art+seek+screen+overlays and 'PlaybackUiClock(' not in art+seek+screen+overlays,
++}
++for name, ok in checks.items(): print(('PASS ' if ok else 'FAIL ')+name)
++assert all(checks.values())
++print(f'PASS {len(checks)} immersive wiring checks (source assertions)')
+--- /dev/null
++++ b/tests/check_immersive_player_offline.sh
+@@ -0,0 +1,8 @@
++#!/usr/bin/env bash
++set -euo pipefail
++cd "$(dirname "$0")/.."
++tmp="$(mktemp -d)"
++trap 'rm -rf "$tmp"' EXIT
++kotlinc app/src/main/java/com/apple/android/music/player/immersive/ImmersiveArtworkPolicy.kt tests/ImmersiveArtworkPolicyTest.kt -include-runtime -d "$tmp/check.jar"
++java -jar "$tmp/check.jar"
++python3 tests/check_immersive_player_integration.py

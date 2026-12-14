@@ -1,0 +1,13 @@
+PASS immersive palette, extreme artwork, fade endpoints/monotonicity, chorus normalization, RTL seek geometry, beam boundaries
+PASS new appearance settings constructor/read/write and controls
+PASS high contrast persistence and actual palette use
+PASS legacy fallback and stage entry remain
+PASS isolated artwork mask and no stretch
+PASS bounded off-thread palette and image cache
+PASS existing lyric clock reused and safe line access
+PASS seek cancellation, accessibility and real source
+PASS five actual action/transport entries and overlay functions
+PASS actual comments with sorting and paging
+PASS UI gesture confined to artwork; insets and motion scope
+PASS no media player or separate clock created by new modules
+PASS 11 immersive wiring checks (source assertions)

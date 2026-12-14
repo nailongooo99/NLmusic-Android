@@ -225,6 +225,14 @@ data class Preferences(
     val transitionMode: SongTransition = SongTransition.NONE,
     val preloadNext: Boolean = true,
     val keepPlayerScreenOn: Boolean = true,
+    val immersivePlayer: Boolean = true,
+    val immersivePalette: Boolean = true,
+    val immersiveMotion: Boolean = true,
+    val immersiveSeekGlow: Boolean = true,
+    val immersiveChorus: Boolean = true,
+    val immersiveThreeLines: Boolean = true,
+    val immersiveRemaining: Boolean = true,
+    val immersiveHighContrast: Boolean = false,
     val preloadOnMetered: Boolean = false,
     val rememberProgress: Boolean = false,
     val allowPreviewPlayback: Boolean = false,
@@ -381,6 +389,14 @@ class UserData(context: Context) {
             } ?: SongTransition.NONE,
             preloadNext = boolPreference("preloadNext", true),
             keepPlayerScreenOn = boolPreference("keepPlayerScreenOn", true),
+            immersivePlayer = boolPreference("immersivePlayer", true),
+            immersivePalette = boolPreference("immersivePalette", true),
+            immersiveMotion = boolPreference("immersiveMotion", true),
+            immersiveSeekGlow = boolPreference("immersiveSeekGlow", true),
+            immersiveChorus = boolPreference("immersiveChorus", true),
+            immersiveThreeLines = boolPreference("immersiveThreeLines", true),
+            immersiveRemaining = boolPreference("immersiveRemaining", true),
+            immersiveHighContrast = boolPreference("immersiveHighContrast", false),
             preloadOnMetered = boolPreference("preloadOnMetered", false),
             rememberProgress = boolPreference("rememberProgress", false),
             allowPreviewPlayback = boolPreference("allowPreviewPlayback", false),
@@ -527,6 +543,14 @@ class UserData(context: Context) {
             .putString("transitionMode", next.transitionMode.name)
             .putBoolean("preloadNext", next.preloadNext)
             .putBoolean("keepPlayerScreenOn", next.keepPlayerScreenOn)
+            .putBoolean("immersivePlayer", next.immersivePlayer)
+            .putBoolean("immersivePalette", next.immersivePalette)
+            .putBoolean("immersiveMotion", next.immersiveMotion)
+            .putBoolean("immersiveSeekGlow", next.immersiveSeekGlow)
+            .putBoolean("immersiveChorus", next.immersiveChorus)
+            .putBoolean("immersiveThreeLines", next.immersiveThreeLines)
+            .putBoolean("immersiveRemaining", next.immersiveRemaining)
+            .putBoolean("immersiveHighContrast", next.immersiveHighContrast)
             .putBoolean("preloadOnMetered", next.preloadOnMetered)
             .putBoolean("rememberProgress", next.rememberProgress)
             .putBoolean("allowPreviewPlayback", next.allowPreviewPlayback)

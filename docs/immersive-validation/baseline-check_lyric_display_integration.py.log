@@ -1,0 +1,5 @@
+Traceback (most recent call last):
+  File "/tmp/nlm-baseline/tests/check_lyric_display_integration.py", line 28, in <module>
+    screen.index('AppPreferenceGroupTitle("显示与兼容性")') < screen.index("RefreshRatePreferenceRow(s.refreshRateHz)") <
+                                                              ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: substring not found

@@ -1,0 +1,30 @@
+PASS media3 player replaces legacy MediaPlayer
+PASS local SAF content URI routed via data source
+PASS HLS and decoder fallback supported
+PASS audio focus and noisy earphone logic
+PASS specific playback errors logged
+PASS failed remote streams retry only on IO, parse and decode errors
+FAIL song quality fallback and broken URI rejected
+PASS cancelled old request does not erase new state
+PASS JS engine serializes WebView lifecycle and merges in-flight resolutions
+FAIL JS network/payload operations are bounded
+PASS per-source timeout continues to next source
+PASS broken HTTPS Kugou host never used
+PASS Kugou rank and songs use alternate HTTPS host
+FAIL five source badges bold before singer
+PASS local embedded artwork present in list and notification
+PASS welcome and playing states show appropriate mini player content
+PASS native Glasmio GlassSurface used for capsule
+PASS search landing page has hot search history and delete
+FAIL landscape right rail and orientation transitions
+FAIL cloud index preserved and source policy applied
+PASS media3 dependencies declared
+FAIL cloud index failure diagnosed without hiding HTTP 404
+PASS HTTP media response code surfaced
+PASS LX loading timeout triggers URL refresh once
+PASS loading watchdog cancelled on pause and release
+PASS LX recovery limits and preserves position
+PASS compact media bar matches Glasmio 48dp endpoint
+PASS compact player fits between edge controls
+PASS landscape rail samples native Glasmio material
+PASS glass preference cannot auto-reactivate after a failed glass session

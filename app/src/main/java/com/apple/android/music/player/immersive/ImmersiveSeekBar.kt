@@ -1,0 +1,155 @@
+package com.apple.android.music
+
+import android.graphics.Bitmap
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.roundToInt
+
+private val seekBeamMask by lazy {
+    val w=128; val h=64
+    val pixels=IntArray(w*h) { i ->
+        val a=ImmersiveArtworkPolicy.beamAlpha((i%w)/(w-1f),(i/w)/(h-1f)*2-1)
+        (a shl 24) or 0x00ffffff
+    }
+    Bitmap.createBitmap(pixels,w,h,Bitmap.Config.ARGB_8888).asImageBitmap()
+}
+private fun seekTime(ms: Int): String {
+    val sec=ms.coerceAtLeast(0)/1000
+    return if(sec>=3600) "%d:%02d:%02d".format(sec/3600,sec/60%60,sec%60) else "%d:%02d".format(sec/60,sec%60)
+}
+
+@Composable
+internal fun ImmersiveSeekControls(player: AudioPlayer, palette: ImmersiveArtworkPolicy.Palette,
+                                   settings: Preferences, onSource: () -> Unit) {
+    val song=player.track
+    val identity=remember(song?.id,song?.platform,song?.playableUri) { Triple(song?.platform,song?.id,song?.playableUri) }
+    val context=LocalContext.current.applicationContext
+    var segments by remember(identity) { mutableStateOf(emptyList<ChorusSegment>()) }
+    LaunchedEffect(identity,settings.immersiveChorus) {
+        segments=emptyList()
+        if(song!=null && settings.immersiveChorus) segments=withTimeoutOrNull(5000L) {
+            try { CurrentMusicServices.chorus(context,song) }
+            catch(c: CancellationException) { throw c }
+            catch(_: Exception) { emptyList() }
+        }.orEmpty()
+    }
+    val duration=player.duration
+    val enabled=duration>0
+    val merged=remember(segments,duration,settings.immersiveChorus) {
+        if(!settings.immersiveChorus) emptyList() else ImmersiveArtworkPolicy.merge(segments.map {
+            ImmersiveArtworkPolicy.Range(it.startMs,it.endMs)
+        },duration.toLong())
+    }
+    var pending by remember(identity,duration) { mutableStateOf<Float?>(null) }
+    val position=pending?.let { (it*duration).roundToInt() } ?: player.position.coerceIn(0,duration.coerceAtLeast(0))
+    val fraction=if(enabled) (position.toFloat()/duration).coerceIn(0f,1f) else 0f
+    val inChorus=merged.any { position.toLong() in it.start until it.end }
+    val motion=LocalPageMotionAllowed.current
+    val gold=Color(0xffe9c77d)
+    val ink=animateColorAsState(if(inChorus) gold else Color(palette.accent),tween(if(motion) 280 else 0),label="seek tint")
+    val strokeDp=animateDpAsState(if(pending!=null) 6.dp else 4.dp,tween(if(motion) 100 else 0),label="seek thickness")
+    val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
+    val feedback=rememberTapFeedback()
+    val seek by rememberUpdatedState<(Float)->Unit>({ f -> if(enabled) player.seekTo((f.coerceIn(0f,1f)*duration).roundToInt()) })
+    val quality=remember(song?.extra) { runCatching {
+        val raw=org.json.JSONObject(song?.extra.orEmpty()).optString("nlmusicActualQuality")
+        AudioQualityPolicy.normalize(raw).takeUnless { it == "highest" }?.let { AudioQualityPolicy.labels[it] }
+    }.getOrNull() ?: "音质" }
+    val timeStyle=TextStyle(fontSize=12.sp,fontFeatureSettings="tnum")
+    val timeInk=remember(palette,settings.immersiveHighContrast) { Color.White.copy(alpha=
+        ImmersiveArtworkPolicy.inkAlpha(palette,if(settings.immersiveHighContrast).88f else .68f,4.5)) }
+    val glow=settings.immersiveSeekGlow
+    val playing=player.playing
+    Column(Modifier.fillMaxWidth()) {
+        Canvas(Modifier.fillMaxWidth().height(48.dp)
+            .semantics {
+                contentDescription="播放进度"
+                stateDescription="${seekTime(position)} / ${seekTime(duration)}"
+                progressBarRangeInfo=ProgressBarRangeInfo(fraction,0f..1f)
+                if(enabled) setProgress { seek(it); true } else disabled()
+            }
+            .pointerInput(identity,duration,enabled,rtl) {
+                if(!enabled) return@pointerInput
+                awaitEachGesture {
+                    val down=awaitFirstDown(requireUnconsumed=false)
+                    if(down.isConsumed) return@awaitEachGesture
+                    fun ratio(x:Float)=ImmersiveArtworkPolicy.fraction(x,size.width.toFloat(),3.dp.toPx(),rtl)
+                    down.consume()
+                    pending=ratio(down.position.x)
+                    try {
+                        while(true) {
+                            val event=awaitPointerEvent()
+                            val change=event.changes.firstOrNull { it.id==down.id } ?: break
+                            if(change.isConsumed) break
+                            if(!change.pressed) {
+                                // Use the final pointer coordinate, not a service progress update.
+                                if(change.previousPressed) { seek(ratio(change.position.x)); change.consume() }
+                                break
+                            }
+                            pending=ratio(change.position.x)
+                            change.consume()
+                        }
+                    } finally { pending=null }
+                }
+            }) {
+            val inset=3.dp.toPx(); val w=(size.width-2*inset).coerceAtLeast(0f)
+            if(w<=0) return@Canvas
+            val y=size.height/2; val stroke=strokeDp.value.toPx(); val end=inset+w*fraction
+            withTransform({ if(rtl) scale(-1f,1f,pivot=Offset(size.width/2,y)) }) {
+                clipRect(0f,0f,size.width,size.height) {
+                    drawLine(Color.White.copy(alpha=.28f),Offset(inset,y),Offset(inset+w,y),stroke,StrokeCap.Round)
+                    if(enabled) merged.forEach { r ->
+                        drawLine(gold.copy(alpha=.74f),Offset(inset+w*(r.start.toDouble()/duration).toFloat(),y),
+                            Offset(inset+w*(r.end.toDouble()/duration).toFloat(),y),stroke,StrokeCap.Round)
+                    }
+                    if(enabled && fraction>0) {
+                        if(glow) {
+                            val len=minOf(68.dp.toPx(),w)*minOf(1f,(end-inset)/20.dp.toPx())
+                            if(len>1f) drawImage(seekBeamMask,dstOffset=IntOffset((end-len).roundToInt(),(y-19.dp.toPx()).roundToInt()),
+                                dstSize=IntSize(len.roundToInt().coerceAtLeast(1),(38.dp.toPx()).roundToInt().coerceAtLeast(1)),
+                                alpha=if(playing || pending!=null) .9f else .42f,colorFilter=ColorFilter.tint(ink.value))
+                        }
+                        drawLine(Brush.horizontalGradient(listOf(ink.value,Color.White),startX=inset,endX=end.coerceAtLeast(inset+1f)),
+                            Offset(inset,y),Offset(end,y),stroke,StrokeCap.Round)
+                        if(glow) drawLine(Color.White,Offset(maxOf(inset,end-5.dp.toPx()),y),Offset(end,y),stroke,StrokeCap.Round)
+                    }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            Text(seekTime(position),Modifier.weight(1f),color=timeInk,style=timeStyle,maxLines=1)
+            Box(Modifier.heightIn(min=48.dp).widthIn(min=64.dp).clickable { feedback(); onSource() },contentAlignment=Alignment.Center) {
+                Text(if(player.buffering) "音质" else quality,color=timeInk,style=timeStyle,maxLines=1,overflow=TextOverflow.Ellipsis)
+            }
+            Text(if(settings.immersiveRemaining) "−${seekTime((duration-position).coerceAtLeast(0))}" else seekTime(duration),
+                Modifier.weight(1f),color=timeInk,style=timeStyle,textAlign=androidx.compose.ui.text.style.TextAlign.End,maxLines=1)
+        }
+    }
+}

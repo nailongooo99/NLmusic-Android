@@ -1,0 +1,4 @@
+Traceback (most recent call last):
+  File "/tmp/nlm-baseline/tests/check_coloros_style.py", line 18, in <module>
+    coloros_branch_end = main.index("} else {\n            GlasmioTheme(", coloros_branch_start)
+ValueError: substring not found
