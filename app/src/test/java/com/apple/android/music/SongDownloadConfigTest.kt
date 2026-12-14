@@ -76,10 +76,63 @@ class SongDownloadConfigTest {
         assertEquals(148L, DownloadRules.id3AudioOffset(tag))
         tag[9] = 128.toByte()
         assertNull(DownloadRules.id3AudioOffset(tag))
-        assertEquals(PlayerLyricPreferences(1, "#ABCDEF", "auto"),
-            PlayerLyricPreferences(-3, " #abcdef ", "invalid").normalized())
+        val normalized = PlayerLyricPreferences(-3, " #abcdef ", "invalid").normalized()
+        // Normalization now snapshots the selected animation's own color pair.
+        // Keep the original font/color checks and assert the new persisted map explicitly.
+        assertEquals(
+            PlayerLyricPreferences(
+                fontSize = 1,
+                playedColor = "#ABCDEF",
+                unplayedColor = "auto",
+                animationColors = mapOf(
+                    "wave" to mapOf("played" to "#ABCDEF", "unplayed" to "auto")
+                )
+            ),
+            normalized
+        )
+        assertEquals(normalized, normalized.normalized())
         assertEquals(200, PlayerLyricPreferences(999).normalized().fontSize)
         assertEquals(30, PlayerLyricPreferences().normalized().fontSize)
+    }
+
+    @Test fun playerLyricColorsRemainIndependentAcrossAnimations() {
+        val modes = LyricAnimation.entries
+        val expected = modes.mapIndexed { index, mode ->
+            mode.upstreamId to mapOf(
+                "played" to String.format(java.util.Locale.ROOT, "#%06X", 0x123400 + index),
+                "unplayed" to String.format(java.util.Locale.ROOT, "#%06X", 0x654300 + index)
+            )
+        }.toMap()
+        // A migrated preference retains the current animation's color pair.
+        val wave = expected.getValue("wave")
+        var prefs = PlayerLyricPreferences(
+            animation = LyricAnimation.WAVE,
+            playedColor = wave.getValue("played"),
+            unplayedColor = wave.getValue("unplayed")
+        ).normalized()
+        assertEquals(mapOf("wave" to wave), prefs.animationColors)
+
+        // A never-customized animation starts with the original automatic colors.
+        // Give each animation distinct played/unplayed colors.
+        for (mode in modes.filterNot { it == LyricAnimation.WAVE }) {
+            prefs = prefs.selectAnimation(mode)
+            assertEquals("auto", prefs.playedColor)
+            assertEquals("auto", prefs.unplayedColor)
+            val colors = expected.getValue(mode.upstreamId)
+            prefs = prefs.copy(
+                playedColor = colors.getValue("played"),
+                unplayedColor = colors.getValue("unplayed")
+            ).normalized()
+        }
+
+        // Switching repeatedly must restore both colors without overwriting any mode.
+        for (mode in modes + modes.reversed()) {
+            prefs = prefs.selectAnimation(mode).normalized()
+            val colors = expected.getValue(mode.upstreamId)
+            assertEquals(colors.getValue("played"), prefs.playedColor)
+            assertEquals(colors.getValue("unplayed"), prefs.unplayedColor)
+            assertEquals(expected, prefs.animationColors)
+        }
     }
 
     @Test fun scopedStoragePaths() {
