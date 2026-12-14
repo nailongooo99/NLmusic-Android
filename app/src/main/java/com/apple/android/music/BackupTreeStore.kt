@@ -15,16 +15,33 @@ internal data class BackupRestoreCandidate(val name: String, val bytes: ByteArra
 /** The caller serializes operations and runs them on IO. Each snapshot is a
  * new document. A power loss may leave a partial document, but never truncates
  * the preceding version. The filename binds the complete payload digest. */
-internal class BackupTreeStore(context: Context, val tree: Uri) {
+internal class BackupTreeStore(context: Context, val tree: Uri?) {
     private val resolver = context.contentResolver
-    private val rootId = DocumentsContract.getTreeDocumentId(tree)
-    private val parent = DocumentsContract.buildDocumentUriUsingTree(tree, rootId)
-    fun hasGrant(): Boolean = resolver.persistedUriPermissions.any {
+    private val rootId = tree?.let(DocumentsContract::getTreeDocumentId)
+    private val parent = tree?.let { DocumentsContract.buildDocumentUriUsingTree(it, requireNotNull(rootId)) }
+    private val downloads = android.provider.MediaStore.Downloads.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY)
+    private val relative = "Download/NLmusic备份/"
+    fun hasGrant(): Boolean = tree == null || resolver.persistedUriPermissions.any {
         it.uri == tree && it.isReadPermission && it.isWritePermission
     }
     fun versions(): List<BackupVersion> {
         check(hasGrant()) { "备份目录授权已失效，请重新授权" }
-        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, rootId)
+        if (tree == null) {
+            val rows = mutableListOf<BackupVersion>()
+            val cursor = resolver.query(downloads,
+                arrayOf(android.provider.MediaStore.Downloads._ID, android.provider.MediaStore.Downloads.DISPLAY_NAME),
+                "${android.provider.MediaStore.Downloads.RELATIVE_PATH} = ? AND ${android.provider.MediaStore.Downloads.IS_PENDING} = 0",
+                arrayOf(relative), null) ?: error("无法读取默认备份目录")
+            cursor.use {
+                while (it.moveToNext()) {
+                    val name = it.getString(1) ?: continue
+                    if (BackupVersionPolicy.isVersion(name)) rows += BackupVersion(name,
+                        android.content.ContentUris.withAppendedId(downloads, it.getLong(0)))
+                }
+            }
+            return rows.sortedWith(compareByDescending<BackupVersion> { it.timestamp }.thenByDescending { it.name })
+        }
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, requireNotNull(rootId))
         val result = mutableListOf<BackupVersion>()
         val cursor = resolver.query(children, arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
             Document.COLUMN_MIME_TYPE), null, null, null) ?: error("无法读取备份目录")
@@ -56,20 +73,30 @@ internal class BackupTreeStore(context: Context, val tree: Uri) {
         val digest = BackupVersionPolicy.sha256(bytes)
         val name = BackupVersionPolicy.name(System.currentTimeMillis(), lineage, digest,
             UUID.randomUUID().toString().replace("-", "").take(8))
-        val uri = DocumentsContract.createDocument(resolver, parent, "application/json", name)
+        val uri = if (tree == null) resolver.insert(downloads, android.content.ContentValues().apply {
+            put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)
+            put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/json")
+            put(android.provider.MediaStore.Downloads.RELATIVE_PATH, relative)
+            put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
+        }) ?: error("无法创建默认备份文件")
+        else DocumentsContract.createDocument(resolver, requireNotNull(parent), "application/json", name)
             ?: error("无法创建备份文件")
         try {
             // SAF providers may not expose a local file descriptor (e.g. cloud).
             // Closing the stream followed by full readback is the commit criterion.
             resolver.openOutputStream(uri, "w")?.use { it.write(bytes); it.flush() }
                 ?: error("无法写入备份文件")
+            require(BackupVersionPolicy.sha256(readBytes(uri)) == digest) { "备份写入校验失败" }
+            if (tree == null) check(resolver.update(uri, android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
+            }, null, null) == 1) { "默认备份发布失败" }
             val version = versions().firstOrNull { it.name == name &&
-                DocumentsContract.getDocumentId(it.uri) == DocumentsContract.getDocumentId(uri) }
+                (if (tree == null) it.uri == uri else DocumentsContract.getDocumentId(it.uri) == DocumentsContract.getDocumentId(uri)) }
                 ?: error("文件提供程序未保留备份名称")
             require(BackupVersionPolicy.sha256(readBytes(uri)) == digest) { "备份写入校验失败" }
             return version
         } catch (e: Exception) {
-            runCatching { DocumentsContract.deleteDocument(resolver, uri) }
+            runCatching { if (tree == null) resolver.delete(uri, null, null) else DocumentsContract.deleteDocument(resolver, uri) }
             throw e
         }
     }
@@ -86,12 +113,12 @@ internal class BackupTreeStore(context: Context, val tree: Uri) {
         }
         if (!anotherGood) return
         for (version in listed) if (version.name in remove && version != committed) {
-            runCatching { DocumentsContract.deleteDocument(resolver, version.uri) }
+            runCatching { if (tree == null) resolver.delete(version.uri, null, null) else DocumentsContract.deleteDocument(resolver, version.uri) }
         }
     }
 
     companion object {
-        const val DEFAULT_PATH = "/storage/emulated/0/NLmusic备份"
+        const val DEFAULT_PATH = "/storage/emulated/0/Download/NLmusic备份/"
         fun importDocument(context: Context, uri: Uri): BackupRestoreCandidate {
             val resolver = context.contentResolver
             val name = runCatching {
@@ -110,7 +137,7 @@ internal class BackupTreeStore(context: Context, val tree: Uri) {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
                 Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
             putExtra(DocumentsContract.EXTRA_INITIAL_URI,
-                DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:NLmusic备份"))
+                DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download/NLmusic备份"))
         }
         fun label(tree: Uri): String {
             val id = DocumentsContract.getTreeDocumentId(tree)

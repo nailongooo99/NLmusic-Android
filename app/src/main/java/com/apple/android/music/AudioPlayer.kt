@@ -699,6 +699,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         position = next.player.currentPosition.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         duration = next.player.duration.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
         playing = next.player.isPlaying
+        if (playing) ListenSave.onPlaying(context, next.song, library)
         qishuiReporter.observe(next.song, playing, position.toLong(), duration.toLong())
         buffering = false
         message = ""
@@ -1007,7 +1008,10 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                     qishuiReporter.observe(song, isPlaying, player.currentPosition.coerceAtLeast(0L),
                         player.duration.takeIf { it > 0L } ?: duration.toLong())
                     if (!isPlaying && overlap != null) staged?.player?.pause()
-                    if (isPlaying) buffering = false
+                    if (isPlaying) {
+                        buffering = false
+                        ListenSave.onPlaying(context, song, library)
+                    }
                     MediaPlaybackService.notifyPlayerChanged()
                 }
 

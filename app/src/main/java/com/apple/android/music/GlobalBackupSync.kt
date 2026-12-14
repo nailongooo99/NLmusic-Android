@@ -46,17 +46,32 @@ internal class GlobalBackupSync(private val context: Context, private val user: 
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == null || key in setOf("favorites", "recent", "importedPlaylists", "searches", "preferredSources")) markDirty()
     }
-    var tree by mutableStateOf(config.getString("tree", null)?.let(Uri::parse))
+    private fun migrateDefaultDirectory(): Uri? {
+        val old = config.getString("tree", null)?.let(Uri::parse)
+        if (config.getBoolean("defaultMediaStoreMigrated", false)) return old
+        val granted = old != null && runCatching { resolver.persistedUriPermissions.any {
+            it.uri == old && it.isReadPermission && it.isWritePermission
+        } }.getOrDefault(false)
+        // Reset invalid legacy state once; enable the new permission-free default.
+        if (!granted) {
+            config.edit().putBoolean("enabled", false).remove("tree").remove("approvedTree").commit()
+            config.edit().putBoolean("enabled", true).putBoolean("defaultMediaStoreMigrated", true).commit()
+            return null
+        }
+        config.edit().putBoolean("defaultMediaStoreMigrated", true).commit()
+        return old
+    }
+    var tree by mutableStateOf(migrateDefaultDirectory())
         private set
     val hasDirectoryPermission: Boolean get() {
-        val uri = tree ?: return false
+        val uri = tree ?: return true
         return runCatching { resolver.persistedUriPermissions.any {
             it.uri == uri && it.isReadPermission && it.isWritePermission
         } }.getOrDefault(false)
     }
-    var enabled by mutableStateOf(config.getBoolean("enabled", false) && hasDirectoryPermission)
+    var enabled by mutableStateOf(config.getBoolean("enabled", true) && hasDirectoryPermission)
         private set
-    var status by mutableStateOf(if (tree == null) "尚未授权备份目录" else "正在检查备份目录")
+    var status by mutableStateOf(if (tree == null) "正在检查默认备份目录" else "正在检查备份目录")
         private set
     var versions by mutableStateOf<List<BackupVersion>>(emptyList())
         private set
@@ -95,7 +110,7 @@ internal class GlobalBackupSync(private val context: Context, private val user: 
             while (true) {
                 try {
                     if (enabled && !hasDirectoryPermission) updateEnabled(false)
-                    if (enabled && !pendingRecovery && tree != null && !user.backupRestoring && !restoring) {
+                    if (enabled && !pendingRecovery && !user.backupRestoring && !restoring) {
                         mutex.withLock {
                             if (!checkedFolder) inspectLocked()
                             val now = SystemClock.elapsedRealtime()
@@ -122,11 +137,11 @@ internal class GlobalBackupSync(private val context: Context, private val user: 
     }
 
     fun onBackground() {
-        if (!initialized || !enabled || tree == null || pendingRecovery || restoring) return
+        if (!initialized || !enabled || pendingRecovery || restoring) return
         scope.launch {
             try {
                 mutex.withLock {
-                    if (!enabled || pendingRecovery || restoring || tree == null) return@withLock
+                    if (!enabled || pendingRecovery || restoring) return@withLock
                     if (!checkedFolder) inspectLocked()
                     if (needsDecision) return@withLock
                     if (changes.get() == lastLists && user.backupRevision() == lastLocal &&
@@ -145,7 +160,7 @@ internal class GlobalBackupSync(private val context: Context, private val user: 
         config.edit().putBoolean("enabled", enabled).apply()
         if (!hasDirectoryPermission) status = "请先授权备份目录完整读写权限"
         else if (!enabled) status = "全局实时备份已关闭（保留历史文件）"
-        else { checkedFolder = false; markDirty(); status = if (tree == null) "请先授权备份目录" else "等待同步" }
+        else { checkedFolder = false; markDirty(); status = "等待同步" }
     }
 
     suspend fun authorize(uri: Uri, resultFlags: Int) = mutex.withLock {
@@ -178,13 +193,30 @@ internal class GlobalBackupSync(private val context: Context, private val user: 
         } finally { busy = false }
     }
 
-    private fun store(): BackupTreeStore = BackupTreeStore(context, tree ?: error("请先授权备份目录"))
+    suspend fun useDefaultDirectory() = mutex.withLock {
+        val previous = tree
+        check(config.edit().remove("tree").remove("approvedTree").commit()) { "无法保存默认目录" }
+        tree = null
+        if (previous != null) withContext(Dispatchers.IO) {
+            runCatching { resolver.releasePersistableUriPermission(previous,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+        }
+        checkedFolder = false
+        contentFingerprint = null
+        lastCommitted = null
+        lastSuccess = 0L
+        markDirty()
+        inspectLocked()
+    }
+
+    private fun store(): BackupTreeStore = BackupTreeStore(context, tree)
+    private fun directoryIdentity(): String = tree?.toString() ?: "mediastore:Download/NLmusic备份/"
     private fun acceptListing(listed: List<BackupVersion>) {
         versions = listed
         // A new installation has no approval. Never write an empty replacement
         // or prune prior installations before the user makes an explicit choice.
-        needsDecision = BackupSyncPolicy.needsDecision(config.getString("approvedTree", null) == tree?.toString(), listed.size)
-        if (!needsDecision && tree != null) config.edit().putString("approvedTree", tree.toString()).apply()
+        needsDecision = BackupSyncPolicy.needsDecision(config.getString("approvedTree", null) == directoryIdentity(), listed.size)
+        if (!needsDecision) config.edit().putString("approvedTree", directoryIdentity()).apply()
         status = when {
             pendingRecovery -> "上次恢复未完成，请继续恢复"
             needsDecision -> "发现历史备份：请选择恢复版本，或明确保留当前数据"
@@ -203,8 +235,7 @@ internal class GlobalBackupSync(private val context: Context, private val user: 
     }
     suspend fun keepCurrent() = mutex.withLock {
         check(initialized && !pendingRecovery) { "请先处理未完成的恢复或等待初始化" }
-        check(tree != null) { "请先授权备份目录" }
-        config.edit().putString("approvedTree", tree.toString()).commit()
+        config.edit().putString("approvedTree", directoryIdentity()).commit()
         needsDecision = false
         checkedFolder = true
         markDirty()
@@ -321,7 +352,7 @@ internal class GlobalBackupSync(private val context: Context, private val user: 
                         val (bytes, _) = snapshot()
                         sharedCheckpointSaved = withContext(Dispatchers.IO) {
                             saveJournal(checkpoint, bytes)
-                            tree != null && runCatching { store().save(bytes, lineage); true }.getOrDefault(false)
+                            runCatching { store().save(bytes, lineage); true }.getOrDefault(false)
                         }
                     }
                     // Rollback to the checkpoint replaces the recovery target too.
@@ -342,7 +373,7 @@ internal class GlobalBackupSync(private val context: Context, private val user: 
                         }
                     }
                     pendingRecovery = false
-                    tree?.let { config.edit().putString("approvedTree", it.toString()).commit() }
+                    config.edit().putString("approvedTree", directoryIdentity()).commit()
                     needsDecision = false
                     contentFingerprint = null
                     markDirty()

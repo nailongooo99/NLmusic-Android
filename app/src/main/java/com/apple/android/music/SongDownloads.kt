@@ -261,8 +261,16 @@ internal object SongDownloads {
         return SourceTransport.client(timeout, timeout, redirects = true).newCall(request).execute()
     }
 
+    internal suspend fun saveWhileListening(context: Context, song: MusicTrack, settings: DownloadPreferences) {
+        slots.withPermit {
+            runTask(context, song, settings, "listen:${key(song)}",
+                AtomicReference<Pair<String, List<String>>?>(null), listenSave = true)
+        }
+    }
+
     private suspend fun runTask(context: Context, song: MusicTrack, settings: DownloadPreferences,
-                                id: String, published: AtomicReference<Pair<String, List<String>>?>): Pair<String, List<String>> {
+                                id: String, published: AtomicReference<Pair<String, List<String>>?>,
+                                listenSave: Boolean = false): Pair<String, List<String>> {
         val user = MusicRuntime.user(context)
         val remote = MusicRuntime.remote(context)
         if (user.customScriptUrls.isEmpty() && remote.sourceUrls.isEmpty()) {
@@ -276,13 +284,13 @@ internal object SongDownloads {
                 written = 0, total = null, speed = 0,
                 message = if (attempt == 0) "正在获取${quality.label}下载地址"
                 else "正在降档尝试：${quality.label}") }
-            runQuality(context, song, settings.copy(quality = quality), settings.quality, source, id, published)
+            runQuality(context, song, settings.copy(quality = quality), settings.quality, source, id, published, listenSave)
         }
     }
 
     private suspend fun runQuality(context: Context, song: MusicTrack, settings: DownloadPreferences,
                                    requestedQuality: DownloadQuality, source: String?, id: String,
-                                   published: AtomicReference<Pair<String, List<String>>?>): Pair<String, List<String>> {
+                                   published: AtomicReference<Pair<String, List<String>>?>, listenSave: Boolean = false): Pair<String, List<String>> {
         val selected = resolve(context, song, settings.quality, source)
         return withContext(Dispatchers.IO) {
             val cacheDir = File(context.noBackupFilesDir, "song-download-staging")
@@ -397,7 +405,10 @@ internal object SongDownloads {
                     song.platform.key, song.id, settings.quality.id)
                 val file = tagged ?: original
                 val savedName = publish(context, file, baseName, ext, settings.path, reserveLyrics = lyrics.isNotBlank(),
-                    onCommitted = { uri -> DownloadedAudioIndex.remember(context, song, settings.quality.id, uri, file.length()) })
+                    onCommitted = { uri ->
+                         if (listenSave) ListenSave.remember(context, song, uri, file.length())
+                         else DownloadedAudioIndex.remember(context, song, settings.quality.id, uri, file.length())
+                     })
                 // The audio is committed: cancellation/fallback failures must not turn it into a failed download.
                 published.set(savedName to (warnings.toList() +
                     if (lyrics.isNotBlank()) listOf("附加歌词尚未全部保存") else emptyList()))
@@ -486,7 +497,7 @@ internal object SongDownloads {
 
     /** Scoped storage: MediaStore creates an owned pending row, then atomically publishes it. */
     private suspend fun publish(context: Context, file: File, base: String, ext: String, path: String,
-                                reserveLyrics: Boolean = false, onCommitted: ((android.net.Uri) -> Unit)? = null): String {
+                                reserveLyrics: Boolean = false, requireIndex: Boolean = false, onCommitted: ((android.net.Uri) -> Unit)? = null): String {
         val resolver = context.contentResolver
         val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val relative = DownloadRules.relativePath(path)
@@ -536,7 +547,7 @@ internal object SongDownloads {
             check(resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) },
                 null, null) > 0) { "无法发布下载文件" }
             // Indexing is best-effort; never delete an already published audio file.
-            runCatching { onCommitted?.invoke(uri) }
+            if (requireIndex) onCommitted?.invoke(uri) else runCatching { onCommitted?.invoke(uri) }
             return "$path/$realName"
         } catch (failure: Exception) {
             runCatching { resolver.delete(uri, null, null) }

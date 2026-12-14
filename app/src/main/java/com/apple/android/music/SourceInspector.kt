@@ -19,7 +19,7 @@ import androidx.compose.foundation.lazy.items
 private data class InspectRow(val key: String, val track: MusicTrack, val quality: String,
                               val link: String? = null, val official: Boolean = false,
                               val local: Boolean = false, val candidate: MusicTrack? = null,
-                              val error: String = "", val elapsed: Long? = null,
+                              val error: String = "",
                               val evidence: AudioEvidence? = null)
 
 @Composable
@@ -43,7 +43,6 @@ internal fun SourceInspectorDialog(song: MusicTrack, user: UserData, onDismiss: 
         else "自定义音源${(customLinks.indexOf(row.link.orEmpty()) + 1).coerceAtLeast(1)}"
     }
     suspend fun query(row: InspectRow): InspectRow? {
-        val start = android.os.SystemClock.elapsedRealtime()
         return try {
             val candidate = if (row.local) row.candidate
                 else if (row.official) PlaybackSources.official(row.track, row.quality)
@@ -53,7 +52,7 @@ internal fun SourceInspectorDialog(song: MusicTrack, user: UserData, onDismiss: 
             // ensure an audio track is selected and reject known truncated previews.
             if (!SourceMediaCheck.ready(context, candidate)) return null
             val evidence = AudioProbe.inspect(context, candidate)
-            row.copy(candidate = candidate, elapsed = android.os.SystemClock.elapsedRealtime() - start, evidence = evidence)
+            row.copy(candidate = candidate, evidence = evidence)
         } catch (cancel: CancellationException) { throw cancel }
         catch (error: Exception) {
             RuntimeLog.error("source.inspect", "platform=${row.track.platform.key} quality=${row.quality}", error)
@@ -173,7 +172,6 @@ internal fun SourceInspectorDialog(song: MusicTrack, user: UserData, onDismiss: 
                                 (evidence.bitrate?.let { " · ${it} kbps" + if (evidence.estimated) "（估算）" else "" } ?: ""),
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                         }
-                        row.elapsed?.let { InfoNote("检测耗时：$it ms") }
                     }
                 }
             }

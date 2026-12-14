@@ -6,11 +6,11 @@ sync, store, model, ui, stat, local, runtime = map(read, [
     "GlobalBackupSync.kt", "BackupTreeStore.kt", "MusicModels.kt", "SettingsDetail.kt",
     "ListeningStatistics.kt", "LocalPlaylistStore.kt", "MusicRuntime.kt"])
 checks = {
-    "default off and require scoped read/write grant": 'getBoolean("enabled", false) && hasDirectoryPermission' in sync and
+    "default on with scoped MediaStore or granted custom directory": 'getBoolean("enabled", true) && hasDirectoryPermission' in sync and
         'enabled = value && hasDirectoryPermission' in sync and
         'it.isReadPermission && it.isWritePermission' in sync and
         'takePersistableUriPermission(uri, flags)' in sync and 'persistedUriPermissions' in store and
-        'ACTION_OPEN_DOCUMENT_TREE' in store and '/storage/emulated/0/NLmusic备份' in store,
+        'ACTION_OPEN_DOCUMENT_TREE' in store and '/storage/emulated/0/Download/NLmusic备份/' in store,
     "backup switch JVM setter does not clash with explicit API":
         'var enabled by mutableStateOf(' in sync and
         'fun setEnabled(' not in sync and

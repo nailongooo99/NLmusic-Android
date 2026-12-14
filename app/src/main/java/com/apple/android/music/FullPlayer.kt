@@ -196,8 +196,13 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                               onArtworkBoundsChanged: (Rect?) -> Unit) {
     // The active pane is independent of the song and window orientation. Auto-next
     // and rotation must not force the user out of the lyrics they are reading.
-    var showLyrics by remember { mutableStateOf(false) }
-    var pureLyrics by remember { mutableStateOf(false) }
+    var portraitLyrics by remember { mutableStateOf(false) }
+    var portraitPure by remember { mutableStateOf(false) }
+    val landscapePlayer = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
+        android.content.res.Configuration.ORIENTATION_LANDSCAPE &&
+        LocalNLFold.current.posture != Posture.Book && LocalNLFold.current.posture != Posture.Tabletop
+    val showLyrics = landscapePlayer || portraitLyrics
+    val pureLyrics = landscapePlayer || portraitPure
     var desktopDialog by remember { mutableStateOf(false) }
     var sleepDialog by remember { mutableStateOf(false) }
     var lyricSettingsDialog by remember { mutableStateOf(false) }
@@ -218,7 +223,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     val modal = sourceInspector || desktopDialog || lyricSettingsDialog || sleepDialog || speedDialog || effectsDialog || queueDialog
     val motion = LocalPageMotionAllowed.current && android.animation.ValueAnimator.areAnimatorsEnabled() &&
         !MusicRuntime.startupCompatibilityFallback && !modal
-    val returnToCover = { pureLyrics = false; showLyrics = false }
+    val returnToCover = { portraitPure = false; portraitLyrics = false }
     val dismissNow by rememberUpdatedState(onDismiss)
     BackHandler {
         when {
@@ -229,14 +234,12 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
             speedDialog -> speedDialog = false
             effectsDialog -> effectsDialog = false
             queueDialog -> queueDialog = false
-            pureLyrics -> pureLyrics = false
+            landscapePlayer -> dismissNow()
+            pureLyrics -> portraitPure = false
             showLyrics -> returnToCover()
             else -> dismissNow()
         }
     }
-    val landscapePlayer = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
-        android.content.res.Configuration.ORIENTATION_LANDSCAPE &&
-        LocalNLFold.current.posture != Posture.Book && LocalNLFold.current.posture != Posture.Tabletop
     val lightStatus = if (showLyrics) lyricInk.luminance() < .45f else palette.lightTop
     val lightNav = showLyrics && lyricInk.luminance() < .45f
     DisposableEffect(context, lightStatus, lightNav, landscapePlayer) {
@@ -273,16 +276,18 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { lyricMessage = "歌词加载失败，点击重试" }
     }
-    val (renderedLines, renderedNote) = remember(song, player.duration, player.buffering, lines, lyricMessage) {
-        previewLyrics(song, player.duration.toLong(), player.buffering, lines, lyricMessage)
+    val offset = user.lyricOffset(song)
+    val (renderedLines, renderedNote) = remember(song, player.duration, player.buffering, lines, lyricMessage, offset) {
+        val (raw, note) = previewLyrics(song, player.duration.toLong(), player.buffering, lines, lyricMessage)
+        shiftedLyrics(raw, offset) to note
     }
 
     if (!showLyrics) {
         CompositionLocalProvider(LocalLyricInk provides Color.White) {
             ImmersivePlayerScreen(player, user, song, bitmap, palette, artworkTransitionActive,
-                onArtworkBoundsChanged, onDismiss, { onArtistClick(song) }, { DebugFold.tabletopStyle = "歌词"; showLyrics = true },
+                onArtworkBoundsChanged, onDismiss, { onArtistClick(song) }, { DebugFold.tabletopStyle = "歌词"; portraitLyrics = true },
                 { sleepDialog = true }, { sourceInspector = true }, { desktopDialog = true },
-                { lyricSettingsDialog = true }, { showLyrics = true; pureLyrics = true },
+                { lyricSettingsDialog = true }, { portraitLyrics = true; portraitPure = true },
                 modal,
                 queueContent = { QueuePane(player, emptyBackdrop()) },
                 lyrics = { modifier ->
@@ -291,7 +296,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                         Color.White.copy(alpha = ImmersiveArtworkPolicy.inkAlpha(palette,
                             if (settings.immersiveHighContrast) .8f else .48f,
                             if (settings.immersiveHighContrast) 4.5 else 3.0)), { lyricRetry++ },
-                        { DebugFold.tabletopStyle = "歌词"; showLyrics = true }, modifier)
+                        { DebugFold.tabletopStyle = "歌词"; portraitLyrics = true }, modifier)
                 })
         }
     } else {
@@ -333,14 +338,18 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                 val chrome = if (stageOwnBackground) Modifier.background(lyricSurface) else Modifier
                 val header: @Composable () -> Unit = {
                     Column(Modifier.fillMaxWidth().then(chrome)) {
-                        ImmersiveActionStrip(slots = 3 + (if (pureLyrics) 0 else 1) + (if (tabletop && !pureLyrics) 1 else 0)) {
+                        if (landscapePlayer) {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                ImmersiveAction("chevron.down", "收起播放器", lyricInk, 24.dp, onClick = onDismiss)
+                            }
+                        } else ImmersiveActionStrip(slots = 3 + (if (pureLyrics) 0 else 1) + (if (tabletop && !pureLyrics) 1 else 0)) {
                             ImmersiveAction("chevron.down", "收起播放器", lyricInk, 22.dp,
                                 Modifier.weight(1f), onClick = onDismiss)
                             ImmersiveAction("music.note", "返回沉浸式封面", lyricInk, 23.dp,
                                 Modifier.weight(1f), onClick = returnToCover)
                             ImmersiveAction(if (pureLyrics) "arrow.down.right.and.arrow.up.left" else "arrow.up.left.and.arrow.down.right",
                                 if (pureLyrics) "恢复播放控件" else "纯净歌词", lyricInk, 23.dp,
-                                Modifier.weight(1f), onClick = { pureLyrics = !pureLyrics })
+                                Modifier.weight(1f), onClick = { portraitPure = !portraitPure })
                             if (tabletop && !pureLyrics) ImmersiveAction(if (tabletopClock) "text.alignleft" else "clock",
                                 if (tabletopClock) "显示歌词" else "折叠屏时钟", lyricInk, 23.dp,
                                 Modifier.weight(1f), onClick = {
@@ -438,7 +447,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         content = { QueuePane(player, emptyBackdrop()) })
     if (sourceInspector) SourceInspectorDialog(song, user) { sourceInspector = false }
     else if (desktopDialog) DesktopLyricsSettingsDialog(user) { desktopDialog = false }
-    else if (lyricSettingsDialog) PlayerLyricsSettingsDialog(user) { lyricSettingsDialog = false }
+    else if (lyricSettingsDialog) PlayerLyricsSettingsDialog(user, song) { lyricSettingsDialog = false }
     else if (sleepDialog) SleepTimerDialog(player) { sleepDialog = false }
     else if (speedDialog) PlaybackSpeedDialog(player) { speedDialog = false }
     else if (effectsDialog) VendorEffectsDialog { effectsDialog = false }

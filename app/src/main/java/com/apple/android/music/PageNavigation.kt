@@ -20,7 +20,8 @@ internal data class MusicPageDestination(
             else -> 3
         }
         val depth = when {
-            secondary in setOf("disclaimer", "license", "privacy", "album") -> 2
+            secondary in setOf("disclaimer", "license", "privacy") -> 3
+            secondary in setOf("backup", "storage", "networkUsage", "downloads", "about", "album") -> 2
             secondary != null || collection != null -> 1
             else -> 0
         }
@@ -35,6 +36,13 @@ internal fun musicDestination(
         "collection:${collection.platform.key}:${collection.kind}:${collection.id}",
         tab, collection.name, collection = collection)
     secondary != null -> MusicPageDestination("secondary:$secondary", tab, when (secondary) {
+        "listenSave" -> "边听边存"
+        "myDownloads" -> "我的下载"
+        "settings:theme" -> "主题设置"
+        "settings:display" -> "显示与兼容性"
+        "settings:playback" -> "播放设置"
+        "settings:search" -> "搜索设置"
+        "settings:data" -> "数据与软件"
         "backup" -> "备份管理"
         "storage" -> "存储空间管理"
         "networkUsage" -> "网络用量统计"

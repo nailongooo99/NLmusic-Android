@@ -1,0 +1,6 @@
+package com.apple.android.music
+
+internal val settingsSections = listOf("theme" to "主题设置", "display" to "显示与兼容性",
+    "playback" to "播放设置", "search" to "搜索设置", "data" to "数据与软件")
+internal fun settingsSectionTitle(section: String?): String =
+    settingsSections.firstOrNull { it.first == section }?.second ?: "设置"

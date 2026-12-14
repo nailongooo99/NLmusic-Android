@@ -786,6 +786,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     val settingsState = rememberLazyListState()
     val detailState = rememberLazyListState()
     val myDownloadsState = rememberLazyListState()
+    val listenSaveState = rememberLazyListState()
+    val settingsDetailState = rememberLazyListState()
     val backupState = rememberLazyListState()
     val storageState = rememberLazyListState()
     val networkUsageState = rememberLazyListState()
@@ -846,6 +848,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         secondary == "networkUsage" -> networkUsageState
         secondary == "stats" -> statsState
         secondary == "myDownloads" -> myDownloadsState
+        secondary == "listenSave" -> listenSaveState
+        secondary?.startsWith("settings:") == true -> settingsDetailState
         secondary == "downloads" -> downloadState
         secondary == "about" -> aboutState
         secondary == "disclaimer" -> disclaimerState
@@ -1063,7 +1067,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         searchPlaylists = ResultPage(emptyList())
         loadingMore = false
         val term = searchQuery.text.trim()
-        searchBusy = searchActive && searchGate.ready && MusicRuntime.isForeground && term.isNotBlank()
+        searchBusy = searchActive && searchGate.ready && MusicRuntime.isForeground && term.isNotBlank() && searchKind != SearchKind.FEATURES
+        if (searchKind == SearchKind.FEATURES) searchRequestGate.contentReady = true
         if (!searchBusy) return@LaunchedEffect
         try {
             delay(480)
@@ -1081,7 +1086,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             hotWords = MusicApi.hotWords(platform)
     }
     val onSearchMore: () -> Unit = {
-        if (!loadingMore && !searchBusy && searchQuery.text.isNotBlank()) {
+        if (searchKind != SearchKind.FEATURES && !loadingMore && !searchBusy && searchQuery.text.isNotBlank()) {
             val expectedPlatform = platform
             val expectedKind = searchKind
             val expectedTerm = searchQuery.text.trim()
@@ -1232,8 +1237,11 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             }
             collection != null -> collection = null
             secondary == "album" -> secondary = if (albumReturnToArtist) "artist" else null
-            secondary != null -> secondary = if (secondary in setOf("disclaimer", "license", "privacy"))
-                "about" else null
+            secondary != null -> secondary = when (secondary) {
+                "disclaimer", "license", "privacy" -> "about"
+                "backup", "storage", "networkUsage", "downloads", "about" -> "settings:data"
+                else -> null
+            }
             tab != "home" -> {
                 searchReturns.clear()
                 tab = "home"
@@ -1427,7 +1435,17 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                 },
                 onSavePlaylist = saveCollection,
                 onKeyword = { keyword -> searchQuery = TextFieldValue(keyword); user.recordSearch(keyword) },
-                onLoadMore = onSearchMore
+                onLoadMore = onSearchMore,
+                onOpenFeature = { destination ->
+                    searchActive = false
+                    collection = null
+                    when (destination) {
+                        "announcement" -> { tab = "settings"; secondary = null; onAnnouncement() }
+                        "myDownloads", "listenSave" -> { tab = "mine"; secondary = destination }
+                        else -> { tab = "settings"; secondary = destination }
+                    }
+                    navScroll.expand()
+                }
             )
             }
             }
@@ -1505,6 +1523,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                         screen.secondary == "networkUsage" -> networkUsageState
                         screen.secondary == "stats" -> statsState
                             screen.secondary == "myDownloads" -> myDownloadsState
+                        screen.secondary == "listenSave" -> listenSaveState
+                        screen.secondary?.startsWith("settings:") == true -> settingsDetailState
                             screen.secondary == "downloads" -> downloadState
                         screen.secondary == "about" -> aboutState
                         screen.secondary == "disclaimer" -> disclaimerState
@@ -1668,6 +1688,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                             screen.secondary == "networkUsage" -> NetworkUsageScreen(networkUsageState, padding, collapse)
                             screen.secondary == "stats" -> ListeningStatisticsScreen(user, statsState, padding, collapse, statsRefresh, accountVault.combinedLibrary)
                             screen.secondary == "myDownloads" -> MyDownloadsScreen(user, player, myDownloadsState, padding, collapse, onSong)
+                            screen.secondary == "listenSave" -> MyDownloadsScreen(user, player, listenSaveState, padding, collapse, onSong, listenSave = true)
                             screen.secondary == "downloads" -> DownloadSettingsScreen(user, downloadState, padding, collapse)
                             screen.secondary == "about" -> AboutScreen(aboutState, padding, collapse,
                                 onDisclaimer = { secondary = "disclaimer"; navScroll.expand() },
@@ -1737,12 +1758,13 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                     onSong(song)
                                 }, onOpenPlaylist = { collection = it },
                                 onOpenDownloads = { secondary = "myDownloads"; navScroll.expand() },
+                                 onOpenListenSave = { secondary = "listenSave"; navScroll.expand() },
                                 onRefreshPlaylist = refreshCollection,
                                 libraryStatus = libraryStatus, refreshingLibrary = !mergingLibrary && libraryScanJob?.isActive == true,
                                 onStopLibraryRefresh = { libraryScanJob?.cancel() },
                                 remoteLibrary = accountVault.combinedLibrary,
                                 localImportBusy = libraryScanJob != null || duplicateReview != null || folderScanning)
-                            else -> SettingsScreen(user, settingsState, padding, collapse,
+                            else -> SettingsScreen(user, screenState, padding, collapse,
                                 onAnnouncement = onAnnouncement,
                                 onBackup = { secondary = "backup"; navScroll.expand() },
                                 onStorage = { secondary = "storage"; navScroll.expand() },
@@ -1750,7 +1772,9 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 onDownloads = { secondary = "downloads"; navScroll.expand() },
                                 onAbout = { secondary = "about"; navScroll.expand() },
                                 onNetwork = { secondary = "network"; navScroll.expand() },
-                                onAccounts = { secondary = "accounts"; navScroll.expand() })
+                                onAccounts = { secondary = "accounts"; navScroll.expand() },
+                                section = screen.secondary?.takeIf { it.startsWith("settings:") }?.substringAfter(":"),
+                                onSection = { secondary = "settings:$it"; navScroll.expand() })
                         }
                     }
                     }
@@ -1786,7 +1810,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                 visible = !landscape && showMainNavigation,
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .zIndex(1f)
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
                     .navigationBarsPadding(),
                 enter = fadeIn(tween(260)) + slideInVertically(tween(300)) { it / 3 },
                 exit = fadeOut(tween(180)) + slideOutVertically(tween(220)) { it / 3 },
@@ -1796,7 +1820,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                     "仅文本" -> NavigationTabDisplayMode.TEXT_ONLY
                     else -> NavigationTabDisplayMode.ICON_AND_TEXT
                 }) {
-                    GlasmioNavigationBarWithTrailingItem(
+                    MeloxBottomNavigation(
                         items = tabs,
                         trailingItem = GlasmioTabItem("search", "搜索", SfSymbol.Search),
                         selectedKey = selected,
@@ -1824,7 +1848,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                         couiBackdrop, modifier = Modifier.weight(1.15f), labelMode = user.settings.floatingBarLabelMode,
                         searchState = colorOsSearchState, onSearchBoundsChanged = { couiSearchBounds = it })
                     else CompositionLocalProvider(LocalNavigationTabDisplayMode provides NavigationTabDisplayMode.ICON_ONLY) {
-                        GlasmioNavigationBarWithTrailingItem(items = tabs,
+                        MeloxBottomNavigation(items = tabs,
                             trailingItem = GlasmioTabItem("search", "搜索", SfSymbol.Search),
                             selectedKey = selected, onSelected = selectTab, onExpand = navScroll::expand,
                             compactProgress = remember { mutableFloatStateOf(0f) }, detachTrailingItem = true,
@@ -1895,7 +1919,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                     if (colorOsStyle) ColorOsFloatingNavigationBar("search", selectTab, { selectTab("search") },
                         couiSearchBackdrop, modifier = Modifier.weight(1.15f), labelMode = user.settings.floatingBarLabelMode)
                     else CompositionLocalProvider(LocalNavigationTabDisplayMode provides NavigationTabDisplayMode.ICON_ONLY) {
-                        GlasmioNavigationBarWithTrailingItem(items = tabs,
+                        MeloxBottomNavigation(items = tabs,
                             trailingItem = GlasmioTabItem("search", "搜索", SfSymbol.Search),
                             selectedKey = "search", onSelected = selectTab, onExpand = navScroll::expand,
                             compactProgress = remember { mutableFloatStateOf(0f) }, detachTrailingItem = true,
@@ -1956,14 +1980,14 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                     "仅文本" -> NavigationTabDisplayMode.TEXT_ONLY
                     else -> NavigationTabDisplayMode.ICON_AND_TEXT
                 }) {
-                    GlasmioNavigationBarWithTrailingItem(
+                    MeloxBottomNavigation(
                         items = tabs,
                         trailingItem = GlasmioTabItem("search", "搜索", SfSymbol.Search),
                         selectedKey = "search", onSelected = selectTab,
                         onExpand = navScroll::expand, compactProgress = navScroll.compactProgress,
                         detachTrailingItem = true, backdrop = searchBottomBackdrop,
                         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 8.dp)
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
                             .glasmioNavigationScrollHint(navScroll.scrollHintProgress).navigationBarsPadding(),
                     )
                 }
@@ -2172,11 +2196,11 @@ private fun Modifier.miniPlayerMorph(progress: State<Float>, landscape: Boolean)
     val fraction = if (landscape) 0f else progress.value.coerceIn(0f, 1f)
     val total = constraints.maxWidth
     val maxWidth = total.toDp()
-    val expanded = (maxWidth - 40.dp).coerceAtLeast(1.dp)
+    val expanded = (maxWidth - 32.dp).coerceAtLeast(1.dp)
     val compact = (maxWidth - 166.dp).coerceIn(1.dp, 260.dp)
     val width = if (landscape) 330.dp.coerceAtMost((maxWidth - 116.dp).coerceAtLeast(1.dp))
         else expanded + (compact - expanded) * fraction
-    val height = 72.dp - 24.dp * fraction
+    val height = 64.dp - 16.dp * fraction
     val child = measurable.measure(Constraints.fixed(
         constraints.constrainWidth(width.roundToPx().coerceAtLeast(1)),
         constraints.constrainHeight(height.roundToPx())))

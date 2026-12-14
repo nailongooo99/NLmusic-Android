@@ -155,6 +155,8 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
                 AppListRow("备份目录", subtitle = sync.folderLabel,
                     detail = if (!sync.hasDirectoryPermission) "待授权" else "更改",
                     onClick = { if (!busy && !sync.busy) pickDirectory() })
+                if (sync.tree != null) AppListRow("恢复默认备份目录", subtitle = "无需目录授权",
+                    onClick = { backupAction { sync.useDefaultDirectory() } })
                 AppListRow("同步状态", subtitle = sync.status,
                     detail = if (sync.lastSuccess > 0) java.text.DateFormat.getDateTimeInstance().format(java.util.Date(sync.lastSuccess)) else "")
                 AppListRow("立即备份", subtitle = "创建并校验一个新版本",
@@ -176,7 +178,7 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
             }
         }
         item {
-            Text("首次请在系统文件选择器内创建或选择 NLmusic备份 文件夹并授权（默认路径 ${BackupTreeStore.DEFAULT_PATH}）。重装后重新授权原目录，先选择历史版本恢复。收藏、历史、歌单及搜索变更通常数秒内同步；听歌统计约每30秒同步。保留最近12个版本及7个日期的代表版本；不删除其他安装留下的版本。共享目录中的备份是明文个人数据，请妥善保管。强制结束进程前尚未写入的数据无法保证恢复。",
+            Text("默认通过 MediaStore 写入 ${BackupTreeStore.DEFAULT_PATH}，无需目录授权。自定义目录仍需授权。重装后如不能读取旧版本，请通过历史目录授权或导入备份文件恢复。收藏、历史、歌单及搜索变更通常数秒内同步；听歌统计约每30秒同步。保留最近12个版本及7个日期的代表版本；不删除其他安装留下的版本。共享目录中的备份是明文个人数据，请妥善保管。强制结束进程前尚未写入的数据无法保证恢复。",
                 style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
         }
         item { AppPreferenceGroupTitle("导入与导出") }

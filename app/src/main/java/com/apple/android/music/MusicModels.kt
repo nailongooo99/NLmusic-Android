@@ -47,12 +47,12 @@ internal val Platform.shortLabel: String get() = when (this) {
 }
 
 enum class SortType(val label: String) { RECOMMEND("推荐"), HOT("最热"), NEW("最新"), COLLECT("热藏"), RISE("飙升") }
-enum class SearchKind(val label: String) { MUSIC("音乐"), PLAYLIST("歌单") }
+enum class SearchKind(val label: String) { MUSIC("音乐"), PLAYLIST("歌单"), FEATURES("软件功能") }
 enum class PlaybackMode(val label: String, val symbol: String) {
-    ORDER("顺序播放", "list.number"),
-    SHUFFLE("随机播放", "shuffle"),
-    REPEAT_ALL("列表循环", "repeat"),
-    REPEAT_ONE("单曲循环", "repeat.1")
+    ORDER("顺序", "list.number"),
+    SHUFFLE("随机", "shuffle"),
+    REPEAT_ALL("列表", "repeat"),
+    REPEAT_ONE("单曲", "repeat.1")
 }
 internal fun MusicTrack.sameSong(other: MusicTrack): Boolean = id == other.id && platform == other.platform
 internal val MusicTrack.albumName: String
@@ -233,6 +233,8 @@ data class Preferences(
     val immersiveHighContrast: Boolean = true,
     val preloadOnMetered: Boolean = false,
     val rememberProgress: Boolean = false,
+    val listenSaveEnabled: Boolean = true,
+    val listenSaveLimitGb: Int = 20,
     val allowPreviewPlayback: Boolean = false,
     val simultaneousPlayback: Boolean = true,
     val lyricTranslation: Boolean = true,
@@ -265,6 +267,17 @@ class UserData(context: Context) {
     private val libraryMutationMutex = Mutex()
     private fun libraryMutationAllowed(): Boolean = !backupRestoring && !globalBackup.restoring
     private val prefs = context.applicationContext.getSharedPreferences("nailong_music_v1", Context.MODE_PRIVATE)
+    private val lyricOffsetPrefs = appContext.getSharedPreferences("nlmusic_lyric_offsets_v1", Context.MODE_PRIVATE)
+    private val lyricOffsets = mutableStateMapOf<String, Int>()
+    internal fun lyricOffset(song: MusicTrack): Int = lyricOffsets[song.libraryKey]
+        ?: runCatching { lyricOffsetPrefs.getInt(song.libraryKey, 0) }.getOrDefault(0).coerceIn(-60000, 60000)
+    internal fun setLyricOffset(song: MusicTrack, ms: Int) {
+        val value = ms.coerceIn(-60000, 60000)
+        lyricOffsets[song.libraryKey] = value
+        lyricOffsetPrefs.edit().apply {
+            if (value == 0) remove(song.libraryKey) else putInt(song.libraryKey, value)
+        }.apply()
+    }
     private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     // Download settings are unrelated to the first screen. Delay filename validation
     // and the entire DownloadRules object until the download page/button actually needs it.
@@ -395,6 +408,8 @@ class UserData(context: Context) {
             immersiveHighContrast = boolPreference("immersiveHighContrast", true),
             preloadOnMetered = boolPreference("preloadOnMetered", false),
             rememberProgress = boolPreference("rememberProgress", false),
+            listenSaveEnabled = boolPreference("listenSaveEnabled", true),
+            listenSaveLimitGb = intPreference("listenSaveLimitGb", 20).coerceIn(1, 200),
             allowPreviewPlayback = boolPreference("allowPreviewPlayback", false),
             simultaneousPlayback = boolPreference("simultaneousPlayback", true),
             lyricTranslation = boolPreference("lyricTranslation", true),
@@ -549,6 +564,8 @@ class UserData(context: Context) {
             .putBoolean("immersiveHighContrast", next.immersiveHighContrast)
             .putBoolean("preloadOnMetered", next.preloadOnMetered)
             .putBoolean("rememberProgress", next.rememberProgress)
+            .putBoolean("listenSaveEnabled", next.listenSaveEnabled)
+            .putInt("listenSaveLimitGb", next.listenSaveLimitGb.coerceIn(1, 200))
             .putBoolean("allowPreviewPlayback", next.allowPreviewPlayback)
             .putBoolean("simultaneousPlayback", next.simultaneousPlayback)
             .putBoolean("lyricTranslation", next.lyricTranslation)
@@ -617,6 +634,8 @@ class UserData(context: Context) {
             refreshRateHz = LyricDisplayPolicy.normalizeRate(next.refreshRateHz),
             playerLyrics = next.playerLyrics.normalized(),
             desktop = next.desktop.copy(unplayedColor = LyricDisplayPolicy.normalizeColor(next.desktop.unplayedColor)))
+        if (previous.listenSaveLimitGb != settings.listenSaveLimitGb ||
+            previous.listenSaveEnabled != settings.listenSaveEnabled) ListenSave.onSettingsChanged(appContext, settings)
         SafeNet.configureProtection(settings.thirdPartyNetworkProtection)
         if (previous.rememberProgress && !settings.rememberProgress) forgetExitProgress()
         if (!next.couiBlurEnabled) {

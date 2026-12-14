@@ -18,7 +18,7 @@ checks={
  "search pending play": "queueSearchNext" in main and "playQueuedSearchNow" in player and "立即播放" in ui,
  "matching corners": all(x in ui for x in ["clip(cardShape)", "edgeToEdge = true", "CardDefaults.CornerRadius", "regularCornerRadius", "cornerRadius = cardRadius"]),
  "IME material guard": "if (imeVisible) emptyBackdrop()" in main,
- "backup grant": 'getBoolean("enabled", false) && hasDirectoryPermission' in read("GlobalBackupSync.kt"),
+ "backup grant": 'getBoolean("enabled", true) && hasDirectoryPermission' in read("GlobalBackupSync.kt"),
  "login modes": "QQPhoneLogin" in read("PhoneCredentialDialog.kt") and "v9/login_by_pwd" in read("KugouCredentialLogin.kt"),
  "full R8": "android.enableR8.fullMode=true" in (root/"gradle.properties").read_text(),
 }

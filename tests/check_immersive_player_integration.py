@@ -33,7 +33,7 @@ checks = {
      and 'ImmersiveSeekControls(' in brush and 'displaySong = song, active = showLyrics' in brush
      and 'PlayerFullLyrics(' in brush_lyrics and 'ImmersiveLyricPreview(' in brush_lyrics,
  "return to cover, pure lyrics, and back navigation": all(x in full for x in
-     ['val returnToCover', 'showLyrics -> returnToCover()', '返回沉浸式封面', '恢复播放控件', 'pureLyrics = false'])
+     ['val returnToCover', 'showLyrics -> returnToCover()', '返回沉浸式封面', '恢复播放控件', 'portraitPure = false'])
      and '返回沉浸式封面' in brush and 'expandedBrushLyrics = false' in brush,
  "full window stage and tabletop clock preserved": 'UpstreamLyricStage(' in full and
      'safeBoundsInRoot = lyricRail' in full and 'TabletopClock(lyricInk)' in full and 'PlayerArtworkFlight(' in full,

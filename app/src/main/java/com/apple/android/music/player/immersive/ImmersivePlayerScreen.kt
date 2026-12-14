@@ -242,9 +242,6 @@ internal fun ImmersivePlayerScreen(
     }
     if (more) AppAlertDialog(onDismissRequest = { more = false }, title = "更多播放选项") {
         // Source and lyric settings only. Speed and download live exclusively on the main surface.
-        AppButton(onClick = { more = false; onSource() }, modifier = Modifier.fillMaxWidth()) { Text("音源优选") }
-        AppButton(onClick = { more = false; onLyrics() }, modifier = Modifier.fillMaxWidth()) { Text("完整歌词") }
-        AppButton(onClick = { more = false; onPureLyrics() }, modifier = Modifier.fillMaxWidth()) { Text("纯净歌词") }
         AppButton(onClick = { more = false; onDesktop() }, modifier = Modifier.fillMaxWidth()) { Text("桌面歌词") }
         AppButton(onClick = { more = false; onLyricSettings() }, modifier = Modifier.fillMaxWidth()) { Text("歌词设置") }
     }
