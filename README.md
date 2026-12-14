@@ -1,3 +1,11 @@
+# NLmusic 3.4 · Actions24 专项优化候选
+
+基线：用户上传的 Actions23 单元测试热修复完整源码。保留应用包名 `com.apple.android.music`、Android 13 最低版本、Glasmio / COUI 17 原生设计、原版本号、原签名及 R8 Full Release 配置。本轮变更仅覆盖指定功能、必要回归测试与交付说明。
+
+本软件所有代码由 ChatGPT 辅助生成。详见 [本轮变更和真机验收说明](ACTIONS24_DELIVERY.zh-CN.md) 和 [实际验证日志](ACTIONS24_TEST_LOG.txt)。目前为候选源码，未完成 Android 完整编译和真机/真实账号联调；本地 Gradle 下载因 DNS 失败而中止。请在测试分支通过 Build 和 Release 再发行。
+
+---
+
 # NLmusic 3.4 · Actions22 专项优化候选
 
 本轮以用户提供的 Actions21 源码为基线，保留 `com.apple.android.music`、Android 13 起、Glasmio / COUI 17 原生设计与 R8 Full Release。新增手机号/密码登录候选接口、搜索待播、独立歌词配色及下载列表等。详见 [本轮交付与验收说明](ACTIONS22_DELIVERY.zh-CN.md) 与 [实际离线检查记录](ACTIONS22_TEST_LOG.txt)。

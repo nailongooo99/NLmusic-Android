@@ -36,15 +36,15 @@ internal fun BrushSeekBar(song: MusicTrack, player: AudioPlayer, colors: BrushCo
             player.seekTo((target.coerceIn(0f, 1f) * player.duration).roundToInt())
         }
     }
-    Column(Modifier.fillMaxWidth().background(colors.surface, RoundedCornerShape(16.dp))
-        .padding(horizontal = 10.dp, vertical = 2.dp)) {
+    Column(Modifier.fillMaxWidth().background(colors.surface, RoundedCornerShape(18.dp))
+        .padding(horizontal = 12.dp, vertical = 4.dp)) {
         if (LocalColorOsFluidStyle.current) {
             IntentSlider(value = ratio, onValueChange = { if (canSeek) pending = it },
                 enabled = canSeek, modifier = Modifier.fillMaxWidth(), showThumb = true,
-                materialBackdrop = false, size = IntentSliderSize.Large,
+                materialBackdrop = false, size = IntentSliderSize.Default,
                 playbackState = if (current && player.playing) IntentSliderPlaybackState.Playing else IntentSliderPlaybackState.Paused,
-                colors = IntentSliderDefaults.intentSliderColors(backgroundColor = Color(0xFF777781),
-                    progressColor = colors.content, secondaryProgressColor = Color(0xFF777781),
+                colors = IntentSliderDefaults.intentSliderColors(backgroundColor = Color(0xFF92929B),
+                    progressColor = colors.content, secondaryProgressColor = Color(0xFF92929B),
                     thumbColor = colors.content), onValueChangeFinished = finish)
         } else {
             GlasmioSlider(value = ratio, onValueChange = { if (canSeek) pending = it },

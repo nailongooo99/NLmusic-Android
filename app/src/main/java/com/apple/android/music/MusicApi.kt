@@ -29,7 +29,7 @@ object MusicApi {
     private const val LIST_TTL = 3 * 60 * 1000L
     private const val DAILY_CACHE_MS = 10 * 60 * 1000L
     private val dailyMutex = Mutex()
-    private data class DailyCache(val savedAt: Long, val accountKey: Int, val page: ResultPage<MusicTrack>)
+    private data class DailyCache(val savedAt: Long, val accountKey: String, val page: ResultPage<MusicTrack>)
     @Volatile private var cachedDaily: DailyCache? = null
     @Volatile private var dailyGeneration = 0L
 
@@ -48,7 +48,7 @@ object MusicApi {
         val now = System.currentTimeMillis()
         // Only a one-way hash identifies the in-memory cache bucket; the session cookie
         // is never stored in catalog cache files or included in a cache label.
-        val accountKey = accountCookie?.hashCode() ?: 0
+        val accountKey = accountScopeKey(accountCookie)
         val generationAtStart = dailyGeneration
         cachedDaily?.takeIf { !force && it.accountKey == accountKey && now - it.savedAt < DAILY_CACHE_MS }
             ?.let { return@withContext it.page }

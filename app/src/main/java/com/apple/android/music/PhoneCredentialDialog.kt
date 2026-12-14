@@ -27,7 +27,8 @@ private object SmsCooldown {
 
 @Composable
 internal fun PhoneCredentialDialog(provider: MusicAccountProvider, vault: MusicAccountVault,
-                                   passwordMode: Boolean, onSaved: (String) -> Unit, onClose: () -> Unit) {
+                                   passwordMode: Boolean, onSaved: (String) -> Unit, onClose: () -> Unit,
+    methodSelector: @Composable () -> Unit = {}) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var account by remember { mutableStateOf("") }
@@ -90,6 +91,7 @@ internal fun PhoneCredentialDialog(provider: MusicAccountProvider, vault: MusicA
         title = "${provider.title} · ${if (passwordMode) "账号密码" else "手机号验证码"}登录",
         message = "仅用于本人账号。信息直连对应平台，密码和验证码不落盘；仅保存通过账号资料验证的加密登录态。") {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!busy) methodSelector()
             AppTextField(value = account, onValueChange = {
                 if (!busy) {
                     account = if (passwordMode) it.take(128) else it.filter { ch -> ch in '0'..'9' }.take(11)

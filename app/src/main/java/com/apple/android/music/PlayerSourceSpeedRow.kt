@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -13,19 +15,31 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun PlayerSourceSpeedRow(player: AudioPlayer, backdrop: Backdrop, onSource: () -> Unit) {
+internal fun PlayerSourceSpeedRow(player: AudioPlayer, backdrop: Backdrop, user: UserData, onSource: () -> Unit) {
     var choosing by remember { mutableStateOf(false) }
     var effects by remember { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (player.track?.platform in setOf(Platform.NETEASE, Platform.KUGOU)) {
             AppIconButton(onClick = { effects = true }, backdrop = backdrop) {
                 AppIcon("slider.horizontal.3", "音效选择", size = 20.dp)
             }
         }
         AppButton(onClick = onSource) { Text("音源优选") }
-        AppIconButton(onClick = { choosing = true }, backdrop = backdrop) {
+        AppIconButton(onClick = { choosing = true }, backdrop = backdrop, size = 44.dp) {
             AppIcon("speedometer", "倍速播放 ${player.playbackSpeed}x", size = 20.dp)
+        }
+        (player.queueOriginTrack ?: player.track)?.let { song ->
+            val favorite = user.isFavorite(song)
+            AppIconButton(onClick = { user.addFavorite(song) }, size = 44.dp, backdrop = backdrop) {
+                AppIcon(if (favorite) "heart.fill" else "heart",
+                    if (favorite) "取消收藏" else "收藏",
+                    tint = if (favorite) androidx.compose.ui.graphics.Color(0xFFFF4D6D)
+                        else androidx.compose.ui.graphics.Color.White.copy(alpha = .7f))
+            }
+            PlayerDownloadAction(song, user, backdrop)
         }
     }
     if (effects) VendorEffectsDialog { effects = false }

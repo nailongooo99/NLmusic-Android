@@ -766,6 +766,10 @@ internal fun <T> AppWrappingChoices(
     }
 }
 
+internal data class PlaybackSegmentPalette(val surface: Color, val selectedSurface: Color,
+    val selectedInk: Color, val unselectedInk: Color)
+internal val LocalPlaybackSegmentColors = androidx.compose.runtime.staticCompositionLocalOf<PlaybackSegmentPalette?> { null }
+
 @Composable
 internal fun <T> AppSegmentedControl(
     items: List<Pair<T, String>>,
@@ -818,6 +822,7 @@ private fun <T> NativeAppSegmentedControl(
     }
     if (items.isEmpty()) return
     val selectedIndex = items.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+    val playbackColors = LocalPlaybackSegmentColors.current
     // COUI's native non-shader segment retains the indicator/drag springs. Keep its
     // state scoped to the actual set of options, e.g. when a playlist platform changes.
     // Do not request intrinsic responsive sizing or a sampled shader in a LazyColumn.
@@ -831,7 +836,10 @@ private fun <T> NativeAppSegmentedControl(
             materialEffect = false,
             responsiveWidthEnabled = false,
             height = height.coerceAtLeast(SegmentButtonDefaults.MinHeight),
-            colors = SegmentButtonDefaults.segmentButtonColors(),
+            colors = if (playbackColors != null) SegmentButtonDefaults.segmentButtonColors(
+                backgroundColor = playbackColors.surface, indicatorColor = playbackColors.selectedSurface,
+                selectedTextColor = playbackColors.selectedInk, unselectedTextColor = playbackColors.unselectedInk)
+                else SegmentButtonDefaults.segmentButtonColors(),
             textStyle = COUITheme.textStyles.buttonM,
         )
     }

@@ -42,6 +42,8 @@ jobs:
         run: bash tests/check_actions20_backup.sh
       - name: Actions22 playback, login crypto and targeted source checks
         run: bash tests/check_actions22_targeted.sh
+      - name: Actions24 account, playback and UI policy regression checks
+        run: bash tests/check_actions24_targeted.sh
       - name: Offline release orchestration regression tests
         run: python3 -S tests/check_github_release.py
       - name: NLmusic playback and QR trace regression tests

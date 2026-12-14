@@ -119,7 +119,7 @@ internal fun colorOsIcon(systemName: String): ImageVector = when (systemName) {
     "backward.end.fill" -> ColorOsPlaybackIcons.previous
     "forward.end.fill" -> ColorOsPlaybackIcons.next
     "music.note.list" -> ColorOsPlaybackIcons.queue
-    "arrow.up.left.and.arrow.down.right" -> ColorOsPlaybackIcons.fullscreen
+    "arrow.up.left.and.arrow.down.right", "arrow.down.right.and.arrow.up.left" -> ColorOsPlaybackIcons.fullscreen
     "gearshape" -> COUIIcons.Settings
     "house" -> COUIIcons.Home
     "text.bubble" -> ColorOsPlaybackIcons.lyrics

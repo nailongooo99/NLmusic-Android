@@ -65,6 +65,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -745,8 +746,11 @@ private fun ConfirmClearSearchHistory(user: UserData, onDismiss: () -> Unit) {
 
 @Composable
 private fun CollectionArtwork(card: MusicCollection, modifier: Modifier) {
-    Box(modifier.clip(RoundedCornerShape(12.dp))) {
-        Artwork(card.cover, card.platform, card.name, Modifier.matchParentSize())
+    val cardShape = if (LocalColorOsFluidStyle.current)
+        colorOsSurfaceShape(CardDefaults.CornerRadius, COUIRoundCorner.Normal.Weight)
+    else com.kyant.capsule.ContinuousRoundedRectangle(io.github.neoruaa.glasmio.core.LocalGlassDimensions.current.regularCornerRadius)
+    Box(modifier.clip(cardShape)) {
+        Artwork(card.cover, card.platform, card.name, Modifier.matchParentSize(), edgeToEdge = true)
         card.playCount?.takeIf { it >= 0 && card.kind == CollectionKind.PLAYLIST }?.let { count ->
             Text(formatPlayCount(count), modifier = Modifier.align(Alignment.BottomStart)
                 .background(Color.Black.copy(alpha = .66f), RoundedCornerShape(topEnd = 6.dp))
@@ -770,8 +774,11 @@ private fun CollectionCard(card: MusicCollection, onClick: () -> Unit, modifier:
                         overflow = TextOverflow.Ellipsis, color = LocalGlassColors.current.secondaryContent)
                 }
             }
+            val cardRadius = if (LocalColorOsFluidStyle.current) CardDefaults.CornerRadius
+                else io.github.neoruaa.glasmio.core.LocalGlassDimensions.current.regularCornerRadius
             AppIconButton(onClick = { onSave(card) },
-                modifier = Modifier.align(Alignment.TopEnd).padding(3.dp), size = 34.dp, cornerRadius = 12.dp, sampleBackdrop = false) {
+                modifier = Modifier.align(Alignment.TopEnd).padding(3.dp), size = 34.dp,
+                cornerRadius = cardRadius.coerceAtMost(17.dp), sampleBackdrop = false) {
                 AppIcon(if (saved) "heart.fill" else "heart", "${if (saved) "取消收藏" else "收藏"}${if (card.kind == CollectionKind.BOARD) "排行榜" else "歌单"}",
                     size = 19.dp, tint = if (saved) Color(0xFFEA394B) else LocalGlassColors.current.content)
             }
@@ -824,7 +831,7 @@ fun HomeScreen(
     charts: ResultPage<MusicCollection>, featured: ResultPage<MusicCollection>, loading: Boolean,
     state: LazyListState, padding: PaddingValues, collapse: () -> Float, columns: Int, grid: Boolean,
     daily: ResultPage<MusicTrack>, dailyLoading: Boolean, currentTrack: MusicTrack?, playing: Boolean,
-    dailyPlatform: Platform, onDailyPlatform: (Platform) -> Unit,
+    dailyPlatform: Platform,
     onDailyPlay: (List<MusicTrack>, Int) -> Unit, onDailyRetry: () -> Unit,
     onHomeTitleBounds: ((Rect) -> Unit)? = null,
     chartPage: Int, onChartPage: (Int) -> Unit,
@@ -860,7 +867,6 @@ fun HomeScreen(
         }
         item(key = "daily-recommendations") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PlatformSelector(dailyPlatform, onDailyPlatform)
                 DailyRecommendationHero(daily, dailyLoading, currentTrack, playing, onDailyPlay, onDailyRetry, dailyPlatform)
             }
         }
@@ -872,7 +878,7 @@ fun HomeScreen(
                 items(rows.size, key = { "scene-grid-$it" }) { index ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         rows[index].forEach { mode ->
-                            AppCard(Modifier.weight(1f), onClick = { onDailyPlatform(Platform.QISHUI); onQishuiMode(mode.key) }) {
+                            AppCard(Modifier.weight(1f), onClick = { onQishuiMode(mode.key) }) {
                                 Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                     QishuiSceneArtwork(mode)
                                     Text(mode.title + if (mode.key == qishuiMode) " · 当前" else "", style = AppTypography.caption1, maxLines = 2)
@@ -885,7 +891,7 @@ fun HomeScreen(
             } else {
                 items(qishuiModes.size, key = { "scene-list-${qishuiModes[it].key}" }) { index ->
                     val mode = qishuiModes[index]
-                    AppCard(Modifier.fillMaxWidth(), onClick = { onDailyPlatform(Platform.QISHUI); onQishuiMode(mode.key) }) {
+                    AppCard(Modifier.fillMaxWidth(), onClick = { onQishuiMode(mode.key) }) {
                         Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(56.dp)) { QishuiSceneArtwork(mode) }
                             Spacer(Modifier.width(12.dp))
@@ -1478,8 +1484,11 @@ internal fun MineScreen(
     }
     val hasRefreshStatus by remember(libraryStatus) { derivedStateOf { libraryStatus.value.isNotBlank() } }
     val landscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-    val libraryItems = (user.localPlaylists + user.importedPlaylists + remoteLibrary.playlists)
-        .distinctBy { "${it.platform.key}:${it.kind}:${it.id}" }
+    val localItems by remember(user) { derivedStateOf { user.localPlaylists + user.importedPlaylists } }
+    val libraryItems = remember(landscape, localItems, remoteLibrary.playlists) {
+        if (landscape) (localItems + remoteLibrary.playlists).distinctBy { "${it.platform.key}:${it.kind}:${it.id}" }
+        else emptyList()
+    }
     var remoteExpanded by remember(user) { mutableStateOf(user.mineSectionExpanded("remote", true)) }
     val remoteOptions = listOf("all" to "全部平台",
         Platform.NETEASE.key to Platform.NETEASE.title, Platform.QQ.key to Platform.QQ.title,
@@ -1488,8 +1497,8 @@ internal fun MineScreen(
     var remotePicker by remember { mutableStateOf(false) }
     val selectedRemote = remoteOptions.firstOrNull { it.first == remotePlatform } ?: remoteOptions.first()
     val remoteLabel = selectedRemote.second
-    val filteredRemote = remoteLibrary.playlists.filter {
-        AccountPlaylistFilter.matches(selectedRemote.first, it.platform.key)
+    val filteredRemote = remember(remoteLibrary.playlists, selectedRemote.first) {
+        remoteLibrary.playlists.filter { AccountPlaylistFilter.matches(selectedRemote.first, it.platform.key) }
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -1535,7 +1544,7 @@ internal fun MineScreen(
             if (user.importedPlaylists.isEmpty() && user.localPlaylists.isEmpty()) item(key = "imported-empty") {
                 InfoNote("收藏歌单或排行榜后，会显示在这里")
             }
-            items(user.localPlaylists + user.importedPlaylists, key = { "import:${it.platform.key}:${it.id}:${it.kind}" }) { list ->
+            items(localItems, key = { "import:${it.platform.key}:${it.id}:${it.kind}" }) { list ->
                 AppListRow(list.name, subtitle = list.subtitle,
                     modifier = appStandaloneRowBackground().combinedClickable(
                         interactionSource = null, indication = null,
@@ -1735,6 +1744,7 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
     var scaleDraft by remember { mutableFloatStateOf(90f) }
     var refreshDraft by remember { mutableIntStateOf(0) }
     var bluetoothWarning by remember { mutableStateOf(false) }
+    var experimentalStyleWarning by remember { mutableStateOf(false) }
     var desktopLyricsDialog by remember { mutableStateOf(false) }
     var clearHistoryConfirmation by remember { mutableStateOf(false) }
     var safeRecoveryMessage by remember { mutableStateOf("") }
@@ -1774,9 +1784,13 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
         item { AppPreferenceGroupTitle("主题设置") }
         item {
             AppGroupedList {
-                GlasmioCascadeChoiceRow("UI样式", s.uiStyle,
-                    listOf("iOS液态玻璃", "ColorOS流体"), showTopSeparator = false) {
-                    user.updateSettings(user.settings.copy(uiStyle = it))
+                val experimental = "iOS液态玻璃（试验性）"
+                GlasmioCascadeChoiceRow("UI样式",
+                    if (s.uiStyle == "iOS液态玻璃") experimental else s.uiStyle,
+                    listOf(experimental, "ColorOS流体"), showTopSeparator = false) {
+                    if (it == experimental) {
+                        if (s.uiStyle != "iOS液态玻璃") experimentalStyleWarning = true
+                    } else user.updateSettings(user.settings.copy(uiStyle = "ColorOS流体"))
                 }
                 GlasmioCascadeChoiceRow("明暗外观", s.theme, listOf("跟随系统", "亮色", "暗色"),
                     showTopSeparator = true) { user.updateSettings(user.settings.copy(theme = it)) }
@@ -1834,10 +1848,10 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                             user.updateSettings(s.copy(liquidGlassEnabled = it), retryGlass = it)
                     })
                 AppSwitchPreference(title = { Text("启用色散") },
-                     description = "关闭后保留玻璃折射，减少彩色边缘。",
+                     description = "关闭后停用色散、边缘反光及折射，使用原生兼容材质。",
                      checked = s.glassChromaticAberration,
                      onCheckedChange = { user.updateSettings(user.settings.copy(glassChromaticAberration = it)) })
-                 if (s.liquidGlassEnabled && !MusicRuntime.glassCompatibilityFallback &&
+                 if (s.liquidGlassEnabled && s.glassChromaticAberration && !MusicRuntime.glassCompatibilityFallback &&
                     !MusicRuntime.startupCompatibilityFallback) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1979,6 +1993,15 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
     }
     } // Settings list
     if (desktopLyricsDialog) DesktopLyricsSettingsDialog(user) { desktopLyricsDialog = false }
+    if (experimentalStyleWarning) AppAlertDialog(
+        onDismissRequest = { experimentalStyleWarning = false }, title = "试验性 UI 样式",
+        message = "iOS液态玻璃UI样式目前仍处于测试阶段、页面仍存在卡顿掉帧、显示异常等现象，如有介意请勿启用。") {
+        AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+            experimentalStyleWarning = false
+            user.updateSettings(user.settings.copy(uiStyle = "iOS液态玻璃"))
+        }) { Text("仍然启用") }
+        AppButton(modifier = Modifier.fillMaxWidth(), onClick = { experimentalStyleWarning = false }) { Text("取消") }
+    }
     if (clearHistoryConfirmation) ConfirmClearSearchHistory(user) { clearHistoryConfirmation = false }
     if (bluetoothWarning) {
         AppAlertDialog(onDismissRequest = { bluetoothWarning = false },
@@ -2350,30 +2373,75 @@ fun SearchOverlay(
 internal fun SearchQueuedMiniPlayer(player: AudioPlayer, onExpand: () -> Unit,
     onArtworkBoundsChanged: (Rect?) -> Unit, hideArtwork: Boolean, modifier: Modifier,
     backdrop: Backdrop, safeImeMaterial: Boolean) {
-    val next = player.pendingSearchTrack
-    val fraction by animateFloatAsState(if (next != null) 2f / 3f else .999f,
-        animationSpec = tween(240), label = "searchQueueWidth")
-    CompositionLocalProvider(LocalGlassAppearance provides if (safeImeMaterial)
+    val promotion = player.searchPromotionTrack
+    val next = promotion ?: player.pendingSearchTrack ?: return
+    val promoting = promotion != null
+    val push = remember(next.libraryKey) { Animatable(0f) }
+    LaunchedEffect(next.libraryKey, promoting) {
+        if (promoting) push.animateTo(1f, tween(320))
+        else push.snapTo(0f)
+    }
+    val animationDone by remember(push) { derivedStateOf { push.value >= .999f } }
+    // Keep the B capsule while the resolver is working. Do not reveal the old A bar
+    // again in the gap between clearing the pending slot and Media3 selecting B.
+    LaunchedEffect(promotion, animationDone, MusicRuntime.resolving, player.track?.libraryKey) {
+        if (promotion != null && animationDone && !MusicRuntime.resolving) {
+            kotlinx.coroutines.delay(120L)
+            player.finishSearchPromotion(promotion)
+        }
+    }
+    CompositionLocalProvider(LocalGlassAppearance provides if (safeImeMaterial || promoting)
         LocalGlassAppearance.current.copy(liquidGlassEnabled = false, reduceTransparency = true)
         else LocalGlassAppearance.current) {
-        Row(modifier, horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            MiniPlayer(player, compact = next != null, onExpand = onExpand,
-                onPrevious = { player.skip(-1) }, onNext = { player.skip(1) },
-                onArtworkBoundsChanged = onArtworkBoundsChanged, hideArtwork = hideArtwork,
-                modifier = Modifier.weight(fraction.coerceIn(.01f,.999f)).fillMaxHeight(), backdrop = backdrop)
-            if (next != null) {
-                Column(Modifier.weight((1f - fraction).coerceAtLeast(.01f)).fillMaxHeight()
-                    .clip(RoundedCornerShape(20.dp)).background(LocalGlassColors.current.groupedBackground)
-                    .padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        BoxWithConstraints(modifier.clipToBounds()) {
+            val p = push.value.coerceIn(0f, 1f)
+            val gap = 5.dp
+            val left = (maxWidth - gap) * (2f / 3f)
+            val right = maxWidth - left - gap
+            val travel = left + gap
+            Box(Modifier.offset(x = -travel * p).width(left).fillMaxHeight()
+                .graphicsLayer { alpha = 1f - push.value.coerceIn(0f, 1f) }) {
+                if (promoting) {
+                    // Freeze A's identity until it slides away, even if B resolves immediately.
+                    val old = player.searchPromotionOrigin
+                    AppCard(Modifier.fillMaxSize()) {
+                        Row(Modifier.fillMaxSize().padding(9.dp), verticalAlignment = Alignment.CenterVertically) {
+                            old?.let { Artwork(it.cover, it.platform, it.title, Modifier.size(40.dp), track = it) }
+                            Column(Modifier.weight(1f).padding(start = 7.dp)) {
+                                Text(old?.title.orEmpty(), style = AppTypography.headline, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                                Text(old?.artist.orEmpty(), style = AppTypography.caption2, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                } else MiniPlayer(player, compact = true, onExpand = onExpand,
+                    onPrevious = { player.skip(-1) }, onNext = { player.skip(1) },
+                    onArtworkBoundsChanged = onArtworkBoundsChanged, hideArtwork = hideArtwork,
+                    modifier = Modifier.fillMaxSize(), backdrop = backdrop)
+            }
+            AppCard(Modifier.offset(x = travel * (1f - p))
+                .width((right + travel * p).coerceAtLeast(1.dp)).fillMaxHeight()) {
+                if (promoting) {
+                    Row(Modifier.fillMaxSize().padding(6.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Artwork(next.cover, next.platform, next.title, Modifier.size(23.dp + 19.dp * p), track = next)
+                        Column(Modifier.weight(1f).padding(start = 5.dp)) {
+                            Text(next.title, style = AppTypography.headline, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(if (MusicRuntime.resolving) "正在准备播放…" else next.artist,
+                                style = AppTypography.caption2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                } else Column(Modifier.fillMaxSize().padding(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Artwork(next.cover, next.platform, next.title, Modifier.size(23.dp), track = next)
                         Text(next.title, modifier = Modifier.weight(1f).padding(start = 3.dp),
                             style = AppTypography.caption2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    AppButton(onClick = player::playQueuedSearchNow, modifier = Modifier.fillMaxWidth(),
-                        size = GlasmioButtonSize.Small) {
+                    AppButton(onClick = { player.playQueuedSearchNow(animatePromotion = true) },
+                        modifier = Modifier.fillMaxWidth(), size = GlasmioButtonSize.Small) {
                         Text("立即播放", style = AppTypography.caption2, maxLines = 1)
                     }
                 }

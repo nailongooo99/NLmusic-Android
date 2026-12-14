@@ -94,6 +94,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 
@@ -409,19 +410,22 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
 
     val colorOsStyle = user.settings.uiStyle == "ColorOS流体"
     val liquidGlassEnabled = !DebugRender.disableMaterial && !colorOsStyle && user.settings.liquidGlassEnabled &&
+        user.settings.glassChromaticAberration &&
         MusicRuntime.glassStartupReady && !MusicRuntime.glassCompatibilityFallback
     // Load the music/settings shell using the opaque Glasmio material first. Only after
     // the root route exists and frames have passed do we opt into expensive refraction.
     LaunchedEffect(user, updater, user.dataLoaded, updater.gate,
-        user.settings.liquidGlassEnabled, user.settings.uiStyle, MusicRuntime.glassCompatibilityFallback, introCompleted,
+        user.settings.liquidGlassEnabled, user.settings.glassChromaticAberration, user.settings.uiStyle,
+        MusicRuntime.glassCompatibilityFallback, introCompleted,
         MusicRuntime.glassStartupReady, MusicRuntime.isForeground) {
         if (!MusicRuntime.glassStartupReady && !MusicRuntime.glassCompatibilityFallback &&
-            !colorOsStyle && user.settings.liquidGlassEnabled && MusicRuntime.isForeground &&
+            !colorOsStyle && user.settings.liquidGlassEnabled && user.settings.glassChromaticAberration && MusicRuntime.isForeground &&
             user.dataLoaded && introCompleted && updater.gate is VersionGate.Ready) {
             repeat(2) { withFrameNanos { } }
             delay(5_000)
             InteractionNetworkGate.awaitIdle()
             if (MusicRuntime.isForeground && !colorOsStyle && user.settings.liquidGlassEnabled &&
+                user.settings.glassChromaticAberration &&
                 !MusicRuntime.glassCompatibilityFallback && !MusicRuntime.glassStartupReady) {
                 val prefs = context.getSharedPreferences("nailong_music_v1", Context.MODE_PRIVATE)
                 if (GlassStartupGuard.arm(AndroidGlassStartupStore(prefs))) {
@@ -873,20 +877,21 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     }
 
     var charts by remember(platform) { mutableStateOf(ResultPage(MusicApi.baselineCharts(platform), "正在更新封面…", false)) }
-    var dailyPlatform by rememberSaveable { mutableStateOf(Platform.NETEASE) }
+    val dailyPlatform = platform
     var dailyQishuiMode by remember(user) { mutableStateOf(normalizeQishuiFeedMode(
         user.brushChoice("homeQishuiMode", "default"))) }
-    var dailyBusy by remember { mutableStateOf(true) }
-    var dailyLoaded by remember { mutableStateOf(false) }
-    var dailyLoadedAccountKey by remember { mutableStateOf("") }
-    var dailyRefreshGeneration by remember { mutableIntStateOf(0) }
+    var dailyRefreshGeneration by remember(platform) { mutableIntStateOf(0) }
     val dailyCookie = when (dailyPlatform) {
         Platform.NETEASE -> neteaseAccountCookie
         Platform.QISHUI -> qishuiAccountCookie
         Platform.QQ -> qqAccountCookie
         else -> null
     }
-    val dailyAccountKey = "${dailyPlatform.key}:${dailyCookie?.hashCode() ?: 0}:${if (dailyPlatform == Platform.QISHUI) dailyQishuiMode else ""}"
+    val dailySessionKey = remember(dailyCookie) { accountScopeKey(dailyCookie) }
+    val dailyAccountKey = "${dailyPlatform.key}:${dailySessionKey}:${if (dailyPlatform == Platform.QISHUI) dailyQishuiMode else ""}"
+    var dailyBusy by remember(dailyAccountKey) { mutableStateOf(true) }
+    var dailyLoaded by remember(dailyAccountKey) { mutableStateOf(false) }
+    var dailyLoadedAccountKey by remember(dailyAccountKey) { mutableStateOf("") }
     var daily by remember(dailyAccountKey) { mutableStateOf(ResultPage<MusicTrack>(emptyList(), "正在读取每日推荐…", false)) }
     var recentPlaylists by remember(platform) { mutableStateOf(ResultPage<MusicCollection>(emptyList(), "正在加载…", false)) }
     var detailTracks by remember(collection, collectionRefreshGeneration) { mutableStateOf(ResultPage<MusicTrack>(emptyList(), "正在加载…", false)) }
@@ -1245,10 +1250,22 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     val motionAllowed = settledMotionAllowed && !DebugRender.pauseDecoration
     val materialAllowed = MusicRuntime.isForeground && !playerExpanded && !launchOverlayVisible
     val configuredAppearance = LocalGlassAppearance.current
-    val glassCaptureAllowed = GlassRenderPolicy.liveCapture(materialAllowed, !DebugRender.disableMaterial)
+    val liveGlass = !colorOsStyle && configuredAppearance.usesBackdrop
+    var scrollCaptureReady by remember(activeState, liveGlass) {
+        mutableStateOf(!liveGlass || !activeState.isScrollInProgress)
+    }
+    LaunchedEffect(activeState, liveGlass) {
+        if (!liveGlass) return@LaunchedEffect
+        snapshotFlow { activeState.isScrollInProgress }.collectLatest { scrolling ->
+            if (scrolling) scrollCaptureReady = false
+            else { delay(160L); scrollCaptureReady = true }
+        }
+    }
+    val glassCaptureAllowed = GlassRenderPolicy.liveCapture(materialAllowed, !DebugRender.disableMaterial) &&
+        (!liveGlass || (scrollCaptureReady && !activeState.isScrollInProgress))
     val pageAppearance = remember(configuredAppearance, glassCaptureAllowed) {
         if (glassCaptureAllowed) configuredAppearance else configuredAppearance.copy(
-            liquidGlassEnabled = false, reduceTransparency = true)
+            liquidGlassEnabled = false, reduceTransparency = true, chromaticAberration = false)
     }
     val pageCouiBlur = LocalCouiBlurEnabled.current && materialAllowed && !DebugRender.disableMaterial
     // Only the page itself is recorded. The navigation bar, mini-player and floating search
@@ -1547,7 +1564,6 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 CollectionDisplayMenu(user)
                                 PlatformSelector(platform) {
                                     platform = it
-                                    if (it == Platform.QISHUI) dailyPlatform = it
                                 }
                             } else if (screen.key == destination.key && screen.collection == null &&
                                 screen.secondary == null && screen.tab == "mine") {
@@ -1665,7 +1681,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                             screen.tab == "home" -> HomeScreen(charts, recentPlaylists, chartBusy, homeState,
                                 padding, collapse, user.settings.columns, user.settings.homeGrid,
                                 daily = daily, dailyLoading = dailyBusy, currentTrack = player.track,
-                                dailyPlatform = dailyPlatform, onDailyPlatform = { dailyPlatform = it },
+                                dailyPlatform = dailyPlatform,
                                 qishuiModes = qishuiModes, qishuiModesNote = qishuiModesNote,
                                 catalogPlatform = platform, qishuiMode = dailyQishuiMode, onQishuiMode = {
                                     dailyQishuiMode = normalizeQishuiFeedMode(it)
@@ -1834,6 +1850,9 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     }
     // The player and navigation are siblings of the search results backdrop.
     // Reserve the player above the input in Glasmio, or above COUI's bottom nav.
+    LaunchedEffect(searchActive) {
+        if (!searchActive) player.finishSearchPromotion()
+    }
     if (searchActive && showSearchNavigation) {
         Box(Modifier.fillMaxSize()) {
             val density = LocalDensity.current
@@ -1844,7 +1863,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             val compact by remember(showSearchNav, landscape, compactProgress) {
                 derivedStateOf { showSearchNav && !landscape && compactProgress.value >= .55f }
             }
-            if (player.pendingSearchTrack != null) {
+            if (player.pendingSearchTrack != null || player.searchPromotionTrack != null) {
                 SearchQueuedMiniPlayer(player, onExpand = { playerExpanded = true },
                     onArtworkBoundsChanged = { miniArtworkBounds.value = it },
                     hideArtwork = sharedArtworkFlightActive,
@@ -1909,12 +1928,12 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                 )
                 }
             }
-            if (showSearchNav && colorOsStyle && player.pendingSearchTrack != null) {
+            if (showSearchNav && colorOsStyle && (player.pendingSearchTrack != null || player.searchPromotionTrack != null)) {
                 ColorOsFloatingNavigationBar("search", selectTab, { selectTab("search") },
                     couiSearchBackdrop, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                         .padding(horizontal = 16.dp).navigationBarsPadding(), labelMode = user.settings.floatingBarLabelMode)
             }
-            if (showSearchNav && !colorOsStyle && (!landscape || player.pendingSearchTrack != null)) {
+            if (showSearchNav && !colorOsStyle && (!landscape || player.pendingSearchTrack != null || player.searchPromotionTrack != null)) {
                 CompositionLocalProvider(LocalNavigationTabDisplayMode provides when (user.settings.floatingBarLabelMode) {
                     "仅图标" -> NavigationTabDisplayMode.ICON_ONLY
                     "仅文本" -> NavigationTabDisplayMode.TEXT_ONLY

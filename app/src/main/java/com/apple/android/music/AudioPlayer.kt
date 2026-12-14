@@ -164,6 +164,8 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     internal fun leaveBrushOrder(owner: Any) {
         if (brushOrderOwner !== owner) return
         brushOrderOwner = null
+        secondPrepared = null
+        secondAttemptKey = null
         discardStage(); clearPreload(); schedulePreload()
     }
     internal fun canSeekCurrent(): Boolean =
@@ -235,17 +237,33 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     // Avoid allocating a complete upcoming queue on each playback progress tick.
     var pendingSearchTrack by mutableStateOf<MusicTrack?>(null)
         private set
+    var searchPromotionTrack by mutableStateOf<MusicTrack?>(null)
+        private set
+    var searchPromotionOrigin by mutableStateOf<MusicTrack?>(null)
+        private set
+
+    fun finishSearchPromotion(expected: MusicTrack? = searchPromotionTrack) {
+        if (expected != null && searchPromotionTrack?.sameSong(expected) == true) {
+            searchPromotionTrack = null
+            searchPromotionOrigin = null
+        }
+    }
 
     fun queueSearchNext(song: MusicTrack) {
         if ((queueIdentity ?: track)?.sameSong(song) == true) return
+        finishSearchPromotion()
         pendingSearchTrack = song
         discardStage(); clearPreload(); schedulePreload()
     }
 
-    fun playQueuedSearchNow() {
+    fun playQueuedSearchNow(animatePromotion: Boolean = false) {
         val next = pendingSearchTrack ?: return
         if (library.backupRestoring || library.globalBackup.restoring) return
         val current = queueIdentity ?: track
+        if (animatePromotion) {
+            searchPromotionOrigin = track
+            searchPromotionTrack = next
+        }
         pendingSearchTrack = null
         val reordered = queue.filterNot { it.sameSong(next) }.toMutableList()
         val index = reordered.indexOfFirst { current != null && it.sameSong(current) }
@@ -340,10 +358,74 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     private var preloadedTrack: MusicTrack? = null
     private var preloadedAt = 0L
     private var preloadedAccount: String? = null
+    private var primaryAccountRevision = -1L
+    private data class BrushPrepared(val track: MusicTrack, val at: Long, val plan: String)
+    private var secondPrepared: BrushPrepared? = null
+    private var secondPreloadJob: Job? = null
+    private var secondAttemptKey: String? = null
+
+    private fun brushPlan(): String {
+        val s = library.settings
+        return "$queueGeneration/${MusicAccountVault.sessionRevision}/${PlaybackNetwork.kind(context)}/" +
+            "${PlaybackNetwork.expected(context, s)}/${s.preferAtmos}/${s.musicSource}/" +
+            "${s.sourceRunMode}/${s.preloadNext}/${s.preloadOnMetered}/${s.allowPreviewPlayback}/" +
+            library.customScriptUrls.toList().hashCode()
+    }
+
+    private fun freshSecond(song: MusicTrack): BrushPrepared? = secondPrepared?.takeIf {
+        it.track.sameSong(song) && BrushPreloadPolicy.fresh(
+            android.os.SystemClock.elapsedRealtime() - it.at,
+            it.track.playableUri.startsWith("content://"),
+            it.plan == brushPlan())
+    }
+
     private fun freshPreloaded(song: MusicTrack): MusicTrack? = preloadedTrack?.takeIf {
+        primaryAccountRevision == MusicAccountVault.sessionRevision &&
         it.sameSong(song) && (it.platform != Platform.QISHUI ||
             (preloadedAccount != null && preloadedAccount == MusicAccountVault.qishuiSession() &&
                 android.os.SystemClock.elapsedRealtime() - preloadedAt < 45_000L))
+    } ?: freshSecond(song)?.track
+
+    /** Run only after the first predicted address/cache work has finished.
+     * A second candidate is address-only, retained for the next foreground handoff. */
+    private fun scheduleBrushSecond(active: ExoPlayer) {
+        val eligible = brushOrderOwner != null && library.settings.preloadNext &&
+            MusicRuntime.isForeground && active.isPlaying && !buffering &&
+            !MusicRuntime.resolving && !InteractionNetworkGate.isBusy() &&
+            NextTrackPolicy.canPreload(context, library.settings.preloadOnMetered) &&
+            BrushPreloadPolicy.allow(active.currentPosition, active.bufferedPosition,
+                active.duration, secondPreloadJob?.isActive == true)
+        if (!eligible) {
+            if (secondPreloadJob?.isActive == true) {
+                secondPreloadJob?.cancel()
+                secondAttemptKey = null
+            }
+            return
+        }
+        if (secondPreloadJob?.isActive == true || preloadJob?.isActive == true ||
+            pendingSearchTrack != null) return
+        val current = queueIdentity ?: track ?: return
+        val index = queue.indexOfFirst { it.sameSong(current) }
+        if (index < 0) return
+        val first = queue.getOrNull(index + 1) ?: return
+        if (freshPreloaded(first) == null) return
+        val second = queue.getOrNull(index + 2) ?: return
+        val plan = brushPlan()
+        val attempt = "${current.libraryKey}/${second.libraryKey}/$plan"
+        if (freshSecond(second) != null || secondAttemptKey == attempt) return
+        secondAttemptKey = attempt
+        secondPreloadJob = nextScope.launch {
+            try {
+                val resolved = onResolveNextTrack?.invoke(second) ?: return@launch
+                currentCoroutineContext().ensureActive()
+                if (brushOrderOwner != null && brushPlan() == plan &&
+                    (queueIdentity ?: track)?.sameSong(current) == true) {
+                    secondPrepared = BrushPrepared(resolved, android.os.SystemClock.elapsedRealtime(), plan)
+                    NextAddressDiagnostics.record("刷歌后第二首地址已验证")
+                }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { /* The foreground player retains priority. */ }
+        }
     }
     private class StageGate { @Volatile var active = true }
     private data class StagedNext(val song: MusicTrack, val player: ExoPlayer, val gate: StageGate, var ready: Boolean = false)
@@ -367,9 +449,32 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     fun userAllowsPreload(): Boolean = library.settings.preloadNext
 
     fun updateNextTrackSettings() {
+        secondPrepared = null
+        secondAttemptKey = null
         discardStage()
         clearPreload()
         schedulePreload()
+    }
+
+    internal fun invalidateAccountPlayback(platform: Platform) {
+        secondPrepared = null
+        secondAttemptKey = null
+        cancelSpeculativeSourceLookup()
+        // A media engine can retain the previous user's URL/headers. Never resume it
+        // under the newly selected user, even if the track IDs happen to match.
+        if ((track?.platform == platform && track?.playableUri?.startsWith("content://") != true) ||
+            (queueIdentity?.platform == platform && track?.playableUri?.startsWith("content://") != true)) {
+            releaseEngine()
+            track = null
+            queueIdentity = null
+            VendorAudioEffects.onTrackChanged(context, null)
+            MusicRuntime.desktopLyrics(context).onTrackChanged(null)
+            library.forgetExitProgress()
+        }
+        if (queue.any { it.platform == platform } || pendingSearchTrack?.platform == platform)
+            setQueue(queue.filterNot { it.platform == platform })
+        markQueueChanged()
+        MediaPlaybackService.notifyPlayerChanged()
     }
 
     internal fun cancelSpeculativeSourceLookup() {
@@ -387,9 +492,13 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         failedStageKey = null
         preloadJob?.cancel()
         preloadJob = null
+        if (secondPreloadJob?.isActive == true) secondAttemptKey = null
+        secondPreloadJob?.cancel()
+        secondPreloadJob = null
         preloadKey = null
         preloadedTrack = null
         preloadedAccount = null
+        primaryAccountRevision = -1L
         preloadedAt = 0L
     }
 
@@ -414,6 +523,16 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         preloadKey = identity
         val resolver = onResolveNextTrack
         val account = if (candidate.platform == Platform.QISHUI) MusicAccountVault.qishuiSession() else null
+        val accountRevision = MusicAccountVault.sessionRevision
+        // Promote a verified second address when it becomes the immediate next one.
+        freshSecond(candidate)?.let { prepared ->
+            preloadedTrack = prepared.track
+            preloadedAt = prepared.at
+            preloadedAccount = account
+            primaryAccountRevision = accountRevision
+            secondPrepared = null
+            return
+        }
         NextAddressDiagnostics.record("已预测下一首，正在检查地址")
         preloadJob = nextScope.launch {
             try {
@@ -421,12 +540,14 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                 val resolved = resolver?.invoke(candidate) ?: return@launch
                 currentCoroutineContext().ensureActive()
                 if (preloadKey != identity || track?.sameSong(current) != true ||
+                    accountRevision != MusicAccountVault.sessionRevision ||
                     nextCandidate()?.sameSong(candidate) != true) return@launch
                 if (resolved.platform == Platform.QISHUI &&
                     (account == null || MusicAccountVault.qishuiSession() != account)) return@launch
                 preloadedTrack = resolved
                 preloadedAt = android.os.SystemClock.elapsedRealtime()
                 preloadedAccount = account
+                primaryAccountRevision = accountRevision
                 NextAddressDiagnostics.record("下一首地址已验证")
                 if (resolved.platform != Platform.QISHUI && settings.preloadNext && MusicResourceCache.canCacheAudio(resolved) && SafeNet.validHttps(resolved.playableUri)) {
                     withContext(Dispatchers.IO) {
@@ -435,7 +556,12 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                                 .ifBlank { PlaybackNetwork.expected(context, settings) },
                             settings.musicSource, reusable = true)
                     }
-                    MusicResourceCache.prefetch(context, resolved.playableUri, settings.preloadOnMetered)
+                    // Brush mode only writes speculative bytes with enough foreground buffer.
+                    val active = engine
+                    if (brushOrderOwner == null || (active != null && active.isPlaying &&
+                        BrushPreloadPolicy.allow(active.currentPosition, active.bufferedPosition,
+                            active.duration, false)))
+                        MusicResourceCache.prefetch(context, resolved.playableUri, settings.preloadOnMetered)
                 }
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { /* Preloading must never interrupt the active audio. */ }
@@ -650,6 +776,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         }
 
     fun setQueue(items: List<MusicTrack>) {
+        finishSearchPromotion()
         pendingSearchTrack = null
         queueGeneration++
         queueState = items.distinctBy { it.platform.key + ":" + it.id }
@@ -1119,6 +1246,9 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                     finalPredictionKey = key
                 } else {
                     finalPredictionKey = key
+                    // Near-end validation of the immediate next song has priority.
+                    if (secondPreloadJob?.isActive == true) secondAttemptKey = null
+                    secondPreloadJob?.cancel()
                     preloadJob = nextScope.launch {
                         val valid = AudioProbe.inspect(context, prepared)?.format?.let { it != "未知" } == true
                         if (valid && finalPredictionKey == key && preloadedTrack == prepared) {
@@ -1135,6 +1265,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                 }
             }
         }
+        if (active != null) scheduleBrushSecond(active)
         tickTransition()
     }
 

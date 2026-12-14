@@ -350,7 +350,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                                 PlayerHeader(song,user,bitmap,expanded=true,coverSize=side,backdrop=backdrop,
                                     onDismiss=onDismiss,modifier=Modifier.fillMaxWidth(),onArtistClick=onArtistClick,
                                     onArtworkBoundsChanged=onArtworkBoundsChanged,hideArtwork=false)
-                                PlayerSourceSpeedRow(player,backdrop){sourceInspector=true}
+                                PlayerSourceSpeedRow(player, backdrop, user){sourceInspector=true}
                                 PlayerControls(player,backdrop,compact=true)
                                 PlayerPaneButtons(pane,{pane=it},{desktopDialog=true},{sleepDialog=true},
                                     player.sleepDeadline>0L,backdrop,compact=true)
@@ -384,7 +384,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                             modifier = Modifier.fillMaxWidth().clickable { onArtistClick(song) },
                             style = AppTypography.caption1, color = playerTextColor(.75f),
                             textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        PlayerSourceSpeedRow(player,backdrop){sourceInspector=true}
+                        PlayerSourceSpeedRow(player, backdrop, user){sourceInspector=true}
                         PlayerControls(player,backdrop,compact=true)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                             AppIconButton(onClick = { desktopDialog = true }, backdrop = backdrop) {
@@ -401,9 +401,15 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                 })
             } else if (landscapePlayer || horizontal) {
                 if (pureLyrics) {
-                    PlayerPaneBody(PlayerPane.LYRICS, player, user, song, renderedLines, renderedNote,
-                        { lyricRetry++ }, backdrop, bitmap, Modifier.fillMaxSize().then(railModifier),
-                        useFullStage, classicOnly = false)
+                    Box(Modifier.fillMaxSize()) {
+                        PlayerPaneBody(PlayerPane.LYRICS, player, user, song, renderedLines, renderedNote,
+                            { lyricRetry++ }, backdrop, bitmap, Modifier.fillMaxSize().then(railModifier),
+                            useFullStage, classicOnly = false)
+                        Box(Modifier.align(Alignment.TopEnd)) {
+                            PlayerPlainAction("恢复播放控件", "arrow.down.right.and.arrow.up.left",
+                                { pureLyrics = false }, 22.dp)
+                        }
+                    }
                 } else {
                     Column(Modifier.fillMaxSize().padding(vertical = 4.dp)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -421,7 +427,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                             PlayerPlainAction(if (user.isFavorite(song)) "取消收藏" else "收藏",
                                 if (user.isFavorite(song)) "heart.fill" else "heart", { user.addFavorite(song) }, 24.dp)
                             PlayerPlainAction("歌词设置", "gearshape", { lyricSettingsDialog = true }, 22.dp)
-                            PlayerPlainAction("纯净歌词（返回键退出）", "arrow.up.left.and.arrow.down.right",
+                            PlayerPlainAction("纯净歌词", "arrow.up.left.and.arrow.down.right",
                                 { pane = PlayerPane.LYRICS; pureLyrics = true }, 22.dp)
                         }
                         PlayerPaneBody(if (pane == PlayerPane.QUEUE) pane else PlayerPane.LYRICS,
@@ -433,10 +439,10 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                                 if (player.playing) SfSymbol.PauseFilled.systemName else SfSymbol.PlayFilled.systemName,
                                 player::toggle, 30.dp)
                             PlayerPlainAction("下一曲", SfSymbol.ForwardFilled.systemName, { player.skip(1) }, 25.dp)
-                            Box(Modifier.weight(1f).padding(horizontal = 6.dp)) {
-                                PlayerSeekControls(player, backdrop, emptyList())
+                            Box(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                PlayerSeekControls(player, backdrop, emptyList(), compact = true)
                             }
-                            PlayerPlainAction("歌词", "text.alignleft", { pane = PlayerPane.LYRICS }, 21.dp)
+                            PlayerPlainAction("睡眠定时", "timer", { sleepDialog = true }, 21.dp)
                             PlayerPlainAction("播放列表", "music.note.list",
                                 { pane = if (pane == PlayerPane.QUEUE) PlayerPane.LYRICS else PlayerPane.QUEUE }, 21.dp)
                             PlayerPlainAction("桌面歌词", "desktopcomputer", { desktopDialog = true }, 21.dp)
@@ -444,8 +450,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                         if (availableWidth >= 630.dp) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween) {
-                                PlayerSourceSpeedRow(player, backdrop) { sourceInspector = true }
-                                PlayerPlainAction("睡眠定时", "timer", { sleepDialog = true }, 20.dp)
+                                PlayerSourceSpeedRow(player, backdrop, user) { sourceInspector = true }
                             }
                         }
                     }
@@ -464,7 +469,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                         { lyricRetry++ }, backdrop, bitmap,
                             Modifier.weight(1f).fillMaxWidth().then(railModifier), useFullStage,
                             classicOnly = false)
-                    PlayerSourceSpeedRow(player, backdrop) { sourceInspector = true }
+                    PlayerSourceSpeedRow(player, backdrop, user) { sourceInspector = true }
                     PlayerControls(player, backdrop, compact = small)
                     PlayerPaneButtons(pane, { pane = it }, { desktopDialog = true }, { sleepDialog = true },
                             player.sleepDeadline > 0L, backdrop, compact = small)
@@ -1208,6 +1213,18 @@ private fun AppleMusicTimedInk(line: LyricLine, position: State<Int>?, active: B
 private fun QueuePane(player: AudioPlayer, backdrop: Backdrop) {
     val queue = player.upcoming()
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val darkModes = playerTextColor().luminance() >= .5f
+        val modeInk = if (darkModes) Color(0xFFF2F2F4) else Color(0xFF232328)
+        val modeSecondary = if (darkModes) Color(0xFFE0E0E4) else Color(0xFF414149)
+        val modeSurface = if (darkModes) Color(0xFF202024) else Color(0xFFF1F1F4)
+        val modeSelected = if (darkModes) Color(0xFF42434B) else Color.White
+        val modeColors = LocalGlassColors.current.copy(isDark = darkModes, content = modeInk,
+            secondaryContent = modeSecondary, container = modeSurface,
+            elevatedBackground = modeSurface, prominentContainer = modeSelected)
+        CompositionLocalProvider(LocalGlassColors provides modeColors,
+            LocalGlassAppearance provides LocalGlassAppearance.current.copy(
+                liquidGlassEnabled = false, reduceTransparency = true),
+            LocalPlaybackSegmentColors provides PlaybackSegmentPalette(modeSurface, modeSelected, modeInk, modeSecondary)) {
         AppSegmentedControl(
             items = PlaybackMode.entries.map { it to it.label }, selected = player.mode,
             onSelected = player::setMode, backdrop = backdrop, height = 40.dp, modifier = Modifier.fillMaxWidth(),
@@ -1215,16 +1232,17 @@ private fun QueuePane(player: AudioPlayer, backdrop: Backdrop) {
                 Row(verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     AppIcon(value.symbol, value.label,
-                        tint = if (selected) playerTextColor() else playerTextColor(.65f), size = 17.dp)
+                        tint = if (selected) modeInk else modeSecondary, size = 17.dp)
                     Text(when (value) {
                         PlaybackMode.ORDER -> "顺序"
                         PlaybackMode.SHUFFLE -> "随机"
                         PlaybackMode.REPEAT_ALL -> "列表"
                         PlaybackMode.REPEAT_ONE -> "单曲"
                     }, fontSize = 11.sp,
-                        color = if (selected) playerTextColor() else playerTextColor(.78f))
+                        color = if (selected) modeInk else modeSecondary)
                 }
             })
+        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("继续播放", style = AppTypography.headline, color = playerTextColor(), modifier = Modifier.weight(1f))
             Text("${queue.size} 首", style = AppTypography.caption1, color = playerTextColor(.65f))
@@ -1286,7 +1304,7 @@ private fun PlayerControls(player: AudioPlayer, backdrop: Backdrop, compact: Boo
 }
 
 @Composable
-private fun PlayerSeekControls(player: AudioPlayer, backdrop: Backdrop, chorusSegments: List<ChorusSegment>) {
+private fun PlayerSeekControls(player: AudioPlayer, backdrop: Backdrop, chorusSegments: List<ChorusSegment>, compact: Boolean = false) {
     val duration = player.duration
     var pendingSeek by remember(duration > 0) { mutableStateOf<Float?>(null) }
     val position = pendingSeek?.let { (it * duration).roundToInt() } ?: player.position
@@ -1297,7 +1315,9 @@ private fun PlayerSeekControls(player: AudioPlayer, backdrop: Backdrop, chorusSe
     val seekTrack = Color(0xFF92929B)
     // Preserve the native slider and add a subtle local veil even over a self-painted stage.
     val seekSurface = LocalBrushControlColors.current?.surface ?: Color(0xFF202024).copy(alpha = .9f)
-    Box(Modifier.fillMaxWidth().background(seekSurface, RoundedCornerShape(18.dp))) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+    Box(Modifier.fillMaxWidth(if (compact) .84f else 1f)
+        .background(seekSurface, RoundedCornerShape(18.dp))) {
         if (LocalColorOsFluidStyle.current) {
             IntentSlider(
                 value = ratio,
@@ -1308,7 +1328,7 @@ private fun PlayerSeekControls(player: AudioPlayer, backdrop: Backdrop, chorusSe
                 materialBackdrop = false,
                 playbackState = if (player.playing) IntentSliderPlaybackState.Playing
                     else IntentSliderPlaybackState.Paused,
-                size = IntentSliderSize.Large,
+                size = if (compact) IntentSliderSize.Small else IntentSliderSize.Large,
                 colors = IntentSliderDefaults.intentSliderColors(backgroundColor = seekTrack,
                     progressColor = seekInk, secondaryProgressColor = seekTrack,
                     thumbColor = seekInk),
@@ -1333,9 +1353,13 @@ private fun PlayerSeekControls(player: AudioPlayer, backdrop: Backdrop, chorusSe
         if (chorusSegments.isNotEmpty()) ChorusProgressHighlights(
             chorusSegments, duration.toLong(), ratio, modifier = Modifier.align(Alignment.Center))
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(timeString(position), style = AppTypography.caption2, color = playerTextColor(.64f))
-        Text(timeString(duration), style = AppTypography.caption2, color = playerTextColor(.64f))
+    Row(Modifier.fillMaxWidth().padding(top = if (compact) 2.dp else 0.dp),
+        horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(timeString(position), style = AppTypography.caption2, color = playerTextColor(.82f),
+            maxLines = 1)
+        Text(timeString(duration), style = AppTypography.caption2, color = playerTextColor(.82f),
+            maxLines = 1)
+    }
     }
 }
 

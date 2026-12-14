@@ -129,7 +129,7 @@ internal fun BrushScreen(
         }?.let { vault.sessionCookie(MusicAccountProvider.QQ) }
         else -> null
     }
-    val accountKey = cookie?.hashCode() ?: 0
+    val accountKey = remember(cookie) { accountScopeKey(cookie) }
     val foreground = MusicRuntime.isForeground
     val scope = rememberCoroutineScope()
     val feedback = rememberTapFeedback()
@@ -260,13 +260,7 @@ internal fun BrushScreen(
                         AppButton(size = GlasmioButtonSize.Small, sampleBackdrop = false,
                             onClick = { modeDialog = true }) { Text("模式选择", color = artworkColors.top.content) }
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (source == BrushSource.DAILY.key) "${platform.title} · 每日推荐"
-                        else chosen?.name ?: BrushSource.entries.firstOrNull { it.key == source }?.label.orEmpty(),
-                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                            .background(artworkColors.top.surface).padding(horizontal = 8.dp, vertical = 5.dp),
-                        style = AppTypography.caption1, color = artworkColors.top.content,
-                        textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.weight(1f))
                     CompositionLocalProvider(LocalBrushControlColors provides artworkColors.top) {
                         AppIconButton(onClick = { animationDialog = true }, size = 40.dp, sampleBackdrop = false) {
                             AppIcon("gearshape", "刷歌歌词动画设置", tint = artworkColors.top.content)
@@ -359,9 +353,6 @@ internal fun BrushScreen(
                                     if (player.queueOriginTrack?.sameSong(track) == true) player.toggle()
                                     else player.requestTrack(track)
                                 },
-                                onNext = {
-                                    if (index < tracks.lastIndex) scope.launch { pager.animateScrollToPage(index + 1) }
-                                },
                                 onFavorite = {
                                     if (user.isFavorite(track)) user.removeFavorite(track) else user.addFavorite(track)
                                 },
@@ -369,13 +360,11 @@ internal fun BrushScreen(
                                 lyricInk = fallback.content, onArtist = { onOpenArtist(displayTrack) },
                                 onAlbum = { displayTrack.albumReference()?.let(onOpenAlbum) })
                         }
-                        CompositionLocalProvider(LocalBrushControlColors provides artworkColors.bottom) {
+                        if (loadingMoreFeed || (nearEnd && feed.hasMore && (qishuiFeedSession != null || chosen != null)) ||
+                            feed.note.isNotBlank()) CompositionLocalProvider(LocalBrushControlColors provides artworkColors.bottom) {
                             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                                 .background(artworkColors.bottom.surface).padding(horizontal = 8.dp, vertical = 4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("${pager.currentPage + 1} / ${tracks.size} · 上下滑动切歌",
-                                    style = AppTypography.caption2, textAlign = TextAlign.Center,
-                                    color = artworkColors.bottom.content)
                                 if (loadingMoreFeed) Text("正在获取更多推荐…", style = AppTypography.caption2,
                                     color = artworkColors.bottom.content)
                                 else if (nearEnd && feed.hasMore && (qishuiFeedSession != null || chosen != null))
@@ -498,7 +487,6 @@ private fun BrushHero(
     onLyricBoundsChanged: ((Rect) -> Unit)?,
     playing: Boolean,
     onPlay: () -> Unit,
-    onNext: () -> Unit,
     onFavorite: () -> Unit,
     favorite: Boolean,
     controlColors: BrushControlColors,
@@ -547,13 +535,13 @@ private fun BrushHero(
                     style = AppTypography.footnote)
             }
             BrushSeekBar(song, player, controlColors, enabled = showLyrics)
-            BrushControls(playing, favorite, onPlay, onNext, onFavorite, controlColors)
+            BrushControls(song, user, playing, favorite, onPlay, onFavorite, controlColors)
         }
     }
 }
 
 @Composable
-private fun BrushControls(playing: Boolean, favorite: Boolean, onPlay: () -> Unit, onNext: () -> Unit,
+private fun BrushControls(song: MusicTrack, user: UserData, playing: Boolean, favorite: Boolean, onPlay: () -> Unit,
                           onFavorite: () -> Unit, colors: BrushControlColors) {
     CompositionLocalProvider(LocalBrushControlColors provides colors) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
@@ -563,18 +551,16 @@ private fun BrushControls(playing: Boolean, favorite: Boolean, onPlay: () -> Uni
                     modifier = if (favorite) Modifier.background(colors.favorite.copy(alpha = .10f), RoundedCornerShape(20.dp)) else Modifier,
                     tint = if (favorite) colors.favorite else Color.White.copy(alpha = .7f), size = 21.dp)
             }
-            AppButton(onClick = onPlay, modifier = Modifier.weight(1f, fill = false),
+            AppButton(onClick = onPlay, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 emphasis = GlassEmphasis.Prominent, size = GlasmioButtonSize.Large,
                 sampleBackdrop = false) {
                 AppIcon(if (playing) SfSymbol.PauseFilled else SfSymbol.PlayFilled,
                     if (playing) "暂停" else "播放", tint = Color.White.copy(alpha = .9f), size = 18.dp)
                 Spacer(Modifier.width(7.dp))
-                Text(if (playing) "暂停" else "播放", modifier = Modifier.weight(1f, fill = false),
+                Text(if (playing) "暂停" else "播放",
                     color = colors.content, softWrap = true, textAlign = TextAlign.Center)
             }
-            AppIconButton(onClick = onNext, size = 48.dp, sampleBackdrop = false) {
-                AppIcon("forward.end.fill", "下一首", tint = Color.White.copy(alpha = .9f), size = 20.dp)
-            }
+            PlayerDownloadAction(song, user, size = 48.dp)
         }
     }
 }

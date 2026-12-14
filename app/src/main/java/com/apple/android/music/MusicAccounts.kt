@@ -38,6 +38,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -86,6 +87,13 @@ internal class MusicAccountVault(private val context: Context) {
     private var unreadablePayload: String? = null
     private var unreadableAlias: String? = null
     private val records = mutableMapOf<MusicAccountProvider, Record>()
+    // Inactive credentials are never published to provider clients. They are encrypted
+    // in the same atomic document as the active records, keyed by provider and verified ID.
+    private val inactive = mutableMapOf<Pair<MusicAccountProvider, String>, Record>()
+    private val inactiveState = mutableStateMapOf<MusicAccountProvider, List<NeteaseAccountProfile>>()
+    private val maxAccountsPerProvider = 20
+    internal fun savedAccounts(provider: MusicAccountProvider): List<NeteaseAccountProfile> =
+        inactiveState[provider].orEmpty()
     private var signerConfig: QishuiSignerConfig? = null
     private var signerActive by mutableStateOf(false)
     private class Record(val cookie: String, val enabled: Boolean, val label: String,
@@ -97,11 +105,10 @@ internal class MusicAccountVault(private val context: Context) {
     var qishuiLibrary by mutableStateOf(NeteaseAccountLibrary())
         private set
     private val additionalLibraries = mutableStateMapOf<MusicAccountProvider, NeteaseAccountLibrary>()
-    val combinedLibrary: NeteaseAccountLibrary
-        get() {
+    val combinedLibrary: NeteaseAccountLibrary by derivedStateOf {
             val snapshots = listOf(MusicAccountProvider.NETEASE to neteaseLibrary,
                 MusicAccountProvider.QISHUI to qishuiLibrary) + additionalLibraries.entries.map { it.key to it.value }
-            return NeteaseAccountLibrary(
+            NeteaseAccountLibrary(
                 snapshots.flatMap { it.second.playlists }.distinctBy { "${it.platform.key}:${it.id}" },
                 snapshots.flatMap { it.second.history }.distinctBy {
                     "${it.track.platform.key}:${it.track.id}:${it.playedAtMs}"
@@ -121,6 +128,8 @@ internal class MusicAccountVault(private val context: Context) {
         internal fun signerFor(cookie: String): QishuiSignerSession? =
             activeSigner?.takeIf { it.cookie == cookie && activeQishuiCookie == cookie }
         @Volatile private var additionalCredentials: Map<MusicAccountProvider, String> = emptyMap()
+        @Volatile internal var sessionRevision: Long = 0L
+            private set
         internal fun qishuiSession(): String? = activeQishuiCookie
         internal fun verifiedSession(provider: MusicAccountProvider): String? =
             if (provider == MusicAccountProvider.QISHUI) activeQishuiCookie else additionalCredentials[provider]
@@ -138,21 +147,80 @@ internal class MusicAccountVault(private val context: Context) {
         state[provider] ?: MusicAccountSummary(provider, false, false, "未登录")
     }
 
+    /** Only verified accounts can be archived/switchable. Re-login to the same ID
+     * replaces its credential instead of creating a duplicate. */
+    private fun installRecord(provider: MusicAccountProvider, next: Record,
+        nextSigner: QishuiSignerConfig? = signerConfig) {
+        val id = next.profile?.id?.takeIf { it.isNotBlank() && it != "0" }
+            ?: throw AccountLoginError("平台未返回有效账号标识")
+        val previous = records[provider]
+        val oldInactive = inactive.toMap()
+        val oldSigner = signerConfig
+        val previousId = previous?.profile?.id
+        try {
+            val planned = AccountArchivePolicy.plan(inactive, provider, previous, previousId,
+                id, maxAccountsPerProvider)
+            inactive.clear(); inactive.putAll(planned)
+            records[provider] = next
+            signerConfig = nextSigner
+            persist()
+        } catch (error: Exception) {
+            inactive.clear(); inactive.putAll(oldInactive)
+            if (previous == null) records.remove(provider) else records[provider] = previous
+            signerConfig = oldSigner
+            publish()
+            throw error
+        }
+        if (previousId != id) {
+            clearLibrary(provider)
+            if (provider == MusicAccountProvider.QISHUI)
+                QishuiProvider.setReportingEnabled(context, false)
+            MusicRuntime.onAccountSessionChanged(provider)
+        }
+    }
+
+    private fun clearLibrary(provider: MusicAccountProvider) {
+        when (provider) {
+            MusicAccountProvider.NETEASE -> neteaseLibrary = NeteaseAccountLibrary()
+            MusicAccountProvider.QISHUI -> qishuiLibrary = NeteaseAccountLibrary()
+            else -> additionalLibraries.remove(provider)
+        }
+    }
+
+    fun switchAccount(provider: MusicAccountProvider, id: String) {
+        val saved = inactive[provider to id] ?: return
+        // Signer/reporting consent is never inherited across users.
+        installRecord(provider, saved.withEnabled(true),
+            if (provider == MusicAccountProvider.QISHUI) null else signerConfig)
+    }
+
+    fun removeSavedAccount(provider: MusicAccountProvider, id: String) {
+        val key = provider to id
+        val previous = inactive.remove(key) ?: return
+        try { persist() } catch (error: Exception) {
+            inactive[key] = previous
+            publish()
+            throw error
+        }
+    }
+
     fun isEnabled(provider: MusicAccountProvider): Boolean = records[provider]?.enabled == true
     fun sessionCookie(provider: MusicAccountProvider): String? =
         records[provider]?.takeIf { it.enabled }?.cookie
 
     fun setEnabled(provider: MusicAccountProvider, enabled: Boolean) {
         val existing = records[provider] ?: return
+        if (existing.enabled == enabled) return
         records[provider] = existing.withEnabled(enabled)
-        if (provider == MusicAccountProvider.NETEASE && !enabled) neteaseLibrary = NeteaseAccountLibrary()
-        if (provider == MusicAccountProvider.QISHUI && !enabled) qishuiLibrary = NeteaseAccountLibrary()
-        if (!enabled) additionalLibraries.remove(provider)
         try { persist() } catch (error: Exception) {
             records[provider] = existing
             publish()
             throw error
         }
+        if (!enabled) clearLibrary(provider)
+        if (provider == MusicAccountProvider.QISHUI && !enabled)
+            QishuiProvider.setReportingEnabled(context, false)
+        MusicRuntime.onAccountSessionChanged(provider)
     }
 
     fun remove(provider: MusicAccountProvider) {
@@ -165,9 +233,10 @@ internal class MusicAccountVault(private val context: Context) {
             publish()
             throw error
         }
-        if (provider == MusicAccountProvider.NETEASE) neteaseLibrary = NeteaseAccountLibrary()
-        if (provider == MusicAccountProvider.QISHUI) qishuiLibrary = NeteaseAccountLibrary()
-        additionalLibraries.remove(provider)
+        clearLibrary(provider)
+        if (provider == MusicAccountProvider.QISHUI)
+            QishuiProvider.setReportingEnabled(context, false)
+        MusicRuntime.onAccountSessionChanged(provider)
     }
 
     fun signerEndpoint(): String = signerConfig?.endpoint ?: QishuiSignerConfig.PUBLIC_ENDPOINT
@@ -217,7 +286,9 @@ internal class MusicAccountVault(private val context: Context) {
     fun setQishuiReportingEnabled(enabled: Boolean) = QishuiProvider.setReportingEnabled(context, enabled)
 
     fun resetQishuiLoginDevice(): Boolean {
-        // Remove the old account before changing the device identity; never mix old credentials and new identity.
+        // A device reset is global to this provider; never silently invalidate saved users.
+        if (savedAccounts(MusicAccountProvider.QISHUI).isNotEmpty())
+            throw AccountLoginError("请先删除其他已保存的汽水账号，再重置登录设备")
         remove(MusicAccountProvider.QISHUI)
         return QishuiProvider.resetLoginDevice(context)
     }
@@ -226,14 +297,7 @@ internal class MusicAccountVault(private val context: Context) {
         require(cookie.split(';').any { it.trim().startsWith("MUSIC_U=") && it.substringAfter('=').isNotBlank() })
         require(cookie.length <= 40_000 && !cookie.contains('\n') && !cookie.contains('\r'))
         val provider = MusicAccountProvider.NETEASE
-        val previous = records[provider]
-        records[provider] = Record(cookie, true, profile.nickname.ifBlank { "已验证账号" }, profile)
-        try { persist() } catch (error: Exception) {
-            if (previous == null) records.remove(provider) else records[provider] = previous
-            publish()
-            throw error
-        }
-        if (previous?.profile?.id != profile.id) neteaseLibrary = NeteaseAccountLibrary()
+        installRecord(provider, Record(cookie, true, profile.nickname.ifBlank { "已验证账号" }, profile))
     }
 
     /** Sync metadata and history separately; a failed history call must not erase playlists.
@@ -259,6 +323,10 @@ internal class MusicAccountVault(private val context: Context) {
             catch (_: Exception) { null }
         currentCoroutineContext().ensureActive()
         if (records[provider] !== previous || !previous.enabled) return
+        if (previous.profile != null && previous.profile.id != profile.id) {
+            neteaseLibrary = NeteaseAccountLibrary(status = "账号身份变化，请重新登录")
+            return
+        }
         val cookie = session.authenticatedCookie()
         if (previous.profile != profile || previous.cookie != cookie) saveNeteaseAccount(cookie, profile)
         RuntimeLog.event("account.sync", "platform=wy playlists=${lists?.size ?: -1} history=${history?.size ?: -1}")
@@ -275,7 +343,6 @@ internal class MusicAccountVault(private val context: Context) {
                 pair.substringAfter('=', "").isNotBlank()
         })
         val provider = MusicAccountProvider.QISHUI
-        val previous = records[provider]
         val previousSigner = signerConfig
         // The account holder's affirmative login choice covers the default signer;
         // never silently enable it for accounts saved by earlier versions.
@@ -291,15 +358,7 @@ internal class MusicAccountVault(private val context: Context) {
                 QishuiSignerConfig(QishuiSignerConfig.PUBLIC_ENDPOINT, bundled, profile.id, device)
             }.onFailure { RuntimeLog.error("account.qishui", "optional signer configuration failed", it) }.getOrNull()
         }
-        records[provider] = Record(cookie, true, profile.nickname.ifBlank { "已验证账号" }, profile)
-        signerConfig = nextSigner
-        try { persist() } catch (error: Exception) {
-            if (previous == null) records.remove(provider) else records[provider] = previous
-            signerConfig = previousSigner
-            publish()
-            throw error
-        }
-        if (previous?.profile?.id != profile.id) qishuiLibrary = NeteaseAccountLibrary()
+        installRecord(provider, Record(cookie, true, profile.nickname.ifBlank { "已验证账号" }, profile), nextSigner)
     }
 
     suspend fun syncQishuiLibrary() {
@@ -337,14 +396,7 @@ internal class MusicAccountVault(private val context: Context) {
         require(provider in setOf(MusicAccountProvider.QQ, MusicAccountProvider.KUGOU))
         require(credential.length <= 40_000 && !credential.contains('\n') && !credential.contains('\r'))
         require(profile.id.isNotBlank() && profile.id != "0")
-        val previous = records[provider]
-        records[provider] = Record(credential, true, profile.nickname.ifBlank { "已验证账号" }, profile)
-        try { persist() } catch (error: Exception) {
-            if (previous == null) records.remove(provider) else records[provider] = previous
-            publish()
-            throw error
-        }
-        if (previous?.profile?.id != profile.id) additionalLibraries.remove(provider)
+        installRecord(provider, Record(credential, true, profile.nickname.ifBlank { "已验证账号" }, profile))
     }
 
     suspend fun syncAdditionalLibrary(provider: MusicAccountProvider) {
@@ -439,8 +491,19 @@ internal class MusicAccountVault(private val context: Context) {
                 records[provider] = Record(cookie, item.optBoolean("enabled"),
                     profile?.nickname?.ifBlank { "已验证账号" } ?: "已保存登录态，待验证", profile)
             }
+            val saved = json.optJSONArray("inactive_accounts") ?: JSONArray()
+            for (index in 0 until minOf(saved.length(), maxAccountsPerProvider * MusicAccountProvider.entries.size)) {
+                val item = saved.optJSONObject(index) ?: continue
+                val provider = MusicAccountProvider.entries.firstOrNull { it.id == item.optString("provider") } ?: continue
+                val cookie = item.optString("cookie").takeIf { it.isNotBlank() && it.length <= 40_000 } ?: continue
+                val profile = item.optJSONObject("profile")?.let(NeteaseAccountProfile::fromJson) ?: continue
+                if (profile.id.isBlank() || profile.id == "0" || records[provider]?.profile?.id == profile.id) continue
+                if (inactive.keys.count { it.first == provider } >= maxAccountsPerProvider) continue
+                inactive[provider to profile.id] = Record(cookie, false, profile.nickname, profile)
+            }
         }.onFailure { error ->
             records.clear()
+            inactive.clear()
             signerConfig = null
             // A restore to another device, a transient provider error, or invalidated
             // key must not silently erase all previously saved platform accounts.
@@ -458,7 +521,12 @@ internal class MusicAccountVault(private val context: Context) {
                 .put("provider", provider.id).put("cookie", record.cookie).put("enabled", record.enabled)
                 .put("profile", record.profile?.json())) }
         }
-        val document = JSONObject().put("accounts", list)
+        val saved = JSONArray().apply {
+            inactive.forEach { (identity, record) -> put(JSONObject()
+                .put("provider", identity.first.id).put("cookie", record.cookie)
+                .put("profile", record.profile?.json())) }
+        }
+        val document = JSONObject().put("accounts", list).put("inactive_accounts", saved)
         signerConfig?.let {
             document.put("qishui_signer", JSONObject().put("endpoint", it.endpoint)
                 .put("token", it.token).put("owner", it.ownerId).put("device", it.deviceId))
@@ -490,6 +558,8 @@ internal class MusicAccountVault(private val context: Context) {
     }
 
     private fun publish() {
+        val previousQishui = activeQishuiCookie
+        val previousAdditional = additionalCredentials
         activeQishuiCookie = records[MusicAccountProvider.QISHUI]?.takeIf {
             it.enabled && it.profile != null
         }?.cookie
@@ -511,8 +581,12 @@ internal class MusicAccountVault(private val context: Context) {
             provider in setOf(MusicAccountProvider.QQ, MusicAccountProvider.KUGOU, MusicAccountProvider.NETEASE) &&
                 record.enabled && record.profile != null
         }.mapValues { it.value.cookie }
+        if (previousQishui != activeQishuiCookie || previousAdditional != additionalCredentials)
+            sessionRevision++
         state.clear()
         MusicAccountProvider.entries.forEach { provider ->
+            inactiveState[provider] = inactive.entries.asSequence()
+                .filter { it.key.first == provider }.mapNotNull { it.value.profile }.toList()
             val saved = records[provider]
             state[provider] = MusicAccountSummary(provider, saved?.enabled == true,
                 saved != null, saved?.label ?: "未登录", saved?.profile)
@@ -528,9 +602,8 @@ internal fun AccountSettingsScreen(
     collapse: () -> Float,
 ) {
     var loginProvider by remember { mutableStateOf<MusicAccountProvider?>(null) }
-    var cookieProvider by remember { mutableStateOf<MusicAccountProvider?>(null) }
-    var phoneProvider by remember { mutableStateOf<MusicAccountProvider?>(null) }
-    var passwordMode by remember { mutableStateOf(false) }
+    var loginMethod by remember { mutableStateOf("扫码") }
+    var removeSaved by remember { mutableStateOf<Pair<MusicAccountProvider, NeteaseAccountProfile>?>(null) }
     var qishuiSignerChoice by remember { mutableStateOf<Boolean?>(null) }
     var showWelfare by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
@@ -546,7 +619,6 @@ internal fun AccountSettingsScreen(
     LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding,
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { LargeTitle("账号设置", collapse) }
-        item { InfoNote("网易云、QQ、酷狗、汽水支持应用内扫码；网易云、QQ、酷狗支持 Cookie 登录。QQ、酷狗另支持手机号验证码登录，酷狗支持账号密码；遇到平台安全验证时请使用官方 App 或扫码。验证后由 Android Keystore 加密保存。") }
         items(accounts, key = { it.provider.id }) { account ->
             val profile = account.neteaseProfile
             val accountPlatform = when (account.provider) {
@@ -582,9 +654,10 @@ internal fun AccountSettingsScreen(
                             modifier = if (stacked) Modifier.fillMaxWidth() else Modifier.widthIn(max = maxWidth * .38f),
                             onClick = {
                                 if (account.provider == MusicAccountProvider.QISHUI) qishuiSignerChoice = null
+                                loginMethod = "扫码"
                                 loginProvider = account.provider
                             }) {
-                            Text(if (account.hasSession) "重新登录" else "扫码登录",
+                            Text(if (account.hasSession) "添加账号" else "登录账号",
                                 textAlign = TextAlign.Center, softWrap = true)
                         }
                     }
@@ -600,12 +673,28 @@ internal fun AccountSettingsScreen(
                 AppSwitchPreference(title = { Text("启用${account.provider.title}账号", softWrap = true) },
                     checked = account.enabled, isEnabled = account.hasSession,
                     onCheckedChange = { vault.setEnabled(account.provider, it) })
-                if (account.provider != MusicAccountProvider.QISHUI)
-                    AppListRow("Cookie 登录", onClick = { cookieProvider = account.provider })
-                if (account.provider == MusicAccountProvider.QQ || account.provider == MusicAccountProvider.KUGOU)
-                    AppListRow("手机号验证码登录", onClick = { passwordMode = false; phoneProvider = account.provider })
-                if (account.provider == MusicAccountProvider.KUGOU)
-                    AppListRow("账号密码登录", onClick = { passwordMode = true; phoneProvider = account.provider })
+                if (profile != null) AppListRow("当前账号",
+                    subtitle = "${profile.nickname} · ID 尾号 ${profile.id.takeLast(4)}",
+                    detail = if (account.enabled) "使用中" else "已停用", showDisclosure = false)
+                for (saved in vault.savedAccounts(account.provider)) {
+                    AppListRow(saved.nickname.ifBlank { account.provider.title },
+                        subtitle = "已保存账号 · ID 尾号 ${saved.id.takeLast(4)}",
+                        leading = { Artwork(saved.avatar, accountPlatform, saved.nickname, Modifier.size(36.dp)) },
+                        onClick = {
+                            notice = try {
+                                vault.switchAccount(account.provider, saved.id)
+                                qishuiReportEnabled = vault.qishuiReportingEnabled()
+                                "已切换${account.provider.title}账号"
+                            } catch (_: Exception) { "账号切换失败，请重试" }
+                        },
+                        trailing = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("切换", style = AppTypography.caption1)
+                                AppIconButton(onClick = { removeSaved = account.provider to saved },
+                                    size = 40.dp, sampleBackdrop = false) { AppIcon("trash", "删除已保存账号", size = 18.dp) }
+                            }
+                        }, showDisclosure = false)
+                }
                 if (account.provider == MusicAccountProvider.QISHUI) {
                     AppListRow("汽水天天送会员", subtitle = "查看平台活动状态及领取资格",
                         onClick = { showWelfare = true })
@@ -634,17 +723,19 @@ internal fun AccountSettingsScreen(
                 }
             }
         }
-        item { InfoNote("汽水登录若触发额外安全验证，请按平台官方提示完成；整曲及会员音质必须由平台认可的播放授权链路提供。") }
         if (vault.combinedLibrary.status.isNotBlank()) item { InfoNote(vault.combinedLibrary.status) }
         if (notice.isNotBlank()) item { InfoNote(notice) }
     }
-    phoneProvider?.let { provider ->
-        PhoneCredentialDialog(provider, vault, passwordMode,
-            onSaved = { notice = it; phoneProvider = null }, onClose = { phoneProvider = null })
-    }
-    cookieProvider?.let { provider ->
-        CookieAccountDialog(provider, vault, onSaved = { notice = it; cookieProvider = null },
-            onClose = { cookieProvider = null })
+    removeSaved?.let { (provider, profile) ->
+        AppAlertDialog(onDismissRequest = { removeSaved = null }, title = "删除已保存账号",
+            message = "仅删除 ${profile.nickname} 的本机登录态，不影响当前活动账号。") {
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                notice = try { vault.removeSavedAccount(provider, profile.id); "已删除保存的账号" }
+                    catch (_: Exception) { "删除失败，请重试" }
+                removeSaved = null
+            }) { Text("确认删除") }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { removeSaved = null }) { Text("取消") }
+        }
     }
     if (showWelfare) QishuiWelfareDialog { showWelfare = false }
     if (showSignerInfo) {
@@ -721,8 +812,25 @@ internal fun AccountSettingsScreen(
         }
     }
     loginProvider?.let { provider ->
-        if (provider == MusicAccountProvider.NETEASE) NeteaseQRLoginDialog(vault,
-            onSaved = { notice = it; loginProvider = null }, onClose = { loginProvider = null })
+        val selector: @Composable () -> Unit = {
+            AccountLoginMethodSelector(provider, loginMethod) { loginMethod = it }
+        }
+        val saved: (String) -> Unit = {
+            notice = it
+            loginProvider = null
+            qishuiReportEnabled = vault.qishuiReportingEnabled()
+        }
+        val closed: () -> Unit = { loginProvider = null }
+        if (loginMethod == "Cookie" && provider != MusicAccountProvider.QISHUI) {
+            CookieAccountDialog(provider, vault, onSaved = saved, onClose = closed, methodSelector = selector)
+        } else if (loginMethod in setOf("短信", "密码") &&
+            provider in setOf(MusicAccountProvider.QQ, MusicAccountProvider.KUGOU)) {
+            androidx.compose.runtime.key(provider, loginMethod) {
+                PhoneCredentialDialog(provider, vault, loginMethod == "密码",
+                    onSaved = saved, onClose = closed, methodSelector = selector)
+            }
+        } else if (provider == MusicAccountProvider.NETEASE) NeteaseQRLoginDialog(vault,
+            onSaved = saved, onClose = closed, methodSelector = selector)
         else if (provider == MusicAccountProvider.QISHUI) {
             val choice = qishuiSignerChoice
             if (choice == null) {
@@ -740,18 +848,32 @@ internal fun AccountSettingsScreen(
                     }
                 }
             } else QishuiQRLoginDialog(vault, enableDefaultSigner = choice,
-                onSaved = { notice = it; loginProvider = null; qishuiSignerChoice = null },
+                onSaved = { saved(it); qishuiSignerChoice = null },
                 onClose = { loginProvider = null; qishuiSignerChoice = null })
         }
         else if (provider == MusicAccountProvider.QQ || provider == MusicAccountProvider.KUGOU)
-            AdditionalNativeQRDialog(provider, vault, onSaved = { notice = it; loginProvider = null },
-                onClose = { loginProvider = null })
+            AdditionalNativeQRDialog(provider, vault, onSaved = saved,
+                onClose = closed, methodSelector = selector)
 
     }
 }
 
 @Composable
-private fun NeteaseQRLoginDialog(vault: MusicAccountVault, onSaved: (String) -> Unit, onClose: () -> Unit) {
+private fun AccountLoginMethodSelector(provider: MusicAccountProvider, selected: String,
+    onSelected: (String) -> Unit) {
+    val choices = when (provider) {
+        MusicAccountProvider.NETEASE -> listOf("扫码", "Cookie")
+        MusicAccountProvider.QQ -> listOf("扫码", "短信", "Cookie")
+        MusicAccountProvider.KUGOU -> listOf("扫码", "短信", "密码", "Cookie")
+        MusicAccountProvider.QISHUI -> listOf("扫码")
+    }
+    if (choices.size > 1) AppSegmentedControl(choices.map { it to it },
+        selected = selected, onSelected = onSelected, height = 40.dp)
+}
+
+@Composable
+private fun NeteaseQRLoginDialog(vault: MusicAccountVault, onSaved: (String) -> Unit, onClose: () -> Unit,
+    methodSelector: @Composable () -> Unit = {}) {
     val context = LocalContext.current.applicationContext
     var generation by remember { mutableIntStateOf(0) }
     var image by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
@@ -803,6 +925,7 @@ private fun NeteaseQRLoginDialog(vault: MusicAccountVault, onSaved: (String) -> 
     AppAlertDialog(onDismissRequest = onClose, title = "网易云音乐扫码登录") {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            methodSelector()
             image?.let { Image(it.asImageBitmap(), "使用网易云音乐 App 扫描的登录二维码", Modifier.size(210.dp)) }
             Text(status, style = AppTypography.subheadline)
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = { generation++ }) { Text("刷新二维码") }
@@ -1050,7 +1173,8 @@ private fun QishuiQRLoginDialog(vault: MusicAccountVault, enableDefaultSigner: B
 
 @Composable
 private fun AdditionalNativeQRDialog(provider: MusicAccountProvider, vault: MusicAccountVault,
-                                     onSaved: (String) -> Unit, onClose: () -> Unit) {
+                                     onSaved: (String) -> Unit, onClose: () -> Unit,
+                                     methodSelector: @Composable () -> Unit = {}) {
     val context = LocalContext.current
     var generation by remember { mutableIntStateOf(0) }
     var image by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
@@ -1133,6 +1257,7 @@ private fun AdditionalNativeQRDialog(provider: MusicAccountProvider, vault: Musi
     AppAlertDialog(onDismissRequest = onClose, title = "${provider.title}扫码登录") {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            methodSelector()
             if (provider == MusicAccountProvider.QQ) {
                 AppSegmentedControl(items = listOf("QQ", "微信", "QQ音乐").map { it to it },
                     selected = channel, onSelected = { channel = it })

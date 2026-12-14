@@ -73,7 +73,7 @@ check('savedCollectionKeys by derivedStateOf' in read("MusicModels.kt") and
       "indexed collection membership, bounded row-cover lookup and nonrecursive list buttons")
 check('GlassRenderPolicy.liveCapture(materialAllowed, !DebugRender.disableMaterial)' in read("MainActivity.kt") and
       'val pageCouiBlur = LocalCouiBlurEnabled.current && materialAllowed && !DebugRender.disableMaterial' in read("MainActivity.kt"),
-      "live primary glass/blur remains independent of gesture idle")
+      "primary glass visibility and independent COUI blur gate retained")
 check('FrameMetrics.DEADLINE' in read("DeveloperOverlay.kt") and
       'FrameMetrics.GPU_DURATION' in read("DeveloperOverlay.kt") and
       'FrameMetrics.LAYOUT_MEASURE_DURATION' in read("DeveloperOverlay.kt"),

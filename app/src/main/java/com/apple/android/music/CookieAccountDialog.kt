@@ -19,7 +19,8 @@ import kotlinx.coroutines.withContext
 /** Explicit import of the user's own credential. Authenticated profile verification is mandatory. */
 @Composable
 internal fun CookieAccountDialog(provider: MusicAccountProvider, vault: MusicAccountVault,
-                                 onSaved: (String) -> Unit, onClose: () -> Unit) {
+                                 onSaved: (String) -> Unit, onClose: () -> Unit,
+    methodSelector: @Composable () -> Unit = {}) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var input by remember { mutableStateOf("") }
@@ -29,6 +30,7 @@ internal fun CookieAccountDialog(provider: MusicAccountProvider, vault: MusicAcc
     AppAlertDialog(onDismissRequest = ::close, title = "${provider.title} · Cookie 登录",
         message = "仅导入你本人账号的有效 Cookie。验证成功后由 Android Keystore 加密保存，不写入日志。") {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (!busy) methodSelector()
             AppTextField(value = input, onValueChange = { if (!busy) input = it.take(40_000) },
                 placeholder = when (provider) {
                     MusicAccountProvider.NETEASE -> "MUSIC_U=…"

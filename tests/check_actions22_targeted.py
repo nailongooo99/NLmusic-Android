@@ -16,7 +16,7 @@ checks={
  "linear queue extension and exit reports": "queue.mapTo(HashSet())" in player and "REASON_EXCESSIVE_RESOURCE_USAGE" in read("CrashReportStore.kt"),
  "startup cloud refresh and timestamp": "refreshCloudAtStartup" in main and "lastSuccessWallMs" in read("RemoteSources.kt"),
  "search pending play": "queueSearchNext" in main and "playQueuedSearchNow" in player and "立即播放" in ui,
- "matching corners": "cornerRadius = 12.dp" in ui,
+ "matching corners": all(x in ui for x in ["clip(cardShape)", "edgeToEdge = true", "CardDefaults.CornerRadius", "regularCornerRadius", "cornerRadius = cardRadius"]),
  "IME material guard": "if (imeVisible) emptyBackdrop()" in main,
  "backup grant": 'getBoolean("enabled", false) && hasDirectoryPermission' in read("GlobalBackupSync.kt"),
  "login modes": "QQPhoneLogin" in read("PhoneCredentialDialog.kt") and "v9/login_by_pwd" in read("KugouCredentialLogin.kt"),

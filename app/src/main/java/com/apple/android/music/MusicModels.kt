@@ -143,7 +143,7 @@ data class MusicTrack(
 /** User-facing defaults follow the uploaded LX desktop lyrics settings, with requested sizes. */
 data class DesktopLyricPreferences(
     val enabled: Boolean = false,
-    val locked: Boolean = false,
+    val locked: Boolean = true,
     val animate: Boolean = true,
     val singleLine: Boolean = false,
     val color: String = "#07C556",
@@ -310,6 +310,18 @@ class UserData(context: Context) {
     private fun boolPreference(key: String, fallback: Boolean): Boolean =
         runCatching { prefs.getBoolean(key, fallback) }.getOrDefault(fallback)
 
+    private fun safeUiStylePreference(): String {
+        val current = stringPreference("uiStyle", "ColorOS流体")
+        val migrated = boolPreference("experimental_ios_style_migrated_v24", false)
+        val next = UiStyleMigrationPolicy.resolve(current, migrated)
+        if (!migrated) {
+            // Commit migration and marker together; never overwrite a later opt-in.
+            runCatching { prefs.edit().putString("uiStyle", next)
+                .putBoolean("experimental_ios_style_migrated_v24", true).commit() }
+        }
+        return next
+    }
+
     private fun safeGlassPreference(): Boolean {
         // An app that has repeatedly crashed during startup must not automatically enter
         // the experimental shader path on the very next clean install or upgrade.
@@ -344,7 +356,7 @@ class UserData(context: Context) {
             monetWallpaper = boolPreference("monetWallpaper", true),
             customAccent = ThemeColors.normalize(stringPreference("customAccent", "#0088FF")),
             brushBlurStrength = intPreference("brushBlurStrength", 3).coerceIn(0, 100),
-            uiStyle = stringPreference("uiStyle", "ColorOS流体")
+            uiStyle = safeUiStylePreference()
                 .takeIf { it in setOf("iOS液态玻璃", "ColorOS流体") } ?: "ColorOS流体",
             columns = intPreference("columns", 3).coerceIn(2, 4),
             homeGrid = boolPreference("homeGrid", true),
@@ -393,7 +405,7 @@ class UserData(context: Context) {
             bluetoothFullLyrics = boolPreference("bluetoothFullLyrics", false),
             desktop = DesktopLyricPreferences(
                 enabled = boolPreference("desktopLyric.enabled", false),
-                locked = boolPreference("desktopLyric.locked", false),
+                locked = boolPreference("desktopLyric.locked", true),
                 animate = boolPreference("desktopLyric.animate", true),
                 singleLine = boolPreference("desktopLyric.singleLine", false),
                 color = stringPreference("desktopLyric.color", "#07C556"),

@@ -543,6 +543,13 @@ fun Modifier.navigationLensSourceBackground(
     pressGlow: (() -> GlassPressHighlight?)? = null,
     pressGlowBounds: ((Size) -> Rect)? = null,
 ): Modifier {
+    if (!appearance.chromaticAberration && !appearance.usesBackdrop) {
+        return navigationLensSourceDropShadow(shape).drawBackdrop(
+            backdrop = emptyBackdrop(), shape = shape, effects = {},
+            highlight = null, shadow = null,
+            onDrawSurface = { drawRect(containerColor.copy(alpha = 1f)) },
+        )
+    }
     val recipe = NavigationMaterialRecipe.resolve(isDark, null)
     val sampledPressRenderer = if (Build.VERSION.SDK_INT < 36 && pressGlow != null) PressHighlightRenderer() else null
     return navigationLensSourceDropShadow(shape).drawBackdrop(
@@ -587,7 +594,7 @@ fun Modifier.navigationLensSourceBackground(
             }
         }
     },
-    highlight = { Highlight.Default },
+    highlight = if (appearance.chromaticAberration && !appearance.reduceTransparency) { { Highlight.Default } } else null,
     shadow = null,
     onDrawSurface = {
         if (appearance.usesBackdrop) {
@@ -867,7 +874,7 @@ internal fun Modifier.navigationGlassBackgroundResolved(
                 }
             }
         },
-        highlight = if (completeNativeMaterial) null else { { surfaceHighlight } },
+        highlight = if (completeNativeMaterial || !appearance.chromaticAberration || appearance.reduceTransparency) null else { { surfaceHighlight } },
         shadow = dropShadow?.let { shadow ->
             { shadow.copy(alpha = shadow.alpha * shadowAlpha.coerceIn(0f, 1f)) }
         },

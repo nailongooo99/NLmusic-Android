@@ -41,6 +41,20 @@ object MusicRuntime {
             selectSong(context, origin)
         }
     }
+    internal fun onAccountSessionChanged(provider: MusicAccountProvider) {
+        // All pending resolutions may depend on provider sessions, including alternative sources.
+        cancelPendingPlaybackForSleep()
+        pendingRequestKey = null
+        queueFill?.cancel(); queueFill = null
+        data?.brushFeedMemory?.clear()
+        val platform = when (provider) {
+            MusicAccountProvider.NETEASE -> Platform.NETEASE
+            MusicAccountProvider.QQ -> Platform.QQ
+            MusicAccountProvider.KUGOU -> Platform.KUGOU
+            MusicAccountProvider.QISHUI -> Platform.QISHUI
+        }
+        audio?.invalidateAccountPlayback(platform)
+    }
     fun onSourceRunPolicyChanged() {
         if (resolving) {
             requestGeneration++
@@ -302,7 +316,9 @@ object MusicRuntime {
             }
         if (!NextTrackPolicy.canPreload(context, settings.preloadOnMetered)) return null
         val account = if (song.platform == Platform.QISHUI) MusicAccountVault.qishuiSession() ?: return null else null
-        fun stillAuthorized() = song.platform != Platform.QISHUI || MusicAccountVault.qishuiSession() == account
+        val revision = MusicAccountVault.sessionRevision
+        fun stillAuthorized() = MusicAccountVault.sessionRevision == revision &&
+            (song.platform != Platform.QISHUI || MusicAccountVault.qishuiSession() == account)
         InteractionNetworkGate.awaitIdle()
         val first = PlaybackSources.online(context, song, order, emptySet()) ?: return null
         if (AudioProbe.inspect(context, first)?.format?.let { it != "未知" } == true && stillAuthorized()) return first
