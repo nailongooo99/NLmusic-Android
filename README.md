@@ -1,3 +1,13 @@
+# NLmusic 3.4 · Actions25 专项修复候选
+
+本轮以用户上传的 Actions24 完整项目为基线，保留 `com.apple.android.music`、Android 13 最低要求、原 Glasmio / COUI 17 设计及 R8 Full Release 签名发行配置。
+
+本软件所有代码由 ChatGPT 辅助生成。详见 [交付与四份报告详细分析](ACTIONS25_DELIVERY.zh-CN.md) 及 [实际测试日志](ACTIONS25_TEST_LOG.txt)。本地 21/21 组离线检查通过；Gradle 分发下载因 DNS 失败，尚未进行 Android 完整编译及真机验证，没有生成 APK。本包为源码候选。
+
+Git 提交：`fix: 修复动态列表越界及COUI安全恢复，优化横屏播放工具栏并增加下载确认`
+
+---
+
 # NLmusic 3.4 · Actions24 专项优化候选
 
 基线：用户上传的 Actions23 单元测试热修复完整源码。保留应用包名 `com.apple.android.music`、Android 13 最低版本、Glasmio / COUI 17 原生设计、原版本号、原签名及 R8 Full Release 配置。本轮变更仅覆盖指定功能、必要回归测试与交付说明。

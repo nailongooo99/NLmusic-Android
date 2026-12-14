@@ -34,7 +34,7 @@ class MusicCatalogTest {
         assertFalse("Experimental materials default to safe mode", s.liquidGlassEnabled)
         assertFalse("COUI blur stays off by default for startup compatibility", s.couiBlurEnabled)
         assertTrue(s.analyticsEnabled)
-        assertTrue(s.rememberProgress)
+        assertFalse(s.rememberProgress)
         assertTrue(s.simultaneousPlayback)
         assertTrue(s.lyricTranslation)
         assertEquals("FLAC", s.quality)

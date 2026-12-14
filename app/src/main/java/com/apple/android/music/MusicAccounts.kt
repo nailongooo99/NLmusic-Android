@@ -1001,7 +1001,7 @@ private fun QishuiQRLoginDialog(vault: MusicAccountVault, enableDefaultSigner: B
             val session = QishuiProvider.Login(context.applicationContext, trace)
             activeSession = session
             image = withContext(Dispatchers.IO) { session.create() }
-            status = "请使用已登录的抖音 App 扫码，并确认汽水音乐授权"
+            status = "请使用已登录的汽水音乐 App 扫码，并确认汽水音乐授权"
             var backoff = 2500L
             var failures = 0
             while (true) {

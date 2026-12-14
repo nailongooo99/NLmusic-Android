@@ -444,12 +444,11 @@ internal fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> U
             AppIcon("heart", "收藏 ${song.title}", tint = colors.secondaryContent, size = 21.dp)
         }
         if (allowDownload && !song.playableUri.startsWith("content://") && !song.playableUri.startsWith("file://")) {
-            val context = LocalContext.current
             // Progress updates must not recompose every visible song row.
             val downloading by remember(song.platform, song.id) {
                 derivedStateOf { SongDownloads.task(song)?.active == true }
             }
-            AppIconButton(onClick = { SongDownloads.start(context, song, user.downloadSettings) },
+            AppIconButton(onClick = { DownloadConfirmations.song(song, user.downloadSettings) },
                 enabled = !downloading, size = 44.dp, sampleBackdrop = false) {
                 AppIcon(SfSymbol.Download, if (downloading) "下载中 ${song.title}" else "下载 ${song.title}",
                     tint = colors.secondaryContent, size = 21.dp)
@@ -1212,7 +1211,6 @@ fun CollectionScreen(
     var destinationDialog by remember(collection.id) { mutableStateOf(false) }
     var batchMode by remember(collection.platform, collection.id) { mutableStateOf(false) }
     var batchKeys by remember(collection.platform, collection.id) { mutableStateOf<Set<String>>(emptySet()) }
-    val batchContext = LocalContext.current.applicationContext
     fun songKey(song: MusicTrack) = "${song.platform.key}:${song.id}"
     fun editLocal(songs: List<MusicTrack>) {
         if (localBusy) return
@@ -1287,11 +1285,12 @@ fun CollectionScreen(
                         }) { Text("全选已加载歌曲 / 取消全选（${batchKeys.size}）") }
                         AppButton(modifier = Modifier.fillMaxWidth(), enabled = batchKeys.isNotEmpty(),
                             onClick = {
-                                val count = SongDownloads.startBatch(batchContext,
-                                    candidates.filter { songKey(it) in batchKeys }, user.downloadSettings)
-                                localMessage = "已加入 $count 首下载任务；可在下载设置查看"
-                                batchMode = false
-                                batchKeys = emptySet()
+                                DownloadConfirmations.batch(
+                                    candidates.filter { songKey(it) in batchKeys }, user.downloadSettings) { count ->
+                                    localMessage = "已加入 $count 首下载任务；可在下载设置查看"
+                                    batchMode = false
+                                    batchKeys = emptySet()
+                                }
                             }) { Text("加入待下载列表（${batchKeys.size}）") }
                         if (page.hasMore) InfoNote("可先加载更多歌曲，再继续选择。")
                     }
@@ -1329,7 +1328,7 @@ fun CollectionScreen(
             if (page.note.isNotBlank()) item(key = "detail-message") { InfoNote(page.note) }
             val visibleSongs = if (collection.isLocalPlaylist && localQuery.isNotBlank()) page.items.filter {
                 it.title.contains(localQuery, true) || it.artist.contains(localQuery, true) || it.albumName.contains(localQuery, true)
-            } else page.items
+            } else page.items.toList()
             if (page.items.isNotEmpty()) item(key = "detail-header") {
                 SectionHeader("歌曲列表", "${visibleSongs.size} / ${maxOf(page.items.size, page.total)} 首")
             }
@@ -1397,8 +1396,10 @@ fun CollectionScreen(
 private fun <T> LandscapeCoverFlow(items: List<T>, itemKey: (T) -> String,
                                   title: (T) -> String, subtitle: (T) -> String,
                                   artwork: @Composable (T, Modifier) -> Unit, onOpen: (T) -> Unit) {
-    if (items.isEmpty()) return
-    val pager = rememberPagerState(pageCount = { items.size })
+    val snapshot = items.toList()
+    if (snapshot.isEmpty()) return
+    val latestItems by rememberUpdatedState(snapshot)
+    val pager = rememberPagerState(pageCount = { latestItems.size })
     val scope = rememberCoroutineScope()
     val feedback = rememberTapFeedback()
     val height = LocalConfiguration.current.screenHeightDp.dp
@@ -1411,8 +1412,9 @@ private fun <T> LandscapeCoverFlow(items: List<T>, itemKey: (T) -> String,
         HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth().height(side + reflection + 56.dp),
             pageSize = PageSize.Fixed(side), pageSpacing = -side * .24f,
             contentPadding = PaddingValues(horizontal = ((maxWidth - side) / 2).coerceAtLeast(0.dp)),
-            beyondViewportPageCount = 3, key = { itemKey(items[it]) }) { index ->
-            val item = items[index]
+            beyondViewportPageCount = 3,
+            key = { index -> latestItems.getOrNull(index)?.let(itemKey) ?: "coverflow-unavailable:$index" }) { index ->
+            val item = latestItems.getOrNull(index) ?: return@HorizontalPager
             val selected = pager.currentPage == index
             Column(Modifier.width(side).graphicsLayer {
                 val offset = (index - pager.currentPage - pager.currentPageOffsetFraction).coerceIn(-4f, 4f)
@@ -1423,7 +1425,10 @@ private fun <T> LandscapeCoverFlow(items: List<T>, itemKey: (T) -> String,
                 scaleY = scaleX
                 alpha = (1f - depth * .11f).coerceAtLeast(.45f)
             }.clickable(role = Role.Button, onClickLabel = if (selected) "打开${title(item)}" else "浏览${title(item)}") {
-                if (selected) onOpen(item) else scope.launch { pager.animateScrollToPage(index) }
+                if (selected) onOpen(item) else scope.launch {
+                    val target = latestItems.indexOfFirst { itemKey(it) == itemKey(item) }
+                    if (target in 0 until pager.pageCount) pager.animateScrollToPage(target)
+                }
             }, horizontalAlignment = Alignment.CenterHorizontally) {
                 artwork(item, Modifier.size(side).clip(RoundedCornerShape(3.dp)))
                 // Clip the flipped image to the top 42%; apply its alpha mask in a private layer.
@@ -1465,7 +1470,6 @@ internal fun MineScreen(
     var favoritesExpanded by remember(user) { mutableStateOf(user.mineSectionExpanded("favorites")) }
     var favoriteBatch by remember(user) { mutableStateOf(false) }
     var favoriteKeys by remember(user) { mutableStateOf<Set<String>>(emptySet()) }
-    val batchContext = LocalContext.current.applicationContext
     var actionsFor by remember { mutableStateOf<MusicCollection?>(null) }
     var renameFor by remember { mutableStateOf<MusicCollection?>(null) }
     var renameValue by remember { mutableStateOf("") }
@@ -1485,6 +1489,10 @@ internal fun MineScreen(
     val hasRefreshStatus by remember(libraryStatus) { derivedStateOf { libraryStatus.value.isNotBlank() } }
     val landscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val localItems by remember(user) { derivedStateOf { user.localPlaylists + user.importedPlaylists } }
+    // The lazy provider retains item count/key lambdas between composition and measurement.
+    // Never let those lambdas index the live, mutable library (recent may be rebuilt at 100).
+    val recentItems = user.recent.toList()
+    val favoriteItems = user.favorites.toList()
     val libraryItems = remember(landscape, localItems, remoteLibrary.playlists) {
         if (landscape) (localItems + remoteLibrary.playlists).distinctBy { "${it.platform.key}:${it.kind}:${it.id}" }
         else emptyList()
@@ -1608,19 +1616,19 @@ internal fun MineScreen(
                     leading = { Artwork(list.cover, list.platform, list.name, Modifier.size(48.dp)) })
             }
         }
-        item(key = "recent-heading") { SectionHeader("试听列表", "${user.recent.size} 首", recentExpanded) { recentExpanded = !recentExpanded; user.saveMineSectionExpanded("recent", recentExpanded) } }
+        item(key = "recent-heading") { SectionHeader("试听列表", "${recentItems.size} 首", recentExpanded) { recentExpanded = !recentExpanded; user.saveMineSectionExpanded("recent", recentExpanded) } }
         if (recentExpanded) {
-            if (user.recent.isEmpty()) item(key = "recent-empty") { InfoNote("暂无试听记录") }
-            items(user.recent, key = { "recent:${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
+            if (recentItems.isEmpty()) item(key = "recent-empty") { InfoNote("暂无试听记录") }
+            items(recentItems, key = { "recent:${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
                 SongRow(song, user, onSong, favorite = false, onRemove = { user.removeRecent(song) },
                     onMoveFavorite = { user.moveRecentToFavorites(song) }, shortSource = true)
             }
         }
-        item(key = "favorite-heading") { SectionHeader("我的收藏", "${user.favorites.size} 首", favoritesExpanded) { favoritesExpanded = !favoritesExpanded; user.saveMineSectionExpanded("favorites", favoritesExpanded) } }
+        item(key = "favorite-heading") { SectionHeader("我的收藏", "${favoriteItems.size} 首", favoritesExpanded) { favoritesExpanded = !favoritesExpanded; user.saveMineSectionExpanded("favorites", favoritesExpanded) } }
         if (favoritesExpanded) {
-            if (user.favorites.isEmpty()) item(key = "favorite-empty") { InfoNote("暂无收藏歌曲") }
-            if (user.favorites.any(SongDownloads::canDownload)) item(key = "favorite-batch") {
-                val candidates by remember(user) { derivedStateOf { user.favorites.filter(SongDownloads::canDownload) } }
+            if (favoriteItems.isEmpty()) item(key = "favorite-empty") { InfoNote("暂无收藏歌曲") }
+            if (favoriteItems.any(SongDownloads::canDownload)) item(key = "favorite-batch") {
+                val candidates = remember(favoriteItems) { favoriteItems.filter(SongDownloads::canDownload) }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                         favoriteBatch = !favoriteBatch; favoriteKeys = emptySet()
@@ -1631,14 +1639,15 @@ internal fun MineScreen(
                             favoriteKeys = if (all.all { it in favoriteKeys }) emptySet() else all
                         }) { Text("全选 / 取消全选（${favoriteKeys.size}）") }
                         AppButton(modifier = Modifier.fillMaxWidth(), enabled = favoriteKeys.isNotEmpty(), onClick = {
-                            SongDownloads.startBatch(batchContext,
-                                candidates.filter { SongDownloads.key(it) in favoriteKeys }, user.downloadSettings)
-                            favoriteBatch = false; favoriteKeys = emptySet()
+                            DownloadConfirmations.batch(
+                                candidates.filter { SongDownloads.key(it) in favoriteKeys }, user.downloadSettings) {
+                                favoriteBatch = false; favoriteKeys = emptySet()
+                            }
                         }) { Text("加入待下载列表（${favoriteKeys.size}）") }
                     }
                 }
             }
-            items(user.favorites, key = { "fav:${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
+            items(favoriteItems, key = { "fav:${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
                 if (favoriteBatch) {
                     val key = SongDownloads.key(song)
                     BatchDownloadRow(song, key in favoriteKeys) {
@@ -1816,17 +1825,26 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                 if (LocalColorOsFluidStyle.current) {
                     val supported = io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported()
                     AppSwitchPreference(title = { Text("COUI模糊效果") },
-                        checked = s.couiBlurEnabled && !MusicRuntime.couiCompatibilityFallback &&
-                            !MusicRuntime.startupCompatibilityFallback,
-                        isEnabled = supported && !MusicRuntime.startupCompatibilityFallback,
+                        // Reflect the user's requested preference, not a transient GPU fallback.
+                        // The user can switch off even while an automatic retry is pending.
+                        checked = s.couiBlurEnabled,
+                        isEnabled = s.couiBlurEnabled || (supported && !MusicRuntime.startupCompatibilityFallback),
                         showTopSeparator = true,
                         onCheckedChange = { enabled ->
                             user.updateSettings(user.settings.copy(couiBlurEnabled = enabled), retryCoui = enabled)
                         })
-                    if (s.couiBlurEnabled && !MusicRuntime.couiCompatibilityFallback && !MusicRuntime.startupCompatibilityFallback) {
-                    }
-                    if (MusicRuntime.couiCompatibilityFallback && !MusicRuntime.startupCompatibilityFallback) {
-                        InfoNote("检测到 COUI 模糊可能异常退出，已切换原生兼容材质；不会自动重试，需要时请手动开启。")
+                    if (s.couiBlurEnabled && !MusicRuntime.startupCompatibilityFallback) {
+                        when {
+                            !supported -> InfoNote("设备不支持 COUI 模糊所需的运行时着色器，当前使用原生兼容材质。")
+                            MusicRuntime.couiRetryBlocked -> {
+                                InfoNote("连续异常退出或安全标记不可用，已暂停自动重试以避免循环闪退。可手动重试，也可关闭模糊效果。")
+                                AppListRow("手动重试 COUI 模糊效果", onClick = {
+                                    user.updateSettings(user.settings.copy(couiBlurEnabled = true), retryCoui = true)
+                                })
+                            }
+                            !MusicRuntime.couiBlurReady || MusicRuntime.couiCompatibilityFallback ->
+                                InfoNote("当前使用原生兼容材质，前台空闲时每隔 5 秒尝试恢复 COUI 模糊效果。")
+                        }
                     }
                     if (MusicRuntime.startupCompatibilityFallback) {
                         AppListRow("下次启动重新尝试完整视觉效果", onClick = {
@@ -1994,8 +2012,11 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
     } // Settings list
     if (desktopLyricsDialog) DesktopLyricsSettingsDialog(user) { desktopLyricsDialog = false }
     if (experimentalStyleWarning) AppAlertDialog(
-        onDismissRequest = { experimentalStyleWarning = false }, title = "试验性 UI 样式",
-        message = "iOS液态玻璃UI样式目前仍处于测试阶段、页面仍存在卡顿掉帧、显示异常等现象，如有介意请勿启用。") {
+        onDismissRequest = { experimentalStyleWarning = false }, title = "试验性 UI 样式") {
+        Text("iOS液态玻璃UI样式目前仍处于测试阶段、页面仍存在卡顿掉帧、显示异常等现象，如有介意请勿启用。",
+            modifier = Modifier.fillMaxWidth(), style = AppTypography.body,
+            color = if (LocalGlassColors.current.isDark) Color(0xFFFF6961) else Color(0xFFC62828),
+            fontWeight = FontWeight.SemiBold)
         AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
             experimentalStyleWarning = false
             user.updateSettings(user.settings.copy(uiStyle = "iOS液态玻璃"))
@@ -2875,7 +2896,7 @@ internal fun DownloadSettingsScreen(user: UserData, state: LazyListState, paddin
                         trailing = {
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 if (task.status in setOf(DownloadStatus.INTERRUPTED, DownloadStatus.ERROR, DownloadStatus.CANCELLED))
-                                    AppIconButton(onClick = { SongDownloads.retry(context, key) }, size = 36.dp) {
+                                    AppIconButton(onClick = { DownloadConfirmations.retry(key) }, size = 36.dp) {
                                         AppIcon("arrow.clockwise", "重试下载", size = 16.dp)
                                     }
                                 AppIconButton(onClick = { if (task.active) SongDownloads.cancel(key) else SongDownloads.dismiss(key) },

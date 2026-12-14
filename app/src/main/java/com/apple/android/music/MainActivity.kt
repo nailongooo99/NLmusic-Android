@@ -141,6 +141,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        DownloadConfirmations.cancel()
         // A normal Activity background/rotation is not a startup crash. Native crashes
         // skip onStop, so they leave the pending marker for the next cold launch.
         if (bootPending) {
@@ -153,7 +154,7 @@ class MainActivity : ComponentActivity() {
             GlassStartupGuard.finishNormalSession(glassStore)
         }
         if (MusicRuntime.couiBlurReady)
-            GlassStartupGuard.finishNormalSession(couiStore)
+            finishCouiSession(applicationContext)
         MusicRuntime.persistExistingPlayerProgress()
         MusicRuntime.onForegroundChanged(applicationContext, false)
         super.onStop()
@@ -183,7 +184,11 @@ class MainActivity : ComponentActivity() {
         if (!bootPending) MusicRuntime.startupCompatibilityFallback = true
         MusicRuntime.glassStartupReady = false
         MusicRuntime.couiBlurReady = false
-        val previousCouiFallback = GlassStartupGuard.recoverOnLaunch(couiStore)
+        val couiRecovery = recoverCouiSession(applicationContext)
+        val previousCouiFallback = couiRecovery.fallback
+        MusicRuntime.couiRetryBlocked = couiRecovery.blocked
+        if (couiRecovery.fallback) RuntimeLog.event("render.coui",
+            "recovered interrupted=${couiRecovery.interrupted} blocked=${couiRecovery.blocked}")
         val previousGlassFallback = GlassStartupGuard.recoverOnLaunch(glassStore)
         val prefs = getSharedPreferences("nailong_music_v1", Context.MODE_PRIVATE)
         val needsRenderRepair = !prefs.getBoolean("source_refactor_renderer_guard_v1", false)
@@ -443,32 +448,40 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
         MusicRuntime.couiBlurReady && !MusicRuntime.couiCompatibilityFallback &&
         !MusicRuntime.startupCompatibilityFallback &&
         io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported()
-    // COUI's sample gates material blur on runtime shader support. A prior
-    // interrupted GPU session stays on the native opaque COUI material until the
-    // user explicitly retries; never clear a recovered lock on a timer.
+    // Retry transient compatibility failures while keeping the original shader,
+    // startup and durable crash guards. Never override a user's explicit off switch.
     LaunchedEffect(colorOsStyle, user.settings.couiBlurEnabled, user.dataLoaded,
         introCompleted, updater.gate, MusicRuntime.isForeground,
-        MusicRuntime.startupCompatibilityFallback, MusicRuntime.couiCompatibilityFallback) {
+        MusicRuntime.startupCompatibilityFallback, MusicRuntime.couiRetryBlocked,
+        MusicRuntime.couiBlurReady, DebugRender.disableMaterial) {
         if (!colorOsStyle || !user.settings.couiBlurEnabled) {
-            if (MusicRuntime.couiBlurReady) GlassStartupGuard.finishNormalSession(couiGuardStore(context))
+            if (MusicRuntime.couiBlurReady) finishCouiSession(context)
             MusicRuntime.couiBlurReady = false
-        } else if (!MusicRuntime.couiBlurReady && !MusicRuntime.couiCompatibilityFallback &&
-            !MusicRuntime.startupCompatibilityFallback && user.dataLoaded && introCompleted &&
-            MusicRuntime.isForeground && updater.gate is VersionGate.Ready &&
-            io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported()) {
-            repeat(2) { withFrameNanos { } }
-            delay(5_000L)
+            return@LaunchedEffect
+        }
+        fun eligible() = user.dataLoaded && introCompleted && updater.gate is VersionGate.Ready &&
+            CouiRecoveryPolicy.eligible(user.settings.couiBlurEnabled,
+                user.settings.uiStyle == "ColorOS流体", MusicRuntime.isForeground,
+                io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported(),
+                !MusicRuntime.startupCompatibilityFallback, MusicRuntime.couiRetryBlocked,
+                MusicRuntime.couiBlurReady, DebugRender.disableMaterial)
+        if (!eligible()) return@LaunchedEffect
+        repeat(2) { withFrameNanos { } }
+        while (eligible()) {
+            delay(CouiRecoveryPolicy.RETRY_DELAY_MS)
+            if (!eligible()) break
             InteractionNetworkGate.awaitIdle()
-            if (MusicRuntime.isForeground && user.settings.couiBlurEnabled &&
-                user.settings.uiStyle == "ColorOS流体" && !MusicRuntime.startupCompatibilityFallback &&
-                !MusicRuntime.couiCompatibilityFallback && !MusicRuntime.couiBlurReady) {
-                if (GlassStartupGuard.arm(couiGuardStore(context))) {
-                    MusicRuntime.couiBlurReady = true
-                } else {
-                    MusicRuntime.couiCompatibilityFallback = true
-                    android.util.Log.w("NailongMusic", "Unable to persist COUI blur start guard")
-                }
+            if (!eligible()) break
+            if (GlassStartupGuard.arm(couiGuardStore(context))) {
+                MusicRuntime.couiCompatibilityFallback = false
+                MusicRuntime.couiBlurReady = true
+                RuntimeLog.event("render.coui", "guarded material retry enabled")
+                break
             }
+            // Failed storage writes are transient candidates; retry every five
+            // seconds without ever enabling an unprotected shader.
+            MusicRuntime.couiCompatibilityFallback = true
+            RuntimeLog.event("render.coui", "guard write failed; compatibility material retained")
         }
     }
 
@@ -2039,6 +2052,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         visibilityState = fullPlayerVisibility,
         artworkTransitionActive = sharedArtworkFlightActive,
         onArtworkBoundsChanged = { bounds -> playerArtworkBounds.value = bounds })
+    DownloadConfirmations.Host(user)
     if (user.globalBackup.restoring) {
         AppAlertDialog(onDismissRequest = {}, title = "正在恢复音乐库",
             message = "正在保存数据，请勿强制结束应用。",

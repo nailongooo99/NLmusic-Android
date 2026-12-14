@@ -226,7 +226,7 @@ data class Preferences(
     val preloadNext: Boolean = true,
     val keepPlayerScreenOn: Boolean = true,
     val preloadOnMetered: Boolean = false,
-    val rememberProgress: Boolean = true,
+    val rememberProgress: Boolean = false,
     val allowPreviewPlayback: Boolean = false,
     val simultaneousPlayback: Boolean = true,
     val lyricTranslation: Boolean = true,
@@ -382,7 +382,7 @@ class UserData(context: Context) {
             preloadNext = boolPreference("preloadNext", true),
             keepPlayerScreenOn = boolPreference("keepPlayerScreenOn", true),
             preloadOnMetered = boolPreference("preloadOnMetered", false),
-            rememberProgress = boolPreference("rememberProgress", true),
+            rememberProgress = boolPreference("rememberProgress", false),
             allowPreviewPlayback = boolPreference("allowPreviewPlayback", false),
             simultaneousPlayback = boolPreference("simultaneousPlayback", true),
             lyricTranslation = boolPreference("lyricTranslation", true),
@@ -598,13 +598,16 @@ class UserData(context: Context) {
             playerLyrics = next.playerLyrics.normalized(),
             desktop = next.desktop.copy(unplayedColor = LyricDisplayPolicy.normalizeColor(next.desktop.unplayedColor)))
         SafeNet.configureProtection(settings.thirdPartyNetworkProtection)
+        if (previous.rememberProgress && !settings.rememberProgress) forgetExitProgress()
         if (!next.couiBlurEnabled) {
             MusicRuntime.couiBlurReady = false
             GlassStartupGuard.finishNormalSession(couiGuardStore(appContext))
         } else if (retryCoui && !MusicRuntime.startupCompatibilityFallback) {
-            // The effect is still disabled until MainActivity commits a new
-            // guard after a stable, idle first screen.
-            MusicRuntime.couiCompatibilityFallback = false
+            // A deliberate retry resets the persistent circuit breaker. A shader
+            // still cannot start until MainActivity durably arms a new session.
+            MusicRuntime.couiRetryBlocked = !resetCouiRecoveryBudget(appContext)
+            MusicRuntime.couiCompatibilityFallback =
+                MusicRuntime.couiRetryBlocked || !MusicRuntime.couiBlurReady
         }
         if (previous.analyticsEnabled != next.analyticsEnabled && !next.analyticsEnabled)
             ActivityAnalytics.disable(appContext)
@@ -672,8 +675,10 @@ class UserData(context: Context) {
         if (selected.isEmpty()) return 0
         val keys = selected.map { it.libraryKey }.toSet()
         val merged = (selected + recent.filterNot { it.libraryKey in keys }).take(100)
-        recent.clear()
-        recent.addAll(merged)
+        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+            recent.clear()
+            recent.addAll(merged)
+        }
         saveTracks("recent", recent)
         return selected.size
     }

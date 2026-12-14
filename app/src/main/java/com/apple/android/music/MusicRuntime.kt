@@ -168,6 +168,7 @@ object MusicRuntime {
     var glassStartupReady by mutableStateOf(false)
     var couiBlurReady by mutableStateOf(false)
     var couiCompatibilityFallback by mutableStateOf(false)
+    var couiRetryBlocked by mutableStateOf(false)
     // Startup animation/first-screen faults are independent of the glass render guard.
     var startupCompatibilityFallback by mutableStateOf(false)
     var startupEmergencyMode by mutableStateOf(false)

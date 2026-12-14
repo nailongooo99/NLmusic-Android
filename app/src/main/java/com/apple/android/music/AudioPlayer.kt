@@ -1086,9 +1086,10 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             playing = false
             buffering = true
             message = ""
-            val resumeStartup = resumePositionMs == null && startupResumeUnused &&
-                restoredTrackKey == "${queueOrigin.platform.key}:${queueOrigin.id}"
-            val savedPosition = (resumePositionMs ?: if (resumeStartup) restoredPositionMs else 0)
+            val resumeStartup = resumePositionMs == null && library.settings.rememberProgress &&
+                startupResumeUnused && restoredTrackKey == "${queueOrigin.platform.key}:${queueOrigin.id}"
+            val savedPosition = (resumePositionMs ?: if (resumeStartup)
+                library.savedPosition(queueOrigin).coerceAtMost(restoredPositionMs) else 0)
                 .coerceAtLeast(0)
             startupResumeUnused = false
             restoredTrackKey = null

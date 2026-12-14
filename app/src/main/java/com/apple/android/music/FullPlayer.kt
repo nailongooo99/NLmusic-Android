@@ -350,7 +350,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                                 PlayerHeader(song,user,bitmap,expanded=true,coverSize=side,backdrop=backdrop,
                                     onDismiss=onDismiss,modifier=Modifier.fillMaxWidth(),onArtistClick=onArtistClick,
                                     onArtworkBoundsChanged=onArtworkBoundsChanged,hideArtwork=false)
-                                PlayerSourceSpeedRow(player, backdrop, user){sourceInspector=true}
+                                PlayerSourceSpeedRow(player, backdrop, user, showFavorite = !(landscapePlayer || horizontal)){sourceInspector=true}
                                 PlayerControls(player,backdrop,compact=true)
                                 PlayerPaneButtons(pane,{pane=it},{desktopDialog=true},{sleepDialog=true},
                                     player.sleepDeadline>0L,backdrop,compact=true)
@@ -412,23 +412,45 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                     }
                 } else {
                     Column(Modifier.fillMaxSize().padding(vertical = 4.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            PlayerPlainAction("返回", "chevron.left", onDismiss, 20.dp)
-                            PlayerArt(song, bitmap, Modifier.size(48.dp),
-                                onBoundsChanged = onArtworkBoundsChanged, hidden = artworkTransitionActive)
-                            Column(Modifier.weight(1f).clickable { onArtistClick(song) }) {
-                                Text(song.title, color = playerTextColor(), style = AppTypography.headline,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(listOf(song.artist, song.albumName).filter(String::isNotBlank).joinToString(" · "),
-                                    color = playerTextColor(.8f), style = AppTypography.caption1,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val metadata: @Composable () -> Unit = {
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                PlayerPlainAction("返回", "chevron.left", onDismiss, 20.dp)
+                                PlayerArt(song, bitmap, Modifier.size(48.dp),
+                                    onBoundsChanged = onArtworkBoundsChanged, hidden = artworkTransitionActive)
+                                Column(Modifier.weight(1f).clickable { onArtistClick(song) }) {
+                                    Text(song.title, color = playerTextColor(), style = AppTypography.headline,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(listOf(song.artist, song.albumName).filter(String::isNotBlank).joinToString(" · "),
+                                        color = playerTextColor(.8f), style = AppTypography.caption1,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
-                            PlayerPlainAction(if (user.isFavorite(song)) "取消收藏" else "收藏",
-                                if (user.isFavorite(song)) "heart.fill" else "heart", { user.addFavorite(song) }, 24.dp)
-                            PlayerPlainAction("歌词设置", "gearshape", { lyricSettingsDialog = true }, 22.dp)
-                            PlayerPlainAction("纯净歌词", "arrow.up.left.and.arrow.down.right",
-                                { pane = PlayerPane.LYRICS; pureLyrics = true }, 22.dp)
+                        }
+                        val toolbar: @Composable (Modifier) -> Unit = { modifier ->
+                            PlayerSourceSpeedRow(player, backdrop, user, modifier = modifier,
+                                showFavorite = false, compactToolbar = true, trailing = {
+                                    PlayerPlainAction("睡眠定时", "timer", { sleepDialog = true }, 21.dp)
+                                    PlayerPlainAction("桌面歌词", "desktopcomputer", { desktopDialog = true }, 21.dp)
+                                    PlayerPlainAction(if (user.isFavorite(song)) "取消收藏" else "收藏",
+                                        if (user.isFavorite(song)) "heart.fill" else "heart", { user.addFavorite(song) }, 24.dp)
+                                    PlayerPlainAction("歌词设置", "gearshape", { lyricSettingsDialog = true }, 22.dp)
+                                    PlayerPlainAction("纯净歌词", "arrow.up.left.and.arrow.down.right",
+                                        { pane = PlayerPane.LYRICS; pureLyrics = true }, 22.dp)
+                                }) { sourceInspector = true }
+                        }
+                        // Keep every action reachable on compact landscape/folded windows.
+                        // Wide windows use one header; narrower ones wrap the toolbar below
+                        // the title, still in the top region and in the same action order.
+                        if (availableWidth >= 740.dp && LocalDensity.current.fontScale < 1.3f) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(Modifier.weight(1f)) { metadata() }
+                                toolbar(Modifier.widthIn(max = 450.dp))
+                            }
+                        } else {
+                            metadata()
+                            toolbar(Modifier.fillMaxWidth().padding(top = 2.dp))
                         }
                         PlayerPaneBody(if (pane == PlayerPane.QUEUE) pane else PlayerPane.LYRICS,
                             player, user, song, renderedLines, renderedNote, { lyricRetry++ }, backdrop, bitmap,
@@ -442,16 +464,8 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                             Box(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                                 PlayerSeekControls(player, backdrop, emptyList(), compact = true)
                             }
-                            PlayerPlainAction("睡眠定时", "timer", { sleepDialog = true }, 21.dp)
                             PlayerPlainAction("播放列表", "music.note.list",
                                 { pane = if (pane == PlayerPane.QUEUE) PlayerPane.LYRICS else PlayerPane.QUEUE }, 21.dp)
-                            PlayerPlainAction("桌面歌词", "desktopcomputer", { desktopDialog = true }, 21.dp)
-                        }
-                        if (availableWidth >= 630.dp) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween) {
-                                PlayerSourceSpeedRow(player, backdrop, user) { sourceInspector = true }
-                            }
                         }
                     }
                 }
@@ -997,15 +1011,16 @@ private object AppleLyricsPreset {
 private fun FullLyrics(lines: List<LyricLine>, position: State<Int>, translated: Boolean,
                        roman: Boolean, message: String, retry: () -> Unit, seek: (Int) -> Unit,
                        appearance: PlayerLyricPreferences, browseEnabled: Boolean = true) {
-    if (lines.isEmpty()) {
-        LyricsPreview(lines, position, translated, roman, message, retry)
+    val lyricItems = remember(lines) { lines.toList() }
+    if (lyricItems.isEmpty()) {
+        LyricsPreview(lyricItems, position, translated, roman, message, retry)
         return
     }
     val list = rememberLazyListState()
     val dragged by list.interactionSource.collectIsDraggedAsState()
-    var browsing by remember(lines) { mutableStateOf(false) }
-    var touchScroll by remember(lines) { mutableStateOf(false) }
-    LaunchedEffect(list, lines) {
+    var browsing by remember(lyricItems) { mutableStateOf(false) }
+    var touchScroll by remember(lyricItems) { mutableStateOf(false) }
+    LaunchedEffect(list, lyricItems) {
         list.interactionSource.interactions.collect {
             if (it is DragInteraction.Start) {
                 browsing = true
@@ -1025,19 +1040,20 @@ private fun FullLyrics(lines: List<LyricLine>, position: State<Int>, translated:
     val pauseLyricMotion = LyricDisplayPolicy.pauseLyricMotion(dragged, scrolling, touchScroll)
     // The first voice in a shared-timestamp group is the rail target; avoid
     // jittering back and forth between simultaneous vocal lines.
-    val active by remember(lines, position) {
+    val active by remember(lyricItems, position) {
         derivedStateOf(structuralEqualityPolicy()) {
-            LyricsParser.activeIndex(lines, position.value.toLong())
+            LyricsParser.activeIndex(lyricItems, position.value.toLong())
         }
     }
-    val readingTarget = remember(lines, active) {
-        if (active < 0) 0 else {
+    val readingTarget = remember(lyricItems, active) {
+        val activeLine = lyricItems.getOrNull(active)
+        if (activeLine == null) 0 else {
             var first = active
-            while (first > 0 && lines[first - 1].startMs == lines[active].startMs) first--
+            while (first > 0 && lyricItems[first - 1].startMs == activeLine.startMs) first--
             first
         }
     }
-    LaunchedEffect(readingTarget, browsing, dragged, lines) {
+    LaunchedEffect(readingTarget, browsing, dragged, lyricItems) {
         if (!browsing && !dragged) {
             if (kotlin.math.abs(readingTarget - list.firstVisibleItemIndex) > 6) list.scrollToItem(readingTarget)
             else list.animateScrollToItem(readingTarget)
@@ -1066,16 +1082,17 @@ private fun FullLyrics(lines: List<LyricLine>, position: State<Int>, translated:
         }
         LazyColumn(state = list, modifier = Modifier.fillMaxSize(),
             userScrollEnabled = browseEnabled, contentPadding = PaddingValues(vertical = centerInset)) {
-            items(lines.size, key = { i -> "${lines[i].startMs}:$i" }) { i ->
-                val line = lines[i]
-                val groupActive = active >= 0 && line.startMs == lines[active].startMs
+            items(lyricItems.size, key = { i -> "${lyricItems[i].startMs}:$i" }) { i ->
+                val line = lyricItems[i]
+                val activeLine = lyricItems.getOrNull(active)
+                val groupActive = activeLine != null && line.startMs == activeLine.startMs
                 val distance = kotlin.math.abs(i - readingTarget)
                 AppleMusicLyricRow(
                     line = line, position = if (groupActive) position else null,
                     active = groupActive, distance = distance, pauseLyricMotion = pauseLyricMotion,
                     browsing = browsing || pauseLyricMotion,
                     translated = translated, roman = roman, blurEffects = blurEffects, halo = halo,
-                    appearance = appearance, past = active >= 0 && line.startMs < lines[active].startMs,
+                    appearance = appearance, past = activeLine != null && line.startMs < activeLine.startMs,
                     modifier = Modifier.fillMaxWidth()
                         .clickable {
                             touchScroll = false
@@ -1095,11 +1112,12 @@ private fun FullLyrics(lines: List<LyricLine>, position: State<Int>, translated:
                 size = GlasmioButtonSize.Small) { Text("回到当前歌词") }
         }
         // CurrentMusicX uses an interlude cue for long instrumental breaks.
-        val nextStart = lines.getOrNull(active + 1)?.startMs
-        val instrumental by remember(lines, position, active, nextStart, browsing) { derivedStateOf {
-            !browsing && active >= 0 && nextStart != null &&
-                nextStart - lines[active].startMs >= 7_000L &&
-                position.value.toLong() in (lines[active].startMs + 1_000L)..(nextStart - 1_000L)
+        val activeStart = lyricItems.getOrNull(active)?.startMs
+        val nextStart = lyricItems.getOrNull(active + 1)?.startMs
+        val instrumental by remember(lyricItems, position, activeStart, nextStart, browsing) { derivedStateOf {
+            !browsing && activeStart != null && nextStart != null &&
+                nextStart - activeStart >= 7_000L &&
+                position.value.toLong() in (activeStart + 1_000L)..(nextStart - 1_000L)
         } }
         if (instrumental && (appearance.animation != LyricAnimation.CLASSIC || appearance.stageDecoration)) Text("•••", modifier = Modifier.align(Alignment.CenterEnd).padding(end = 22.dp),
             color = playerTextColor(.55f), style = AppTypography.headline)
@@ -1211,7 +1229,7 @@ private fun AppleMusicTimedInk(line: LyricLine, position: State<Int>?, active: B
 
 @Composable
 private fun QueuePane(player: AudioPlayer, backdrop: Backdrop) {
-    val queue = player.upcoming()
+    val queue = player.upcoming().toList()
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val darkModes = playerTextColor().luminance() >= .5f
         val modeInk = if (darkModes) Color(0xFFF2F2F4) else Color(0xFF232328)
