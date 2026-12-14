@@ -10,6 +10,7 @@ import kotlinx.coroutines.CancellationException
 import android.net.ConnectivityManager
 import android.os.PowerManager
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -60,12 +61,31 @@ object MusicRuntime {
     private var pendingRequestKey: String? = null
     private var lastDuplicateNoticeAt = 0L
     private var backgroundWarmup: Job? = null
+    private var startupCloudRefresh: Job? = null
+    private var networkSampler: Job? = null
+    /** Once per process launch; do not block first paint or refresh on every recomposition. */
+    fun refreshCloudAtStartup(context: Context) {
+        if (startupCloudRefresh != null) return
+        val app = context.applicationContext
+        startupCloudRefresh = scope.launch {
+            val remote = remote(app)
+            remote.refresh(interactive = true, force = true)
+            user(app).enableCloudSources(remote.sourceUrls)
+        }
+    }
     // Service-only process starts must not assume a foreground Activity exists.
     var isForeground by mutableStateOf(false)
         private set
 
     fun onForegroundChanged(context: Context, foreground: Boolean) {
         isForeground = foreground
+        val appContext = context.applicationContext
+        if (networkSampler?.isActive != true) networkSampler = scope.launch(Dispatchers.IO) {
+            while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                runCatching { NetworkTrafficLedger.sample(appContext) }
+                delay(15_000)
+            }
+        }
         if (!foreground) data?.takeIf { it.dataLoaded }?.globalBackup?.onBackground()
         RuntimeLog.event("lifecycle", "foreground=$foreground")
         backgroundWarmup?.cancel()

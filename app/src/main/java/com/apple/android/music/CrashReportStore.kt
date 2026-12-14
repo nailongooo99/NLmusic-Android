@@ -88,8 +88,10 @@ internal object CrashReportStore {
             }.getOrNull() }.maxByOrNull { it.timestamp }
         val exit = runCatching {
             context.getSystemService(ActivityManager::class.java)?.getHistoricalProcessExitReasons(context.packageName, 0, 12).orEmpty()
-                .filter { it.timestamp > ack && it.reason in setOf(ApplicationExitInfo.REASON_CRASH,
-                    ApplicationExitInfo.REASON_CRASH_NATIVE, ApplicationExitInfo.REASON_ANR, ApplicationExitInfo.REASON_LOW_MEMORY) }
+                .filter { it.timestamp > ack && (it.reason in setOf(ApplicationExitInfo.REASON_CRASH,
+                    ApplicationExitInfo.REASON_CRASH_NATIVE, ApplicationExitInfo.REASON_ANR, ApplicationExitInfo.REASON_LOW_MEMORY,
+                    ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE) ||
+                    (it.reason == ApplicationExitInfo.REASON_SIGNALED && it.status in setOf(4, 6, 7, 8, 11))) }
                 .maxByOrNull { it.timestamp }
         }.getOrNull()
         // Java crash and OS exit are the same incident when timestamps are close.
@@ -108,7 +110,9 @@ internal object CrashReportStore {
                 ApplicationExitInfo.REASON_CRASH -> "Java crash"
                 ApplicationExitInfo.REASON_CRASH_NATIVE -> "Native crash"
                 ApplicationExitInfo.REASON_ANR -> "ANR"
-                else -> "Low memory termination"
+                ApplicationExitInfo.REASON_LOW_MEMORY -> "Low memory termination"
+                ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "Excessive resource usage"
+                else -> "Fatal native signal"
             }
             val priorPhases = runCatching {
                 AtomicFile(phaseFile(context, it.pid)).openRead().bufferedReader().use { input ->

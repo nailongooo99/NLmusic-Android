@@ -20,6 +20,7 @@ data class GlassAppearance(
     val adaptiveColorScheme: Boolean = false,
     /** App-controlled frosting intensity; 1f preserves the untouched upstream material. */
     val blurMultiplier: Float = 1f,
+    val chromaticAberration: Boolean = true,
 ) {
     val usesRefraction: Boolean
         get() = liquidGlassEnabled && !reduceTransparency

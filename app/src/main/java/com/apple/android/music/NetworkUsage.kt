@@ -69,6 +69,7 @@ internal fun NetworkUsageScreen(state: LazyListState, padding: PaddingValues, co
     var wifi by remember { mutableStateOf<Traffic?>(null) }
     var mobile by remember { mutableStateOf<Traffic?>(null) }
     var loading by remember { mutableStateOf(false) }
+    var liveTotal by remember { mutableStateOf<NetworkTrafficLedger.Total?>(null) }
     fun apply() {
         val now = System.currentTimeMillis()
         val installed = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).firstInstallTime }
@@ -86,9 +87,16 @@ internal fun NetworkUsageScreen(state: LazyListState, padding: PaddingValues, co
     LaunchedEffect(applied, refresh) {
         wifi = null
         mobile = null
+        liveTotal = null
         val range = applied ?: return@LaunchedEffect
         loading = true
         try {
+            liveTotal = withContext(Dispatchers.IO) {
+                NetworkTrafficLedger.sample(context)
+                val first = java.time.Instant.ofEpochMilli(range.first).atZone(zone).toLocalDate()
+                val last = java.time.Instant.ofEpochMilli(range.second - 1).atZone(zone).toLocalDate()
+                NetworkTrafficLedger.total(context, first, last)
+            }
             wifi = usage(context, ConnectivityManager.TYPE_WIFI, range)
             mobile = usage(context, ConnectivityManager.TYPE_MOBILE, range)
         } finally { loading = false }
@@ -116,7 +124,14 @@ internal fun NetworkUsageScreen(state: LazyListState, padding: PaddingValues, co
         if (loading) item { LoadingNote("正在读取系统流量统计…") }
         else if (applied != null) item {
             AppGroupedList {
-                for ((label, value) in listOf("Wi-Fi" to wifi, "移动数据" to mobile)) {
+                AppListRow("本机实时累计（全部网络）", detail = liveTotal?.takeIf { it.observed }?.let {
+                    Formatter.formatFileSize(context, it.rx + it.tx)
+                } ?: "等待采样")
+                liveTotal?.takeIf { it.observed }?.let {
+                    AppListRow("实时接收", detail = Formatter.formatFileSize(context, it.rx))
+                    AppListRow("实时发送", detail = Formatter.formatFileSize(context, it.tx))
+                }
+                for ((label, value) in listOf("Wi-Fi · 系统历史" to wifi, "移动数据 · 系统历史" to mobile)) {
                     AppListRow(label, detail = value?.let { Formatter.formatFileSize(context, it.total) } ?: "不可读取")
                     if (value != null) {
                         AppListRow("接收", detail = Formatter.formatFileSize(context, value.rx))
@@ -126,6 +141,6 @@ internal fun NetworkUsageScreen(state: LazyListState, padding: PaddingValues, co
             }
         } else item { InfoNote("请选择有效日期区间后查询") }
         item { AppButton(onClick = { apply() }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) { Text("刷新统计") } }
-        item { InfoNote("仅统计本应用 UID 的系统网络用量（包含前后台发送与接收）。系统保留周期、统计分桶、VPN 和厂商限制会影响历史完整性；不可读取不会显示为 0。") }
+        item { InfoNote("仅统计本应用 UID 的系统网络用量（包含前后台发送与接收）。系统保留周期、统计分桶、VPN 和厂商限制会影响历史完整性；不可读取不会显示为 0。实时累计从本版本首次有效采样起记录全部网络的 UID 增量，跨日间隔归入后一日；不与系统历史重复相加，不能追溯旧版本数据。") }
     }
 }

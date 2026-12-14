@@ -46,9 +46,15 @@ internal class GlobalBackupSync(private val context: Context, private val user: 
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == null || key in setOf("favorites", "recent", "importedPlaylists", "searches", "preferredSources")) markDirty()
     }
-    var enabled by mutableStateOf(config.getBoolean("enabled", true))
-        private set
     var tree by mutableStateOf(config.getString("tree", null)?.let(Uri::parse))
+        private set
+    val hasDirectoryPermission: Boolean get() {
+        val uri = tree ?: return false
+        return runCatching { resolver.persistedUriPermissions.any {
+            it.uri == uri && it.isReadPermission && it.isWritePermission
+        } }.getOrDefault(false)
+    }
+    var enabled by mutableStateOf(config.getBoolean("enabled", false) && hasDirectoryPermission)
         private set
     var status by mutableStateOf(if (tree == null) "尚未授权备份目录" else "正在检查备份目录")
         private set
@@ -88,6 +94,7 @@ internal class GlobalBackupSync(private val context: Context, private val user: 
             if (pendingRecovery) status = "上次恢复未完成，自动同步已暂停，请继续恢复"
             while (true) {
                 try {
+                    if (enabled && !hasDirectoryPermission) updateEnabled(false)
                     if (enabled && !pendingRecovery && tree != null && !user.backupRestoring && !restoring) {
                         mutex.withLock {
                             if (!checkedFolder) inspectLocked()
@@ -134,9 +141,10 @@ internal class GlobalBackupSync(private val context: Context, private val user: 
 
     // A delegated var enabled already owns the JVM setEnabled(Boolean) signature.
     fun updateEnabled(value: Boolean) {
-        enabled = value
-        config.edit().putBoolean("enabled", value).apply()
-        if (!value) status = "全局实时备份已关闭（保留历史文件）"
+        enabled = value && hasDirectoryPermission
+        config.edit().putBoolean("enabled", enabled).apply()
+        if (!hasDirectoryPermission) status = "请先授权备份目录完整读写权限"
+        else if (!enabled) status = "全局实时备份已关闭（保留历史文件）"
         else { checkedFolder = false; markDirty(); status = if (tree == null) "请先授权备份目录" else "等待同步" }
     }
 

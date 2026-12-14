@@ -1,6 +1,13 @@
-# Actions20：刷歌优化与全局版本化实时备份
+# NLmusic 3.4 · Actions22 专项优化候选
 
-本软件所有代码由 ChatGPT 辅助生成。全局备份默认开启，首次需通过 Android 系统文件夹选择器授权 `/storage/emulated/0/NLmusic备份`；目录不存在时请创建。旧版本独立保存，卸载重装后重新授权并选择恢复。应用进程运行时按变更同步，强制终止前未写入的数据无法保证恢复。详见 `NLMUSIC_ACTIONS20_BACKUP.zh-CN.md`。
+本轮以用户提供的 Actions21 源码为基线，保留 `com.apple.android.music`、Android 13 起、Glasmio / COUI 17 原生设计与 R8 Full Release。新增手机号/密码登录候选接口、搜索待播、独立歌词配色及下载列表等。详见 [本轮交付与验收说明](ACTIONS22_DELIVERY.zh-CN.md) 与 [实际离线检查记录](ACTIONS22_TEST_LOG.txt)。
+
+本包未完成 Android SDK 编译和真机/真实账号联调，不能当作已验证的正式 APK。GitHub Actions 沿用现有签名与发行规则。
+
+## Actions20：刷歌优化与全局版本化实时备份（更新）
+
+
+本软件所有代码由 ChatGPT 辅助生成。全局备份默认关闭，且必须具备目录持久化读写权限才可开启；首次需通过 Android 系统文件夹选择器授权 `/storage/emulated/0/NLmusic备份`；目录不存在时请创建。旧版本独立保存，卸载重装后重新授权并选择恢复。应用进程运行时按变更同步，强制终止前未写入的数据无法保证恢复。详见 `NLMUSIC_ACTIONS20_BACKUP.zh-CN.md`。
 
 ## 固定必看提示词
 

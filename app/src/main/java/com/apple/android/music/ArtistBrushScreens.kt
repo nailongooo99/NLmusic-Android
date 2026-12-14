@@ -560,19 +560,20 @@ private fun BrushControls(playing: Boolean, favorite: Boolean, onPlay: () -> Uni
             verticalAlignment = Alignment.CenterVertically) {
             AppIconButton(onClick = onFavorite, size = 48.dp, sampleBackdrop = false) {
                 AppIcon(if (favorite) "heart.fill" else "heart", "收藏歌曲",
-                    tint = if (favorite) colors.favorite else colors.content, size = 21.dp)
+                    modifier = if (favorite) Modifier.background(colors.favorite.copy(alpha = .10f), RoundedCornerShape(20.dp)) else Modifier,
+                    tint = if (favorite) colors.favorite else Color.White.copy(alpha = .7f), size = 21.dp)
             }
             AppButton(onClick = onPlay, modifier = Modifier.weight(1f, fill = false),
                 emphasis = GlassEmphasis.Prominent, size = GlasmioButtonSize.Large,
                 sampleBackdrop = false) {
                 AppIcon(if (playing) SfSymbol.PauseFilled else SfSymbol.PlayFilled,
-                    if (playing) "暂停" else "播放", tint = colors.content, size = 18.dp)
+                    if (playing) "暂停" else "播放", tint = Color.White.copy(alpha = .9f), size = 18.dp)
                 Spacer(Modifier.width(7.dp))
                 Text(if (playing) "暂停" else "播放", modifier = Modifier.weight(1f, fill = false),
                     color = colors.content, softWrap = true, textAlign = TextAlign.Center)
             }
             AppIconButton(onClick = onNext, size = 48.dp, sampleBackdrop = false) {
-                AppIcon("forward.end.fill", "下一首", tint = colors.content, size = 20.dp)
+                AppIcon("forward.end.fill", "下一首", tint = Color.White.copy(alpha = .9f), size = 20.dp)
             }
         }
     }

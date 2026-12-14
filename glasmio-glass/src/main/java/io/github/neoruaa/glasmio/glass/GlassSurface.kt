@@ -555,13 +555,14 @@ fun Modifier.navigationLensSourceBackground(
         blur(lerp(8f, 2f, blurProgress).dp.toPx())
         val contactShape = shape() as? LiquidContactShape
         if (contactShape != null && opticalCenter != null) {
-            navigationContainerLens(contactShape, opticalCenter(), 24.dp.toPx() * press, 28.dp.toPx() * press)
+            navigationContainerLens(contactShape, opticalCenter(), 24.dp.toPx() * press, 28.dp.toPx() * press,
+                chromaticAberration = appearance.chromaticAberration)
         } else {
             lens(
                 24.dp.toPx() * press,
                 28.dp.toPx() * press,
                 depthEffect = press > 0.01f,
-                chromaticAberration = true,
+                chromaticAberration = appearance.chromaticAberration,
             )
         }
         if (innerShadows != null && Build.VERSION.SDK_INT < 36) {
@@ -819,8 +820,8 @@ internal fun Modifier.navigationGlassBackgroundResolved(
                         if (appearance.usesRefraction && height > 0f && amount > 0f) {
                             if (contactShape != null && opticalCenter != null) {
                                 navigationContainerLens(contactShape, opticalCenter(), height, amount,
-                                    chromaticAberration = true)
-                            } else lens(height, amount, depthEffect = true, chromaticAberration = true)
+                                    chromaticAberration = appearance.chromaticAberration)
+                            } else lens(height, amount, depthEffect = true, chromaticAberration = appearance.chromaticAberration)
                         }
                     }
                     if (completion != null) nativeControlGlassImpl(isDark, materialPaintAlpha,

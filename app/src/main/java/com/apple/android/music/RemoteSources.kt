@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -27,6 +29,10 @@ class RemoteSources(context: Context) {
     @Volatile internal var revision = 0L
         private set
     val sourceUrls: List<String> get() = entries.toList()
+    data class IndexSnapshot(val urls: List<String>, val lastSuccess: Long)
+    private val indexState = MutableStateFlow(IndexSnapshot(entries,
+        prefs.getLong("lastSuccessWallMs", 0L)))
+    val indexUpdates = indexState.asStateFlow()
     @Volatile var lastRefreshIssue: String = ""
         private set
 
@@ -70,7 +76,10 @@ class RemoteSources(context: Context) {
                             RuntimeLog.event("source.index", "HTTP=${response.code} entries=${parsed.size} revision=$revision")
                             lastSuccessMs = android.os.SystemClock.elapsedRealtime()
                             lastRefreshIssue = ""
-                            prefs.edit().putString("urls", parsed.joinToString("\n")).apply()
+                            val successAt = System.currentTimeMillis()
+                            prefs.edit().putString("urls", parsed.joinToString("\n"))
+                                .putLong("lastSuccessWallMs", successAt).apply()
+                            indexState.value = IndexSnapshot(parsed.toList(), successAt)
                             true
                         }
                 } catch (cancel: CancellationException) { throw cancel }

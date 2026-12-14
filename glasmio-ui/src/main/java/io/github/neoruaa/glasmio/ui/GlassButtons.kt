@@ -199,6 +199,7 @@ fun GlasmioIconButton(
     onLongClick: (() -> Unit)? = null,
     detailAction: Boolean = false,
     size: Dp? = null,
+    shape: androidx.compose.ui.graphics.Shape = CircleShape,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val colors = LocalGlassColors.current
@@ -210,7 +211,7 @@ fun GlasmioIconButton(
             style = style,
             navigationSurfaceColor = navigationSurfaceColor.takeIf { enabled },
             navigationSurfaceAlphaMultiplier = navigationSurfaceAlphaMultiplier,
-            shape = CircleShape,
+            shape = shape,
             emphasis = if (enabled) emphasis else GlassEmphasis.Regular,
             enabled = enabled,
             sampleBackdrop = sampleBackdrop,

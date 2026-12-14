@@ -272,6 +272,50 @@ private fun qqVerifiedLogin(data: JSONObject, defaultType: Int, nickname: String
         profile.copy(nickname = profile.nickname.ifBlank { data.field("nick").ifBlank { nickname.ifBlank { "QQ音乐用户" } } }))
 }
 
+/** CurrentMusicX phone-code RPC; stop on provider security challenges. */
+internal object QQPhoneLogin {
+    private fun rpc(method: String, params: JSONObject): JSONObject {
+        val module = "music.login.LoginServer"
+        val key = "$module.$method"
+        val comm = JSONObject().put("ct", 11).put("cv", 14090008).put("v", 14090008)
+            .put("chid", "10003505").put("tmeAppID", "qqmusic").put("format", "json")
+            .put("inCharset", "utf-8").put("outCharset", "utf-8").put("uid", "0")
+            .put("QIMEI", "").put("tmeLoginType", 0).put("tmeLoginMethod", "3")
+        val http = AccountHttp(setOf("qq.com"))
+        val root = try {
+            http.call("https://u.y.qq.com/cgi-bin/musicu.fcg",
+                payload = JSONObject().put("comm", comm).put(key,
+                    JSONObject().put("module", module).put("method", method).put("param", params)),
+                headers = mapOf("Referer" to "https://y.qq.com/", "User-Agent" to "QQMusic 14090008(android 10)")).json()
+        } finally { http.close() }
+        val node = root.optJSONObject(key) ?: throw AccountLoginError("QQ 音乐登录响应异常，请使用扫码登录")
+        val code = node.optInt("code", node.optInt("ret", -1))
+        if (root.optInt("code", root.optInt("ret", -1)) != 0 || code != 0) {
+            val tip = when (code) {
+                10017 -> "验证码获取过于频繁，请稍后重试"
+                20261 -> "验证码已过期，请重新获取"
+                20271 -> "验证码不正确"
+                20274 -> "请先在 QQ 音乐 App 绑定该手机号"
+                20279 -> "登录设备数已达上限，请在官方 App 管理设备"
+                104604 -> "验证码错误次数过多，请稍后再试"
+                else -> "QQ 音乐拒绝请求或要求安全验证，请使用官方 App/扫码登录（$code）"
+            }
+            throw AccountLoginError(tip)
+        }
+        return node.optJSONObject("data") ?: JSONObject()
+    }
+    fun send(phone: String) {
+        require(phone.matches(Regex("[0-9]{11}")))
+        rpc("SendPhoneAuthCode", JSONObject().put("tmeAppid", "qqmusic")
+            .put("phoneNo", phone).put("areaCode", "86"))
+    }
+    fun login(phone: String, code: String): NativeAccountQr.Scan.Success {
+        require(phone.matches(Regex("[0-9]{11}")) && code.matches(Regex("[0-9]{4,8}")))
+        return qqVerifiedLogin(rpc("Login", JSONObject().put("code", code)
+            .put("phoneNo", phone).put("loginMode", 1)), defaultType = 2)
+    }
+}
+
 /** Coda's WeChat OAuth and music.login.LoginServer channel separation.
  * Use server-issued codes only; do not fabricate QIMEI or an official device session. */
 private fun qqLoginRpc(method: String, params: JSONObject, loginType: Int? = null,

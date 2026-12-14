@@ -119,6 +119,7 @@ internal fun colorOsIcon(systemName: String): ImageVector = when (systemName) {
     "backward.end.fill" -> ColorOsPlaybackIcons.previous
     "forward.end.fill" -> ColorOsPlaybackIcons.next
     "music.note.list" -> ColorOsPlaybackIcons.queue
+    "arrow.up.left.and.arrow.down.right" -> ColorOsPlaybackIcons.fullscreen
     "gearshape" -> COUIIcons.Settings
     "house" -> COUIIcons.Home
     "text.bubble" -> ColorOsPlaybackIcons.lyrics
@@ -170,6 +171,7 @@ private object ColorOsPlaybackIcons {
                 strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
         }.build()
 
+    val fullscreen by lazy { outline("COUIFullscreen", "M4,10V4H10M4,4L10,10M14,14L20,20M14,20H20V14") }
     val waveform by lazy { outline("COUIWaveform", "M3,12H5M7,8V16M11,4V20M15,7V17M19,10V14M21,12H22") }
     val recognition by lazy { outline("COUIRecognition", "M3,11V15M6,7V17M9,4V19M12,8V15M17,11A4,4 0 1,0 17,19A4,4 0 1,0 17,11M20,18L23,21") }
     val discovery by lazy { outline("COUIDiscoverMusic", "M4,4H20V19H4ZM8,22H16M10,9V15M10,9L16,7V13M7.5,16A2,1.5 0 1,0 11.5,16A2,1.5 0 1,0 7.5,16M13.5,14A2,1.5 0 1,0 17.5,14A2,1.5 0 1,0 13.5,14") }

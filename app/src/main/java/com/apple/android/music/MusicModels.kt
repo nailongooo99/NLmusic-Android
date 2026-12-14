@@ -172,8 +172,24 @@ data class PlayerLyricPreferences(
     val stageDecoration: Boolean = true,
     val publicMetadata: Boolean = true,
     val stageSettings: Map<String, Map<String, String>> = emptyMap(),
+    val animationColors: Map<String, Map<String, String>> = emptyMap(),
 ) {
+    /** The two legacy color fields mirror the selected mode. On upgrade only the
+     * selected animation inherits the old values; other modes retain original auto ink. */
+    private fun storedColors() = LyricStageSettingsCodec.bounded(animationColors +
+        (animation.upstreamId to mapOf(
+            "played" to LyricDisplayPolicy.normalizeColor(playedColor),
+            "unplayed" to LyricDisplayPolicy.normalizeColor(unplayedColor))))
+    internal fun selectAnimation(next: LyricAnimation): PlayerLyricPreferences {
+        if (next == animation) return this
+        val colors = storedColors()
+        val target = colors[next.upstreamId].orEmpty()
+        return copy(animation = next, animationColors = colors,
+            playedColor = LyricDisplayPolicy.normalizeColor(target["played"] ?: "auto"),
+            unplayedColor = LyricDisplayPolicy.normalizeColor(target["unplayed"] ?: "auto"))
+    }
     internal fun normalized() = copy(
+        animationColors = storedColors(),
         stageSettings = LyricStageSettingsCodec.bounded(stageSettings),
         animationSpeed = animationSpeed.coerceIn(25, 200),
         animationIntensity = animationIntensity.coerceIn(0, 100),
@@ -197,6 +213,7 @@ data class Preferences(
     val tapHaptics: Boolean = true,
     val floatingBarLabelMode: String = "图标+文本",
     val liquidGlassEnabled: Boolean = false,
+    val glassChromaticAberration: Boolean = true,
     val couiBlurEnabled: Boolean = false,
     val analyticsEnabled: Boolean = true,
     val glassClarityLevel: Int = 0, // 0 = original, clearest Glasmio optics; 4 = most frosted
@@ -336,6 +353,7 @@ class UserData(context: Context) {
             floatingBarLabelMode = stringPreference("floatingBarLabelMode", "图标+文本")
                 .takeIf { it in setOf("图标+文本", "仅图标", "仅文本") } ?: "图标+文本",
             liquidGlassEnabled = safeGlassPreference(),
+            glassChromaticAberration = boolPreference("glassChromaticAberration", true),
             couiBlurEnabled = boolPreference("couiBlurEnabled", false),
             analyticsEnabled = boolPreference("analyticsEnabled", true),
             glassClarityLevel = intPreference("glassClarityLevel", 0).coerceIn(0, 4),
@@ -370,6 +388,7 @@ class UserData(context: Context) {
                 stageDecoration = boolPreference("playerLyric.stageDecoration", true),
                 publicMetadata = boolPreference("playerLyric.publicMetadata", true),
                 stageSettings = LyricStageSettingsCodec.decode(stringPreference("playerLyric.stageSettings", "{}")),
+                animationColors = LyricStageSettingsCodec.decode(stringPreference("playerLyric.animationColors", "{}")),
             ).normalized(),
             bluetoothFullLyrics = boolPreference("bluetoothFullLyrics", false),
             desktop = DesktopLyricPreferences(
@@ -417,6 +436,13 @@ class UserData(context: Context) {
     internal fun setSourceEnabled(url: String, enabled: Boolean) {
         disabledSourceUrls = if (enabled) disabledSourceUrls - url else disabledSourceUrls + url
         prefs.edit().putStringSet("sources.disabled", disabledSourceUrls).apply()
+        MusicRuntime.onSourceRunPolicyChanged()
+    }
+    internal fun enableCloudSources(urls: Collection<String>) {
+        val next = disabledSourceUrls - urls.toSet()
+        if (next == disabledSourceUrls) return
+        disabledSourceUrls = next
+        prefs.edit().putStringSet("sources.disabled", next).apply()
         MusicRuntime.onSourceRunPolicyChanged()
     }
     val hasCustomAudioSources: Boolean get() = customScriptUrls.any(::sourceEnabled)
@@ -477,6 +503,7 @@ class UserData(context: Context) {
             .putString("floatingBarLabelMode", next.floatingBarLabelMode
                 .takeIf { it in setOf("图标+文本", "仅图标", "仅文本") } ?: "图标+文本")
             .putBoolean("liquidGlassEnabled", next.liquidGlassEnabled)
+            .putBoolean("glassChromaticAberration", next.glassChromaticAberration)
             .putBoolean("couiBlurEnabled", next.couiBlurEnabled)
             .putBoolean("analyticsEnabled", next.analyticsEnabled)
             .putInt("glassClarityLevel", next.glassClarityLevel.coerceIn(0, 4))
@@ -506,6 +533,7 @@ class UserData(context: Context) {
             .putBoolean("playerLyric.stageDecoration", next.playerLyrics.stageDecoration)
             .putBoolean("playerLyric.publicMetadata", next.playerLyrics.publicMetadata)
             .putString("playerLyric.stageSettings", LyricStageSettingsCodec.encode(next.playerLyrics.stageSettings))
+            .putString("playerLyric.animationColors", LyricStageSettingsCodec.encode(next.playerLyrics.normalized().animationColors))
             .putBoolean("bluetoothFullLyrics", next.bluetoothFullLyrics)
             .putBoolean("desktopLyric.enabled", next.desktop.enabled)
             .putBoolean("desktopLyric.locked", next.desktop.locked)
@@ -652,6 +680,11 @@ class UserData(context: Context) {
         searches.add(0, value)
         while (searches.size > 30) searches.removeAt(searches.lastIndex)
         saveStrings("searches", searches)
+    }
+
+    fun removeSearch(text: String) {
+        if (!libraryMutationAllowed()) return
+        if (searches.remove(text)) saveStrings("searches", searches)
     }
 
     fun clearSearches() {

@@ -22,6 +22,24 @@ final class BrushContrastPolicy {
         double x = luminance(a), y = luminance(b);
         return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);
     }
+    /** The cover sample chooses the opacity; even an unexpected white pixel behind
+     * the darkest stage is protected by the minimum local veil. */
+    static double controlVeil(double luminance) {
+        double l = Double.isFinite(luminance) ? Math.max(0, Math.min(1,luminance)) : 0.5;
+        return .88 + .08 * l;
+    }
+    static double iconAlpha(double luminance) {
+        double l = Double.isFinite(luminance) ? Math.max(0, Math.min(1,luminance)) : 0.5;
+        return .75 + .10 * l;
+    }
+    static int controlComposite(int fg, int bg, double alpha) {
+        int result = 0xff000000;
+        for (int shift : new int[]{0,8,16}) {
+            int a = (fg >>> shift) & 255, b = (bg >>> shift) & 255;
+            result |= ((int)Math.round(a * alpha + b * (1-alpha))) << shift;
+        }
+        return result;
+    }
     static int surface(double backdropLuminance) {
         double value = Double.isFinite(backdropLuminance)
             ? Math.max(0, Math.min(1, backdropLuminance)) : 0;

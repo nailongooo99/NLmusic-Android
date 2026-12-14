@@ -13,10 +13,9 @@ internal val LocalBrushControlColors = staticCompositionLocalOf<BrushControlColo
 internal data class BrushArtworkColors(val top: BrushControlColors, val bottom: BrushControlColors)
 
 internal fun brushColorsFor(luminance: Double): BrushControlColors {
-    val surface = BrushContrastPolicy.surface(luminance)
-    val content = BrushContrastPolicy.foreground(surface)
-    return BrushControlColors(Color(surface), Color(content),
-        if (surface == BrushContrastPolicy.LIGHT_SURFACE) Color(0xFFAD2549) else Color(0xFFFF91A4))
+    val surface = Color(0xFF202024).copy(alpha = BrushContrastPolicy.controlVeil(luminance).toFloat())
+    return BrushControlColors(surface,
+        Color.White.copy(alpha = BrushContrastPolicy.iconAlpha(luminance).toFloat()), Color(0xFFFF4D6D))
 }
 
 internal fun brushColorsFor(background: Color): BrushControlColors =
@@ -26,7 +25,7 @@ internal fun brushColorsFor(background: Color): BrushControlColors =
  * Called on Dispatchers.Default. The two bands approximate the top and bottom action areas.
  */
 internal fun brushThemeColors(dark: Boolean): BrushControlColors =
-    brushColorsFor(if (dark) 1.0 else 0.0)
+    brushColorsFor(if (dark) 0.0 else 1.0)
 
 internal fun sampleBrushArtwork(bitmap: Bitmap, viewportWidth: Float, viewportHeight: Float,
                                dark: Boolean = true): BrushArtworkColors {

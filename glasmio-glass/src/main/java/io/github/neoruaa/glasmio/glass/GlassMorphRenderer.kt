@@ -481,7 +481,7 @@ class GlassMorphRenderer(
         }
         // Keep the A texture barrier; eligible menus evaluate B in final completion.
         // Capability stays present at zero amount, without initializing the unused B builder.
-        val fuseTransitionRefraction = completeNativeMaterial && nativeBackgroundFilter && customOptics &&
+        val fuseTransitionRefraction = appearance.chromaticAberration && completeNativeMaterial && nativeBackgroundFilter && customOptics &&
             appearance.usesRefraction && menuField != null && cornerRadii != null && filterField != null &&
             drawContext.canvas.nativeCanvas.isHardwareAccelerated && !nativeFilterScope.colorManagedNativeGlass
         val shader: RuntimeShader? = if (!fuseTransitionRefraction && (!nativeBackgroundFilter || customOptics))
@@ -528,7 +528,7 @@ class GlassMorphRenderer(
             shader.setFloatUniform("outerAmount", if (customOptics) 0f else geometry.outerAmount * scope.density * renderScale)
             shader.setFloatUniform("refractionOpacity", .6f)
             shader.setFloatUniform("refractionEdgeWidth", scope.density * renderScale)
-            shader.setFloatUniform("chromatic", if (customOptics) 1f else 0f)
+            shader.setFloatUniform("chromatic", if (customOptics && appearance.chromaticAberration) 1f else 0f)
             RenderEffect.createRuntimeShaderEffect(shader, "content")
         } else null
         val liftProgress = shadowLiftProgress.coerceIn(0f, 1f)

@@ -529,6 +529,8 @@ internal fun AccountSettingsScreen(
 ) {
     var loginProvider by remember { mutableStateOf<MusicAccountProvider?>(null) }
     var cookieProvider by remember { mutableStateOf<MusicAccountProvider?>(null) }
+    var phoneProvider by remember { mutableStateOf<MusicAccountProvider?>(null) }
+    var passwordMode by remember { mutableStateOf(false) }
     var qishuiSignerChoice by remember { mutableStateOf<Boolean?>(null) }
     var showWelfare by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
@@ -544,7 +546,7 @@ internal fun AccountSettingsScreen(
     LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding,
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { LargeTitle("账号设置", collapse) }
-        item { InfoNote("网易云、QQ、酷狗、汽水支持应用内扫码；网易云、QQ、酷狗支持 Cookie 登录。验证后由 Android Keystore 加密保存。") }
+        item { InfoNote("网易云、QQ、酷狗、汽水支持应用内扫码；网易云、QQ、酷狗支持 Cookie 登录。QQ、酷狗另支持手机号验证码登录，酷狗支持账号密码；遇到平台安全验证时请使用官方 App 或扫码。验证后由 Android Keystore 加密保存。") }
         items(accounts, key = { it.provider.id }) { account ->
             val profile = account.neteaseProfile
             val accountPlatform = when (account.provider) {
@@ -600,6 +602,10 @@ internal fun AccountSettingsScreen(
                     onCheckedChange = { vault.setEnabled(account.provider, it) })
                 if (account.provider != MusicAccountProvider.QISHUI)
                     AppListRow("Cookie 登录", onClick = { cookieProvider = account.provider })
+                if (account.provider == MusicAccountProvider.QQ || account.provider == MusicAccountProvider.KUGOU)
+                    AppListRow("手机号验证码登录", onClick = { passwordMode = false; phoneProvider = account.provider })
+                if (account.provider == MusicAccountProvider.KUGOU)
+                    AppListRow("账号密码登录", onClick = { passwordMode = true; phoneProvider = account.provider })
                 if (account.provider == MusicAccountProvider.QISHUI) {
                     AppListRow("汽水天天送会员", subtitle = "查看平台活动状态及领取资格",
                         onClick = { showWelfare = true })
@@ -631,6 +637,10 @@ internal fun AccountSettingsScreen(
         item { InfoNote("汽水登录若触发额外安全验证，请按平台官方提示完成；整曲及会员音质必须由平台认可的播放授权链路提供。") }
         if (vault.combinedLibrary.status.isNotBlank()) item { InfoNote(vault.combinedLibrary.status) }
         if (notice.isNotBlank()) item { InfoNote(notice) }
+    }
+    phoneProvider?.let { provider ->
+        PhoneCredentialDialog(provider, vault, passwordMode,
+            onSaved = { notice = it; phoneProvider = null }, onClose = { phoneProvider = null })
     }
     cookieProvider?.let { provider ->
         CookieAccountDialog(provider, vault, onSaved = { notice = it; cookieProvider = null },

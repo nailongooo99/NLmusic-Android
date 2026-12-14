@@ -35,7 +35,7 @@ internal fun BrushLyrics(player: AudioPlayer, user: UserData, song: MusicTrack,
     CompositionLocalProvider(LocalLyricInk provides ink) {
         PlayerFullLyrics(player, displayLines, user.settings.lyricTranslation,
             user.settings.lyricRomanization, displayNote, { retry++ }, player::seekTo,
-            preferences.copy(animation = animation, coverBackground = safeBoundsInRoot != null),
+            preferences.selectAnimation(animation).copy(coverBackground = safeBoundsInRoot != null),
             song, bitmap, remember(bitmap) { sampledColor(bitmap) }, browseEnabled = false,
             modifier = modifier, safeBoundsInRoot = safeBoundsInRoot, stageBoundsInRoot = stageBoundsInRoot)
     }

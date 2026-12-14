@@ -222,7 +222,7 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
             Text("歌词动画", style = AppTypography.title2)
             AppWrappingChoices(items = LyricAnimation.entries.map { it.name to it.label },
                 selected = draft.animation.name,
-                onSelected = { draft = draft.copy(animation = LyricAnimation.fromStored(it)) })
+                onSelected = { draft = draft.selectAnimation(LyricAnimation.fromStored(it)) })
             if (draft.animation == LyricAnimation.CLASSIC) {
                 DesktopSlider("动画速度", "${draft.animationSpeed}%", draft.animationSpeed, 25, 200) {
                     draft = draft.copy(animationSpeed = it)
@@ -260,7 +260,8 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
                 onSelected = { draft = draft.copy(neverBlur = it == "never", clearBlurWhileBrowsing = it == "scroll") })
             val autoInk = if (LocalColorOsFluidStyle.current)
                 io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.labelPrimary else Color.White
-            listOf("played" to "已播放歌词颜色", "unplayed" to "未播放歌词颜色").forEach { (target, title) ->
+            Text("${draft.animation.label} · 独立歌词颜色", style = AppTypography.title2)
+             listOf("played" to "已播放歌词颜色", "unplayed" to "未播放歌词颜色").forEach { (target, title) ->
                 val value = if (target == "played") draft.playedColor else draft.unplayedColor
                 Text(title, style = AppTypography.subheadline)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,

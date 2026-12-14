@@ -211,6 +211,7 @@ internal fun AppIconButton(
     onLongClick: (() -> Unit)? = null,
     detailAction: Boolean = false,
     size: Dp? = null,
+    cornerRadius: Dp? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val tapClick = ModifierTapFeedback(onClick) ?: onClick
@@ -223,7 +224,9 @@ internal fun AppIconButton(
                 enabled = enabled, emphasis = emphasis, sampleBackdrop = sampleBackdrop,
                 morphProgress = morphProgress, morphCaptureWidth = morphCaptureWidth,
                 nativeNavigationFlex = nativeNavigationFlex, groupSurfaceSeparation = groupSurfaceSeparation,
-                onLongClick = onLongClick, detailAction = detailAction, size = size, content = content)
+                onLongClick = onLongClick, detailAction = detailAction, size = size,
+                shape = cornerRadius?.let { androidx.compose.foundation.shape.RoundedCornerShape(it) }
+                    ?: androidx.compose.foundation.shape.CircleShape, content = content)
         } else {
             val colors = LocalGlassColors.current.copy(content = brushColors.content,
                 container = brushColors.surface, prominentContainer = brushColors.surface)
@@ -233,7 +236,8 @@ internal fun AppIconButton(
                 GlasmioIconButton(onClick = tapClick, modifier = modifier, backdrop = backdrop,
                     style = style, navigationSurfaceColor = brushColors.surface,
                     enabled = enabled, sampleBackdrop = false, size = size, onLongClick = onLongClick,
-                    content = content)
+                    shape = cornerRadius?.let { androidx.compose.foundation.shape.RoundedCornerShape(it) }
+                        ?: androidx.compose.foundation.shape.CircleShape, content = content)
             }
         }
         return
@@ -243,7 +247,7 @@ internal fun AppIconButton(
         onClick = tapClick,
         enabled = enabled,
         modifier = modifier.size(diameter),
-        cornerRadius = diameter / 2,
+        cornerRadius = cornerRadius ?: diameter / 2,
         material = brushColors == null && LocalCouiBlurEnabled.current && sampleBackdrop,
         backgroundColor = brushColors?.surface ?: Color.Unspecified,
         minWidth = diameter,

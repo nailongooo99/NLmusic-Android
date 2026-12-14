@@ -487,6 +487,7 @@ object MusicApi {
             return localTracks(context, collection, page).also { warmTracks(collection, it, priority = true) }
         }
         val requested = page.coerceIn(1, 100)
+        CrashReportStore.phase("playlist.tracks.${collection.platform.key}")
         // Legacy private bookmarks must never fall through to public catalog requests.
         if (collection.platform == Platform.KUGOU && collection.id.startsWith("kg-account-"))
             return ResultPage(emptyList(), "旧酷狗账号歌单已停止同步；普通酷狗歌单仍可使用", false, requested, failed = true)

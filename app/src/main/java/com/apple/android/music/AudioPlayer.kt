@@ -142,7 +142,8 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         }
     }
     internal fun extendQueue(items: List<MusicTrack>) {
-        val added = items.filterNot { song -> queue.any { it.sameSong(song) } }.distinctBy { "${it.platform.key}:${it.id}" }
+        val existing = queue.mapTo(HashSet()) { "${it.platform.key}:${it.id}" }
+        val added = items.filter { existing.add("${it.platform.key}:${it.id}") }
         if (added.isEmpty()) return
         queueState = queue + added
         if (mode == PlaybackMode.SHUFFLE) shufflePending = shufflePending + added.shuffled()
@@ -232,7 +233,31 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     // Avoid allocating a complete upcoming queue on each playback progress tick.
+    var pendingSearchTrack by mutableStateOf<MusicTrack?>(null)
+        private set
+
+    fun queueSearchNext(song: MusicTrack) {
+        if ((queueIdentity ?: track)?.sameSong(song) == true) return
+        pendingSearchTrack = song
+        discardStage(); clearPreload(); schedulePreload()
+    }
+
+    fun playQueuedSearchNow() {
+        val next = pendingSearchTrack ?: return
+        if (library.backupRestoring || library.globalBackup.restoring) return
+        val current = queueIdentity ?: track
+        pendingSearchTrack = null
+        val reordered = queue.filterNot { it.sameSong(next) }.toMutableList()
+        val index = reordered.indexOfFirst { current != null && it.sameSong(current) }
+        reordered.add(if (index < 0) 0 else index + 1, next)
+        queueState = reordered
+        queueGeneration++
+        markQueueChanged()
+        requestTrack(next)
+    }
+
     private fun nextCandidate(): MusicTrack? {
+        pendingSearchTrack?.let { return it }
         val current = queueIdentity ?: track ?: return queue.firstOrNull()
         val index = queue.indexOfFirst { it.sameSong(current) }
         if (index < 0) return queue.firstOrNull()
@@ -269,6 +294,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     fun removeQueueItem(song: MusicTrack) {
+        if (pendingSearchTrack?.sameSong(song) == true) pendingSearchTrack = null
         queueGeneration++
         queueState = queue.filterNot { it.sameSong(song) }
         markQueueChanged()
@@ -423,6 +449,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
 
     /** A staged decoder can safely overlap only after Media3 declares it READY. */
     private fun tickTransition() {
+        if (pendingSearchTrack != null) { discardStage(); return }
         if (overlap != null) return // A dedicated 50-ms envelope ticker is already running.
         val current = engine ?: return
         val mode = library.settings.transitionMode
@@ -623,6 +650,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         }
 
     fun setQueue(items: List<MusicTrack>) {
+        pendingSearchTrack = null
         queueGeneration++
         queueState = items.distinctBy { it.platform.key + ":" + it.id }
         markQueueChanged()
@@ -668,6 +696,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     fun skip(direction: Int, automatic: Boolean = false) {
+        if (direction > 0 && pendingSearchTrack != null) { playQueuedSearchNow(); return }
         val current = queueIdentity ?: track ?: return
         // LX's single-repeat is an end-of-track policy, not a prohibition on manual skip.
         val effectiveMode = if (automatic || brushOrderOwner != null) automaticMode else mode
@@ -920,6 +949,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             track = song
             VendorAudioEffects.onTrackChanged(context,song)
             RuntimeLog.track("playback.selected", song, "local=$local")
+            if (queueIdentity?.sameSong(queueOrigin) != true) pendingSearchTrack = null
             queueIdentity = queueOrigin
             markQueueChanged()
             MusicRuntime.desktopLyrics(context).onTrackChanged(song)
@@ -1067,6 +1097,12 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             persistQueueIfChanged()
         }
         val active = engine
+        // STATE_READY can occur while MusicRuntime is still finishing the foreground
+        // resolution. Start the next plan as soon as the active audio is playing.
+        if (library.settings.preloadNext && active?.isPlaying == true &&
+            preloadKey == null && !MusicRuntime.resolving && !InteractionNetworkGate.isBusy()) {
+            schedulePreload()
+        }
         if (library.settings.preloadNext && active?.isPlaying == true &&
             active.duration > 2_000L && active.duration - active.currentPosition in 1L..10_000L &&
             !MusicRuntime.resolving && !InteractionNetworkGate.isBusy()) {

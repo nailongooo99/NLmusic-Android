@@ -150,10 +150,10 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
             AppGroupedList {
                 AppSwitchPreference(title = { Text("全局实时备份同步") }, checked = sync.enabled,
                     description = "变更后自动保存独立版本，关闭不会删除已有备份。",
-                    isEnabled = !busy && !sync.busy, showTopSeparator = false,
+                    isEnabled = !busy && !sync.busy && sync.hasDirectoryPermission, showTopSeparator = false,
                     onCheckedChange = sync::updateEnabled)
                 AppListRow("备份目录", subtitle = sync.folderLabel,
-                    detail = if (sync.tree == null) "待授权" else "更改",
+                    detail = if (!sync.hasDirectoryPermission) "待授权" else "更改",
                     onClick = { if (!busy && !sync.busy) pickDirectory() })
                 AppListRow("同步状态", subtitle = sync.status,
                     detail = if (sync.lastSuccess > 0) java.text.DateFormat.getDateTimeInstance().format(java.util.Date(sync.lastSuccess)) else "")

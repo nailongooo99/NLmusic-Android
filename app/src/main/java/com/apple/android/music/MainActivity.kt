@@ -392,6 +392,7 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
         if (user.dataLoaded && introCompleted) {
             delay(180L)
             InteractionNetworkGate.awaitIdle()
+            MusicRuntime.refreshCloudAtStartup(context)
             runCatching { player.restoreLastTrack(user.recent.firstOrNull()) }
             .onFailure { android.util.Log.e("NailongMusic", "Track restore failed", it) }
         }
@@ -556,6 +557,7 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
                 appearance = GlassAppearance(
                     liquidGlassEnabled = liquidGlassEnabled,
                     reduceTransparency = !liquidGlassEnabled,
+                    chromaticAberration = user.settings.glassChromaticAberration,
                     // Level 0 is the upstream Glasmio look, with unchanged shader parameters.
                     blurMultiplier = 1f + (DebugRender.glassClarity.takeIf { it >= 0 } ?: user.settings.glassClarityLevel).coerceIn(0, 4) * 0.35f,
                 ),
@@ -766,6 +768,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     val mineState = rememberLazyListState()
     val settingsState = rememberLazyListState()
     val detailState = rememberLazyListState()
+    val myDownloadsState = rememberLazyListState()
     val backupState = rememberLazyListState()
     val storageState = rememberLazyListState()
     val networkUsageState = rememberLazyListState()
@@ -825,6 +828,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         secondary == "storage" -> storageState
         secondary == "networkUsage" -> networkUsageState
         secondary == "stats" -> statsState
+        secondary == "myDownloads" -> myDownloadsState
         secondary == "downloads" -> downloadState
         secondary == "about" -> aboutState
         secondary == "disclaimer" -> disclaimerState
@@ -1023,7 +1027,14 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         val force = forceCollectionRefresh == selected
         if (cached != null && !force) return@LaunchedEffect
         if (!selected.isLocalPlaylist) snapshotFlow { pageGate.ready }.first { it }
-        detailTracks = MusicApi.tracks(selected, force = force, priority = priority)
+        detailTracks = try {
+            MusicApi.tracks(selected, force = force, priority = priority)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            CrashReportStore.phase("playlist.read.failed")
+            detailTracks.copy(note = "歌单读取失败，请稍后重试。", failed = true)
+        }
         if (forceCollectionRefresh == selected) forceCollectionRefresh = null
         pageGate.contentReady = true
     }
@@ -1369,7 +1380,11 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                 loadingMore = loadingMore,
                 user = user,
                 contentPadding = padding,
-                onSong = { track -> player.setQueue(searchResults.items); onSong(track) },
+                onSong = { track ->
+                        if (player.playing && player.track?.let { it.platform == track.platform && it.id == track.id } == false) {
+                            player.queueSearchNext(track)
+                        } else { player.setQueue(searchResults.items); onSong(track) }
+                    },
                 onOpenPlaylist = {
                     // Keep the underlying detail and search context; Back returns to the
                     // same result list before dismissing search to its original page.
@@ -1459,6 +1474,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                         screen.secondary == "storage" -> storageState
                         screen.secondary == "networkUsage" -> networkUsageState
                         screen.secondary == "stats" -> statsState
+                            screen.secondary == "myDownloads" -> myDownloadsState
                             screen.secondary == "downloads" -> downloadState
                         screen.secondary == "about" -> aboutState
                         screen.secondary == "disclaimer" -> disclaimerState
@@ -1622,6 +1638,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                             screen.secondary == "storage" -> StorageManagerScreen(storageState, padding, collapse)
                             screen.secondary == "networkUsage" -> NetworkUsageScreen(networkUsageState, padding, collapse)
                             screen.secondary == "stats" -> ListeningStatisticsScreen(user, statsState, padding, collapse, statsRefresh, accountVault.combinedLibrary)
+                            screen.secondary == "myDownloads" -> MyDownloadsScreen(user, player, myDownloadsState, padding, collapse, onSong)
                             screen.secondary == "downloads" -> DownloadSettingsScreen(user, downloadState, padding, collapse)
                             screen.secondary == "about" -> AboutScreen(aboutState, padding, collapse,
                                 onDisclaimer = { secondary = "disclaimer"; navScroll.expand() },
@@ -1686,7 +1703,9 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                     player.setQueue((user.recent + user.favorites)
                                         .distinctBy { "${it.platform.key}:${it.id}" })
                                     onSong(song)
-                                }, onOpenPlaylist = { collection = it }, onRefreshPlaylist = refreshCollection,
+                                }, onOpenPlaylist = { collection = it },
+                                onOpenDownloads = { secondary = "myDownloads"; navScroll.expand() },
+                                onRefreshPlaylist = refreshCollection,
                                 libraryStatus = libraryStatus, refreshingLibrary = !mergingLibrary && libraryScanJob?.isActive == true,
                                 onStopLibraryRefresh = { libraryScanJob?.cancel() },
                                 remoteLibrary = accountVault.combinedLibrary)
@@ -1825,7 +1844,15 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             val compact by remember(showSearchNav, landscape, compactProgress) {
                 derivedStateOf { showSearchNav && !landscape && compactProgress.value >= .55f }
             }
-            if (landscape && showSearchNav) {
+            if (player.pendingSearchTrack != null) {
+                SearchQueuedMiniPlayer(player, onExpand = { playerExpanded = true },
+                    onArtworkBoundsChanged = { miniArtworkBounds.value = it },
+                    hideArtwork = sharedArtworkFlightActive,
+                    modifier = Modifier.align(Alignment.BottomCenter).offset(y = -(inset + if (showSearchNav) 88.dp else 8.dp))
+                        .widthIn(max = 680.dp).fillMaxWidth().padding(horizontal = 16.dp).height(72.dp),
+                    backdrop = if (imeVisible) emptyBackdrop() else searchBottomBackdrop,
+                    safeImeMaterial = imeVisible)
+            } else if (landscape && showSearchNav) {
                 Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .offset(y = -inset).padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1859,13 +1886,16 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                 )
             } else {
                 val controls = 8.dp
+                CompositionLocalProvider(LocalGlassAppearance provides if (imeVisible)
+                    LocalGlassAppearance.current.copy(liquidGlassEnabled = false, reduceTransparency = true)
+                    else LocalGlassAppearance.current) {
                 MiniPlayer(
                     player = player, compact = compact,
                     onExpand = { playerExpanded = true }, onNext = { player.skip(1) },
                     onPrevious = { player.skip(-1) },
                     onArtworkBoundsChanged = { miniArtworkBounds.value = it },
                     hideArtwork = sharedArtworkFlightActive,
-                    backdrop = searchBottomBackdrop, colorOsBackdrop = couiSearchBackdrop,
+                    backdrop = if (imeVisible) emptyBackdrop() else searchBottomBackdrop, colorOsBackdrop = if (imeVisible) null else couiSearchBackdrop,
                     collapseProgress = if (compact) 1f else 0f,
                     modifier = Modifier.align(Alignment.BottomCenter)
                         .padding(end = if (landscape && showSearchNav) 86.dp else 0.dp)
@@ -1877,8 +1907,14 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                             .widthIn(max = if (landscape) 330.dp else 440.dp)
                             .fillMaxWidth().padding(horizontal = 20.dp).height(72.dp)),
                 )
+                }
             }
-            if (showSearchNav && !landscape && !colorOsStyle) {
+            if (showSearchNav && colorOsStyle && player.pendingSearchTrack != null) {
+                ColorOsFloatingNavigationBar("search", selectTab, { selectTab("search") },
+                    couiSearchBackdrop, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .padding(horizontal = 16.dp).navigationBarsPadding(), labelMode = user.settings.floatingBarLabelMode)
+            }
+            if (showSearchNav && !colorOsStyle && (!landscape || player.pendingSearchTrack != null)) {
                 CompositionLocalProvider(LocalNavigationTabDisplayMode provides when (user.settings.floatingBarLabelMode) {
                     "仅图标" -> NavigationTabDisplayMode.ICON_ONLY
                     "仅文本" -> NavigationTabDisplayMode.TEXT_ONLY
@@ -2046,11 +2082,13 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                     importError = ""
                     playScope.launch {
                         try {
-                            val imported = PlaylistLinks.resolve(link, source)
+                            CrashReportStore.phase("playlist.import.resolve")
+                            val imported = withContext(Dispatchers.IO) { PlaylistLinks.resolve(link, source) }
                             if (imported == null) {
                                 importError = "链接格式不支持或分享链接无法解析，请使用公开歌单直链。"
                             } else {
-                                val (verified, result) = MusicCatalogAdapters.previewPlaylist(imported)
+                                CrashReportStore.phase("playlist.import.preview")
+                                val (verified, result) = withContext(Dispatchers.IO) { MusicCatalogAdapters.previewPlaylist(imported) }
                                 if (result.items.isEmpty()) {
                                     val reason = result.note.ifBlank { "平台未返回歌曲，未保存歌单。" }
                                     importError = if (imported.platform == Platform.QQ)

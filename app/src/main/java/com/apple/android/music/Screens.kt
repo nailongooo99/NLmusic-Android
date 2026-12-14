@@ -394,7 +394,7 @@ private fun FavoriteButton(song: MusicTrack, user: UserData) {
 
 /** One virtualized row = one Glasmio grouped cell; never eagerly compose 300 songs. */
 @Composable
-private fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> Unit,
+internal fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> Unit,
                     favorite: Boolean = true, onRemove: (() -> Unit)? = null, showAlbum: Boolean = false, searchResult: Boolean = false,
                     allowDownload: Boolean = true, onMoveFavorite: (() -> Unit)? = null, shortSource: Boolean = false) {
     // Match the uploaded Glasmio IosLists grouped row (68dp / 16dp spacing),
@@ -771,7 +771,7 @@ private fun CollectionCard(card: MusicCollection, onClick: () -> Unit, modifier:
                 }
             }
             AppIconButton(onClick = { onSave(card) },
-                modifier = Modifier.align(Alignment.TopEnd).padding(3.dp), size = 34.dp, sampleBackdrop = false) {
+                modifier = Modifier.align(Alignment.TopEnd).padding(3.dp), size = 34.dp, cornerRadius = 12.dp, sampleBackdrop = false) {
                 AppIcon(if (saved) "heart.fill" else "heart", "${if (saved) "取消收藏" else "收藏"}${if (card.kind == CollectionKind.BOARD) "排行榜" else "歌单"}",
                     size = 19.dp, tint = if (saved) Color(0xFFEA394B) else LocalGlassColors.current.content)
             }
@@ -1449,6 +1449,7 @@ internal fun MineScreen(
     state: LazyListState, padding: PaddingValues, collapse: () -> Float,
     onImport: () -> Unit, onImportFolder: () -> Unit, folderScanning: Boolean, onSong: (MusicTrack) -> Unit,
     onOpenPlaylist: (MusicCollection) -> Unit,
+    onOpenDownloads: () -> Unit,
     onRefreshPlaylist: (MusicCollection) -> Unit,
     libraryStatus: State<String>, refreshingLibrary: Boolean, onStopLibraryRefresh: () -> Unit,
     remoteLibrary: NeteaseAccountLibrary = NeteaseAccountLibrary(),
@@ -1493,6 +1494,13 @@ internal fun MineScreen(
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(7.dp)) {
         item(key = "mine-title") { LargeTitle(if (landscape) "音乐库" else "我的", collapse) }
+        item(key = "mine-downloads") {
+            AppGroupedList {
+                AppListRow("我的下载", subtitle = "已下载歌曲 · 优先本地播放",
+                    leading = { AppIcon("arrow.down.circle", null) }, showTopSeparator = false,
+                    onClick = onOpenDownloads, trailing = { AppIcon("chevron.right", null, size = 14.dp) })
+            }
+        }
         if (landscape) item(key = "landscape-library") {
             if (libraryItems.isEmpty()) InfoNote("收藏或导入歌单后，将在此显示封面流")
             else LandscapeCoverFlow(libraryItems, { "${it.platform.key}:${it.kind}:${it.id}" }, { it.name },
@@ -1727,6 +1735,7 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
     var scaleDraft by remember { mutableFloatStateOf(90f) }
     var refreshDraft by remember { mutableIntStateOf(0) }
     var bluetoothWarning by remember { mutableStateOf(false) }
+    var desktopLyricsDialog by remember { mutableStateOf(false) }
     var clearHistoryConfirmation by remember { mutableStateOf(false) }
     var safeRecoveryMessage by remember { mutableStateOf("") }
     val context = LocalContext.current
@@ -1824,7 +1833,11 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                         if (!MusicRuntime.startupCompatibilityFallback)
                             user.updateSettings(s.copy(liquidGlassEnabled = it), retryGlass = it)
                     })
-                if (s.liquidGlassEnabled && !MusicRuntime.glassCompatibilityFallback &&
+                AppSwitchPreference(title = { Text("启用色散") },
+                     description = "关闭后保留玻璃折射，减少彩色边缘。",
+                     checked = s.glassChromaticAberration,
+                     onCheckedChange = { user.updateSettings(user.settings.copy(glassChromaticAberration = it)) })
+                 if (s.liquidGlassEnabled && !MusicRuntime.glassCompatibilityFallback &&
                     !MusicRuntime.startupCompatibilityFallback) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1876,6 +1889,9 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                     description = "关闭时仅播放可用完整版本，并尝试匹配其他平台。",
                     checked = s.allowPreviewPlayback,
                     onCheckedChange = { user.updateSettings(user.settings.copy(allowPreviewPlayback = it)) })
+                AppListRow("显示桌面歌词", detail = if (s.desktop.enabled) "已开启" else "已关闭",
+                    onClick = { desktopLyricsDialog = true },
+                    trailing = { AppIcon("chevron.right", null, size = 14.dp) })
                 AppSwitchPreference(title = { Text("显示歌词翻译") },
                     description = "歌曲提供翻译时显示",
                     checked = s.lyricTranslation,
@@ -1962,6 +1978,7 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
         }
     }
     } // Settings list
+    if (desktopLyricsDialog) DesktopLyricsSettingsDialog(user) { desktopLyricsDialog = false }
     if (clearHistoryConfirmation) ConfirmClearSearchHistory(user) { clearHistoryConfirmation = false }
     if (bluetoothWarning) {
         AppAlertDialog(onDismissRequest = { bluetoothWarning = false },
@@ -2030,10 +2047,12 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
     }
     val settings = user.settings
     val remote = remember(context.applicationContext) { MusicRuntime.remote(context) }
-    var cloudLinks by remember { mutableStateOf(remote.sourceUrls) }
+    val cloudIndex by remote.indexUpdates.collectAsState()
+    val cloudLinks = cloudIndex.urls
     var refreshing by remember { mutableStateOf(false) }
     var cloudStatus by remember { mutableStateOf("") }
     val speed = remember { mutableStateMapOf<String, String>() }
+    val speedDetails = remember { mutableStateMapOf<String, List<String>>() }
     val choices = AudioQualityPolicy.expected.map(AudioQualityPolicy::label)
     fun selectedQuality(label: String) = AudioQualityPolicy.expected.first { AudioQualityPolicy.label(it) == label }
     fun measure(link: String) {
@@ -2041,11 +2060,13 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
         if (MusicRuntime.resolving) { speed[link] = "歌曲解析中，请稍后测速"; return }
         if (!user.sourceEnabled(link)) { speed[link] = "请先启用音源"; return }
         speed[link] = "测速中…"
+        speedDetails.remove(link)
         scope.launch {
             val results = linkedMapOf<Platform, String>()
             try {
                 MusicRuntime.sources(context).measurePlatforms(link) { platform, result ->
                     results[platform] = result
+                    speedDetails[link] = results.entries.map { "${it.key.title} ${it.value}" }
                     speed[link] = "测速中 · ${results.size}/${Platform.entries.size}"
                 }
                 speed[link] = results.entries.joinToString("\n") { "${it.key.title} ${it.value}" }
@@ -2088,12 +2109,16 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
                         scope.launch {
                             try {
                                 val ok = remote.refresh(interactive = true, force = true)
-                                cloudLinks = remote.sourceUrls
-                                cloudStatus = if (ok) "已更新 ${cloudLinks.size} 条音源" else remote.lastRefreshIssue
+                                if (ok) user.enableCloudSources(remote.sourceUrls)
+                                cloudStatus = if (ok) "已更新 ${remote.sourceUrls.size} 条音源" else remote.lastRefreshIssue
                             } finally { refreshing = false }
                         }
                     })
+                AppListRow("最近成功读取时间", detail = if (cloudIndex.lastSuccess > 0)
+                    java.text.DateFormat.getDateTimeInstance().format(java.util.Date(cloudIndex.lastSuccess))
+                    else "尚未成功读取")
                 if (cloudStatus.isNotBlank()) InfoNote(cloudStatus)
+                else if (remote.lastRefreshIssue.isNotBlank()) InfoNote(remote.lastRefreshIssue)
                 if (cloudLinks.isEmpty()) InfoNote("暂无已加载音源，可手动更新清单。")
             }
         }
@@ -2104,8 +2129,8 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
                     showTopSeparator = false, onCheckedChange = { user.setSourceEnabled(link, it) })
                 AppListRow("解析测速", detail = if (speed[link]?.startsWith("测速中") == true) speed[link]!! else "逐平台测试",
                     onClick = { measure(link) })
-                speed[link]?.takeUnless { it.startsWith("测速中") }?.let { result ->
-                    result.lineSequence().forEach { line ->
+                (speedDetails[link] ?: speed[link]?.takeUnless { it.startsWith("测速中") }?.lines().orEmpty()).let { result ->
+                    result.forEach { line ->
                         Text(line, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp),
                             style = AppTypography.footnote,
                             color = if (line.contains("失败") || line.contains("无测试歌曲") || line.contains("超时") ||
@@ -2138,8 +2163,8 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
                     showTopSeparator = false, onCheckedChange = { user.setSourceEnabled(link, it) })
                 AppListRow("解析测速", detail = if (speed[link]?.startsWith("测速中") == true) speed[link]!! else "逐平台测试",
                     onClick = { measure(link) })
-                speed[link]?.takeUnless { it.startsWith("测速中") }?.let { result ->
-                    result.lineSequence().forEach { line ->
+                (speedDetails[link] ?: speed[link]?.takeUnless { it.startsWith("测速中") }?.lines().orEmpty()).let { result ->
+                    result.forEach { line ->
                         Text(line, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp),
                             style = AppTypography.footnote,
                             color = if (line.contains("失败") || line.contains("无测试歌曲") || line.contains("超时") ||
@@ -2262,7 +2287,12 @@ fun SearchOverlay(
                             history.getOrNull(index)?.let { word ->
                                 AppListRow(word, modifier = appStandaloneRowBackground(),
                                     showTopSeparator = false, showDisclosure = false,
-                                    onClick = { onKeyword(word) })
+                                    trailing = {
+                                        AppIconButton(onClick = { user.removeSearch(word) },
+                                            size = 44.dp, sampleBackdrop = false) {
+                                            AppIcon("xmark", "删除搜索记录 $word", size = 16.dp)
+                                        }
+                                    }, onClick = { onKeyword(word) })
                             }
                         }
                     }
@@ -2316,6 +2346,42 @@ fun SearchOverlay(
 }
 
 /** Glasmio's actual Navigation glass surface, sharing the scrollable page backdrop. */
+@Composable
+internal fun SearchQueuedMiniPlayer(player: AudioPlayer, onExpand: () -> Unit,
+    onArtworkBoundsChanged: (Rect?) -> Unit, hideArtwork: Boolean, modifier: Modifier,
+    backdrop: Backdrop, safeImeMaterial: Boolean) {
+    val next = player.pendingSearchTrack
+    val fraction by animateFloatAsState(if (next != null) 2f / 3f else .999f,
+        animationSpec = tween(240), label = "searchQueueWidth")
+    CompositionLocalProvider(LocalGlassAppearance provides if (safeImeMaterial)
+        LocalGlassAppearance.current.copy(liquidGlassEnabled = false, reduceTransparency = true)
+        else LocalGlassAppearance.current) {
+        Row(modifier, horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            MiniPlayer(player, compact = next != null, onExpand = onExpand,
+                onPrevious = { player.skip(-1) }, onNext = { player.skip(1) },
+                onArtworkBoundsChanged = onArtworkBoundsChanged, hideArtwork = hideArtwork,
+                modifier = Modifier.weight(fraction.coerceIn(.01f,.999f)).fillMaxHeight(), backdrop = backdrop)
+            if (next != null) {
+                Column(Modifier.weight((1f - fraction).coerceAtLeast(.01f)).fillMaxHeight()
+                    .clip(RoundedCornerShape(20.dp)).background(LocalGlassColors.current.groupedBackground)
+                    .padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Artwork(next.cover, next.platform, next.title, Modifier.size(23.dp), track = next)
+                        Text(next.title, modifier = Modifier.weight(1f).padding(start = 3.dp),
+                            style = AppTypography.caption2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    AppButton(onClick = player::playQueuedSearchNow, modifier = Modifier.fillMaxWidth(),
+                        size = GlasmioButtonSize.Small) {
+                        Text("立即播放", style = AppTypography.caption2, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun MiniPlayer(player: AudioPlayer, compact: Boolean, onExpand: () -> Unit,
                onPrevious: () -> Unit, onNext: () -> Unit,
@@ -2400,7 +2466,9 @@ fun MiniPlayer(player: AudioPlayer, compact: Boolean, onExpand: () -> Unit,
                 }
                 val trackColor = LocalGlassColors.current.separator
                 val progressColor = LocalGlassColors.current.accent
-                Canvas(Modifier.fillMaxWidth().padding(top = if (compact) 1.dp else 3.dp)
+                Canvas(Modifier.fillMaxWidth()
+                    .padding(horizontal = if (compact) 10.dp else 14.dp)
+                    .padding(top = if (compact) 1.dp else 3.dp)
                     .height(2.dp).clip(Capsule())) {
                     val duration = player.duration
                     val progress = if (duration > 0)

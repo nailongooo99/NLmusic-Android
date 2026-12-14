@@ -104,7 +104,7 @@ import kotlinx.coroutines.flow.first
 
 private enum class PlayerPane(val label: String, val symbol: String) {
     COVER("封面", "music.note"), LYRICS("歌词", "text.alignleft"),
-    COMMENTS("评论", "bubble.left"), QUEUE("播放队列", "music.note.list")
+    QUEUE("播放队列", "music.note.list")
 }
 
 private fun timeString(ms: Int): String {
@@ -207,7 +207,13 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                               onArtistClick: (MusicTrack) -> Unit,
                               artworkTransitionActive: Boolean,
                               onArtworkBoundsChanged: (Rect?) -> Unit) {
-    var pane by remember(song.platform, song.id) { mutableStateOf(PlayerPane.COVER) }
+    val landscapePlayer = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
+        android.content.res.Configuration.ORIENTATION_LANDSCAPE && LocalNLFold.current.posture != Posture.Book &&
+        LocalNLFold.current.posture != Posture.Tabletop
+    var pane by remember(song.platform, song.id, landscapePlayer) {
+        mutableStateOf(if (landscapePlayer) PlayerPane.LYRICS else PlayerPane.COVER)
+    }
+    var pureLyrics by remember(landscapePlayer) { mutableStateOf(false) }
     var desktopDialog by remember { mutableStateOf(false) }
     var sleepDialog by remember { mutableStateOf(false) }
     var lyricSettingsDialog by remember { mutableStateOf(false) }
@@ -224,15 +230,23 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         else if (sleepDialog) sleepDialog = false
         else if (desktopDialog) desktopDialog = false
         else if (lyricSettingsDialog) lyricSettingsDialog = false
-        else if (pane != PlayerPane.COVER) pane = PlayerPane.COVER else dismissNow() }
-    DisposableEffect(context, lightSystemBars) {
+        else if (pureLyrics) pureLyrics = false
+        else if (landscapePlayer && pane == PlayerPane.QUEUE) pane = PlayerPane.LYRICS
+        else if (!landscapePlayer && pane != PlayerPane.COVER) pane = PlayerPane.COVER else dismissNow() }
+    DisposableEffect(context, lightSystemBars, landscapePlayer) {
         val activity = context as? ComponentActivity
         val controller = activity?.window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         val oldStatus = controller?.isAppearanceLightStatusBars
         val oldNav = controller?.isAppearanceLightNavigationBars
+        val statusType = androidx.core.view.WindowInsetsCompat.Type.statusBars()
+        val wasStatusVisible = activity?.window?.decorView?.let {
+            androidx.core.view.ViewCompat.getRootWindowInsets(it)?.isVisible(statusType)
+        } ?: true
+        if (landscapePlayer) controller?.hide(statusType)
         controller?.isAppearanceLightStatusBars = lightSystemBars
         controller?.isAppearanceLightNavigationBars = lightSystemBars
         onDispose {
+            if (landscapePlayer && wasStatusVisible) controller?.show(statusType)
             if (oldStatus != null) controller?.isAppearanceLightStatusBars = oldStatus
             if (oldNav != null) controller?.isAppearanceLightNavigationBars = oldNav
         }
@@ -303,7 +317,9 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         val measured = it.boundsInRoot()
         if (lyricRail != measured) lyricRail = measured
     } else Modifier
+    val chrome = remember(base) { brushColorsFor(base) }
     val playerContent: @Composable (Backdrop) -> Unit = { backdrop ->
+        CompositionLocalProvider(LocalBrushControlColors provides chrome) {
         Box(Modifier.fillMaxSize()) {
             if (useFullStage) {
                 val position = rememberLyricPosition(player, renderedLines, stageFrames = true)
@@ -372,49 +388,66 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                         PlayerControls(player,backdrop,compact=true)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                             AppIconButton(onClick = { desktopDialog = true }, backdrop = backdrop) {
-                                AppIcon("desktopcomputer", "桌面歌词", tint = playerTextColor())
+                                AppIcon("desktopcomputer", "桌面歌词", tint = LocalBrushControlColors.current?.content ?: Color.White.copy(alpha = .75f))
                             }
                             AppIconButton(onClick = { lyricSettingsDialog = true }, backdrop = backdrop) {
-                                AppIcon("gearshape", "歌词设置", tint = playerTextColor())
+                                AppIcon("gearshape", "歌词设置", tint = LocalBrushControlColors.current?.content ?: Color.White.copy(alpha = .75f))
                             }
                             AppIconButton(onClick = { sleepDialog = true }, backdrop = backdrop) {
-                                AppIcon("timer", "定时关闭", tint = playerTextColor())
+                                AppIcon("timer", "定时关闭", tint = LocalBrushControlColors.current?.content ?: Color.White.copy(alpha = .75f))
                             }
                         }
                     }
                 })
-            } else if (horizontal || (fold.posture==Posture.Flat && availableWidth>=560.dp)) {
-                // On short landscape displays use two independently measured columns;
-                // lyrics/comments/queue keep their scroll areas rather than clipping.
-                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-                    Column(Modifier.weight(.92f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        PlayerHandle(onDismiss)
-                        PlayerHeader(song, user, bitmap, expanded = false, coverSize = minOf(82.dp, availableHeight / 3),
-                            backdrop = backdrop, onDismiss = onDismiss, modifier = Modifier.fillMaxWidth(),
-                            onArtistClick = onArtistClick,
-                            onArtworkBoundsChanged = {}, hideArtwork = artworkTransitionActive,
-                            onLyricSettings = if (pane == PlayerPane.LYRICS) ({ lyricSettingsDialog = true }) else null)
-                        Spacer(Modifier.weight(1f))
-                        PlayerSourceSpeedRow(player, backdrop) { sourceInspector = true }
-                PlayerControls(player, backdrop, compact = true)
-                        Spacer(Modifier.height(6.dp))
-                        PlayerPaneButtons(pane, { pane = it }, { desktopDialog = true }, { sleepDialog = true },
-                            player.sleepDeadline > 0L, backdrop, compact = true)
-                    }
-                    Column(Modifier.weight(1.08f).fillMaxHeight().padding(vertical = 8.dp)) {
-                        if (pane == PlayerPane.COVER) {
-                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                val side = minOf(availableHeight * .54f, availableWidth * .36f, 250.dp)
-                                PlayerArt(song, bitmap, Modifier.size(side),
-                                    onBoundsChanged = onArtworkBoundsChanged,
-                                    hidden = artworkTransitionActive)
+            } else if (landscapePlayer || horizontal) {
+                if (pureLyrics) {
+                    PlayerPaneBody(PlayerPane.LYRICS, player, user, song, renderedLines, renderedNote,
+                        { lyricRetry++ }, backdrop, bitmap, Modifier.fillMaxSize().then(railModifier),
+                        useFullStage, classicOnly = false)
+                } else {
+                    Column(Modifier.fillMaxSize().padding(vertical = 4.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            PlayerPlainAction("返回", "chevron.left", onDismiss, 20.dp)
+                            PlayerArt(song, bitmap, Modifier.size(48.dp),
+                                onBoundsChanged = onArtworkBoundsChanged, hidden = artworkTransitionActive)
+                            Column(Modifier.weight(1f).clickable { onArtistClick(song) }) {
+                                Text(song.title, color = playerTextColor(), style = AppTypography.headline,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(listOf(song.artist, song.albumName).filter(String::isNotBlank).joinToString(" · "),
+                                    color = playerTextColor(.8f), style = AppTypography.caption1,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            PlayerLyricsPreview(player, renderedLines, user.settings.lyricTranslation,
-                                user.settings.lyricRomanization, renderedNote, { lyricRetry++ }, Modifier.height(76.dp))
-                        } else PlayerPaneBody(pane, player, user, song, renderedLines, renderedNote,
-                            { lyricRetry++ }, backdrop, bitmap,
-                            Modifier.weight(1f).fillMaxWidth().then(railModifier), useFullStage,
-                            classicOnly = pane == PlayerPane.LYRICS)
+                            PlayerPlainAction(if (user.isFavorite(song)) "取消收藏" else "收藏",
+                                if (user.isFavorite(song)) "heart.fill" else "heart", { user.addFavorite(song) }, 24.dp)
+                            PlayerPlainAction("歌词设置", "gearshape", { lyricSettingsDialog = true }, 22.dp)
+                            PlayerPlainAction("纯净歌词（返回键退出）", "arrow.up.left.and.arrow.down.right",
+                                { pane = PlayerPane.LYRICS; pureLyrics = true }, 22.dp)
+                        }
+                        PlayerPaneBody(if (pane == PlayerPane.QUEUE) pane else PlayerPane.LYRICS,
+                            player, user, song, renderedLines, renderedNote, { lyricRetry++ }, backdrop, bitmap,
+                            Modifier.weight(1f).fillMaxWidth().then(railModifier), useFullStage, classicOnly = false)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            PlayerPlainAction("上一曲", SfSymbol.BackwardFilled.systemName, { player.skip(-1) }, 25.dp)
+                            PlayerPlainAction(if (player.playing) "暂停" else "播放",
+                                if (player.playing) SfSymbol.PauseFilled.systemName else SfSymbol.PlayFilled.systemName,
+                                player::toggle, 30.dp)
+                            PlayerPlainAction("下一曲", SfSymbol.ForwardFilled.systemName, { player.skip(1) }, 25.dp)
+                            Box(Modifier.weight(1f).padding(horizontal = 6.dp)) {
+                                PlayerSeekControls(player, backdrop, emptyList())
+                            }
+                            PlayerPlainAction("歌词", "text.alignleft", { pane = PlayerPane.LYRICS }, 21.dp)
+                            PlayerPlainAction("播放列表", "music.note.list",
+                                { pane = if (pane == PlayerPane.QUEUE) PlayerPane.LYRICS else PlayerPane.QUEUE }, 21.dp)
+                            PlayerPlainAction("桌面歌词", "desktopcomputer", { desktopDialog = true }, 21.dp)
+                        }
+                        if (availableWidth >= 630.dp) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween) {
+                                PlayerSourceSpeedRow(player, backdrop) { sourceInspector = true }
+                                PlayerPlainAction("睡眠定时", "timer", { sleepDialog = true }, 20.dp)
+                            }
+                        }
                     }
                 }
             } else {
@@ -430,7 +463,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                     PlayerPaneBody(pane, player, user, song, renderedLines, renderedNote,
                         { lyricRetry++ }, backdrop, bitmap,
                             Modifier.weight(1f).fillMaxWidth().then(railModifier), useFullStage,
-                            classicOnly = pane == PlayerPane.LYRICS)
+                            classicOnly = false)
                     PlayerSourceSpeedRow(player, backdrop) { sourceInspector = true }
                     PlayerControls(player, backdrop, compact = small)
                     PlayerPaneButtons(pane, { pane = it }, { desktopDialog = true }, { sleepDialog = true },
@@ -438,6 +471,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                     Spacer(Modifier.height(if (small) 8.dp else 20.dp))
                 }
             }
+        }
         }
         }
     }
@@ -519,7 +553,7 @@ private fun PlayerHandle(onDismiss: () -> Unit) {
                 change.consume()
             }, onDragEnd = { if (drag > 42.dp.toPx()) callback() })
         }.clickable { onDismiss() }, contentAlignment = Alignment.Center) {
-        AppIcon("chevron.down", "收起播放器", tint = playerTextColor(.72f), size = 21.dp)
+        AppIcon("chevron.down", "收起播放器", tint = LocalBrushControlColors.current?.content ?: Color.White.copy(alpha = .75f), size = 21.dp)
     }
 }
 
@@ -676,11 +710,12 @@ private fun PlayerHeader(song: MusicTrack, user: UserData, bitmap: Bitmap?, expa
                     AppIconButton(onClick = { user.addFavorite(song) }, size = 44.dp, backdrop = backdrop) {
                         AppIcon(if (user.isFavorite(song)) "heart.fill" else "heart",
                             if (user.isFavorite(song)) "取消收藏" else "收藏",
-                            tint = if (user.isFavorite(song)) Color(0xFFFF4245) else playerTextColor())
+                            modifier = if (user.isFavorite(song)) Modifier.background(Color(0xFFFF4D6D).copy(alpha = .10f), RoundedCornerShape(20.dp)) else Modifier,
+                            tint = if (user.isFavorite(song)) Color(0xFFFF4D6D) else Color.White.copy(alpha = .7f))
                     }
                     onLyricSettings?.let { open ->
                         AppIconButton(onClick = open, size = 44.dp, backdrop = backdrop) {
-                            AppIcon("gearshape", "歌词设置", tint = playerTextColor())
+                            AppIcon("gearshape", "歌词设置", tint = LocalBrushControlColors.current?.content ?: Color.White.copy(alpha = .75f))
                         }
                     }
                 }
@@ -702,10 +737,9 @@ private fun PlayerPaneBody(pane: PlayerPane, player: AudioPlayer, user: UserData
             PlayerPane.LYRICS -> if (!advancedHosted) {
                 PlayerFullLyrics(player, lines, user.settings.lyricTranslation,
                     user.settings.lyricRomanization, message, retry, player::seekTo,
-                    if (classicOnly) DebugRender.lyrics(user.settings.playerLyrics).copy(animation = LyricAnimation.CLASSIC)
+                    if (classicOnly) DebugRender.lyrics(user.settings.playerLyrics).selectAnimation(LyricAnimation.CLASSIC)
                     else DebugRender.lyrics(user.settings.playerLyrics), song, artwork, remember(artwork) { sampledColor(artwork) })
             }
-            PlayerPane.COMMENTS -> CommentPane(song, backdrop)
             PlayerPane.QUEUE -> QueuePane(player, backdrop)
         }
     }
@@ -1171,80 +1205,6 @@ private fun AppleMusicTimedInk(line: LyricLine, position: State<Int>?, active: B
 }
 
 @Composable
-private fun CommentPane(song: MusicTrack, backdrop: Backdrop) {
-    var hot by remember(song.id, song.platform) { mutableStateOf(true) }
-    var page by remember(song.id, song.platform, hot) { mutableIntStateOf(1) }
-    var cursor by remember(song.id, song.platform, hot) { mutableStateOf<String?>(null) }
-    var comments by remember(song.id, song.platform, hot) { mutableStateOf<List<SongComment>>(emptyList()) }
-    var total by remember(song.id, song.platform, hot) { mutableIntStateOf(0) }
-    var hasMore by remember(song.id, song.platform, hot) { mutableStateOf(false) }
-    var loading by remember(song.id, song.platform, hot) { mutableStateOf(true) }
-    var error by remember(song.id, song.platform, hot) { mutableStateOf("") }
-    var retry by remember(song.id, song.platform, hot) { mutableIntStateOf(0) }
-    LaunchedEffect(song.id, song.platform, hot, page, retry) {
-        loading = true
-        error = ""
-        try {
-            val data = MusicDetailApi.comments(song, hot, page, if (page == 1) null else cursor)
-            comments = ((if (page == 1) emptyList() else comments) + data.items).distinctBy { it.id }
-            cursor = data.nextCursor
-            total = data.total
-            hasMore = data.hasMore
-        } catch (cancel: CancellationException) { throw cancel }
-        catch (_: Exception) { error = "评论加载失败，请检查网络或稍后重试" }
-        finally { loading = false }
-    }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("歌曲评论", style = AppTypography.headline, color = playerTextColor(), modifier = Modifier.weight(1f))
-            if (total > 0) Text("$total 条", style = AppTypography.caption1, color = playerTextColor(.6f))
-        }
-        AppSegmentedControl(items = listOf(true to "热门", false to "最新"),
-            selected = hot, onSelected = { hot = it }, backdrop = backdrop, modifier = Modifier.fillMaxWidth())
-        key(song.id, song.platform, hot) {
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(comments, key = { it.id }) { comment ->
-                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            AppIcon(SfSymbol.PersonFilled, null, size = 18.dp, tint = playerTextColor(.66f))
-                            Spacer(Modifier.width(8.dp))
-                            Text(comment.author, modifier = Modifier.weight(1f), style = AppTypography.subheadline,
-                                fontWeight = FontWeight.SemiBold, color = playerTextColor(), maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
-                            Text("♡ ${comment.likes}", style = AppTypography.caption1, color = playerTextColor(.6f))
-                        }
-                        if (comment.time.isNotBlank()) Text(comment.time, style = AppTypography.caption2,
-                            color = playerTextColor(.5f))
-                        Text(comment.text, style = AppTypography.body, color = playerTextColor(), modifier = Modifier.padding(top = 6.dp))
-                        if (comment.images.isNotEmpty()) {
-                            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                comment.images.forEach { url ->
-                                    val image = rememberArtworkBitmap(url)
-                                    if (image != null) Image(image.asImageBitmap(), "评论图片",
-                                        Modifier.size(92.dp).clip(RoundedCornerShape(10.dp)),
-                                        contentScale = ContentScale.Crop)
-                                }
-                            }
-                        }
-                        Box(Modifier.fillMaxWidth().padding(top = 9.dp).height(1.dp)
-                            .background(if (LocalColorOsFluidStyle.current) COUITheme.colorScheme.divider
-                                else Color.White.copy(alpha = .12f)))
-                    }
-                }
-                if (loading) item { Text("正在加载评论…", color = playerTextColor(.65f)) }
-                else if (error.isNotBlank()) item {
-                    Text(error, color = playerTextColor(.75f), modifier = Modifier.clickable { retry++ }.padding(12.dp))
-                    AppButton(onClick = { retry++ }) { Text("重试") }
-                } else if (comments.isEmpty()) item { Text("暂无评论", color = playerTextColor(.65f)) }
-                else if (hasMore) item {
-                    AppButton(onClick = { page++ }, modifier = Modifier.fillMaxWidth()) { Text("加载更多评论") }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun QueuePane(player: AudioPlayer, backdrop: Backdrop) {
     val queue = player.upcoming()
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1286,7 +1246,7 @@ private fun QueuePane(player: AudioPlayer, backdrop: Backdrop) {
                         style = AppTypography.caption2, color = playerTextColor(.6f))
                     Spacer(Modifier.width(5.dp))
                     AppIconButton(onClick = { player.removeQueueItem(song) }, size = 44.dp, backdrop = backdrop) {
-                        AppIcon("xmark", "从播放列表移除 ${song.title}", tint = playerTextColor(.80f), size = 18.dp)
+                        AppIcon("xmark", "从播放列表移除 ${song.title}", tint = LocalBrushControlColors.current?.content ?: Color.White.copy(alpha = .75f), size = 18.dp)
                     }
                 }
             }
@@ -1333,11 +1293,11 @@ private fun PlayerSeekControls(player: AudioPlayer, backdrop: Backdrop, chorusSe
     val ratio = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
     // Use the same contrast decision as the full-player backdrop, not the global theme.
     // A fixed middle-gray unplayed rail remains distinguishable against either veil.
-    val seekInk = playerTextColor()
-    val seekTrack = Color(0xFF777781)
+    val seekInk = Color.White.copy(alpha = .9f)
+    val seekTrack = Color(0xFF92929B)
     // Preserve the native slider and add a subtle local veil even over a self-painted stage.
-    val seekSurface = if (seekInk.luminance() >= .5f) Color(0xFF15151B) else Color(0xFFF4F3F6)
-    Box(Modifier.fillMaxWidth().background(seekSurface.copy(alpha = .86f), RoundedCornerShape(18.dp))) {
+    val seekSurface = LocalBrushControlColors.current?.surface ?: Color(0xFF202024).copy(alpha = .9f)
+    Box(Modifier.fillMaxWidth().background(seekSurface, RoundedCornerShape(18.dp))) {
         if (LocalColorOsFluidStyle.current) {
             IntentSlider(
                 value = ratio,
@@ -1426,15 +1386,16 @@ private fun ChorusProgressHighlights(segments: List<ChorusSegment>, durationMs: 
 
 @Composable
 private fun PlayerPlainAction(label: String, symbol: String, onClick: () -> Unit, size: Dp) {
-    if (LocalColorOsFluidStyle.current) {
-        AppIconButton(onClick = onClick, size = 48.dp) {
-            AppIcon(symbol, label, size = size, tint = playerTextColor())
-        }
-        return
+    val transport = symbol in setOf(SfSymbol.BackwardFilled.systemName, SfSymbol.ForwardFilled.systemName,
+        SfSymbol.PlayFilled.systemName, SfSymbol.PauseFilled.systemName)
+    val color = when (symbol) {
+        "heart.fill" -> Color(0xFFFF4D6D)
+        "heart" -> Color.White.copy(alpha = .7f)
+        else -> if (transport) Color.White.copy(alpha = .9f)
+            else LocalBrushControlColors.current?.content ?: Color.White.copy(alpha = .75f)
     }
-    val feedback = rememberTapFeedback()
-    Box(Modifier.size(48.dp).clip(Capsule()).clickable { feedback(); onClick() }, contentAlignment = Alignment.Center) {
-        AppIcon(symbol, label, size = size, tint = playerTextColor())
+    AppIconButton(onClick = onClick, size = 44.dp, sampleBackdrop = false) {
+        AppIcon(symbol, label, size = size, tint = color)
     }
 }
 
@@ -1444,19 +1405,19 @@ private fun PlayerPaneButtons(pane: PlayerPane, onPane: (PlayerPane) -> Unit,
                               backdrop: Backdrop, compact: Boolean) {
     Row(Modifier.fillMaxWidth().padding(top = if (compact) 3.dp else 12.dp),
         horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-        listOf(PlayerPane.LYRICS, PlayerPane.COMMENTS, PlayerPane.QUEUE).forEach { item ->
+        listOf(PlayerPane.LYRICS, PlayerPane.QUEUE).forEach { item ->
             AppIconButton(onClick = { onPane(if (pane == item) PlayerPane.COVER else item) },
                 backdrop = backdrop, size = if (compact) 40.dp else 48.dp) {
                 AppIcon(item.symbol, item.label,
-                    tint = if (pane == item) (if (LocalColorOsFluidStyle.current) COUITheme.colorScheme.primary else Color(0xFFFF4245)) else playerTextColor(.86f), size = 24.dp)
+                    tint = if (pane == item) (if (LocalColorOsFluidStyle.current) COUITheme.colorScheme.primary else Color(0xFFFF4245)) else Color.White.copy(alpha = .75f), size = 24.dp)
             }
         }
         AppIconButton(onClick = onDesktop, backdrop = backdrop, size = if (compact) 40.dp else 48.dp) {
-            AppIcon("desktopcomputer", "桌面歌词", tint = playerTextColor(.86f), size = 24.dp)
+            AppIcon("desktopcomputer", "桌面歌词", tint = LocalBrushControlColors.current?.content ?: Color.White.copy(alpha = .75f), size = 24.dp)
         }
         AppIconButton(onClick = onSleep, backdrop = backdrop, size = if (compact) 40.dp else 48.dp) {
             AppIcon("timer", "睡眠定时", tint = if (sleepActive) LocalGlassColors.current.accent
-                else playerTextColor(.86f), size = 23.dp)
+                else Color.White.copy(alpha = .75f), size = 23.dp)
         }
     }
 }
