@@ -209,7 +209,7 @@ internal fun BrushScreen(
                 with(androidx.compose.ui.platform.LocalDensity.current) { stageMode.minTextHeight.toPx() } && stageBounds != null
         val ownBackdrop = fullStage && (stageMode.paintsLatent || !stageMode.hostBackground)
         val pagerScope = rememberCoroutineScope()
-        BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned {
+        Box(Modifier.fillMaxSize().onGloballyPositioned {
             val bounds = it.boundsInRoot()
             if (stageBounds != bounds) stageBounds = bounds
         }) {
