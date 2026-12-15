@@ -260,7 +260,7 @@ data class Preferences(
     val preferHighQuality: Boolean = true,
     val searchHistory: Boolean = true,
     val uiScalePercent: Int = 90,
-    val refreshRateHz: Int = 0, // 0 follows the system frame-rate policy.
+    val refreshRateHz: Int = LyricDisplayPolicy.MAXIMUM_RATE, // -1: highest supported same-resolution mode; 0: system.
     val playerLyrics: PlayerLyricPreferences = PlayerLyricPreferences(),
 )
 
@@ -500,7 +500,7 @@ class UserData(context: Context) {
          preferHighQuality = boolPreference("preferHighQuality", true),
             searchHistory = boolPreference("searchHistory", true),
             uiScalePercent = intPreference("uiScalePercent", 90).coerceIn(60, 120),
-            refreshRateHz = LyricDisplayPolicy.normalizeRate(intPreference("refreshRateHz", 0)),
+            refreshRateHz = LyricDisplayPolicy.normalizeRate(intPreference("refreshRateHz", LyricDisplayPolicy.MAXIMUM_RATE)),
         )
     var settings by mutableStateOf(readSettings())
         private set

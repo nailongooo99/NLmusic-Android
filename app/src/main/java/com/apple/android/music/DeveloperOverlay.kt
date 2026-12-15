@@ -344,7 +344,7 @@ internal object DeveloperOverlay {
         toggle("暂停玻璃/模糊材质",DebugRender.disableMaterial){DebugRender.disableMaterial=it}
         toggle("暂停装饰动画",DebugRender.pauseDecoration){DebugRender.pauseDecoration=it}
         slider("UI 缩放 %",70,130,DebugRender.uiScale.takeIf{it>0}?:user.settings.uiScalePercent){DebugRender.uiScale=it}
-        slider("请求刷新率（0=系统）",0,144,DebugRender.refresh.takeIf{it>=0}?:user.settings.refreshRateHz){DebugRender.refresh=it}
+        slider("请求刷新率（0=系统）",0,144,(DebugRender.refresh.takeIf{it>=0}?:user.settings.refreshRateHz).coerceIn(0,144)){DebugRender.refresh=it}
         slider("玻璃清晰度",0,4,DebugRender.glassClarity.takeIf{it>=0}?:user.settings.glassClarityLevel){DebugRender.glassClarity=it}
         slider("液态玻璃色散强度 %",0,150,DebugRender.dispersionPercent){DebugRender.dispersionPercent=it}
         slider("液态玻璃折射强度 %",0,150,DebugRender.refractionPercent){DebugRender.refractionPercent=it}

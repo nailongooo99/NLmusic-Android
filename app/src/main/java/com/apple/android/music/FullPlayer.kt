@@ -224,10 +224,24 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     val modal = sourceInspector || desktopDialog || lyricSettingsDialog || sleepDialog || speedDialog || effectsDialog || queueDialog
     var chromeVisible by remember { mutableStateOf(true) }
     var touchEpoch by remember { mutableIntStateOf(0) }
-    var touching by remember { mutableStateOf(false) }
-    LaunchedEffect(showLyrics, landscapePlayer, modal, touchEpoch, touching) {
+    var touching by remember(landscapePlayer) { mutableStateOf(false) }
+    val accessibility = remember(context) {
+        context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+    }
+    var touchExploration by remember(accessibility) { mutableStateOf(accessibility?.isTouchExplorationEnabled == true) }
+    DisposableEffect(accessibility) {
+        val listener = android.view.accessibility.AccessibilityManager.TouchExplorationStateChangeListener {
+            touchExploration = it
+        }
+        accessibility?.addTouchExplorationStateChangeListener(listener)
+        onDispose { accessibility?.removeTouchExplorationStateChangeListener(listener) }
+    }
+    // Landscape uses this lyric/cover layout, not ImmersivePlayerScreen's portrait branch.
+    val landscapeAutoHide = landscapePlayer && LocalNLFold.current?.separating != true &&
+        !touchExploration && MusicRuntime.isForeground && !artworkTransitionActive
+    LaunchedEffect(showLyrics, landscapePlayer, landscapeAutoHide, modal, touchEpoch, touching) {
         chromeVisible = true
-        if (showLyrics && !landscapePlayer && !modal && !touching) {
+        if (showLyrics && (!landscapePlayer || landscapeAutoHide) && !modal && !touching) {
             delay(3_000)
             chromeVisible = false
         }
@@ -336,17 +350,21 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         CompositionLocalProvider(LocalLyricInk provides lyricInk,
             LocalBrushControlColors provides brushColorsFor(lyricSurface),
             androidx.compose.material3.LocalContentColor provides lyricInk) {
-            BoxWithConstraints(Modifier.fillMaxSize().background(lyricSurface).pointerInput(song.libraryKey) {
+            BoxWithConstraints(Modifier.fillMaxSize().background(lyricSurface).pointerInput(song.libraryKey, landscapePlayer) {
                 // Initial pass observes touches without consuming seek/scroll/click gestures.
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         val down = event.changes.any { it.pressed }
-                        if (down || touching) {
-                            chromeVisible = true
-                            touchEpoch++
+                        // Hidden landscape chrome has its own full-screen wake target. The
+                        // wake tap must not also seek a lyric or press a transport button.
+                        if (!landscapePlayer || chromeVisible) {
+                            if (down || touching) {
+                                chromeVisible = true
+                                touchEpoch++
+                            }
+                            touching = down
                         }
-                        touching = down
                     }
                 }
             }) {
@@ -476,6 +494,15 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                 if (stageOwnBackground) {
                     Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(lyricSurface))
                     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsBottomHeight(WindowInsets.navigationBars).background(lyricSurface))
+                }
+                if (landscapePlayer && !chromeVisible && !modal) {
+                    Box(Modifier.matchParentSize().clickable(
+                        interactionSource = remember { MutableInteractionSource() }, indication = null,
+                        onClickLabel = "显示播放器控制", onClick = {
+                            touching = false
+                            chromeVisible = true
+                            touchEpoch++
+                        }))
                 }
             }
         }

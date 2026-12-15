@@ -1,0 +1,21 @@
+from pathlib import Path
+p = Path("app/src/main/java/com/apple/android/music")
+def text(name): return (p / name).read_text(encoding="utf-8")
+def require(name, *tokens):
+    value = text(name)
+    for token in tokens:
+        assert token in value, (name, token)
+require("NetworkTrafficLedger.kt", "fun daily(")
+require("NetworkUsage.kt", "DailyTrafficChart", "NetworkTrafficLedger.daily")
+require("DailyTrafficChart.kt", "chartDays", "Canvas", "drawLine", "drawRect")
+require("SearchLyricSnippet.kt", "matchedLyric", "lyricWindow", "Semaphore(2)", "withTimeoutOrNull")
+require("Screens.kt", "lyricQuery", "rememberSearchLyricSnippet", "ListenSave.decodeCover")
+require("FullPlayer.kt", "landscapeAutoHide", "3_000", "chromeVisible")
+require("RecordShelfDialog.kt", "RecordShelfView", "ShelfPreviewMode", "ExoPlayer", "AppAlertDialog")
+require("RecordShelfView.kt", "setAuditionEnabled", "ShelfGeometry", "RecordShelfLighting")
+require("LyricDisplayPolicy.kt", "MAXIMUM_RATE", "maxWithOrNull")
+require("MusicModels.kt", "LyricDisplayPolicy.MAXIMUM_RATE")
+require("AppRefreshRate.kt", "LyricDisplayPolicy.MAXIMUM_RATE")
+require("ListenSave.kt", "COVER_EXTENSION", 'File.createTempFile("nlmusic-cover-", ".jpg"', "temp.delete()")
+require("SongDownloads.kt", "application/octet-stream", "isArchiveCoverName")
+print("Release32 source integration checks passed (not Android runtime tests).")

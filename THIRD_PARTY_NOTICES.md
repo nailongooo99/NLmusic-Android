@@ -75,3 +75,12 @@ Reference notice excerpt (upstream):
 - License: GNU Affero General Public License v3.0
 - Default signer service: myMusic ships with SodaM's public signer instance as its default (`SodaProvider.DEFAULT_SIGNER_URL` / `DEFAULT_SIGNER_TOKEN`, the same instance the SodaM desktop client uses by default), used with the author's permission. The setting can be pointed at a self-hosted instance or switched off in `设置 › 平台账号 › 汽水播放签名器`.
 - QR login: the in-app Soda Music QR login bundles the security host page from libresoda's `tools/qishui-signer/security/` verbatim in `app/src/main/assets/soda/security/` (`security_host.html`, `sdk-glue.js`, `bdms.js`, `react.js`, `react-dom.js`, unmodified), plus `soda_verify.html`, an adaptation of libresoda's security host for the second-verification window (AGPL-3.0 derivative). `security_host.html` is libresoda's AGPL-3.0 code; `sdk-glue.js` and `bdms.js` are Soda Music's official web security SDK (obfuscated, redistributed as-is by libresoda); `react.js` / `react-dom.js` are React under MIT. They run inside WebViews given the `https://api.qishui.com/` origin (`data/native/SodaQrSigner.kt`); the passport request state machine in `data/native/SodaQrLogin.kt` is a Kotlin port of libresoda's `src/soda/qr_login.rs` (AGPL-3.0, derivative work).
+
+## Release32 — CurrentMusicX reference
+
+The record shelf renderer, geometry, lighting and pick animation, plus adapted shelf controls,
+derive from the user-supplied `CurrentMusicX-main.zip` source. The supplied upstream LICENSE
+is GPL-3.0 (see [license text](licenses/CurrentMusicX-GPL-3.0.txt)).
+NLmusic's original root license is retained. The user states that the reference projects are
+authorized; confirm that the separate authorization covers these adaptations and GitHub/APK
+redistribution, or comply with applicable upstream license obligations before publication.

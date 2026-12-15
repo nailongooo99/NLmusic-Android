@@ -540,7 +540,12 @@ internal object SongDownloads {
             }
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
-                put(MediaStore.Downloads.MIME_TYPE, when (ext) { "lrc" -> "text/plain"; "jpg" -> "image/jpeg"; else -> DownloadRules.mime(ext) })
+                put(MediaStore.Downloads.MIME_TYPE, when (ext) {
+                    "lrc" -> "text/plain"
+                    ListenSave.COVER_EXTENSION -> "application/octet-stream"
+                    "jpg" -> "image/jpeg"
+                    else -> DownloadRules.mime(ext)
+                })
                 put(MediaStore.Downloads.RELATIVE_PATH, relative)
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
@@ -561,8 +566,18 @@ internal object SongDownloads {
             currentCoroutineContext().ensureActive()
             val realName = resolver.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)
                 ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "$base.$ext"
+            if (ext == ListenSave.COVER_EXTENSION) check(Release32FeaturePolicy.isArchiveCoverName(realName)) {
+                "系统未保留封面专用扩展名"
+            }
             check(resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) },
                 null, null) > 0) { "无法发布下载文件" }
+            if (ext == ListenSave.COVER_EXTENSION) {
+                val validCover = resolver.query(uri,
+                    arrayOf(MediaStore.Downloads.DISPLAY_NAME, MediaStore.Downloads.MIME_TYPE), null, null, null)
+                    ?.use { it.moveToFirst() && Release32FeaturePolicy.isArchiveCoverName(it.getString(0)) &&
+                        it.getString(1).equals("application/octet-stream", ignoreCase = true) } == true
+                check(validCover) { "系统重新分类了封面文件，已取消保存以避免相册污染" }
+            }
             // Indexing is best-effort; never delete an already published audio file.
             if (requireIndex) onCommitted?.invoke(uri) else runCatching { onCommitted?.invoke(uri) }
             return "$path/$realName"

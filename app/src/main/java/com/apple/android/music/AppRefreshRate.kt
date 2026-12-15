@@ -35,7 +35,7 @@ internal val LocalDisplayRefreshStatus = compositionLocalOf<State<DisplayRefresh
     mutableStateOf(DisplayRefreshStatus())
 }
 internal val LocalAppFrameRate = compositionLocalOf { 0f }
-internal val LocalAppRefreshPreference = compositionLocalOf { 0 }
+internal val LocalAppRefreshPreference = compositionLocalOf { LyricDisplayPolicy.MAXIMUM_RATE }
 
 private fun Display.Mode.info() = LyricDisplayPolicy.Mode(modeId, physicalWidth, physicalHeight, refreshRate)
 
@@ -179,16 +179,21 @@ private fun Float.rateText(): String =
     if (abs(this - roundToInt()) < .01f) roundToInt().toString()
     else String.format(java.util.Locale.ROOT, "%.2f", this)
 
-private fun rateLabel(hz: Int): String = if (hz == 0) "跟随系统" else "${hz} Hz"
+internal fun rateLabel(hz: Int): String = when (hz) {
+    LyricDisplayPolicy.MAXIMUM_RATE -> "最高支持刷新率"
+    0 -> "跟随系统"
+    else -> "${hz} Hz"
+}
 
 /** CurrentMusicX refresh slider: preview while dragging, commit only at release.
  * Rendering uses the existing AppSlider (COUI / Glasmio), not Miuix controls. */
 @Composable
 internal fun RefreshRatePreferenceRow(selected: Int, onSelected: (Int) -> Unit) {
     val status by LocalDisplayRefreshStatus.current
-    val choices = remember(status.supported) { listOf(0) + status.supported }
-    val chosenIndex = if (selected == 0 || choices.size == 1) 0 else
-        (1..choices.lastIndex).minBy { abs(choices[it] - selected) }
+    val choices = remember(status.supported) { listOf(0) + status.supported + LyricDisplayPolicy.MAXIMUM_RATE }
+    val chosenIndex = choices.indexOf(selected).takeIf { it >= 0 }
+        ?: if (status.supported.isEmpty()) choices.lastIndex else
+            (1 until choices.lastIndex).minBy { abs(choices[it] - selected) }
     var draft by remember(choices, selected) { mutableFloatStateOf(chosenIndex.toFloat()) }
     val index = draft.roundToInt().coerceIn(choices.indices)
     fun commit(value: Float) {
@@ -216,7 +221,7 @@ internal fun RefreshRatePreferenceRow(selected: Int, onSelected: (Int) -> Unit) 
                 Text(rateLabel(choices.last()), style = AppTypography.caption1, color = LocalGlassColors.current.secondaryContent)
             }
         }
-        if (selected != 0 && selected !in status.supported && status.supported.isNotEmpty())
+        if (selected > 0 && selected !in status.supported && status.supported.isNotEmpty())
             Text("已保存 ${selected} Hz；当前屏幕不支持，将使用最接近的模式。", style = AppTypography.caption2,
                 color = LocalGlassColors.current.secondaryContent)
         Text(if (status.reported > 0f) "屏幕当前 ${status.reported.rateText()} Hz · 请求 ${status.requested.takeIf { it > 0f }?.rateText() ?: "—"} Hz"

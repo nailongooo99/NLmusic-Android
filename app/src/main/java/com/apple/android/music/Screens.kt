@@ -318,9 +318,7 @@ internal fun rememberArtworkBitmap(url: String, track: MusicTrack? = null, label
         bitmap.value = when {
             localUri != null -> withContext(Dispatchers.IO) {
                 val archived = track?.let { ListenSave.assetUri(context, it, "cover") }
-                archived?.let { uri -> runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
-                }.getOrNull() } ?: LocalArtwork.load(context, localUri, thumbnailPx)
+                archived?.let { ListenSave.decodeCover(context, it, thumbnailPx) } ?: LocalArtwork.load(context, localUri, thumbnailPx)
             }
             else -> {
                 ArtworkCache.load(url, track?.let { "${it.title} · ${it.artist}" } ?: label, thumbnailPx) ?: track?.let { song ->
@@ -402,7 +400,8 @@ private fun FavoriteButton(song: MusicTrack, user: UserData) {
 @Composable
 internal fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> Unit,
                     favorite: Boolean = true, onRemove: (() -> Unit)? = null, showAlbum: Boolean = false, searchResult: Boolean = false,
-                    allowDownload: Boolean = true, onMoveFavorite: (() -> Unit)? = null, shortSource: Boolean = false) {
+                    allowDownload: Boolean = true, onMoveFavorite: (() -> Unit)? = null, shortSource: Boolean = false,
+                    lyricQuery: String? = null) {
     // Match the uploaded Glasmio IosLists grouped row (68dp / 16dp spacing),
     // but render a rich subtitle so the source prefix can really be bold.
     val badge = when {
@@ -412,6 +411,7 @@ internal fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> U
         song.platform == Platform.NETEASE -> "网易云"
         else -> song.platform.title
     }
+    val lyricSnippet = if (lyricQuery != null) rememberSearchLyricSnippet(song, lyricQuery) else null
     val displayed by remember(user, song) { derivedStateOf { user.withLibraryCover(song) } }
     val alternate by remember(user, song) { derivedStateOf {
         user.libraryAudioSource(song)?.takeIf { MusicRuntime.verifiedVersionMatch(song, it) }
@@ -423,7 +423,7 @@ internal fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> U
         val shape = colorOsSurfaceShape(CardDefaults.CornerRadius, COUIRoundCorner.Normal.Weight)
         Modifier.clip(shape).background(COUITheme.colorScheme.card, shape)
     } else appStandaloneRowBackground()
-    Row(Modifier.fillMaxWidth().heightIn(min = if (showAlbum) 84.dp else 68.dp)
+    Row(Modifier.fillMaxWidth().heightIn(min = if (lyricSnippet != null) 104.dp else if (showAlbum) 84.dp else 68.dp)
         .then(rowBackground)
         .clickable { feedback(); onSong(song) }
         .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -444,6 +444,10 @@ internal fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> U
             if (showAlbum) Text("专辑：${song.albumName.ifBlank { "未知专辑" }}",
                 modifier = Modifier.fillMaxWidth().appTextMarquee(), style = AppTypography.caption1, color = colors.secondaryContent,
                 maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
+            if (lyricSnippet != null) Text(
+                SearchLyricSnippet.highlight("歌词：$lyricSnippet", lyricQuery.orEmpty(), colors.accent),
+                modifier = Modifier.fillMaxWidth().padding(top = 3.dp), style = AppTypography.caption1,
+                color = colors.secondaryContent, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (onMoveFavorite != null) AppIconButton(onClick = onMoveFavorite, size = 44.dp, sampleBackdrop = false) {
             AppIcon("heart", "收藏 ${song.title}", tint = colors.secondaryContent, size = 21.dp)
@@ -1923,7 +1927,7 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
         item { AppPreferenceGroupTitle("显示与兼容性") }
         item {
             AppGroupedList {
-                AppListRow("刷新率", detail = if (s.refreshRateHz == 0) "跟随系统" else "${s.refreshRateHz} Hz",
+                AppListRow("刷新率", detail = rateLabel(s.refreshRateHz),
                     leading = { AppIcon("speedometer", null) },
                     showTopSeparator = false,
                     onClick = { refreshDraft = s.refreshRateHz; picker = "refreshRate" },
@@ -2579,7 +2583,8 @@ internal fun SearchOverlay(
                             modifier = appStandaloneRowBackground(), showTopSeparator = false,
                             leading = { Artwork(track.cover, track.platform, track.title, Modifier.size(48.dp)) },
                             onClick = { onCatalog(track) })
-                    else SongRow(track, user, onSong, showAlbum = true, searchResult = true)
+                    else SongRow(track, user, onSong, showAlbum = true, searchResult = true,
+                        lyricQuery = query.takeIf { kind == SearchKind.LYRIC })
                 }
             } else {
                 if (playlists.items.isNotEmpty()) item(key = "playlist-result-title") {

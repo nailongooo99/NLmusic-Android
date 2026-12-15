@@ -75,6 +75,7 @@ internal fun NetworkUsageScreen(state: LazyListState, padding: PaddingValues, co
     var mobile by remember { mutableStateOf<Traffic?>(null) }
     var loading by remember { mutableStateOf(false) }
     var liveTotal by remember { mutableStateOf<NetworkTrafficLedger.Total?>(null) }
+    var daily by remember { mutableStateOf<Map<LocalDate, NetworkTrafficLedger.Total>>(emptyMap()) }
     fun apply() {
         val now = System.currentTimeMillis()
         val installed = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).firstInstallTime }
@@ -93,15 +94,19 @@ internal fun NetworkUsageScreen(state: LazyListState, padding: PaddingValues, co
         wifi = null
         mobile = null
         liveTotal = null
+        daily = emptyMap()
         val range = applied ?: return@LaunchedEffect
         loading = true
         try {
-            liveTotal = withContext(Dispatchers.IO) {
+            val snapshot = withContext(Dispatchers.IO) {
                 NetworkTrafficLedger.sample(context)
                 val first = java.time.Instant.ofEpochMilli(range.first).atZone(zone).toLocalDate()
                 val last = java.time.Instant.ofEpochMilli(range.second - 1).atZone(zone).toLocalDate()
-                NetworkTrafficLedger.total(context, first, last)
+                val days = NetworkTrafficLedger.daily(context, first, last)
+                NetworkTrafficLedger.Total(days.values.sumOf { it.rx }, days.values.sumOf { it.tx }, days.isNotEmpty()) to days
             }
+            liveTotal = snapshot.first
+            daily = snapshot.second
             wifi = usage(context, ConnectivityManager.TYPE_WIFI, range)
             mobile = usage(context, ConnectivityManager.TYPE_MOBILE, range)
         } finally { loading = false }
@@ -131,6 +136,13 @@ internal fun NetworkUsageScreen(state: LazyListState, padding: PaddingValues, co
             item(key = "traffic-all") {
                 TrafficGroup("本机实时累计（全部网络）", "应用 UID · 本地增量",
                     liveTotal?.takeIf { it.observed }?.let { Traffic(it.rx, it.tx) }, "等待采样")
+            }
+            item(key = "traffic-daily") {
+                applied?.let { range ->
+                    val first = java.time.Instant.ofEpochMilli(range.first).atZone(zone).toLocalDate()
+                    val last = java.time.Instant.ofEpochMilli(range.second - 1).atZone(zone).toLocalDate()
+                    DailyTrafficChart(first, last, daily)
+                }
             }
             item(key = "traffic-wifi") {
                 TrafficGroup("Wi-Fi", "系统历史统计", wifi, "不可读取")

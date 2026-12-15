@@ -15,6 +15,43 @@ import java.util.concurrent.atomic.AtomicReference
 /** Only this archive's indexed MediaStore rows are managed here; manual downloads are never pruned. */
 internal object ListenSave {
     const val PATH = "/storage/emulated/0/Download/NLmusic/边听边存"
+    const val COVER_EXTENSION = Release32FeaturePolicy.COVER_EXTENSION
+
+    /** All archived covers use JPEG bytes. Restore the .jpg extension only in private
+     * cache, never in shared storage. Bound file size and decoded dimensions. */
+    fun decodeCover(context: Context, uri: Uri, thumbnailPx: Int = 720): android.graphics.Bitmap? = runCatching {
+        val temp = File.createTempFile("nlmusic-cover-", ".jpg", context.cacheDir)
+        try {
+            val input = context.contentResolver.openInputStream(uri) ?: return@runCatching null
+            input.use { stream ->
+                temp.outputStream().use { out ->
+                    val buffer = ByteArray(8192)
+                    var total = 0L
+                    while (true) {
+                        val count = stream.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        check(total <= 16L * 1024 * 1024) { "封面文件过大" }
+                        out.write(buffer, 0, count)
+                    }
+                }
+            }
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(temp.path, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || bounds.outMimeType != "image/jpeg")
+                return@runCatching null
+            val target = thumbnailPx.coerceIn(64, 2048)
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > target * 2) sample *= 2
+            android.graphics.BitmapFactory.decodeFile(temp.path,
+                android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+        } finally { temp.delete() }
+    }.getOrNull()
+
+    private fun privateCover(context: Context, uri: Uri): Boolean = runCatching {
+        context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
+            ?.use { it.moveToFirst() && Release32FeaturePolicy.isArchiveCoverName(it.getString(0)) } == true
+    }.getOrDefault(false)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val indexLock = Any()
     private val activeCall = AtomicReference<okhttp3.Call?>(null)
@@ -190,7 +227,7 @@ internal object ListenSave {
             if (local && record?.uri?.toString() != song.playableUri) return@launch
             val complete = withContext(Dispatchers.IO) {
                 record != null && readable(c, record.uri) &&
-                    record.cover?.let { readable(c, it.uri) } == true &&
+                    record.cover?.let { readable(c, it.uri) && privateCover(c, it.uri) } == true &&
                     record.lyric?.let { readable(c, it.uri) } == true
             }
             if (complete || !enabled || tasks[key]?.state in setOf(State.WAITING, State.RUNNING)) return@launch
@@ -298,8 +335,13 @@ internal object ListenSave {
             try { block() } catch (c: CancellationException) { throw c }
             catch (e: Exception) { RuntimeLog.error("listen.save", "asset", e) }
         }
-        if (entry.cover == null || !withContext(Dispatchers.IO) { readable(context, entry.cover.uri) }) optional {
-            val bitmap = ArtworkCache.load(song.cover, song.title, 720)
+        if (entry.cover == null || !withContext(Dispatchers.IO) {
+                readable(context, entry.cover.uri) && privateCover(context, entry.cover.uri)
+            }) optional {
+            // Migrate a previously indexed .jpg on the next archive visit, even offline.
+            // Publish new data and commit its index before the old image is deleted.
+            val old = entry.cover?.let { withContext(Dispatchers.IO) { decodeCover(context, it.uri) } }
+            val bitmap = old ?: ArtworkCache.load(song.cover, song.title, 720)
                 ?: ArtworkCache.load(ArtworkCache.coverFor(song), song.title, 720)
                 ?: if (user.settings.playerLyrics.publicMetadata)
                     ArtworkCache.load(ArtworkCache.coverForRow(song, true), song.title, 720) else null
@@ -310,7 +352,7 @@ internal object ListenSave {
                         out.toByteArray()
                     }
                 }
-                saveAsset("cover", "jpg", data)
+                saveAsset("cover", COVER_EXTENSION, data)
             }
         }
         if (entry.lyric == null || !withContext(Dispatchers.IO) { readable(context, entry.lyric.uri) }) optional {
@@ -321,7 +363,7 @@ internal object ListenSave {
         }
         return withContext(Dispatchers.IO) { synchronized(indexLock) {
             records(context).firstOrNull { it.key == song.libraryKey }?.let {
-                it.cover?.let { a -> readable(context, a.uri) } == true &&
+                it.cover?.let { a -> readable(context, a.uri) && privateCover(context, a.uri) } == true &&
                     it.lyric?.let { a -> readable(context, a.uri) } == true
             } == true
         } }

@@ -39,6 +39,19 @@ internal object NetworkTrafficLedger {
         editor.apply()
     }
 
+    @Synchronized fun daily(context: Context, start: LocalDate, end: LocalDate): Map<LocalDate, Total> {
+        val result = mutableMapOf<LocalDate, Total>()
+        for ((key, value) in prefs(context).all) {
+            if (value !is Long || (!key.startsWith("rx:") && !key.startsWith("tx:"))) continue
+            val day = runCatching { LocalDate.parse(key.substring(3)) }.getOrNull() ?: continue
+            if (day.isBefore(start) || day.isAfter(end)) continue
+            val old = result[day] ?: Total(0, 0, true)
+            result[day] = if (key.startsWith("rx:")) old.copy(rx = value.coerceAtLeast(0))
+                else old.copy(tx = value.coerceAtLeast(0))
+        }
+        return result
+    }
+
     @Synchronized fun total(context: Context, start: LocalDate, end: LocalDate): Total {
         val values = prefs(context).all
         var rx = 0L

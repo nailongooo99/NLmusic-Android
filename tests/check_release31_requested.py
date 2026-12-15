@@ -10,7 +10,7 @@ bg, index, shelf, quality = map(text, ["PrimaryPageBackground.kt", "PlaylistInde
 catalog, search, sections = map(text, ["MusicCatalogAdapters.kt", "SettingsSearch.kt", "SettingsSections.kt"])
 amll = (root/"app/src/main/java/com/github/mytv/music/ui/player/stage/modes/AmllLine.kt").read_text()
 checks = {
-    "landscape controls visible": "val pureLyrics = !landscapePlayer && portraitPure" in full and "showLyrics && !landscapePlayer" in full and "ImmersiveTransport(" in full and "song.albumName" in full,
+    "landscape controls initially visible and wakeable": "val pureLyrics = !landscapePlayer && portraitPure" in full and "landscapeAutoHide" in full and "显示播放器控制" in full and "ImmersiveTransport(" in full and "song.albumName" in full,
     "source preload and reusable completed result": "preloadSourceInspection(" in text("AudioPlayer.kt") and "job?.isActive == true" in source and "30 * 60_000L" in source,
     "display settings under theme": 'section == "theme" || section == "display"' in screens and 'SettingSearchEntry("刷新率", "settings:theme")' in search,
     "always-on cover without redundant toggle": 'searchTitle = "沉浸式封面播放器"' not in screens and 'val immersivePlayer:' not in models,
@@ -26,7 +26,7 @@ checks = {
     "quality test bounded reads and backoff": all(x in quality for x in ["128 * 1024","r.code == 429","Retry-After","invokeOnCancellation","singleRun","AudioHeader.inspect"]),
     "alphabet index only in sorted mode": "songSort != PlaylistSort.DEFAULT" in screens and "AlphabeticIndex" in index and "scrollToItem(" in index,
     "persist reorder only on save": "detectDragGesturesAfterLongPress" in index and "user.saveLocalPlaylist(collection, draft)" in index and "songSort = PlaylistSort.DEFAULT" in screens,
-    "independent CD shelf preview lifecycle": all(x in shelf for x in ["HorizontalPager","ExoPlayer.Builder","REPEAT_MODE_ONE","setEndPositionMs(30_000L)","ShelfPreviewMode.NEXT","ShelfPreviewMode.RANDOM","engine?.release()","MusicRuntime.isForeground"]),
+    "independent CD shelf preview lifecycle": all(x in shelf for x in ["RecordShelfView","ExoPlayer.Builder","REPEAT_MODE_ONE","setEndPositionMs(clip.end)","ShelfPreviewMode.NEXT","ShelfPreviewMode.RANDOM","engine?.release()","MusicRuntime.isForeground"]),
     "startup autoplay opt-in": "autoPlayOnLaunch: Boolean = false" in models and 'autoPlayOnLaunch' in text("AudioPlayer.kt") and "启动软件时自动播放" in screens and "startupTrackRestored" in main,
     "release config retained": 'applicationId = "com.apple.android.music"' in (root/"app/build.gradle.kts").read_text() and "minSdk = 33" in (root/"app/build.gradle.kts").read_text() and "android.enableR8.fullMode=true" in (root/"gradle.properties").read_text(),
 }

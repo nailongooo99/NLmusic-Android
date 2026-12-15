@@ -533,7 +533,11 @@ internal object MusicCatalogAdapters {
                 val rows = data.arr(field + "s").objects()
                 val entries = rows.mapNotNull { row ->
                     when (kind) {
-                        SearchKind.LYRIC -> wyTrack(row)
+                        SearchKind.LYRIC -> wyTrack(row)?.let { track ->
+                            val snippet = SearchLyricSnippet.fromProvider(row, q)
+                            if (snippet == null) track else track.copy(extra = JSONObject(track.extra)
+                                .put("nlmusicSearchLyric", snippet).toString())
+                        }
                         SearchKind.ALBUM -> {
                             val id = row.text("id"); val name = row.text("name")
                             if (id.isBlank() || name.isBlank()) null else MusicTrack(

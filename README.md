@@ -1,3 +1,21 @@
+# NLmusic 3.4 · Release32 源码候选
+
+**软件所有代码由 ChatGPT 辅助生成。**
+
+## 固定必看提示词
+
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
+
+本轮基于 Release31，针对六项指定需求修改。保留包名 `com.apple.android.music`、Android 13（API 33）、3.4/versionCode 7、Glasmio / COUI 17 设计体系和原签名 R8 Full 发行流程。新增离线回归检查已接入 GitHub Actions。实际运行的 24 组离线检查全部通过；当前环境无法下载 Gradle，缺少 Android SDK，尚未完成完整 Android 编译、APK 生成及真机验收。
+
+- [Release32 六项变更、验收及 GitHub 发行步骤](docs/NLMUSIC_RELEASE32_DELIVERY.zh-CN.md)
+- [Release32 实际测试日志](RELEASE32_TEST_LOG.txt)
+- [Release32 精确变更文件清单](RELEASE32_CHANGED_FILES.txt)
+
+Git 提交：`feat: 新增每日流量图表和歌词搜索片段，优化横屏沉浸、CD唱片架、高刷默认及边听边存封面`
+
+---
+
 # NLmusic 3.4 · Release31 源码候选
 
 **软件所有代码由 ChatGPT 辅助生成。**

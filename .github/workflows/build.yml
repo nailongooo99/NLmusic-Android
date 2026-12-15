@@ -57,6 +57,8 @@ jobs:
         run: bash tests/check_nlmusic_signer_policy.sh
       - name: NLmusic authorized Soda SDK regression tests
         run: bash tests/check_nlmusic_soda_sdk.sh
+      - name: Release32 daily traffic, lyric search, shelf and cover policies
+        run: bash tests/check_release32_targeted.sh
       - uses: android-actions/setup-android@v3
         with:
           cmdline-tools-version: 15859902

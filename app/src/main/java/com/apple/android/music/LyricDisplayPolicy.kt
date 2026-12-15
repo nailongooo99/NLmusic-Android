@@ -8,7 +8,8 @@ import kotlin.math.roundToInt
 internal object LyricDisplayPolicy {
     data class Mode(val id: Int, val width: Int, val height: Int, val hz: Float)
 
-    fun normalizeRate(hz: Int): Int = hz.takeIf { it in 1..1000 } ?: 0
+    const val MAXIMUM_RATE = -1
+    fun normalizeRate(hz: Int): Int = hz.takeIf { it == MAXIMUM_RATE || it in 1..1000 } ?: 0
 
     fun normalizePlayerFontSize(size: Int): Int = size.coerceIn(1, 200)
 
@@ -26,6 +27,7 @@ internal object LyricDisplayPolicy {
         val candidates = available(current, modes)
         val rate = normalizeRate(requestedHz)
         return if (rate == 0) null
+        else if (rate == MAXIMUM_RATE) candidates.maxWithOrNull(compareBy<Mode> { it.hz }.thenBy { it.id == current.id })
         else candidates.minWithOrNull(compareBy<Mode> { abs(it.hz - rate) }.thenBy { it.id != current.id }.thenByDescending { it.hz })
     }
 
