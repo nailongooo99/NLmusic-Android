@@ -38,7 +38,8 @@ internal data class NeteaseAccountLibrary(
     val playlists: List<MusicCollection> = emptyList(),
     val history: List<NeteaseRecentPlay> = emptyList(),
     val status: String = "",
-    val ranks: List<ProviderListeningRank> = emptyList()
+    val ranks: List<ProviderListeningRank> = emptyList(),
+    val cloudCount: Int? = null
 )
 
 /**
@@ -96,6 +97,27 @@ internal class NeteaseAccountSession(context: Context, existingCookie: String? =
             val source = body.source()
             val limit = 2L * 1024 * 1024
             if (source.request(limit + 1)) throw IOException("账号响应超过大小限制")
+            JSONObject(source.readUtf8())
+        }
+    }
+
+    /** CurrentMusicX task/cloud requests use WEB (WEAPI), not desktop EAPI. */
+    internal fun featureWeb(path: String, payload: JSONObject = JSONObject()): JSONObject {
+        authenticatedCookie()
+        require(path.startsWith("/api/") && !path.contains(".."))
+        payload.put("csrf_token", cookieMap["__csrf"].orEmpty()).put("e_r", false)
+        val url = ("https://music.163.com/weapi/" + path.removePrefix("/api/")).toHttpUrl()
+        val request = Request.Builder().url(url)
+            .header("Referer", "https://music.163.com/")
+            .header("Origin", "https://music.163.com")
+            .header("Accept", "application/json")
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36")
+            .header("Cookie", (cookieMap + mapOf("os" to "pc", "appver" to "3.1.17.204416", "deviceId" to deviceId)).entries.joinToString("; ") { "${it.key}=${it.value}" })
+            .post(MusicSignatures.neteaseWeapi(payload).toRequestBody("application/x-www-form-urlencoded".toMediaType())).build()
+        return http.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("网易云请求失败（HTTP ${response.code}）")
+            val source = response.body?.source() ?: throw IOException("平台返回空响应")
+            if (source.request(2L * 1024 * 1024 + 1)) throw IOException("平台响应超过大小限制")
             JSONObject(source.readUtf8())
         }
     }

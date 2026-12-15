@@ -1,0 +1,30 @@
+Release32 baseline: 1646 files
+Modified: 11
+New: 10
+Unchanged: 1635
+Deleted: 0
+
+Modified:
+.github/workflows/build.yml
+README.md
+THIRD_PARTY_NOTICES.md
+app/src/main/java/com/apple/android/music/DailyTrafficChart.kt
+app/src/main/java/com/apple/android/music/FullPlayer.kt
+app/src/main/java/com/apple/android/music/MainActivity.kt
+app/src/main/java/com/apple/android/music/MusicAccounts.kt
+app/src/main/java/com/apple/android/music/NeteaseAccountSession.kt
+app/src/main/java/com/apple/android/music/NetworkUsage.kt
+app/src/main/java/com/apple/android/music/PageNavigation.kt
+app/src/main/java/com/apple/android/music/Screens.kt
+
+New:
+RELEASE33_CHANGED_FILES.txt
+RELEASE33_TEST_LOG.txt
+app/src/androidTest/java/com/apple/android/music/Release33NeteaseParserTest.kt
+app/src/main/java/com/apple/android/music/NeteaseFeatureScreens.kt
+app/src/main/java/com/apple/android/music/NeteaseFeatures.kt
+app/src/main/java/com/apple/android/music/Release33Policy.java
+docs/NLMUSIC_RELEASE33_DELIVERY.zh-CN.md
+tests/Release33PolicySelfTest.java
+tests/check_release33_targeted.py
+tests/check_release33_targeted.sh

@@ -84,3 +84,12 @@ is GPL-3.0 (see [license text](licenses/CurrentMusicX-GPL-3.0.txt)).
 NLmusic's original root license is retained. The user states that the reference projects are
 authorized; confirm that the separate authorization covers these adaptations and GitHub/APK
 redistribution, or comply with applicable upstream license obligations before publication.
+
+## Release33 — CurrentMusicX task and cloud reference
+`NeteaseFeatures.kt`, the authenticated WEAPI transport extension in `NeteaseAccountSession.kt`,
+and `NeteaseFeatureScreens.kt` adapt the protocol and data handling from CurrentMusicX
+`data/netease/tasks/NeteaseTaskRepository.kt`, `NeteaseTaskAutomation.kt`,
+`NeteaseTaskPreferences.kt`, `core/netease/NeteaseCloudSong.kt`, `NeteaseGateway.kt`,
+`NeteaseTransport.kt`, and `data/library/NeteaseLibraryRepository.kt`.
+Upstream: https://github.com/CurrenCortex/CurrentMusicX (as supplied in `CurrentMusicX-main.zip`).
+The supplied GPL-3.0 license is retained in `licenses/CurrentMusicX-GPL-3.0.txt`.

@@ -1,0 +1,72 @@
+=== tests/check_release33_targeted.sh ===
+PASS 380 calendar and cloud-pagination assertions
+PASS weekly range and fixed independent trend
+PASS bar default and no paging
+PASS four real sign paths
+PASS real task progress endpoints
+PASS account-scoped opt-in and foreground retry backoff
+PASS authenticated transport and account recheck
+PASS cloud private paging and count
+PASS task and cloud navigation with back route
+PASS new pages use existing Glasmio COUI wrapper components
+PASS landscape edge bands before half-screen fallback
+PASS build configuration retained
+exit=0
+=== tests/check_release32_targeted.sh ===
+Release32 production Java policy: 28 checks passed.
+Release32 source integration checks passed (not Android runtime tests).
+exit=0
+=== tests/check_immersive_player_unified.sh ===
+PASS 27 executable immersive layout / gesture / seek assertions
+PASS all adjustable immersive settings have defaults, read/write, and UI
+PASS cover always enabled, old stored preference ignored
+PASS no obsolete cover / seek / comment UI path
+PASS all windows use same cover
+PASS brush cover and full lyrics use same renderer and real track
+PASS return to cover, pure lyrics, and back navigation
+PASS full window stage and tabletop clock preserved
+PASS artwork mask isolated, no stretch, bounded cache
+PASS real direct speed and download, no duplicate more entries
+PASS removed player share and comments
+PASS transparent accessible controls and both icon languages
+PASS lyric chrome and seek adapt to background
+PASS real lyric clock and safe current lines
+PASS guarded source-bound seek and vertical gesture handoff
+PASS one import entry and native SAF choices
+PASS playback owner / feed / navigation unchanged
+PASS no new player or clock
+PASS package/min SDK/R8 retained
+PASS 18 source integration checks (not Android compilation)
+exit=0
+
+=== Android Gradle actual build attempt ===
+Downloading https://services.gradle.org/distributions/gradle-9.6.0-bin.zip
+
+Exception in thread "main" java.net.UnknownHostException: services.gradle.org
+	at java.base/sun.nio.ch.NioSocketImpl.connect(NioSocketImpl.java:567)
+	at java.base/java.net.SocksSocketImpl.connect(SocksSocketImpl.java:327)
+	at java.base/java.net.Socket.connect(Socket.java:751)
+	at java.base/sun.security.ssl.SSLSocketImpl.connect(SSLSocketImpl.java:304)
+	at java.base/sun.net.NetworkClient.doConnect(NetworkClient.java:178)
+	at java.base/sun.net.www.http.HttpClient.openServer(HttpClient.java:539)
+	at java.base/sun.net.www.http.HttpClient.openServer(HttpClient.java:644)
+	at java.base/sun.net.www.protocol.https.HttpsClient.<init>(HttpsClient.java:265)
+	at java.base/sun.net.www.protocol.https.HttpsClient.New(HttpsClient.java:378)
+	at java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.getNewHttpClient(AbstractDelegateHttpsURLConnection.java:196)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.plainConnect0(HttpURLConnection.java:1260)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.plainConnect(HttpURLConnection.java:1146)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.connect(HttpURLConnection.java:1075)
+	at java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.connect(AbstractDelegateHttpsURLConnection.java:181)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream0(HttpURLConnection.java:1707)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream(HttpURLConnection.java:1632)
+	at java.base/sun.net.www.protocol.https.HttpsURLConnectionImpl.getInputStream(HttpsURLConnectionImpl.java:223)
+	at org.gradle.wrapper.Download.downloadInternal(Download.java:87)
+	at org.gradle.wrapper.Download.download(Download.java:67)
+	at org.gradle.wrapper.Install$1.call(Install.java:68)
+	at org.gradle.wrapper.Install$1.call(Install.java:48)
+	at org.gradle.wrapper.ExclusiveFileAccessManager.access(ExclusiveFileAccessManager.java:69)
+	at org.gradle.wrapper.Install.createDist(Install.java:48)
+	at org.gradle.wrapper.WrapperExecutor.execute(WrapperExecutor.java:107)
+	at org.gradle.wrapper.GradleWrapperMain.main(GradleWrapperMain.java:63)
+exit=1
+Android instrumentation tests not run; Android SDK/device and live account verification unavailable.

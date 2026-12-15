@@ -427,9 +427,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                         }
                     }
                 }
-                val controls: @Composable () -> Unit = {
-                    if (chromeVisible && !pureLyrics) Column(Modifier.fillMaxWidth().then(chrome)) {
-                        ImmersiveActionStrip(slots = 6) {
+                val shortcutActions: @Composable RowScope.() -> Unit = {
                             ImmersiveAction(if (favorite) "heart.fill" else "heart", if (favorite) "取消收藏" else "收藏",
                                 if (favorite) Color(0xffe84c68) else lyricSecondary, 24.dp, Modifier.weight(1f),
                                 onClick = { user.addFavorite(favoriteSong) })
@@ -444,11 +442,52 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                                 onClick = { desktopDialog = true })
                             ImmersiveAction("gearshape", "歌词设置", lyricSecondary, 23.dp, Modifier.weight(1f),
                                 onClick = { lyricSettingsDialog = true })
-                        }
+                }
+                val controls: @Composable () -> Unit = {
+                    if (chromeVisible && !pureLyrics) Column(Modifier.fillMaxWidth().then(chrome)) {
+                        ImmersiveActionStrip(slots = 6, content = shortcutActions)
                         ImmersiveSeekControls(player, palette, settings, { sourceInspector = true }, compact = wide || height < 640.dp,
                             foreground = lyricInk)
                         ImmersiveTransport(player, lyricSecondary, lyricInk, compact = wide || height < 640.dp,
                             onQueue = { queueDialog = true })
+                    }
+                }
+                // A compact, full-width landscape header. All actions keep 48dp hit targets;
+                // narrower landscape windows can scroll only the shortcut strip, not the lyrics.
+                val landscapeHeader: @Composable () -> Unit = {
+                    if (chromeVisible) Row(Modifier.fillMaxWidth().then(chrome),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        ImmersiveAction("chevron.down", "收起播放器", lyricInk, 24.dp, onClick = onDismiss)
+                        Box(Modifier.size(40.dp).onGloballyPositioned { onArtworkBoundsChanged(it.boundsInRoot()) }
+                            .graphicsLayer { alpha = if (artworkTransitionActive) 0f else 1f }) {
+                            if (bitmap != null) Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            else AppIcon("music.note", null, tint = lyricInk, size = 26.dp)
+                        }
+                        Column(Modifier.weight(1f).clickable { onArtistClick(song) }) {
+                            Text(song.title, style = AppTypography.headline, color = lyricInk,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(song.artist, style = AppTypography.caption1, color = lyricSecondary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        // The shortcut rail occupies only the top edge and scrolls on compact windows.
+                        Box(Modifier.width(minOf(336.dp, (width - 260.dp).coerceAtLeast(96.dp)))) {
+                            ImmersiveActionStrip(slots = 7) {
+                                PlayerDownloadAction(favoriteSong, user, tint = lyricInk, modifier = Modifier.weight(1f))
+                                shortcutActions(this)
+                            }
+                        }
+                    }
+                }
+                val landscapeBottom: @Composable () -> Unit = {
+                    if (chromeVisible) Row(Modifier.fillMaxWidth().then(chrome),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            ImmersiveSeekControls(player, palette, settings, { sourceInspector = true }, compact = true,
+                                foreground = lyricInk)
+                        }
+                        Box(Modifier.weight(1f)) {
+                            ImmersiveTransport(player, lyricSecondary, lyricInk, compact = true, onQueue = { queueDialog = true })
+                        }
                     }
                 }
                 val lyricPanel: @Composable (Modifier) -> Unit = { modifier ->
@@ -475,6 +514,11 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                         !chromeVisible && !split && !tabletop -> lyricPanel(Modifier.fillMaxSize().padding(horizontal = 12.dp))
                         (split && fold?.vertical == false) || fold?.posture == Posture.Tabletop ->
                             FoldColumn(Modifier.fillMaxSize(), top = { lyricPanel(Modifier.fillMaxSize()) }, bottom = controlsPanel)
+                        landscapePlayer && !split -> Column(Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
+                            landscapeHeader()
+                            lyricPanel(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 4.dp))
+                            landscapeBottom()
+                        }
                         split || (wide && !pureLyrics) ->
                             FoldRow(startWidth = width * .45f, modifier = Modifier.fillMaxSize(), minPane = 96.dp,
                                 start = controlsPanel, end = { lyricPanel(Modifier.fillMaxSize().padding(horizontal = 8.dp)) })

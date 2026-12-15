@@ -20,17 +20,14 @@ import io.github.neoruaa.glasmio.core.LocalGlassColors
 import java.time.LocalDate
 import kotlin.math.roundToInt
 
-/** Daily UID ledger, never conflated with OS Wi-Fi/mobile historical buckets.
- * One window at a time avoids allocating thousands of chart points for long ranges. */
+/** Rolling seven local calendar days; independent of the selected totals range. */
 @Composable
 internal fun DailyTrafficChart(first: LocalDate, last: LocalDate,
                               values: Map<LocalDate, NetworkTrafficLedger.Total>) {
     val context = LocalContext.current
     val colors = LocalGlassColors.current
-    val lastPage = Release32FeaturePolicy.lastPage(first, last)
-    var page by remember(first, last) { mutableLongStateOf(lastPage) }
-    var line by remember { mutableStateOf(true) }
-    val days = remember(first, last, page) { Release32FeaturePolicy.chartDays(first, last, page) }
+    var line by remember { mutableStateOf(false) }
+    val days = remember(first, last) { Release32FeaturePolicy.chartDays(first, last, 0) }
     if (days.isEmpty()) return
     val points = remember(days, values) { days.map { values[it]?.takeIf { v -> v.observed } } }
     var selected by remember(days) { mutableIntStateOf(days.lastIndex) }
@@ -38,13 +35,13 @@ internal fun DailyTrafficChart(first: LocalDate, last: LocalDate,
     val scale = maxValue.coerceAtLeast(1.0)
     val detail = points.getOrNull(selected)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        AppPreferenceGroupTitle("每日用量趋势")
+        AppPreferenceGroupTitle("最近7日用量趋势")
         AppGroupedList {
             AppListRow("统计图样式", detail = if (line) "折线图" else "柱状图",
                 showTopSeparator = false, onClick = { line = !line })
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("全部网络 · 本机 UID 日增量", style = AppTypography.caption1, color = colors.secondaryContent)
+                Text("最近7日（含今天） · 全部网络 · 本机 UID 日增量", style = AppTypography.caption1, color = colors.secondaryContent)
                 Text("峰值 ${Formatter.formatFileSize(context, maxValue.toLong())}", style = AppTypography.caption1,
                     color = colors.secondaryContent)
                 Canvas(Modifier.fillMaxWidth().height(164.dp).semantics {
@@ -84,9 +81,17 @@ internal fun DailyTrafficChart(first: LocalDate, last: LocalDate,
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(days.first().toString(), style = AppTypography.caption2, color = colors.secondaryContent)
-                    if (days.size > 1) Text(days.last().toString(), style = AppTypography.caption2, color = colors.secondaryContent)
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    if (maxWidth >= 280.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.3f) {
+                        Row(Modifier.fillMaxWidth()) {
+                            days.forEach { day -> Text("${day.monthValue}/${day.dayOfMonth}",
+                                Modifier.weight(1f), style = AppTypography.caption2, color = colors.secondaryContent,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1) }
+                        }
+                    } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(days.first().toString(), style = AppTypography.caption2, color = colors.secondaryContent)
+                        Text(days.last().toString(), style = AppTypography.caption2, color = colors.secondaryContent)
+                    }
                 }
                 if (points.none { it != null }) Text("此区间暂无本机每日采样记录", color = colors.secondaryContent, style = AppTypography.caption1)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -96,12 +101,6 @@ internal fun DailyTrafficChart(first: LocalDate, last: LocalDate,
                 }
                 Text(detail?.let { "接收 ${Formatter.formatFileSize(context, it.rx)} · 发送 ${Formatter.formatFileSize(context, it.tx)}" }
                     ?: "未采样（不计为零）", style = AppTypography.caption1, color = colors.secondaryContent)
-                if (lastPage > 0) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically) {
-                    AppButton(onClick = { page-- }, enabled = page > 0) { Text("上一组") }
-                    Text("${page + 1}/${lastPage + 1}", style = AppTypography.caption1)
-                    AppButton(onClick = { page++ }, enabled = page < lastPage) { Text("下一组") }
-                }
             }
         }
         InfoNote("点击图表或日期箭头查看当天数据；折线断点表示未采样。每日数据与系统历史统计不相加。")

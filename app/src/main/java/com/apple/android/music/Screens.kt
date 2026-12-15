@@ -1525,6 +1525,8 @@ internal fun MineScreen(
     libraryStatus: State<String>, refreshingLibrary: Boolean, onStopLibraryRefresh: () -> Unit,
     remoteLibrary: NeteaseAccountLibrary = NeteaseAccountLibrary(),
     localImportBusy: Boolean = false,
+    neteaseCloudAvailable: Boolean = false,
+    onOpenNeteaseCloud: () -> Unit = {},
 ) {
     var playlistsExpanded by remember(user) { mutableStateOf(user.mineSectionExpanded("playlists")) }
     var recentExpanded by remember(user) { mutableStateOf(user.mineSectionExpanded("recent")) }
@@ -1583,6 +1585,13 @@ internal fun MineScreen(
                 AppListRow("边听边存", subtitle = "自动保存的音乐",
                     leading = { AppIcon("externaldrive", null) },
                     onClick = onOpenListenSave, trailing = { AppIcon("chevron.right", null, size = 14.dp) })
+            }
+        }
+        if (neteaseCloudAvailable) item(key = "netease-cloud-library") {
+            AppGroupedList {
+                AppListRow("网易云音乐云盘", subtitle = remoteLibrary.cloudCount?.let { "$it 首 · 个人云盘" } ?: "个人云盘 · 点击同步",
+                    leading = { AppIcon("externaldrive", null) }, showTopSeparator = false,
+                    onClick = onOpenNeteaseCloud)
             }
         }
         if (landscape) item(key = "landscape-library") {

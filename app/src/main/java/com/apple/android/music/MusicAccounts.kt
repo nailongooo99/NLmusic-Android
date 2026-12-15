@@ -116,7 +116,7 @@ internal class MusicAccountVault(private val context: Context) {
                 snapshots.mapNotNull { (provider, library) ->
                     library.status.takeIf(String::isNotBlank)?.let { "${provider.title}：$it" }
                 }.joinToString("；"),
-                snapshots.flatMap { it.second.ranks })
+                snapshots.flatMap { it.second.ranks }, neteaseLibrary.cloudCount)
         }
     companion object {
         // Only the process-local verified credential snapshot is visible to the Qishui catalog.
@@ -203,6 +203,15 @@ internal class MusicAccountVault(private val context: Context) {
             throw error
         }
     }
+
+    /** Capture a verified, enabled account, never expose its cookie in a UI data class. */
+    internal fun neteaseOwner(): NeteaseFeatureOwner? {
+        val record = records[MusicAccountProvider.NETEASE]?.takeIf { it.enabled } ?: return null
+        val uid = record.profile?.id?.takeIf { it.matches(Regex("[1-9][0-9]{0,19}")) } ?: return null
+        return NeteaseFeatureOwner(uid, record.cookie, record)
+    }
+    internal fun ownsNetease(owner: NeteaseFeatureOwner): Boolean =
+        records[MusicAccountProvider.NETEASE] === owner.token
 
     fun isEnabled(provider: MusicAccountProvider): Boolean = records[provider]?.enabled == true
     fun sessionCookie(provider: MusicAccountProvider): String? =
@@ -321,6 +330,10 @@ internal class MusicAccountVault(private val context: Context) {
         val history = try { withContext(Dispatchers.IO) { session.recent() } }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { null }
+        val cloudCount = if (previous.profile?.id == profile.id) try {
+            withContext(Dispatchers.IO) { session.cloudPage(0, 1).total }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { null } else null
         currentCoroutineContext().ensureActive()
         if (records[provider] !== previous || !previous.enabled) return
         if (previous.profile != null && previous.profile.id != profile.id) {
@@ -332,7 +345,8 @@ internal class MusicAccountVault(private val context: Context) {
         RuntimeLog.event("account.sync", "platform=wy playlists=${lists?.size ?: -1} history=${history?.size ?: -1}")
         val old = neteaseLibrary
         neteaseLibrary = NeteaseAccountLibrary(lists ?: old.playlists, history ?: old.history,
-            if (lists == null || history == null) "部分账号数据同步失败，保留上次已验证的数据" else "账号数据已同步")
+            if (lists == null || history == null || cloudCount == null) "部分账号数据同步失败，保留上次已验证的数据" else "账号数据已同步",
+            cloudCount = cloudCount ?: old.cloudCount)
     }
 
     fun saveQishuiAccount(cookie: String, profile: NeteaseAccountProfile,
@@ -600,6 +614,7 @@ internal fun AccountSettingsScreen(
     state: LazyListState,
     padding: androidx.compose.foundation.layout.PaddingValues,
     collapse: () -> Float,
+    onNeteaseTasks: () -> Unit,
 ) {
     var loginProvider by remember { mutableStateOf<MusicAccountProvider?>(null) }
     var loginMethod by remember { mutableStateOf("扫码") }
@@ -694,6 +709,11 @@ internal fun AccountSettingsScreen(
                                     size = 40.dp, sampleBackdrop = false) { AppIcon("trash", "删除已保存账号", size = 18.dp) }
                             }
                         }, showDisclosure = false)
+                }
+                if (account.provider == MusicAccountProvider.NETEASE) {
+                    AppListRow("网易云任务", subtitle = "日常、云贝、会员、音乐人签到及任务进度",
+                        enabled = account.hasSession && account.enabled && profile != null,
+                        onClick = onNeteaseTasks)
                 }
                 if (account.provider == MusicAccountProvider.QISHUI) {
                     AppListRow("汽水天天送会员", subtitle = "查看平台活动状态及领取资格",

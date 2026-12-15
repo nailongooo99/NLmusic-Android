@@ -843,6 +843,15 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     val privacyState = rememberLazyListState()
     val networkState = rememberLazyListState()
     val accountState = rememberLazyListState()
+    val neteaseTasksState = rememberLazyListState()
+    val neteaseCloudState = rememberLazyListState()
+    val neteaseTasks = remember(accountVault) { NeteaseTaskController(context.applicationContext, accountVault) }
+    val neteaseOwnerId = accountSummaries.firstOrNull {
+        it.provider == MusicAccountProvider.NETEASE && it.enabled && it.hasSession
+    }?.neteaseProfile?.id
+    LaunchedEffect(neteaseTasks, neteaseOwnerId, MusicAccountVault.sessionRevision, MusicRuntime.isForeground) {
+        if (neteaseOwnerId != null && MusicRuntime.isForeground) neteaseTasks.whileForeground(neteaseOwnerId)
+    }
     val artistState = rememberLazyListState()
     val albumState = rememberLazyListState()
     val searchState = rememberLazyListState()
@@ -865,6 +874,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         secondary == "privacy" -> privacyState
         secondary == "network" -> networkState
         secondary == "accounts" -> accountState
+        secondary == "neteaseTasks" -> neteaseTasksState
+        secondary == "neteaseCloud" -> neteaseCloudState
         secondary == "artist" -> artistState
         secondary == "album" -> albumState
         tab == "home" -> homeState
@@ -1266,6 +1277,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             secondary == "album" -> secondary = if (albumReturnToArtist) "artist" else null
             secondary != null -> secondary = when (secondary) {
                 "disclaimer", "license", "privacy" -> "about"
+                "neteaseTasks" -> "accounts"
                 "backup", "storage", "networkUsage", "downloads", "about" -> "settings:data"
                 else -> null
             }
@@ -1572,6 +1584,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                         screen.secondary == "privacy" -> privacyState
                         screen.secondary == "network" -> networkState
                         screen.secondary == "accounts" -> accountState
+                        screen.secondary == "neteaseTasks" -> neteaseTasksState
+                        screen.secondary == "neteaseCloud" -> neteaseCloudState
                         screen.secondary == "artist" -> artistState
                         screen.secondary == "album" -> albumState
                         screen.tab == "home" -> homeState
@@ -1748,7 +1762,12 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                             screen.secondary == "license" -> LicenseScreen(licenseState, padding, collapse)
                             screen.secondary == "privacy" -> PrivacyScreen(user, privacyState, padding, collapse)
                             screen.secondary == "network" -> NetworkSettingsScreen(user, networkState, padding, collapse)
-                            screen.secondary == "accounts" -> AccountSettingsScreen(accountVault, accountState, padding, collapse)
+                            screen.secondary == "accounts" -> AccountSettingsScreen(accountVault, accountState, padding, collapse,
+                                onNeteaseTasks = { secondary = "neteaseTasks"; navScroll.expand() })
+                            screen.secondary == "neteaseTasks" -> NeteaseTasksScreen(neteaseTasks, neteaseOwnerId,
+                                neteaseTasksState, padding, collapse, active && !searchActive && !playerExpanded && MusicRuntime.isForeground)
+                            screen.secondary == "neteaseCloud" -> NeteaseCloudScreen(accountVault, neteaseOwnerId,
+                                neteaseCloudState, padding, collapse, active && !searchActive && !playerExpanded && MusicRuntime.isForeground)
                             screen.secondary == "artist" -> artistAnchor?.let { song ->
                                 val ref = artistReference ?: ArtistReference(song.artist)
                                 ArtistScreen(song, ref, user, artistState, padding, collapse, player, onSong, onAlbum = {
@@ -1809,6 +1828,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 libraryStatus = libraryStatus, refreshingLibrary = !mergingLibrary && libraryScanJob?.isActive == true,
                                 onStopLibraryRefresh = { libraryScanJob?.cancel() },
                                 remoteLibrary = accountVault.combinedLibrary,
+                                neteaseCloudAvailable = neteaseOwnerId != null,
+                                onOpenNeteaseCloud = { secondary = "neteaseCloud"; navScroll.expand() },
                                 localImportBusy = libraryScanJob != null || duplicateReview != null || folderScanning)
                             else -> SettingsScreen(user, screenState, padding, collapse,
                                 onAnnouncement = onAnnouncement,

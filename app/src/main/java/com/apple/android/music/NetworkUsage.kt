@@ -64,7 +64,13 @@ private suspend fun usage(context: Context, type: Int, range: Pair<Long, Long>):
 @Composable
 internal fun NetworkUsageScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Float) {
     val context = LocalContext.current
-    val today = LocalDate.now()
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(30_000)
+            today = LocalDate.now()
+        }
+    }
     val zone = ZoneId.systemDefault()
     var mode by remember { mutableStateOf("day") }
     var start by remember { mutableStateOf(today.toString()) }
@@ -78,37 +84,44 @@ internal fun NetworkUsageScreen(state: LazyListState, padding: PaddingValues, co
     var daily by remember { mutableStateOf<Map<LocalDate, NetworkTrafficLedger.Total>>(emptyMap()) }
     fun apply() {
         val now = System.currentTimeMillis()
+        val currentDay = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val installed = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).firstInstallTime }
             .getOrDefault(now)
         val range = when (mode) {
             "all" -> (installed to now).takeIf { now > installed }
-            "month" -> NetworkUsageRange.dates(today.withDayOfMonth(1), today, zone, now)
+            "week" -> NetworkUsageRange.dates(Release33Policy.weekStart(currentDay), currentDay, zone, now)
+            "month" -> NetworkUsageRange.dates(currentDay.withDayOfMonth(1), currentDay, zone, now)
             "custom" -> runCatching { NetworkUsageRange.dates(LocalDate.parse(start), LocalDate.parse(end), zone, now) }.getOrNull()
-            else -> NetworkUsageRange.dates(today, today, zone, now)
+            else -> NetworkUsageRange.dates(currentDay, currentDay, zone, now)
         }
+        today = currentDay
         applied = range
         refresh++
     }
-    LaunchedEffect(mode) { if (mode != "custom") apply() }
-    LaunchedEffect(applied, refresh) {
+    LaunchedEffect(mode, today, zone) { if (mode != "custom") apply() }
+    LaunchedEffect(applied, refresh, today) {
         wifi = null
         mobile = null
         liveTotal = null
-        daily = emptyMap()
-        val range = applied ?: return@LaunchedEffect
+        val range = applied
         loading = true
         try {
             val snapshot = withContext(Dispatchers.IO) {
                 NetworkTrafficLedger.sample(context)
-                val first = java.time.Instant.ofEpochMilli(range.first).atZone(zone).toLocalDate()
-                val last = java.time.Instant.ofEpochMilli(range.second - 1).atZone(zone).toLocalDate()
-                val days = NetworkTrafficLedger.daily(context, first, last)
-                NetworkTrafficLedger.Total(days.values.sumOf { it.rx }, days.values.sumOf { it.tx }, days.isNotEmpty()) to days
+                val trend = NetworkTrafficLedger.daily(context, Release33Policy.trendStart(today), today)
+                val total = range?.let {
+                    val first = java.time.Instant.ofEpochMilli(it.first).atZone(zone).toLocalDate()
+                    val last = java.time.Instant.ofEpochMilli(it.second - 1).atZone(zone).toLocalDate()
+                    NetworkTrafficLedger.total(context, first, last)
+                }
+                total to trend
             }
             liveTotal = snapshot.first
             daily = snapshot.second
-            wifi = usage(context, ConnectivityManager.TYPE_WIFI, range)
-            mobile = usage(context, ConnectivityManager.TYPE_MOBILE, range)
+            if (range != null) {
+                wifi = usage(context, ConnectivityManager.TYPE_WIFI, range)
+                mobile = usage(context, ConnectivityManager.TYPE_MOBILE, range)
+            }
         } finally { loading = false }
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding,
@@ -116,7 +129,7 @@ internal fun NetworkUsageScreen(state: LazyListState, padding: PaddingValues, co
         item { LargeTitle("网络用量统计", collapse) }
         item {
             AppGroupedList {
-                listOf("day" to "今天", "month" to "本月", "all" to "安装以来", "custom" to "指定区间").forEachIndexed { index, (id, label) ->
+                listOf("day" to "今天", "week" to "本周", "month" to "本月", "all" to "安装以来", "custom" to "指定区间").forEachIndexed { index, (id, label) ->
                     AppListRow(label, detail = if (mode == id) "已选择" else "", showTopSeparator = index > 0,
                         onClick = { if (id != mode) { applied = null; mode = id } })
                 }
@@ -137,13 +150,6 @@ internal fun NetworkUsageScreen(state: LazyListState, padding: PaddingValues, co
                 TrafficGroup("本机实时累计（全部网络）", "应用 UID · 本地增量",
                     liveTotal?.takeIf { it.observed }?.let { Traffic(it.rx, it.tx) }, "等待采样")
             }
-            item(key = "traffic-daily") {
-                applied?.let { range ->
-                    val first = java.time.Instant.ofEpochMilli(range.first).atZone(zone).toLocalDate()
-                    val last = java.time.Instant.ofEpochMilli(range.second - 1).atZone(zone).toLocalDate()
-                    DailyTrafficChart(first, last, daily)
-                }
-            }
             item(key = "traffic-wifi") {
                 TrafficGroup("Wi-Fi", "系统历史统计", wifi, "不可读取")
             }
@@ -151,6 +157,7 @@ internal fun NetworkUsageScreen(state: LazyListState, padding: PaddingValues, co
                 TrafficGroup("移动数据", "系统历史统计", mobile, "不可读取")
             }
         } else item { InfoNote("请选择有效日期区间后查询") }
+        item(key = "traffic-daily") { DailyTrafficChart(Release33Policy.trendStart(today), today, daily) }
         item { AppButton(onClick = { apply() }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) { Text("刷新统计") } }
         item { InfoNote("仅统计本应用 UID 的系统网络用量（包含前后台发送与接收）。系统保留周期、统计分桶、VPN 和厂商限制会影响历史完整性；不可读取不会显示为 0。实时累计从本版本首次有效采样起记录全部网络的 UID 增量，跨日间隔归入后一日；不与系统历史重复相加，不能追溯旧版本数据。") }
     }

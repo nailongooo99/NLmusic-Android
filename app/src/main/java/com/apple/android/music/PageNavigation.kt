@@ -21,7 +21,7 @@ internal data class MusicPageDestination(
         }
         val depth = when {
             secondary in setOf("disclaimer", "license", "privacy") -> 3
-            secondary in setOf("backup", "storage", "networkUsage", "downloads", "about", "album") -> 2
+            secondary in setOf("backup", "storage", "networkUsage", "downloads", "about", "album", "neteaseTasks") -> 2
             secondary != null || collection != null -> 1
             else -> 0
         }
@@ -54,6 +54,8 @@ internal fun musicDestination(
         "privacy" -> "隐私政策"
         "network" -> "音源设置"
         "accounts" -> "账号设置"
+        "neteaseTasks" -> "网易云任务"
+        "neteaseCloud" -> "网易云音乐云盘"
         "artist" -> "歌手主页"
         "album" -> "专辑详情"
         else -> "设置"

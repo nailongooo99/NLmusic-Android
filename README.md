@@ -1,3 +1,21 @@
+# NLmusic 3.4 · Release33 源码候选
+
+**软件所有代码由 ChatGPT 辅助生成。**
+
+## 固定必看提示词
+
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
+
+本轮基于 Release32，实现本周网络统计、最近七日默认柱状趋势、网易云四类任务与前台可选自动签到、个人云盘只读展示、普通横屏播放器顶部与底部控件分布。原包名、Android 13、版本号、Glasmio/COUI、R8 Full 与签名发行流程保持不变。离线专项及既有回归检查通过；完整 Android 编译被 Gradle 下载 DNS 解析错误阻断，网易云实际联机和真机验收尚未完成。
+
+- [Release33 交付、限制及验收步骤](docs/NLMUSIC_RELEASE33_DELIVERY.zh-CN.md)
+- [Release33 实际测试日志](RELEASE33_TEST_LOG.txt)
+- [Release33 精确变更文件清单](RELEASE33_CHANGED_FILES.txt)
+
+Git 提交：`feat: 新增本周流量与七日柱状趋势，接入网易云任务和云盘展示，优化横屏沉浸播放器`
+
+---
+
 # NLmusic 3.4 · Release32 源码候选
 
 **软件所有代码由 ChatGPT 辅助生成。**
