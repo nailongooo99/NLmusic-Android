@@ -466,8 +466,10 @@ internal fun VendorEffectsDialog(onClose:()->Unit){
             }
         }
     }
-    AppAlertDialog(onDismissRequest={if(!busy)onClose()},title="音效选择",message="原版 JNI PCM 引擎"){
+    AppAlertDialog(onDismissRequest={if(!busy)onClose()},title="音频音效系统",message="自适应 PCM 音效与原版厂商音效"){
         Column(Modifier.fillMaxWidth().heightIn(max=480.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            AdaptiveAudioControls()
+            AppListRow("原版厂商音效",detail="酷狗 / 网易云")
             InfoNote(VendorAudioEffects.status)
             if(!VendorAudioEffects.supported())InfoNote("设备不满足 ARM64 / 4KiB 内存页条件；为防止原版厂商库崩溃，保留原始音频。")
             AdaptiveChoiceRows(VendorEffect.entries.toList(), 2, 118) { choice, modifier ->

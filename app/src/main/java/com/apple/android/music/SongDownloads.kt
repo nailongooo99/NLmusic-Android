@@ -253,6 +253,7 @@ internal object SongDownloads {
             Platform.QQ -> "https://y.qq.com/portal/player.html"
             Platform.MIGU -> "https://music.migu.cn/v3"
             Platform.QISHUI -> "https://music.douyin.com/"
+            Platform.BILIBILI -> "https://www.bilibili.com/"
         }
         InteractionNetworkGate.awaitIdleOnWorker()
         val request = okhttp3.Request.Builder().url(url).method(method, null)

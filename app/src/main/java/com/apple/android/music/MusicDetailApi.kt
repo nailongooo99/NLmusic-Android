@@ -269,6 +269,7 @@ internal object MusicDetailApi {
                 }
             }
             Platform.QISHUI -> parsed(QishuiProvider.lyrics(song), LyricFormat.LRC)
+            Platform.BILIBILI -> BilibiliProvider.lyrics(context, song)
             Platform.MIGU -> {
                 val info = mgInfo(song)
                 fun text(key: String): String {
@@ -423,7 +424,7 @@ internal object MusicDetailApi {
                     r.arr(if (hot) "hot_comments" else "comments").objects().map { c ->
                         comment(c.text("id"), c.text("u_name"), c.text("msg"), c.optLong("like_num"), date(c.text("time")), c.commentImages()) }
                 }
-                Platform.QISHUI -> emptyList()
+                Platform.QISHUI, Platform.BILIBILI -> emptyList()
                 Platform.MIGU -> {
                     val info = extra(song)
                     val id = if (info.text("copyrightId") == song.id) mgInfo(song).text("songId").ifBlank { song.id } else song.id

@@ -917,6 +917,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     var dailyQishuiMode by remember(user) { mutableStateOf(normalizeQishuiFeedMode(
         user.brushChoice("homeQishuiMode", "default"))) }
     var dailyRefreshGeneration by remember(platform) { mutableIntStateOf(0) }
+    var biliSessionGeneration by remember { mutableIntStateOf(0) }
     val dailyCookie = when (dailyPlatform) {
         Platform.NETEASE -> neteaseAccountCookie
         Platform.QISHUI -> qishuiAccountCookie
@@ -1041,7 +1042,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     } }
     val featuredSort = if (SortType.RECOMMEND in platform.availableSorts()) SortType.RECOMMEND else SortType.HOT
     LaunchedEffect(platform, tab, collection, secondary, searchActive, MusicRuntime.isForeground,
-        featuredVisible, pageGate) {
+        featuredVisible, pageGate, biliSessionGeneration) {
         if (!MusicRuntime.isForeground || tab != "home" || collection != null || secondary != null ||
             searchActive || !featuredVisible || recentPlaylists.items.isNotEmpty()) return@LaunchedEffect
         MusicApi.cachedPlaylists(platform, featuredSort)?.let { recentPlaylists = it }
@@ -1798,6 +1799,12 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                     }
                                 },
                                 onDailyRetry = { dailyRefreshGeneration++ },
+                                 onBiliAccountChanged = {
+                                     biliSessionGeneration++
+                                     dailyRefreshGeneration++
+                                     recentPlaylists=ResultPage(emptyList(),"正在加载收藏夹…",false)
+                                     featuredPage=1
+                                 },
                                 onHomeTitleBounds = measureLaunchTitle,
                                 chartPage = chartPage, onChartPage = { chartPage = it },
                                 featuredPage = featuredPage,

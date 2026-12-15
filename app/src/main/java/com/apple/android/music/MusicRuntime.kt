@@ -472,13 +472,13 @@ object MusicRuntime {
                     if (full != null && tryPlay(full)) return@withTimeoutOrNull true
                     if (!current()) return@withTimeoutOrNull false
                     // Refresh once on failure, using new script bytes rather than stale URLs.
-                    if (origin.platform != Platform.QISHUI && origin.platform != Platform.NETEASE &&
+                    if (origin.platform != Platform.BILIBILI && origin.platform != Platform.QISHUI && origin.platform != Platform.NETEASE &&
                         user(app).allowsCloudAudioSources && session.shouldRefreshIndex(true) &&
                         remote(app).refresh(interactive = true, force = true)) {
                         val refreshed = PlaybackSources.online(app, origin, order, session.rejectedUrls)
                         if (refreshed != null && tryPlay(refreshed)) return@withTimeoutOrNull true
                     }
-                    if (session.beginCrossPlatformFallback()) {
+                    if (origin.platform != Platform.BILIBILI && session.beginCrossPlatformFallback()) {
                         val remembered = user(app).preferredFor(origin)?.takeIf { verifiedVersionMatch(origin, it) }
                         val alternatives = (listOfNotNull(remembered) + findVerifiedAlternatives(origin, song))
                             .distinctBy { it.libraryKey }
@@ -627,12 +627,13 @@ object MusicRuntime {
 
     internal suspend fun findVerifiedAlternatives(original: MusicTrack, attempted: MusicTrack = original): List<MusicTrack> {
         val matches = mutableListOf<MusicTrack>()
+        if(original.platform==Platform.BILIBILI) return matches
         // A remembered alternate may be stale. Always allow the original source again.
         if (!attempted.sameSong(original)) matches.add(original.copy(playableUri = ""))
         val (title, artists) = recordingKey(original)
         if (title.isEmpty() || artists.isEmpty() || original.duration <= 0 ||
             original.playableUri.startsWith("content://")) return matches
-        for (platform in Platform.entries.filterNot { it == original.platform || it == attempted.platform }) {
+        for (platform in Platform.entries.filterNot { it == Platform.BILIBILI || it == original.platform || it == attempted.platform }) {
             try {
                 val candidates = withTimeoutOrNull(6_000L) {
                     MusicApi.search(platform, "${original.title} ${original.artist}", 1).items

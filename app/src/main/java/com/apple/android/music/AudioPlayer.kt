@@ -60,6 +60,48 @@ private const val QUEUE_PERSIST_DELAY_MS = 6_000L
 @OptIn(UnstableApi::class)
 class AudioPlayer(private val context: Context, private val library: UserData) {
     private var engine: ExoPlayer? = null
+    private val hapticSlots = java.util.IdentityHashMap<ExoPlayer, io.github.currencortex.music.core.media.MusicHapticTimeline>()
+    private val hapticDriver by lazy { runCatching { io.github.currencortex.music.core.media.MusicHapticDriver(context) }.getOrNull() }
+    private var hapticDeck: ExoPlayer? = null
+    private var hapticPeriod: Any? = null
+    private var lastHapticFrameAt = 0L
+    private var hapticStarted = false
+    private val hapticTick = object : Runnable {
+        override fun run() {
+            if (!hapticStarted) return
+            val opts = AdaptiveAudioPreferences.effective()
+            val deck = engine
+            val allowed = opts.enabled && opts.haptics && opts.hapticStrength > 0 &&
+                deck?.isPlaying == true && deck.volume > 0f &&
+                audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) > 0
+            if (deck !== hapticDeck) {
+                hapticDeck?.let { hapticSlots[it]?.stopPolling() }
+                hapticDriver?.stop(); hapticDeck=deck; hapticPeriod=null; lastHapticFrameAt=0
+            }
+            if (allowed && deck != null) {
+                val timeline=deck.currentTimeline
+                val period=if(!timeline.isEmpty && deck.currentPeriodIndex in 0 until timeline.periodCount)
+                    timeline.getUidOfPeriod(deck.currentPeriodIndex) else null
+                if(period!=hapticPeriod) { hapticDriver?.stop();hapticPeriod=period;lastHapticFrameAt=0 }
+                val frame=hapticSlots[deck]?.poll(deck.currentPosition*1000L,period)
+                if(frame!=null) {
+                    hapticDriver?.play(frame,opts,deck.volume)
+                    lastHapticFrameAt=SystemClock.elapsedRealtime()
+                } else if(lastHapticFrameAt!=0L && SystemClock.elapsedRealtime()-lastHapticFrameAt>350L) hapticDriver?.stop()
+            } else {
+                hapticDeck?.let { hapticSlots[it]?.stopPolling() }
+                hapticDriver?.stop();lastHapticFrameAt=0
+            }
+            bufferingHandler.postDelayed(this,if(allowed) 10L else 250L)
+        }
+    }
+    private fun startHaptics() {
+        if (!hapticStarted) { hapticStarted=true;bufferingHandler.post(hapticTick) }
+    }
+    private fun stopHaptics() {
+        hapticStarted=false;bufferingHandler.removeCallbacks(hapticTick)
+        hapticDriver?.stop();hapticDeck=null;hapticPeriod=null;lastHapticFrameAt=0
+    }
     internal val lyricRhythmAnalyzer = com.github.mytv.music.playback.RhythmAnalyzer()
     private var lyricRhythmSource = com.github.mytv.music.playback.SOURCE_PRIMARY
     private val qishuiReporter = QishuiPlaybackReporter(context.applicationContext)
@@ -722,7 +764,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         overlap = null
         transitionHandler.removeCallbacks(fadeTicker)
         staged = null
-        fade.outgoing.release()
+        hapticSlots.remove(fade.outgoing); fade.outgoing.release()
         engine?.volume = 1f
         schedulePreload()
     }
@@ -735,9 +777,9 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         val next = staged
         staged = null
         if (fade?.promoted == true) {
-            fade.outgoing.release()
+            hapticSlots.remove(fade.outgoing); fade.outgoing.release()
         } else {
-            next?.player?.release()
+            next?.player?.let { hapticSlots.remove(it); it.release() }
         }
         engine?.volume = 1f
     }
@@ -910,15 +952,17 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                         setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                     }
                 }
+        AdaptiveAudioPreferences.init(context)
+        val haptics = io.github.currencortex.music.core.media.MusicHapticTimeline()
         return ExoPlayer.Builder(context)
                 .setRenderersFactory(LyricRhythmRenderers(context, lyricRhythmAnalyzer,
-                    if (speculative) 1 - lyricRhythmSource else lyricRhythmSource, song.platform, song.id).setEnableDecoderFallback(true))
+                    if (speculative) 1 - lyricRhythmSource else lyricRhythmSource, song.platform, song.id, haptics).setEnableDecoderFallback(true))
                 .setMediaSourceFactory(DefaultMediaSourceFactory(cachedData))
                 .setAudioAttributes(AudioAttributes.Builder()
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                     .setUsage(C.USAGE_MEDIA).build(), requestAudioFocus)
                 .setHandleAudioBecomingNoisy(true)
-                .build().also { it.setPlaybackSpeed(playbackSpeed) }
+                .build().also { hapticSlots[it] = haptics; it.setPlaybackSpeed(playbackSpeed); startHaptics() }
     }
 
     private fun attachActiveListener(player: ExoPlayer, song: MusicTrack, savedPosition: Int) {
@@ -1326,7 +1370,9 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         discardStage()
         library.statistics.finish()
         clearBufferingTimeout()
-        engine?.release()
+        stopHaptics()
+        engine?.let { hapticSlots.remove(it); it.release() }
+        hapticSlots.clear()
         engine = null
         lyricRhythmAnalyzer.reset()
         lyricRhythmAnalyzer.clock.clear()

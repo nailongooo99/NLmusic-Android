@@ -427,6 +427,7 @@ internal object MusicCatalogAdapters {
                     }
                 }
                 Platform.QISHUI -> QishuiProvider.cover(song)
+                Platform.BILIBILI -> song.cover
                 Platform.MIGU -> {
                     val extra = runCatching { JSONObject(song.extra) }.getOrDefault(JSONObject())
                     val resourceId = extra.optString("copyrightId").takeUnless { it == "null" }
@@ -455,6 +456,7 @@ internal object MusicCatalogAdapters {
 
     suspend fun search(platform: Platform, q: String, page: Int): ResultPage<MusicTrack> = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
         if (platform == Platform.QISHUI) return@runInterruptible QishuiProvider.search(q, page)
+        if (platform == Platform.BILIBILI) return@runInterruptible BilibiliProvider.search(q, page)
         try {
             val songs = when (platform) {
                 Platform.QQ -> qqSearch(q, page)
@@ -463,6 +465,7 @@ internal object MusicCatalogAdapters {
                 Platform.KUWO -> kwSearch(q, page)
                 Platform.MIGU -> mgSearch(q, page)
                 Platform.QISHUI -> error("汽水搜索使用独立适配器")
+                Platform.BILIBILI -> error("哔哩哔哩搜索使用独立适配器")
             }
             ResultPage(songs.distinctBy { it.platform.key + ":" + it.id }, if (songs.isEmpty() && page == 1)
                 "${platform.title} 未找到匹配歌曲" else "",
@@ -668,6 +671,7 @@ internal object MusicCatalogAdapters {
     suspend fun searchPlaylists(platform: Platform, q: String, page: Int): ResultPage<MusicCollection> =
         kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
             if (platform == Platform.QISHUI) return@runInterruptible QishuiProvider.searchPlaylists(q, page)
+            if (platform == Platform.BILIBILI) return@runInterruptible BilibiliProvider.searchPlaylists(q, page)
             val limit = 20
             try {
                 val rows: List<JSONObject> = when (platform) {
@@ -685,6 +689,7 @@ internal object MusicCatalogAdapters {
                     Platform.KUWO -> json("https://search.kuwo.cn/r.s?all=${enc(q)}&pn=${page - 1}&rn=$limit&rformat=json&encoding=utf8&ver=mbox&vipver=MUSIC_8.7.7.0_BCS37&plat=pc&ft=playlist")
                         .arr("abslist").objects()
                     Platform.QISHUI -> error("汽水歌单搜索使用独立适配器")
+                    Platform.BILIBILI -> error("哔哩哔哩收藏夹使用独立适配器")
                     Platform.MIGU -> {
                         val now = System.currentTimeMillis().toString()
                         val (deviceId, sign) = MusicSignatures.miguSignature(q, now)
@@ -739,7 +744,7 @@ internal object MusicCatalogAdapters {
                     Platform.KUWO -> json("https://tips.kuwo.cn/t.s?corp=kuwo&newver=3&p2p=1&notrace=0&c=mbox&w=$q&encoding=utf8&rformat=json",
                         mapOf("Referer" to "https://www.kuwo.cn/"))
                         .arr("WORDITEMS").objects().map { it.text("RELWORD") }
-                    Platform.QISHUI -> emptyList<String>()
+                    Platform.QISHUI, Platform.BILIBILI -> emptyList<String>()
                     Platform.MIGU -> json("https://music.migu.cn/v3/api/search/suggest?keyword=$q",
                         mapOf("Referer" to "https://music.migu.cn/v3"))
                         .arr("songs").objects().map { it.text("name") }
@@ -774,7 +779,7 @@ internal object MusicCatalogAdapters {
                     .map { it.text("keyword") }
                 Platform.KUWO -> json("https://hotword.kuwo.cn/hotword.s?prod=kwplayer_ar_9.3.0.1&corp=kuwo&newver=2&vipver=9.3.0.1&tabid=1&rformat=json&encoding=utf8")
                     .arr("tagvalue").objects().map { it.text("key") }
-                Platform.QISHUI -> emptyList<String>()
+                Platform.QISHUI, Platform.BILIBILI -> emptyList<String>()
                 Platform.MIGU -> json("https://jadeite.migu.cn/music_search/v3/search/hotword")
                     .obj("data").arr("hotwords").optJSONObject(0)?.arr("hotwordList")?.objects().orEmpty()
                     .filter { it.text("resourceType") == "song" }.map { it.text("word") }
@@ -788,6 +793,7 @@ internal object MusicCatalogAdapters {
 
     suspend fun tracks(collection: MusicCollection, page: Int = 1): ResultPage<MusicTrack> = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
         if (collection.platform == Platform.QISHUI) return@runInterruptible QishuiProvider.tracks(collection, page)
+        if (collection.platform == Platform.BILIBILI) return@runInterruptible BilibiliProvider.tracks(collection, page)
         val requestedPage = page.coerceIn(1, 100)
         try {
             var total = 0
@@ -798,6 +804,7 @@ internal object MusicCatalogAdapters {
                 Platform.KUWO -> kwTracks(collection, requestedPage) { total = it }
                 Platform.MIGU -> mgTracks(collection, requestedPage) { total = it }
                 Platform.QISHUI -> error("汽水歌单使用独立适配器")
+                Platform.BILIBILI -> error("哔哩哔哩收藏夹使用独立适配器")
             }
             val songs = rawSongs.distinctBy { it.id }
             ResultPage(songs, if (songs.isEmpty() && requestedPage == 1) "平台没有返回歌曲；请稍后重试或换一个歌单" else "",

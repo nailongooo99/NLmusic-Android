@@ -33,6 +33,8 @@ jobs:
           python3 -S tests/check_actions14_candidate.py
           node tests/check_song_recognition_wasm.js
           python3 -S tests/check_actions15_candidate.py
+      - name: Bilibili and adaptive audio integration checks
+        run: python3 -S tests/check_bili_adaptive_integration.py
       - name: NLmusic live material and fold pane policy tests
         run: bash tests/check_actions16_policies.sh
       - name: NLmusic original effects, icon and performance regression tests

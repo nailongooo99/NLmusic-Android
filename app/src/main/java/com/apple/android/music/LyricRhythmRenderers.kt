@@ -14,10 +14,12 @@ import java.nio.ByteBuffer
 /** Media3 PCM observation only. Keep normal device audio capabilities and output parameters. */
 @UnstableApi
 internal class LyricRhythmRenderers(context: Context, private val analyzer: RhythmAnalyzer,
-                                    private val source: Int, private val platform: Platform, private val songId: String) : DefaultRenderersFactory(context) {
+                                    private val source: Int, private val platform: Platform, private val songId: String,
+                                    private val haptics: io.github.currencortex.music.core.media.MusicHapticTimeline) : DefaultRenderersFactory(context) {
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean,
                                 enableAudioOutputPlaybackParams: Boolean): AudioSink {
         val supportsEffects = platform in setOf(Platform.NETEASE, Platform.KUGOU) && VendorAudioEffects.supported()
+        val adaptive = io.github.currencortex.music.core.media.AdaptiveAudioProcessor(AdaptiveAudioPreferences::effective, haptics)
         val processors = if (supportsEffects) arrayOf<androidx.media3.common.audio.AudioProcessor>(
             io.github.currencortex.music.core.media.NeteaseOriginalAudioProcessor(
                 { VendorAudioEffects.netease(platform, songId) }, { preset, message -> VendorAudioEffects.failed(preset,message) },
@@ -25,10 +27,10 @@ internal class LyricRhythmRenderers(context: Context, private val analyzer: Rhyt
             io.github.currencortex.music.core.media.KugouOriginalAudioProcessor(
                 { VendorAudioEffects.kugou(platform) }, { preset, message -> VendorAudioEffects.failed(preset,message) },
                 { VendorAudioEffects.processing(it) }),
-            TeeAudioProcessor(analyzer.sink(source)))
-        else arrayOf<androidx.media3.common.audio.AudioProcessor>(TeeAudioProcessor(analyzer.sink(source)))
+            adaptive, TeeAudioProcessor(analyzer.sink(source)))
+        else arrayOf<androidx.media3.common.audio.AudioProcessor>(adaptive, TeeAudioProcessor(analyzer.sink(source)))
         val sink = DefaultAudioSink.Builder(context)
-            .setEnableFloatOutput(enableFloatOutput && !supportsEffects)
+            .setEnableFloatOutput(false)
             .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
             .setAudioProcessors(processors)
             .build()

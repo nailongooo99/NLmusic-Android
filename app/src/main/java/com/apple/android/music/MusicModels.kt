@@ -35,7 +35,8 @@ enum class Platform(val key: String, val title: String, val logoUrl: String, val
     MIGU("mg", "咪咕音乐",
         "https://app-center.cdn.bcebos.com/appcenter/sts/pcfile/1627791583/68381a3d88067f17dc369c8ac271c32a.png",
         "https://music.migu.cn/"),
-    QISHUI("qs", "汽水音乐", "", "https://music.douyin.com/");
+    QISHUI("qs", "汽水音乐", "", "https://music.douyin.com/"),
+    BILIBILI("bili", "哔哩哔哩", "", "https://www.bilibili.com/");
 }
 
 internal val Platform.shortLabel: String get() = when (this) {
@@ -45,6 +46,7 @@ internal val Platform.shortLabel: String get() = when (this) {
     Platform.KUWO -> "kw"
     Platform.MIGU -> "mg"
     Platform.QISHUI -> "qs"
+    Platform.BILIBILI -> "bili"
 }
 
 enum class SortType(val label: String) { RECOMMEND("推荐"), HOT("最热"), NEW("最新"), COLLECT("热藏"), RISE("飙升") }
@@ -71,6 +73,7 @@ fun Platform.availableSorts(): List<SortType> = when (this) {
     Platform.KUWO -> listOf(SortType.HOT, SortType.NEW)
     Platform.MIGU -> listOf(SortType.RECOMMEND)
     Platform.QISHUI -> listOf(SortType.RECOMMEND)
+    Platform.BILIBILI -> listOf(SortType.RECOMMEND)
 }
 
 /** CurrentMusicX transition choices; OFF never starts a second decoder. */
@@ -98,6 +101,7 @@ data class MusicCollection(
             Platform.KUWO -> "https://www.kuwo.cn/rankList"
             Platform.MIGU -> "https://music.migu.cn/v3/music/top/"
             Platform.QISHUI -> "https://music.douyin.com/playlist/$id"
+            Platform.BILIBILI -> if (kind == CollectionKind.BOARD) "https://www.bilibili.com/v/music/" else "https://www.bilibili.com/list/ml$id"
         }
         CollectionKind.PLAYLIST -> when (platform) {
             Platform.QQ -> "https://y.qq.com/n/ryqq/playlist/$id"
@@ -119,6 +123,7 @@ data class MusicCollection(
             } else "https://www.kuwo.cn/playlist_detail/${id.substringAfterLast("__")}"
             Platform.MIGU -> "https://music.migu.cn/v3/music/playlist/$id"
             Platform.QISHUI -> "https://music.douyin.com/playlist/$id"
+            Platform.BILIBILI -> if (kind == CollectionKind.BOARD) "https://www.bilibili.com/v/music/" else "https://www.bilibili.com/list/ml$id"
         }
     }
 }
@@ -130,7 +135,7 @@ data class MusicTrack(
 ) {
     fun toJson() = JSONObject().put("id", id).put("title", title).put("artist", artist)
         .put("platform", platform.key).put("cover", cover)
-        .put("playableUri", if (platform == Platform.QISHUI && !playableUri.startsWith("content://")) "" else playableUri)
+        .put("playableUri", if (platform in setOf(Platform.QISHUI, Platform.BILIBILI) && !playableUri.startsWith("content://")) "" else playableUri)
         .put("duration", duration).put("extra", extra)
     companion object {
         fun fromJson(j: JSONObject): MusicTrack = MusicTrack(

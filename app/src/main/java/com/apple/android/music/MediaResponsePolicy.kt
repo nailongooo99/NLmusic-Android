@@ -31,6 +31,7 @@ internal object MediaResponsePolicy {
     /** Only provider-owned destinations receive the provider's normal website referer. */
     fun referer(platform: Platform?, host: String): String? {
         val domain = host.lowercase(Locale.ROOT)
+        if (platform == Platform.BILIBILI && (domain == "bilivideo.com" || domain.endsWith(".bilivideo.com") || domain == "bilivideo.cn" || domain.endsWith(".bilivideo.cn") || domain == "bilibili.com" || domain.endsWith(".bilibili.com") || domain.endsWith(".hdslb.com") || domain.endsWith(".akamaized.net") || domain.endsWith(".akamaihd.net"))) return "https://www.bilibili.com/"
         return if (platform == Platform.QQ && (domain == "qq.com" || domain.endsWith(".qq.com")))
             "https://y.qq.com/portal/player.html" else null
     }

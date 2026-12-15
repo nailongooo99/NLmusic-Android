@@ -1,0 +1,98 @@
+package com.apple.android.music
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import android.graphics.Bitmap
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+
+@Composable
+internal fun BilibiliAccountDialog(onChanged:()->Unit,onClose:()->Unit) {
+    var generation by remember { mutableIntStateOf(0) }
+    var status by remember { mutableStateOf(if(BilibiliProvider.loggedIn) "已登录" else "正在获取官方登录二维码…") }
+    var qrImage by remember { mutableStateOf<Bitmap?>(null) }
+    var loggedIn by remember { mutableStateOf(BilibiliProvider.loggedIn) }
+    LaunchedEffect(generation,loggedIn) {
+        if(loggedIn) return@LaunchedEffect
+        qrImage=null;status="正在获取官方登录二维码…"
+        try {
+            val qr=BilibiliProvider.qr()
+            val matrix=QRCodeWriter().encode(qr.url,BarcodeFormat.QR_CODE,320,320)
+            qrImage=Bitmap.createBitmap(IntArray(320*320) { i->if(matrix[i%320,i/320]) 0xff000000.toInt() else 0xffffffff.toInt() },
+                320,320,Bitmap.Config.ARGB_8888)
+            repeat(90) {
+                status=BilibiliProvider.poll(qr)
+                if(status=="登录成功") {
+                    loggedIn=true;qrImage=null;onChanged();return@LaunchedEffect
+                }
+                if(status=="二维码已过期") return@LaunchedEffect
+                delay(2000)
+            }
+            status="二维码已过期"
+        } catch(e:CancellationException) { throw e }
+        catch(e:Exception) { status="登录暂不可用，请刷新重试" }
+    }
+    AppAlertDialog(onDismissRequest=onClose,title="哔哩哔哩账号",message="使用官方客户端扫码授权") {
+        Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            qrImage?.let { Image(it.asImageBitmap(),"哔哩哔哩登录二维码",Modifier.size(220.dp)) }
+            InfoNote(status)
+            InfoNote("登录状态仅保留在当前应用进程，不写入备份、日志或 Git。重新启动后需再次授权。")
+            if(loggedIn) AppButton(modifier=Modifier.fillMaxWidth(),onClick={
+                BilibiliProvider.logout();loggedIn=false;onChanged();onClose()
+            }) { Text("退出登录") }
+            else AppButton(modifier=Modifier.fillMaxWidth(),onClick={generation++}) { Text("刷新二维码") }
+            AppButton(modifier=Modifier.fillMaxWidth(),onClick=onClose) { Text("关闭") }
+        }
+    }
+}
+
+@Composable
+internal fun BilibiliSubtitleDialog(song:MusicTrack,onSelect:()->Unit,onClose:()->Unit) {
+    val context=LocalContext.current.applicationContext
+    var generation by remember(song.id){mutableIntStateOf(0)}
+    var loading by remember(song.id){mutableStateOf(true)}
+    var languages by remember(song.id){mutableStateOf(emptyList<BilibiliProvider.Subtitle>())}
+    var selected by remember(song.id){mutableStateOf(BilibiliProvider.subtitleChoice(context,song))}
+    var failed by remember(song.id){mutableStateOf(false)}
+    LaunchedEffect(song.id,generation) {
+        loading=true;failed=false;languages=emptyList()
+        try { languages=BilibiliProvider.languages(song) }
+        catch(e:CancellationException){throw e}
+        catch(e:Exception){failed=true}
+        finally {loading=false}
+    }
+    fun choose(code:String) {
+        selected=code
+        BilibiliProvider.chooseSubtitle(context,song,code)
+        onSelect()
+        onClose()
+    }
+    AppAlertDialog(onDismissRequest=onClose,title="视频字幕语言",message="选择当前视频的原生字幕或 AI 字幕") {
+        Column(Modifier.fillMaxWidth().heightIn(max=420.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            if(loading) InfoNote("正在读取字幕语言…")
+            else if(failed) InfoNote("字幕加载失败，请重试")
+            else if(languages.isEmpty()) InfoNote("暂无字幕")
+            if(!loading && languages.isNotEmpty()) {
+                AppButton(modifier=Modifier.fillMaxWidth(),onClick={choose("")}) { Text("自动选择"+if(selected.isBlank())" ✓" else "") }
+                languages.forEach { item->
+                    AppButton(modifier=Modifier.fillMaxWidth(),onClick={choose(item.code)}) {
+                        Text(item.label+(if(item.code.startsWith("ai-") && !item.label.contains("AI",true)) " · AI 字幕" else "")+(if(selected==item.code)" ✓" else ""))
+                    }
+                }
+            }
+            AppButton(modifier=Modifier.fillMaxWidth(),enabled=!loading,onClick={generation++}) { Text("刷新字幕") }
+            AppButton(modifier=Modifier.fillMaxWidth(),onClick=onClose) { Text("关闭") }
+        }
+    }
+}

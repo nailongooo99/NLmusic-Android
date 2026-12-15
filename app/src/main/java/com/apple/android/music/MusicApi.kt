@@ -86,6 +86,7 @@ object MusicApi {
                                      accountCookie: String? = null, qishuiMode: String = "default"): ResultPage<MusicTrack> {
         if (platform == Platform.NETEASE) return dailyRecommendations(force, accountCookie)
         if (platform == Platform.QISHUI) return withContext(Dispatchers.IO) { QishuiProvider.daily(accountCookie, qishuiMode) }
+        if (platform == Platform.BILIBILI) return kotlinx.coroutines.runInterruptible(Dispatchers.IO) { BilibiliProvider.daily() }
         if (platform == Platform.QQ && !accountCookie.isNullOrBlank()) {
             val tracks = try { withContext(Dispatchers.IO) { QQAccountData.daily(accountCookie) } }
                 catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
@@ -126,6 +127,7 @@ object MusicApi {
                 "16" to "热歌榜", "158" to "抖音热歌榜",
                 "145" to "会员榜", "26" to "怀旧榜")
             Platform.QISHUI -> return QishuiProvider.baselineCharts()
+            Platform.BILIBILI -> return BilibiliProvider.baseline()
             Platform.MIGU -> listOf("27553319" to "新歌榜", "27186466" to "热歌榜",
                 "27553408" to "原创榜", "75959118" to "音乐风向榜",
                 "76557036" to "彩铃分贝榜", "76557745" to "会员臻爱榜")
@@ -139,7 +141,7 @@ object MusicApi {
 
     internal suspend fun cachedCharts(p: Platform) = cachedCollections(chartKey(p))
     internal suspend fun cachedPlaylists(p: Platform, sort: SortType) =
-        if (sort in p.availableSorts()) cachedCollections(playlistKey(p, sort, 1)) else null
+        if (p != Platform.BILIBILI && sort in p.availableSorts()) cachedCollections(playlistKey(p, sort, 1)) else null
 
     suspend fun charts(p: Platform): ResultPage<MusicCollection> =
         collectionPage(chartKey(p), "${p.title} · 排行榜") { fetchCharts(p) }
@@ -147,6 +149,7 @@ object MusicApi {
     private fun fetchCharts(p: Platform): ResultPage<MusicCollection> {
         val baseline = baselineCharts(p)
         if (p == Platform.QISHUI) return ResultPage(baseline, "汽水公开榜单", true)
+        if (p == Platform.BILIBILI) return ResultPage(baseline, "哔哩哔哩音乐区及漫游", true)
         return try {
             val (url, itemsPath) = when (p) {
                 Platform.QQ -> "https://c.y.qq.com/v8/fcg-bin/fcg_myqq_toplist.fcg?g_tk=1928093487&inCharset=utf-8&outCharset=utf-8&notice=0&format=json&uin=0&needNewCode=1&platform=h5" to "qq"
@@ -155,6 +158,7 @@ object MusicApi {
                 Platform.KUWO -> "https://qukudata.kuwo.cn/q.k?op=query&cont=tree&node=2&pn=0&rn=1000&fmt=json&level=2" to "kw"
                 Platform.MIGU -> "https://app.c.nf.migu.cn/pc/bmw/rank/rank-index/v1.0" to "mg"
                 Platform.QISHUI -> error("汽水榜单使用独立适配器")
+                Platform.BILIBILI -> error("哔哩哔哩榜单使用独立适配器")
             }
             val root = get(url)
             val records: List<JSONObject> = when (itemsPath) {
@@ -188,6 +192,7 @@ object MusicApi {
     suspend fun playlists(p: Platform, sort: SortType, page: Int = 1): ResultPage<MusicCollection> {
         val requested = page.coerceIn(1, 100)
         if (sort !in p.availableSorts()) return unsupported(p, sort)
+        if (p == Platform.BILIBILI) return kotlinx.coroutines.runInterruptible(Dispatchers.IO) { BilibiliProvider.playlists(requested) }
         return collectionPage(playlistKey(p, sort, requested), "${p.title} · ${sort.label} · 第 $requested 页",
             preferCached = requested > 1) {
             try {
@@ -198,6 +203,7 @@ object MusicApi {
                     Platform.KUWO -> kuwoPlaylists(sort, requested)
                     Platform.MIGU -> miguPlaylists(sort, requested)
                     Platform.QISHUI -> QishuiProvider.recommendedPlaylists(requested)
+                    Platform.BILIBILI -> error("哔哩哔哩收藏夹使用独立适配器")
                 }
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (e: Exception) {
@@ -439,6 +445,7 @@ object MusicApi {
     }
 
     internal suspend fun cachedTracks(collection: MusicCollection, priority: Boolean): ResultPage<MusicTrack>? {
+        if(collection.platform==Platform.BILIBILI && !collection.isLocalPlaylist) return null
         val context = MusicRuntime.appContext ?: return null
         return withContext(Dispatchers.IO) {
             val page = if (collection.isLocalPlaylist) localTracks(context, collection, 1)
@@ -491,6 +498,7 @@ object MusicApi {
         // Legacy private bookmarks must never fall through to public catalog requests.
         if (collection.platform == Platform.KUGOU && collection.id.startsWith("kg-account-"))
             return ResultPage(emptyList(), "旧酷狗账号歌单已停止同步；普通酷狗歌单仍可使用", false, requested, failed = true)
+        if (collection.platform == Platform.BILIBILI) return kotlinx.coroutines.runInterruptible(Dispatchers.IO) { BilibiliProvider.tracks(collection, requested) }
         if (collection.platform == Platform.QISHUI) return withContext(Dispatchers.IO) {
             QishuiProvider.tracks(collection, requested, MusicAccountVault.qishuiSession())
         }

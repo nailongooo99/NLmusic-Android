@@ -23,7 +23,7 @@ internal object NativeProviderAdapter {
     fun register(provider: NativeProvider) { providers[provider.platform] = provider }
     fun primaryRoute(platform: Platform): NativePlaybackRoute = when (platform) {
         Platform.NETEASE -> NativePlaybackRoute.CURRENT
-        Platform.QISHUI -> NativePlaybackRoute.ACCOUNT
+        Platform.QISHUI, Platform.BILIBILI -> NativePlaybackRoute.ACCOUNT
         else -> NativePlaybackRoute.SCRIPT
     }
     fun ids(track: MusicTrack): NativeTrackIds {

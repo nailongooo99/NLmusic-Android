@@ -225,7 +225,7 @@ internal object MusicResourceCache {
 
     fun canCacheAudio(track: MusicTrack): Boolean = SafeNet.validAudio(track.playableUri) &&
         !track.playableUri.substringBefore('?').endsWith(".m3u8", true) &&
-        !(track.platform == Platform.QISHUI && MusicAccountVault.qishuiSession() != null)
+        track.platform != Platform.BILIBILI && !(track.platform == Platform.QISHUI && MusicAccountVault.qishuiSession() != null)
 
     fun registerAudio(context: Context, track: MusicTrack, quality: String, source: String,
                       reusable: Boolean = true) {

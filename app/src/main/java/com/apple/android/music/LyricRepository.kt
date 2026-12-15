@@ -66,6 +66,7 @@ internal object LyricRepository {
     internal suspend fun check(context: Context, song: MusicTrack, source: String,
                                knownAlternates: List<MusicTrack> = emptyList(),
                                alternatives: suspend () -> List<MusicTrack>): Match {
+        if (song.platform == Platform.BILIBILI) return Match(kotlinx.coroutines.runInterruptible(Dispatchers.IO) { BilibiliProvider.lyrics(context, song) })
         val publicMetadata = MusicRuntime.user(context).settings.playerLyrics.publicMetadata
         val cacheKey = key(song, source, publicMetadata)
         cachedMatch(song, source, publicMetadata)?.let { return it }

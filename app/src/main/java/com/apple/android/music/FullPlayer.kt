@@ -207,6 +207,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     var desktopDialog by remember { mutableStateOf(false) }
     var sleepDialog by remember { mutableStateOf(false) }
     var lyricSettingsDialog by remember { mutableStateOf(false) }
+    var biliSubtitleDialog by remember(song.id, song.platform) { mutableStateOf(false) }
     var sourceInspector by remember { mutableStateOf(false) }
     var speedDialog by remember { mutableStateOf(false) }
     var effectsDialog by remember { mutableStateOf(false) }
@@ -221,7 +222,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     val lyricSurface = if (lyricAppearance.coverBackground) Color(palette.bottom) else themeSurface
     val lyricInk = if (lyricSurface.luminance() > .42f) Color(0xff15151b) else Color.White
     val lyricSecondary = lyricInk.copy(alpha = if (settings.immersiveHighContrast) 1f else .78f)
-    val modal = sourceInspector || desktopDialog || lyricSettingsDialog || sleepDialog || speedDialog || effectsDialog || queueDialog
+    val modal = sourceInspector || desktopDialog || lyricSettingsDialog || biliSubtitleDialog || sleepDialog || speedDialog || effectsDialog || queueDialog
     var chromeVisible by remember { mutableStateOf(true) }
     var touchEpoch by remember { mutableIntStateOf(0) }
     var touching by remember(landscapePlayer) { mutableStateOf(false) }
@@ -256,6 +257,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
             sourceInspector -> sourceInspector = false
             sleepDialog -> sleepDialog = false
             desktopDialog -> desktopDialog = false
+            biliSubtitleDialog -> biliSubtitleDialog = false
             lyricSettingsDialog -> lyricSettingsDialog = false
             speedDialog -> speedDialog = false
             effectsDialog -> effectsDialog = false
@@ -296,17 +298,17 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     // Both panes share the same loaded lyric data and service-owned clock.
     var lyricRetry by remember(song.id, song.platform) { mutableIntStateOf(0) }
     var lines by remember(song.id, song.platform) { mutableStateOf<List<LyricLine>>(emptyList()) }
-    var lyricMessage by remember(song.id, song.platform) { mutableStateOf("正在获取歌词…") }
+    var lyricMessage by remember(song.id, song.platform) { mutableStateOf(if(song.platform==Platform.BILIBILI) "正在获取字幕…" else "正在获取歌词…") }
     val lyricAlternate = user.libraryLyricSource(song)
     LaunchedEffect(song.id, song.platform, settings.lyricSource,
         settings.playerLyrics.publicMetadata, lyricAlternate, lyricRetry) {
         lines = emptyList()
-        lyricMessage = "正在获取歌词…"
+        lyricMessage = if(song.platform==Platform.BILIBILI) "正在获取字幕…" else "正在获取歌词…"
         try {
             lines = LyricRepository.get(context.applicationContext, song)
-            lyricMessage = if (lines.isEmpty()) "暂无可用歌词" else ""
+            lyricMessage = if (lines.isEmpty()) (if(song.platform==Platform.BILIBILI) "暂无字幕" else "暂无可用歌词") else ""
         } catch (cancel: CancellationException) { throw cancel }
-        catch (_: Exception) { lyricMessage = "歌词加载失败，点击重试" }
+        catch (_: Exception) { lyricMessage = if(song.platform==Platform.BILIBILI) "字幕加载失败，点击重试" else "歌词加载失败，点击重试" }
     }
     val offset = user.lyricOffset(song, player.queueOriginTrack)
     val (renderedLines, renderedNote) = remember(song, player.duration, player.buffering, lines, lyricMessage, offset) {
@@ -319,7 +321,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
             ImmersivePlayerScreen(player, user, song, bitmap, palette, artworkTransitionActive,
                 onArtworkBoundsChanged, onDismiss, { onArtistClick(song) }, { DebugFold.tabletopStyle = "歌词"; portraitLyrics = true },
                 { sleepDialog = true }, { sourceInspector = true }, { desktopDialog = true },
-                { lyricSettingsDialog = true }, { portraitLyrics = true; portraitPure = true },
+                { if(song.platform==Platform.BILIBILI) biliSubtitleDialog=true else lyricSettingsDialog = true }, { portraitLyrics = true; portraitPure = true },
                 modal,
                 queueContent = { QueuePane(player, emptyBackdrop()) },
                 lyrics = { modifier ->
@@ -346,7 +348,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
             (lyricMode.paintsLatent || !lyricMode.hostBackground)
         val favoriteSong = player.queueOriginTrack ?: song
         val favorite = user.isFavorite(favoriteSong)
-        val canEffects = player.track?.platform in setOf(Platform.NETEASE, Platform.KUGOU)
+        val canEffects = true
         CompositionLocalProvider(LocalLyricInk provides lyricInk,
             LocalBrushControlColors provides brushColorsFor(lyricSurface),
             androidx.compose.material3.LocalContentColor provides lyricInk) {
@@ -440,8 +442,8 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                                 Modifier.weight(1f), onClick = { if (canEffects) effectsDialog = true else sourceInspector = true })
                             ImmersiveAction("desktopcomputer", "桌面歌词", lyricSecondary, 23.dp, Modifier.weight(1f),
                                 onClick = { desktopDialog = true })
-                            ImmersiveAction("gearshape", "歌词设置", lyricSecondary, 23.dp, Modifier.weight(1f),
-                                onClick = { lyricSettingsDialog = true })
+                            ImmersiveAction("gearshape", if(song.platform==Platform.BILIBILI) "字幕语言" else "歌词设置", lyricSecondary, 23.dp, Modifier.weight(1f),
+                                onClick = { if(song.platform==Platform.BILIBILI) biliSubtitleDialog=true else lyricSettingsDialog = true })
                 }
                 val controls: @Composable () -> Unit = {
                     if (chromeVisible && !pureLyrics) Column(Modifier.fillMaxWidth().then(chrome)) {
@@ -555,6 +557,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         content = { QueuePane(player, emptyBackdrop()) })
     if (sourceInspector) SourceInspectorDialog(song, user) { sourceInspector = false }
     else if (desktopDialog) DesktopLyricsSettingsDialog(user) { desktopDialog = false }
+    else if (biliSubtitleDialog) BilibiliSubtitleDialog(song, { lyricRetry++ }) { biliSubtitleDialog=false }
     else if (lyricSettingsDialog) PlayerLyricsSettingsDialog(user, song, player.queueOriginTrack) { lyricSettingsDialog = false }
     else if (sleepDialog) SleepTimerDialog(player) { sleepDialog = false }
     else if (speedDialog) PlaybackSpeedDialog(player) { speedDialog = false }

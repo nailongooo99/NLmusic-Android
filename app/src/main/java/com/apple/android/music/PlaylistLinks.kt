@@ -26,10 +26,11 @@ object PlaylistLinks {
         "migu.cn" to Platform.MIGU,
         "music.douyin.com" to Platform.QISHUI,
         "qishui.com" to Platform.QISHUI,
+        "bilibili.com" to Platform.BILIBILI,
     )
     // Existing generic shorteners may redirect to a provider, but their own IDs
     // must never be interpreted as playlist IDs.
-    private val redirectOnlyHosts = setOf("url.cn", "163cn.tv")
+    private val redirectOnlyHosts = setOf("url.cn", "163cn.tv", "b23.tv")
 
     private fun platformForHost(host: String): Platform? =
         platformDomains.entries.firstOrNull { (domain, _) ->
@@ -280,6 +281,7 @@ object PlaylistLinks {
                 if (listId != null && source in setOf("4", "5")) "kw-bd-$source-$listId" else null
             } else pathId("/playlist(?:_detail)?/([0-9]{1,20})(?:/|$)")
                 ?: if (hasRoute("/playlist", "/playListInfo")) number("pid", "playlistid") else null
+            Platform.BILIBILI -> pathId("/list/ml([0-9]{1,20})(?:/|$)") ?: if (hasRoute("/favlist", "/list")) number("fid", "media_id") else null
             Platform.QISHUI -> pathId("/playlist/([0-9]{1,25})(?:/|$)")
                 ?: if (hasRoute("/playlist")) number("playlist_id", "id") else null
             Platform.MIGU -> pathId("/playlist/([0-9]{1,20})(?:/|$)")

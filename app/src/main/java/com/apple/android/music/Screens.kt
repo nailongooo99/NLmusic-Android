@@ -136,6 +136,7 @@ private fun platformAccent(p: Platform): Color = when (p) {
     Platform.KUWO -> Color(0xFFEFAC45)
     Platform.MIGU -> Color(0xFFDF4C8B)
     Platform.QISHUI -> Color(0xFF2CCF8A)
+    Platform.BILIBILI -> Color(0xFF00AEEC)
 }
 
 /** Bounded thumbnail decoding + 24 MiB in-memory cache. No external image/UI library. */
@@ -854,7 +855,10 @@ fun HomeScreen(
     qishuiModes: List<QishuiListeningMode> = QISHUI_BASE_MODES,
     qishuiModesNote: String = "",
     catalogPlatform: Platform = dailyPlatform,
+    onBiliAccountChanged: () -> Unit = {},
 ) {
+    var biliAccountDialog by remember { mutableStateOf(false) }
+    if (biliAccountDialog) BilibiliAccountDialog(onBiliAccountChanged) { biliAccountDialog=false }
     // Only nine cards of each category enter the Glasmio lazy grid on a page.
     // The next featured API batch is fetched when the next nine are not yet cached.
     val chartPages = ((charts.items.size + 8) / 9).coerceAtLeast(1)
@@ -876,6 +880,17 @@ fun HomeScreen(
         item(key = "daily-recommendations") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 DailyRecommendationHero(daily, dailyLoading, currentTrack, playing, onDailyPlay, onDailyRetry, dailyPlatform)
+            }
+        }
+        if (catalogPlatform == Platform.BILIBILI) {
+            item(key = "bili-account") {
+                AppCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text("哔哩哔哩音乐")
+                        InfoNote(if(BilibiliProvider.loggedIn) "已登录 · 收藏夹与个性化推荐" else "未登录 · 可播放公开视频；登录查看个人收藏夹")
+                        AppButton(modifier=Modifier.fillMaxWidth(),onClick={biliAccountDialog=true}) { Text("哔哩哔哩账号") }
+                    }
+                }
             }
         }
         if (catalogPlatform == Platform.QISHUI) {
@@ -922,7 +937,7 @@ fun HomeScreen(
                     enabled = currentChartPage < chartPages, size = GlasmioButtonSize.Small) { Text("下一页") }
             }
         }
-        item(key = "featured-heading") { SectionHeader("热门歌单") }
+        item(key = "featured-heading") { SectionHeader(if(catalogPlatform==Platform.BILIBILI) "哔哩哔哩收藏夹" else "热门歌单") }
         if (featured.note.isNotBlank()) item(key = "featured-note") { InfoNote(featured.note) }
         if (featured.items.isEmpty()) {
             item(key = "featured-empty") {
