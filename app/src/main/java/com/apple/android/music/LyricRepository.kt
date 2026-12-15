@@ -45,10 +45,23 @@ internal object LyricRepository {
     fun cached(song: MusicTrack, source: String, publicMetadata: Boolean): List<LyricLine>? =
         cachedMatch(song, source, publicMetadata)?.lines
 
-    suspend fun get(context: Context, song: MusicTrack): List<LyricLine> =
-        check(context, song, MusicRuntime.user(context).settings.lyricSource) {
+    suspend fun get(context: Context, song: MusicTrack): List<LyricLine> {
+        if (song.playableUri.startsWith("content://")) {
+            val archived = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                ListenSave.assetUri(context, song, "lyric")?.let { uri ->
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use {
+                            LyricsParser.parse(it.readText())
+                        }
+                    }.getOrNull()
+                }
+            }
+            if (!archived.isNullOrEmpty()) return archived
+        }
+        return check(context, song, MusicRuntime.user(context).settings.lyricSource) {
             MusicRuntime.findVerifiedAlternatives(song)
         }.lines
+    }
 
     internal suspend fun check(context: Context, song: MusicTrack, source: String,
                                knownAlternates: List<MusicTrack> = emptyList(),

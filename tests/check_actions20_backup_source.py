@@ -6,7 +6,9 @@ sync, store, model, ui, stat, local, runtime = map(read, [
     "GlobalBackupSync.kt", "BackupTreeStore.kt", "MusicModels.kt", "SettingsDetail.kt",
     "ListeningStatistics.kt", "LocalPlaylistStore.kt", "MusicRuntime.kt"])
 checks = {
-    "default on with scoped MediaStore or granted custom directory": 'getBoolean("enabled", true) && hasDirectoryPermission' in sync and
+    "explicit backup intent, scoped MediaStore or granted custom directory": 'getBoolean("enabled", false) && hasDirectoryPermission' in sync and
+        'hadChoice && !previousEnabled -> "disabled"' in sync and
+        '!granted -> "needsAuthorization"' in sync and '!hadChoice -> "unconfigured"' in sync and
         'enabled = value && hasDirectoryPermission' in sync and
         'it.isReadPermission && it.isWritePermission' in sync and
         'takePersistableUriPermission(uri, flags)' in sync and 'persistedUriPermissions' in store and

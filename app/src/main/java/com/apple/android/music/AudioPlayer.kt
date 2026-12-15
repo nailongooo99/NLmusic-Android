@@ -141,11 +141,11 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             }
         }
     }
-    internal fun extendQueue(items: List<MusicTrack>) {
+    internal fun extendQueue(items: List<MusicTrack>, sort: PlaylistSort = PlaylistSort.DEFAULT) {
         val existing = queue.mapTo(HashSet()) { "${it.platform.key}:${it.id}" }
         val added = items.filter { existing.add("${it.platform.key}:${it.id}") }
         if (added.isEmpty()) return
-        queueState = queue + added
+        queueState = sortPlaylist(queue + added, sort)
         if (mode == PlaybackMode.SHUFFLE) shufflePending = shufflePending + added.shuffled()
         markQueueChanged()
     }
@@ -699,7 +699,10 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         position = next.player.currentPosition.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         duration = next.player.duration.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
         playing = next.player.isPlaying
-        if (playing) ListenSave.onPlaying(context, next.song, library)
+        if (playing) {
+            ListenSave.onPlaying(context, next.song, library)
+            preloadSourceInspection(context, next.song, library)
+        }
         qishuiReporter.observe(next.song, playing, position.toLong(), duration.toLong())
         buffering = false
         message = ""
@@ -1011,6 +1014,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                     if (isPlaying) {
                         buffering = false
                         ListenSave.onPlaying(context, song, library)
+                        preloadSourceInspection(context, song, library)
                     }
                     MediaPlaybackService.notifyPlayerChanged()
                 }

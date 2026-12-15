@@ -2,101 +2,349 @@ package com.apple.android.music
 
 import android.content.Context
 import android.net.Uri
+import android.provider.MediaStore
+import android.os.StatFs
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.coroutines.*
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicReference
 
-/** Auto-downloads use the existing authorized download and validation pipeline.
- * The archive owns its own URIs, so pruning cannot remove a manual download. */
+/** Only this archive's indexed MediaStore rows are managed here; manual downloads are never pruned. */
 internal object ListenSave {
     const val PATH = "/storage/emulated/0/Download/NLmusic/边听边存"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val lock = Mutex()
-    private val inFlight = mutableSetOf<String>()
+    private val indexLock = Any()
+    private val activeCall = AtomicReference<okhttp3.Call?>(null)
+    private var owner: UserData? = null
+    private var app: Context? = null
+    private var worker: Job? = null
+    @Volatile private var enabled = false
+    @Volatile private var limitGb = 20
+    @Volatile private var protectedUri = ""
+    @Volatile private var activeKey: String? = null
+    private var reservation = 0L
     private val attempted = mutableMapOf<String, Long>()
     val revision = mutableIntStateOf(0)
+    enum class State { WAITING, RUNNING, COMPLETED, ERROR, CANCELLED }
+    data class Task(val track: MusicTrack, val state: State, val queuedAt: Long, val note: String = "")
+    private val tasks = mutableStateMapOf<String, Task>()
+    val taskStates: Map<String, Task> get() = tasks
     private fun prefs(context: Context) = context.getSharedPreferences("nlmusic_listen_save_v1", Context.MODE_PRIVATE)
-    private data class Entry(val key: String, val uri: Uri, val track: MusicTrack, val bytes: Long, val created: Long)
+    private fun taskPrefs(context: Context) = context.getSharedPreferences("nlmusic_listen_save_tasks_v2", Context.MODE_PRIVATE)
+    private data class Asset(val uri: Uri, val bytes: Long)
+    private data class Entry(val key: String, val uri: Uri, val track: MusicTrack, val bytes: Long,
+                             val created: Long, val cover: Asset?, val lyric: Asset?) {
+        val size: Long get() = bytes + (cover?.bytes ?: 0L) + (lyric?.bytes ?: 0L)
+    }
     private fun records(context: Context): List<Entry> = prefs(context).all.mapNotNull { (key, raw) ->
         runCatching {
             val obj = JSONObject(raw as String)
             val uri = Uri.parse(obj.getString("uri"))
             val track = MusicTrack.fromJson(obj.getJSONObject("track"))
             require(uri.scheme == "content" && key == track.libraryKey)
-            Entry(key, uri, track, obj.getLong("bytes"), obj.getLong("created"))
+            fun asset(name: String): Asset? = obj.optJSONObject(name)?.let {
+                val u = Uri.parse(it.getString("uri"))
+                require(u.scheme == "content")
+                Asset(u, it.getLong("bytes").coerceAtLeast(0L))
+            }
+            Entry(key, uri, track, obj.getLong("bytes").coerceAtLeast(0L),
+                obj.getLong("created"), asset("cover"), asset("lyric"))
         }.getOrNull()
+    }
+    private fun store(context: Context, entry: Entry) {
+        fun asset(a: Asset?) = a?.let { JSONObject().put("uri", it.uri.toString()).put("bytes", it.bytes) }
+        val json = JSONObject().put("uri", entry.uri.toString()).put("bytes", entry.bytes)
+            .put("created", entry.created).put("track", entry.track.copy(playableUri = "").toJson())
+            .put("cover", asset(entry.cover)).put("lyric", asset(entry.lyric))
+        check(prefs(context).edit().putString(entry.key, json.toString()).commit()) { "保存边听边存索引失败" }
     }
     private fun readable(context: Context, uri: Uri): Boolean = runCatching {
         context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize != 0L } == true
     }.getOrDefault(false)
-    private fun bytesLimit(gb: Int) = gb.coerceIn(1, 200).toLong() * 1024 * 1024 * 1024
+    private fun removeAsset(context: Context, uri: Uri): Boolean {
+        // Access failure is not proof of deletion; retain index if a provider denies delete.
+        return runCatching {
+            context.contentResolver.delete(uri, null, null) > 0 ||
+                context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)
+                    ?.use { !it.moveToFirst() } == true
+        }.getOrDefault(false)
+    }
+    private fun removeEntry(context: Context, entry: Entry, allowProtected: Boolean = false): Boolean {
+        if (entry.key == activeKey || (!allowProtected && entry.uri.toString() == protectedUri)) return false
+        val cover = entry.cover?.takeUnless { removeAsset(context, it.uri) }
+        val lyric = entry.lyric?.takeUnless { removeAsset(context, it.uri) }
+        val audioRemoved = removeAsset(context, entry.uri)
+        if (audioRemoved && cover == null && lyric == null) {
+            check(prefs(context).edit().remove(entry.key).commit())
+            return true
+        }
+        // Keep failed sidecar deletions indexed for the next cleanup.
+        store(context, entry.copy(bytes = if (audioRemoved) 0L else entry.bytes, cover = cover, lyric = lyric))
+        return false
+    }
+    private fun bytesLimit() = limitGb.coerceIn(1, 200).toLong() * 1024 * 1024 * 1024
 
-    /** Only committed audio URIs belonging to this archive can be deleted. */
-    private fun pruneLocked(context: Context, gb: Int) {
+    /** Serialized worker: reserve before download, grow for unknown-length streams. */
+    private fun pruneTo(context: Context, additional: Long) {
+        if (additional > bytesLimit()) throw IOException("单个下载超过边听边存容量上限")
         val entries = records(context).sortedWith(compareBy<Entry> { it.created }.thenBy { it.key })
-        var total = entries.sumOf { it.bytes.coerceAtLeast(0L) }
+        var total = entries.sumOf { it.size }
         for (entry in entries) {
-            if (total <= bytesLimit(gb)) break
-            val deleted = runCatching { context.contentResolver.delete(entry.uri, null, null) > 0 }.getOrDefault(false)
-            if (deleted || !readable(context, entry.uri)) {
-                prefs(context).edit().remove(entry.key).commit()
-                total -= entry.bytes.coerceAtLeast(0L)
+            if (total + additional <= bytesLimit()) break
+            if (removeEntry(context, entry)) total -= entry.size
+            else total = records(context).sumOf { it.size }
+        }
+        if (total + additional > bytesLimit()) throw IOException("边听边存空间不足，无法预留本次下载")
+    }
+    fun reserve(context: Context, required: Long, remainingWrite: Long = required) = synchronized(indexLock) {
+        if (!enabled) throw CancellationException("边听边存已关闭")
+        require(required >= 0 && remainingWrite >= 0)
+        if (required > reservation) {
+            pruneTo(context, required)
+            reservation = required
+        } else if (records(context).sumOf { it.size } + reservation > bytesLimit()) {
+            pruneTo(context, reservation)
+        }
+        // Staged audio and its MediaStore copy may temporarily coexist on the same volume.
+        val available = StatFs(context.noBackupFilesDir.absolutePath).availableBytes
+        val shared = StatFs(android.os.Environment.getExternalStorageDirectory().absolutePath).availableBytes
+        val needed = remainingWrite + required + 8L * 1024 * 1024
+        if (minOf(available, shared) < needed) throw IOException("设备可用空间不足")
+    }
+    fun registerCall(call: okhttp3.Call) {
+        activeCall.set(call)
+        if (!enabled) call.cancel()
+    }
+    fun unregisterCall(call: okhttp3.Call) { activeCall.compareAndSet(call, null) }
+
+    private fun persistTask(context: Context, task: Task) {
+        val saved = task.track.copy(playableUri = "")
+        val json = JSONObject().put("track", saved.toJson()).put("state", task.state.name)
+            .put("queuedAt", task.queuedAt).put("note", task.note)
+        check(taskPrefs(context).edit().putString(saved.libraryKey, json.toString()).commit()) { "保存自动下载任务失败" }
+        tasks[saved.libraryKey] = task.copy(track = saved)
+        revision.intValue++
+    }
+    fun start(context: Context, user: UserData) {
+        if (owner != null) return
+        app = context.applicationContext
+        owner = user
+        enabled = user.settings.listenSaveEnabled
+        limitGb = user.settings.listenSaveLimitGb
+        val c = context.applicationContext
+        taskPrefs(c).all.forEach { (key, raw) ->
+            runCatching {
+                val obj = JSONObject(raw as String)
+                val track = MusicTrack.fromJson(obj.getJSONObject("track")).copy(playableUri = "")
+                require(track.libraryKey == key && SongDownloads.canDownload(track))
+                val old = State.valueOf(obj.getString("state"))
+                val state = if (old in setOf(State.WAITING, State.RUNNING)) {
+                    if (enabled) State.WAITING else State.CANCELLED
+                } else old
+                val task = Task(track, state, obj.optLong("queuedAt"), obj.optString("note"))
+                if (state != old) persistTask(c, task) else tasks[key] = task
             }
         }
+        drain()
     }
     fun onSettingsChanged(context: Context, settings: Preferences) {
+        enabled = settings.listenSaveEnabled
+        limitGb = settings.listenSaveLimitGb
+        val c = context.applicationContext
+        if (!enabled) {
+            // Cancel the live HTTP call as well as the coroutine, before changing task states.
+            activeCall.getAndSet(null)?.cancel()
+            worker?.cancel()
+            tasks.values.toList().filter { it.state == State.WAITING || it.state == State.RUNNING }.forEach {
+                runCatching { persistTask(c, it.copy(state = State.CANCELLED, note = "功能已关闭")) }
+            }
+        }
         scope.launch {
-            lock.withLock { withContext(Dispatchers.IO) { pruneLocked(context, settings.listenSaveLimitGb) } }
+            try { withContext(Dispatchers.IO) { synchronized(indexLock) { pruneTo(c, 0L) } } }
+            catch (c: CancellationException) { throw c }
+            catch (e: Exception) { RuntimeLog.error("listen.save", "capacity cleanup", e) }
             revision.intValue++
+            if (enabled) drain()
         }
     }
     fun onPlaying(context: Context, song: MusicTrack, user: UserData) {
-        if (!user.settings.listenSaveEnabled || !SongDownloads.canDownload(song) ||
-            PlaybackSources.isPreview(song) || !SafeNet.validAudio(song.playableUri)) return
-        val id = song.libraryKey
+        start(context, user)
+        protectedUri = song.playableUri
+        if (!enabled || PlaybackSources.isPreview(song)) return
+        val c = context.applicationContext
+        val local = song.playableUri.startsWith("content://")
+        if (!local && (!SongDownloads.canDownload(song) || !SafeNet.validAudio(song.playableUri))) return
+        val key = song.libraryKey
         val now = android.os.SystemClock.elapsedRealtime()
-        if (id in inFlight || (attempted[id]?.let { now - it < 60_000 } == true)) return
-        if (inFlight.size >= 2) return
-        attempted[id] = now
-        if (attempted.size > 256) attempted.entries.removeAll { now - it.value >= 60_000 }
-        inFlight.add(id)
-        val app = context.applicationContext
+        if (tasks[key]?.state in setOf(State.WAITING, State.RUNNING) ||
+            attempted[key]?.let { now - it < 60_000L } == true) return
+        // Committed tracks with complete assets need not be queued. Check on IO.
         scope.launch {
+            val record = withContext(Dispatchers.IO) { synchronized(indexLock) {
+                records(c).firstOrNull { it.key == key }
+            } }
+            if (!enabled || tasks[key]?.state in setOf(State.WAITING, State.RUNNING)) return@launch
+            if (local && record?.uri?.toString() != song.playableUri) return@launch
+            val complete = withContext(Dispatchers.IO) {
+                record != null && readable(c, record.uri) &&
+                    record.cover?.let { readable(c, it.uri) } == true &&
+                    record.lyric?.let { readable(c, it.uri) } == true
+            }
+            if (complete || !enabled || tasks[key]?.state in setOf(State.WAITING, State.RUNNING)) return@launch
+            attempted[key] = now
+            if (attempted.size > 512) attempted.entries.removeAll { now - it.value >= 60_000L }
             try {
-                val exists = lock.withLock {
-                    withContext(Dispatchers.IO) {
-                        records(app).any { it.key == id && readable(app, it.uri) }
+                persistTask(c, Task(record?.track ?: song, State.WAITING, System.currentTimeMillis()))
+                drain()
+            } catch (e: Exception) { RuntimeLog.error("listen.save", "enqueue", e) }
+        }
+    }
+    private fun drain() {
+        val c = app ?: return
+        val user = owner ?: return
+        if (!enabled || worker?.isActive == true || worker?.isCompleted == false || tasks.values.none { it.state == State.WAITING }) return
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                while (enabled) {
+                    val task = tasks.values.filter { it.state == State.WAITING }.minByOrNull { it.queuedAt } ?: break
+                    val key = task.track.libraryKey
+                    activeKey = key
+                    try {
+                        persistTask(c, task.copy(state = State.RUNNING))
+                        val hasAudio = withContext(Dispatchers.IO) { synchronized(indexLock) {
+                            val existing = records(c).firstOrNull { it.key == key }
+                            existing != null && readable(c, existing.uri)
+                        } }
+                        if (!hasAudio) {
+                            val config = user.downloadSettings.copy(path = PATH, writeTags = false,
+                                embedPicture = false, embedLyrics = false, embedTranslation = false,
+                                embedRomanization = false, embedEnhanced = false)
+                            SongDownloads.saveWhileListening(c, task.track, config)
+                        }
+                        currentCoroutineContext().ensureActive()
+                        synchronized(indexLock) { reservation = 0L }
+                        val complete = enrich(c, task.track, user)
+                        persistTask(c, task.copy(state = State.COMPLETED,
+                            note = if (complete) "音频、封面和歌词已保存" else "音频已保存，缺失附属资源将在下次播放时补全"))
+                    } catch (cancel: CancellationException) {
+                        if (tasks[key]?.state == State.RUNNING) runCatching {
+                            persistTask(c, task.copy(state = State.CANCELLED, note = "任务已取消"))
+                        }
+                        throw cancel
+                    } catch (error: Exception) {
+                        if (enabled && tasks[key]?.state == State.RUNNING) runCatching {
+                            persistTask(c, task.copy(state = State.ERROR, note = error.message.orEmpty().take(160)))
+                        }
+                        RuntimeLog.error("listen.save", "archive download", error)
+                    } finally {
+                        activeCall.getAndSet(null)?.cancel()
+                        synchronized(indexLock) { reservation = 0L }
+                        activeKey = null
+                        revision.intValue++
                     }
                 }
-                if (!exists && user.settings.listenSaveEnabled) {
-                    val config = user.downloadSettings.copy(path = PATH, writeTags = false,
-                        embedPicture = false, embedLyrics = false, embedTranslation = false,
-                        embedRomanization = false, embedEnhanced = false)
-                    SongDownloads.saveWhileListening(app, song, config)
-                    lock.withLock { withContext(Dispatchers.IO) {
-                        pruneLocked(app, user.settings.listenSaveLimitGb)
-                    } }
-                    revision.intValue++
-                }
-            } catch (cancel: CancellationException) { throw cancel }
-            catch (e: Exception) { RuntimeLog.error("listen.save", "archive download", e) }
-            finally { inFlight.remove(id) }
+            } finally {
+                worker = null
+                if (enabled) drain()
+            }
         }
+        worker = job
+        job.start()
     }
-    /** Called on IO, only after the audio has been published and verified. */
-    fun remember(context: Context, track: MusicTrack, uri: Uri, bytes: Long) {
+    /** Called only after the audio is validated and published. Failure rolls back the publication. */
+    fun remember(context: Context, track: MusicTrack, uri: Uri, bytes: Long) = synchronized(indexLock) {
+        if (!enabled) throw CancellationException("边听边存已关闭")
         require(uri.scheme == "content" && bytes > 0)
-        check(prefs(context).edit().putString(track.libraryKey, JSONObject()
-            .put("uri", uri.toString()).put("bytes", bytes)
-            .put("created", System.currentTimeMillis())
-            .put("track", track.copy(playableUri = "").toJson()).toString()).commit()) { "保存边听边存索引失败" }
+        pruneTo(context, bytes)
+        val old = records(context).firstOrNull { it.key == track.libraryKey }
+        store(context, Entry(track.libraryKey, uri, track.copy(playableUri = ""), bytes,
+            System.currentTimeMillis(), old?.cover, old?.lyric))
+        reservation = 0L
     }
-    suspend fun all(context: Context): List<MusicTrack> = lock.withLock {
-        withContext(Dispatchers.IO) {
-            records(context).filter { readable(context, it.uri) }.sortedByDescending { it.created }
-                .map { it.track.copy(playableUri = it.uri.toString()) }
+    private suspend fun enrich(context: Context, song: MusicTrack, user: UserData): Boolean {
+        val entry = withContext(Dispatchers.IO) { synchronized(indexLock) {
+            records(context).firstOrNull { it.key == song.libraryKey }
+        } } ?: return false
+        val stem = withContext(Dispatchers.IO) {
+            context.contentResolver.query(entry.uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0)?.substringBeforeLast('.') else null }
+        } ?: return false
+        suspend fun saveAsset(type: String, ext: String, bytes: ByteArray): Unit = withContext(Dispatchers.IO) {
+            if (bytes.isEmpty()) return@withContext
+            currentCoroutineContext().ensureActive()
+            synchronized(indexLock) { reservation = 0L }
+            reserve(context, bytes.size.toLong())
+            val tmp = File.createTempFile("nlm-listen-", ".$ext", context.cacheDir)
+            try {
+                tmp.writeBytes(bytes)
+                SongDownloads.publishArchiveAsset(context, tmp, stem, ext) { uri ->
+                    synchronized(indexLock) {
+                        if (!enabled) throw CancellationException("边听边存已关闭")
+                        val current = records(context).first { it.key == song.libraryKey && it.uri == entry.uri }
+                        val asset = Asset(uri, bytes.size.toLong())
+                        val old = if (type == "cover") current.cover else current.lyric
+                        store(context, if (type == "cover") current.copy(cover = asset) else current.copy(lyric = asset))
+                        if (old != null && old.uri != uri) removeAsset(context, old.uri)
+                        reservation = 0L
+                    }
+                }
+            } finally { tmp.delete() }
+            Unit
         }
+        suspend fun optional(block: suspend () -> Unit) {
+            try { block() } catch (c: CancellationException) { throw c }
+            catch (e: Exception) { RuntimeLog.error("listen.save", "asset", e) }
+        }
+        if (entry.cover == null || !withContext(Dispatchers.IO) { readable(context, entry.cover.uri) }) optional {
+            val bitmap = ArtworkCache.load(song.cover, song.title, 720)
+                ?: ArtworkCache.load(ArtworkCache.coverFor(song), song.title, 720)
+                ?: if (user.settings.playerLyrics.publicMetadata)
+                    ArtworkCache.load(ArtworkCache.coverForRow(song, true), song.title, 720) else null
+            if (bitmap != null) {
+                val data = withContext(Dispatchers.IO) {
+                    java.io.ByteArrayOutputStream().use { out ->
+                        check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out))
+                        out.toByteArray()
+                    }
+                }
+                saveAsset("cover", "jpg", data)
+            }
+        }
+        if (entry.lyric == null || !withContext(Dispatchers.IO) { readable(context, entry.lyric.uri) }) optional {
+            val lines = LyricRepository.get(context, song)
+            val text = DownloadRules.lyrics(lines, user.downloadSettings.copy(embedEnhanced = false,
+                embedTranslation = true, embedRomanization = true))
+            if (text.isNotBlank()) saveAsset("lyric", "lrc", text.toByteArray(Charsets.UTF_8))
+        }
+        return withContext(Dispatchers.IO) { synchronized(indexLock) {
+            records(context).firstOrNull { it.key == song.libraryKey }?.let {
+                it.cover?.let { a -> readable(context, a.uri) } == true &&
+                    it.lyric?.let { a -> readable(context, a.uri) } == true
+            } == true
+        } }
+    }
+    suspend fun all(context: Context): List<MusicTrack> = withContext(Dispatchers.IO) { synchronized(indexLock) {
+        records(context).filter { readable(context, it.uri) }.sortedByDescending { it.created }
+            .map { it.track.copy(playableUri = it.uri.toString()) }
+    } }
+    fun entries(context: Context): List<MusicResourceCache.Entry> = synchronized(indexLock) {
+        records(context).map { MusicResourceCache.Entry("listenSave", it.key, "${it.track.title} · ${it.track.artist}",
+            it.size, detail = "自动保存 · " + listOfNotNull(
+                "音频".takeIf { _ -> it.bytes > 0 }, "封面".takeIf { _ -> it.cover != null },
+                "歌词".takeIf { _ -> it.lyric != null }).joinToString(" / ")) }
+    }
+    fun clearEntries(context: Context, ids: Set<String>, allowProtected: Boolean = false) = synchronized(indexLock) {
+        val selected = records(context).filter { it.key in ids }
+        check(selected.all { it.key != activeKey && (allowProtected || it.uri.toString() != protectedUri) }) { "请停止正在使用的自动保存歌曲后重试" }
+        val failures = selected.count { !removeEntry(context, it, allowProtected) }
+        if (failures > 0) error("$failures 项未完全删除，索引已保留")
+    }
+    fun archiveBytes(context: Context): Long = synchronized(indexLock) { records(context).sumOf { it.size } }
+    fun assetUri(context: Context, song: MusicTrack, type: String): Uri? = synchronized(indexLock) {
+        records(context).firstOrNull { it.key == song.libraryKey && it.uri.toString() == song.playableUri }
+            ?.let { if (type == "cover") it.cover?.uri else it.lyric?.uri }
     }
 }

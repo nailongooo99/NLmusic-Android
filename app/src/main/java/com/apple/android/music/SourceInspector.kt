@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,26 +23,14 @@ private data class InspectRow(val key: String, val track: MusicTrack, val qualit
                               val error: String = "",
                               val evidence: AudioEvidence? = null)
 
-@Composable
-internal fun SourceInspectorDialog(song: MusicTrack, user: UserData, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val rows = remember(song.libraryKey) { mutableStateListOf<InspectRow>() }
-    var busy by remember(song.libraryKey) { mutableStateOf(true) }
-    var note by remember(song.libraryKey) { mutableStateOf("") }
-    var progress by remember(song.libraryKey) { mutableIntStateOf(0) }
-    var total by remember(song.libraryKey) { mutableIntStateOf(0) }
-    val engine = remember(context.applicationContext) { MusicRuntime.sources(context) }
-    val origin = song.copy(playableUri = "")
+private data class ScanSnapshot(val rows: List<InspectRow> = emptyList(), val progress: Int = 0,
+    val total: Int = 0, val complete: Boolean = false, val note: String = "")
+
+private suspend fun scanSources(context: android.content.Context, user: UserData, tracks: List<MusicTrack>,
+                                update: (ScanSnapshot) -> Unit) {
+    val engine = MusicRuntime.sources(context)
     val cloudLinks = MusicRuntime.remote(context).sourceUrls.toList()
     val customLinks = user.customScriptUrls.toList()
-    fun label(row: InspectRow): String {
-        if (row.local) return if (row.candidate?.playableUri?.startsWith("content://") == true) "本地文件" else "本地缓存"
-        if (row.official) return "${row.track.platform.title} 官方音源"
-        val cloudIndex = cloudLinks.indexOf(row.link.orEmpty())
-        return if (cloudIndex >= 0) "服务器音源${cloudIndex + 1}"
-        else "自定义音源${(customLinks.indexOf(row.link.orEmpty()) + 1).coerceAtLeast(1)}"
-    }
     suspend fun query(row: InspectRow): InspectRow? {
         return try {
             val candidate = if (row.local) row.candidate
@@ -59,10 +48,10 @@ internal fun SourceInspectorDialog(song: MusicTrack, user: UserData, onDismiss: 
             null
         }
     }
-    suspend fun loadRows(tracks: List<MusicTrack>) {
-        rows.clear()
-        progress = 0
-        total = 0
+    suspend fun loadRows() {
+        val rows = mutableListOf<InspectRow>()
+        var progress = 0
+        var total = 0
         val pending = mutableListOf<InspectRow>()
         for (track in tracks.distinctBy { it.libraryKey }) {
             for (copy in PlaybackSources.local(context, track)) {
@@ -83,6 +72,7 @@ internal fun SourceInspectorDialog(song: MusicTrack, user: UserData, onDismiss: 
         }
         val candidates = pending.distinctBy { it.key }
         total = candidates.size
+        update(ScanSnapshot(emptyList(), 0, total, false))
         // The resolver owns a bounded WebView pool; keep this dialog's network
         // probes bounded too. Results appear progressively without blocking UI.
         val permits = Semaphore(2)
@@ -92,11 +82,90 @@ internal fun SourceInspectorDialog(song: MusicTrack, user: UserData, onDismiss: 
                     val result = query(row)
                     if (result != null && (result.link == null || user.sourceEnabled(result.link))) rows.add(result)
                     progress++
-                    RuntimeLog.track("source.inspect", row.track, "quality=${row.quality} source=${label(row)} passed=${result != null}")
+                    update(ScanSnapshot(rows.toList(), progress, total, false))
+                    RuntimeLog.track("source.inspect", row.track, "quality=${row.quality} passed=${result != null}")
                 }
             } }.awaitAll()
         }
-        if (rows.isEmpty()) note = "没有通过媒体检测的音源"
+        update(ScanSnapshot(rows.toList(), progress, total, true, if (rows.isEmpty()) "没有通过媒体检测的音源" else ""))
+    }
+    loadRows()
+}
+
+/** One bounded, application-owned scan. A new playing track cancels stale probes. */
+private object SourceInspection {
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
+    private var key: String? = null
+    private var startedAt = 0L
+    private var job: kotlinx.coroutines.Job? = null
+    private var snapshot = kotlinx.coroutines.flow.MutableStateFlow(ScanSnapshot())
+
+    private fun fingerprint(context: android.content.Context, song: MusicTrack, user: UserData): String =
+        song.libraryKey + "|" + (MusicRuntime.remote(context).sourceUrls.toList() + user.customScriptUrls.toList())
+            .distinct().filter(user::sourceEnabled).joinToString("|")
+
+    fun preload(context: android.content.Context, song: MusicTrack, user: UserData) {
+        acquire(context, song, user)
+    }
+
+    private fun acquire(context: android.content.Context, song: MusicTrack, user: UserData, force: Boolean = false):
+        kotlinx.coroutines.flow.StateFlow<ScanSnapshot> {
+        val id = fingerprint(context, song, user)
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && key == id && now - startedAt < 90_000 && (job?.isActive == true || snapshot.value.complete)) return snapshot
+        job?.cancel()
+        key = id
+        startedAt = now
+        val state = kotlinx.coroutines.flow.MutableStateFlow(ScanSnapshot())
+        snapshot = state
+        job = scope.launch {
+            try {
+                scanSources(context.applicationContext, user, listOf(song)) { state.value = it }
+            } catch (c: CancellationException) {
+                state.value = state.value.copy(complete = true, note = "检测已取消")
+                throw c
+            } catch (e: Exception) {
+                state.value = state.value.copy(complete = true, note = "音源检测失败")
+                RuntimeLog.error("source.inspect", "preload", e)
+            }
+        }
+        return state
+    }
+
+    suspend fun await(context: android.content.Context, song: MusicTrack, user: UserData, force: Boolean,
+                             update: (ScanSnapshot) -> Unit) {
+        acquire(context, song, user, force).first { update(it); it.complete }
+    }
+
+}
+internal fun preloadSourceInspection(context: android.content.Context, song: MusicTrack, user: UserData) =
+    SourceInspection.preload(context, song, user)
+
+@Composable
+internal fun SourceInspectorDialog(song: MusicTrack, user: UserData, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val rows = remember(song.libraryKey) { mutableStateListOf<InspectRow>() }
+    var busy by remember(song.libraryKey) { mutableStateOf(true) }
+    var note by remember(song.libraryKey) { mutableStateOf("") }
+    var progress by remember(song.libraryKey) { mutableIntStateOf(0) }
+    var total by remember(song.libraryKey) { mutableIntStateOf(0) }
+    val origin = song.copy(playableUri = "")
+    val cloudLinks = MusicRuntime.remote(context).sourceUrls.toList()
+    val customLinks = user.customScriptUrls.toList()
+    fun label(row: InspectRow): String {
+        if (row.local) return if (row.candidate?.playableUri?.startsWith("content://") == true) "本地文件" else "本地缓存"
+        if (row.official) return "${row.track.platform.title} 官方音源"
+        val cloudIndex = cloudLinks.indexOf(row.link.orEmpty())
+        return if (cloudIndex >= 0) "服务器音源${cloudIndex + 1}"
+        else "自定义音源${(customLinks.indexOf(row.link.orEmpty()) + 1).coerceAtLeast(1)}"
+    }
+    fun updateSnapshot(value: ScanSnapshot) {
+        rows.clear(); rows.addAll(value.rows)
+        progress = value.progress; total = value.total; note = value.note
+    }
+    suspend fun loadRows(tracks: List<MusicTrack>) {
+        scanSources(context.applicationContext, user, tracks, ::updateSnapshot)
     }
     fun play(row: InspectRow) {
         val candidate = row.candidate ?: return
@@ -122,7 +191,7 @@ internal fun SourceInspectorDialog(song: MusicTrack, user: UserData, onDismiss: 
     }
     LaunchedEffect(song.libraryKey) {
         busy = true
-        try { loadRows(listOf(song)) }
+        try { SourceInspection.await(context, song, user, false, ::updateSnapshot) }
         catch (cancel: CancellationException) { throw cancel }
         catch (e: Exception) { note = "音源检测失败"; RuntimeLog.error("source.inspect", "initial scan", e) }
         finally { busy = false }
@@ -134,7 +203,7 @@ internal fun SourceInspectorDialog(song: MusicTrack, user: UserData, onDismiss: 
                 AppButton(modifier = Modifier.weight(1f), enabled = !busy, onClick = {
                     busy = true; note = ""
                     scope.launch {
-                        try { loadRows(listOf(song)) }
+                        try { SourceInspection.await(context, song, user, true, ::updateSnapshot) }
                         catch (c: CancellationException) { throw c }
                         catch (e: Exception) { note = "音源检测失败"; RuntimeLog.error("source.inspect", "rescan", e) }
                         finally { busy = false }

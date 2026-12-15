@@ -708,7 +708,7 @@ internal fun AccountSettingsScreen(
                             signerError = ""
                             showSignerInfo = true
                         })
-                    AppSwitchPreference(title = { Text("同步汽水播放记录", softWrap = true) },
+                    AppSwitchPreference(searchTitle = "同步汽水播放记录", title = { Text("同步汽水播放记录", softWrap = true) },
                         checked = qishuiReportEnabled, isEnabled = account.hasSession && account.enabled,
                         onCheckedChange = { enabled ->
                             if (enabled) confirmReporting = true

@@ -331,7 +331,7 @@ object MusicRuntime {
     }
 
     private var queueFill: Job? = null
-    internal fun completePlaylistQueue(context: Context, collection: MusicCollection, loaded: ResultPage<MusicTrack>) {
+    internal fun completePlaylistQueue(context: Context, collection: MusicCollection, loaded: ResultPage<MusicTrack>, sort: PlaylistSort = PlaylistSort.DEFAULT) {
         val music = player(context)
         val generation = music.queueGeneration
         queueFill?.cancel()
@@ -351,7 +351,7 @@ object MusicRuntime {
                 }
                 retries = 0
                 val merged = current.appendPage(next) { "${it.platform.key}:${it.id}" }
-                music.extendQueue(next.items)
+                music.extendQueue(next.items, sort)
                 if (merged.page <= current.page || merged.items.size <= current.items.size) break
                 current = merged
                 delay(100)

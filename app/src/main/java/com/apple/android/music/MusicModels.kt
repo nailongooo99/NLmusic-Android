@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.setValue
@@ -267,22 +268,55 @@ class UserData(context: Context) {
     private val libraryMutationMutex = Mutex()
     private fun libraryMutationAllowed(): Boolean = !backupRestoring && !globalBackup.restoring
     private val prefs = context.applicationContext.getSharedPreferences("nailong_music_v1", Context.MODE_PRIVATE)
+    internal fun playlistSort(key: String): PlaylistSort = runCatching {
+        PlaylistSort.valueOf(prefs.getString("playlistSort:$key", null) ?: PlaylistSort.DEFAULT.name)
+    }.getOrDefault(PlaylistSort.DEFAULT)
+    internal fun savePlaylistSort(key: String, sort: PlaylistSort) {
+        prefs.edit().putString("playlistSort:$key", sort.name).apply()
+        globalBackup.markDirty()
+    }
     private val lyricOffsetPrefs = appContext.getSharedPreferences("nlmusic_lyric_offsets_v1", Context.MODE_PRIVATE)
-    private val lyricOffsets = mutableStateMapOf<String, Int>()
-    internal fun lyricOffset(song: MusicTrack): Int = lyricOffsets[song.libraryKey]
-        ?: runCatching { lyricOffsetPrefs.getInt(song.libraryKey, 0) }.getOrDefault(0).coerceIn(-60000, 60000)
-    internal fun setLyricOffset(song: MusicTrack, ms: Int) {
+    private var lyricOffsetRevision by mutableIntStateOf(0)
+    private fun verifiedRecording(a: MusicTrack, b: MusicTrack): Boolean =
+        a.sameSong(b) || (a.duration > 0 && b.duration > 0 &&
+            kotlin.math.abs(a.duration - b.duration) <= 1500L && MusicRuntime.verifiedVersionMatch(a, b))
+    private fun recordingOffsetKey(song: MusicTrack, origin: MusicTrack?): String {
+        fun alias(t: MusicTrack) = lyricOffsetPrefs.getString("alias:${t.libraryKey}", null)
+        val source = origin?.takeIf { verifiedRecording(it, song) } ?: song
+        alias(source)?.let { return it }
+        alias(song)?.let { return it }
+        val matches = lyricOffsetPrefs.all.mapNotNull { (key, raw) ->
+            if (!key.startsWith("recording:") || raw !is String) return@mapNotNull null
+            val stored = runCatching { MusicTrack.fromJson(JSONObject(raw)) }.getOrNull() ?: return@mapNotNull null
+            key.removePrefix("recording:").takeIf { verifiedRecording(stored, source) || verifiedRecording(stored, song) }
+        }.distinct()
+        return matches.singleOrNull() ?: source.libraryKey
+    }
+    internal fun lyricOffset(song: MusicTrack, origin: MusicTrack? = null): Int {
+        @Suppress("UNUSED_VARIABLE") val revision = lyricOffsetRevision
+        val key = recordingOffsetKey(song, origin)
+        return runCatching {
+            lyricOffsetPrefs.getInt("offset:$key", lyricOffsetPrefs.getInt(key,
+                lyricOffsetPrefs.getInt(song.libraryKey, 0)))
+        }.getOrDefault(0).coerceIn(-60000, 60000)
+    }
+    internal fun setLyricOffset(song: MusicTrack, ms: Int, origin: MusicTrack? = null) {
         val value = ms.coerceIn(-60000, 60000)
-        lyricOffsets[song.libraryKey] = value
-        lyricOffsetPrefs.edit().apply {
-            if (value == 0) remove(song.libraryKey) else putInt(song.libraryKey, value)
-        }.apply()
+        val source = origin?.takeIf { verifiedRecording(it, song) } ?: song
+        val key = recordingOffsetKey(song, source)
+        lyricOffsetPrefs.edit()
+            .putString("recording:$key", source.copy(playableUri = "").toJson().toString())
+            .putString("alias:${source.libraryKey}", key)
+            .putString("alias:${song.libraryKey}", key)
+            .putInt("offset:$key", value)
+            .apply()
+        lyricOffsetRevision++
+        globalBackup.markDirty()
     }
     private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     // Download settings are unrelated to the first screen. Delay filename validation
     // and the entire DownloadRules object until the download page/button actually needs it.
-    private val downloadSettingsState by lazy {
-        mutableStateOf(DownloadPreferences(
+    private fun readDownloadSettings() = DownloadPreferences(
             path = DownloadRules.normalizedPath(stringPreference("download.path", DownloadRules.DEFAULT_PATH)) ?: DownloadRules.DEFAULT_PATH,
             quality = DownloadQuality.fromId(stringPreference("download.quality", "320k")),
             template = stringPreference("download.template", "歌名-歌手").takeIf(DownloadRules::validTemplate) ?: "歌名-歌手",
@@ -293,8 +327,8 @@ class UserData(context: Context) {
             embedRomanization = boolPreference("download.romanization", true),
             embedEnhanced = boolPreference("download.enhanced", true),
             allowLowerQuality = boolPreference("download.allowLowerQuality", true),
-        ))
-    }
+        )
+    private val downloadSettingsState by lazy { mutableStateOf(readDownloadSettings()) }
     internal val downloadSettings: DownloadPreferences get() = downloadSettingsState.value
 
     internal fun updateDownloadSettings(next: DownloadPreferences) {
@@ -367,8 +401,7 @@ class UserData(context: Context) {
         return "Nailong Music"
     }
 
-    var settings by mutableStateOf(
-        Preferences(
+    private fun readSettings() = Preferences(
             theme = stringPreference("theme", "跟随系统"),
             themeColor = stringPreference("themeColor", "默认白色").takeIf { it in ThemeColors.presets } ?: "默认白色",
             monetEnabled = boolPreference("monetEnabled", false),
@@ -460,7 +493,7 @@ class UserData(context: Context) {
             uiScalePercent = intPreference("uiScalePercent", 90).coerceIn(60, 120),
             refreshRateHz = LyricDisplayPolicy.normalizeRate(intPreference("refreshRateHz", 0)),
         )
-    )
+    var settings by mutableStateOf(readSettings())
         private set
     val favorites = mutableStateListOf<MusicTrack>()
     // One snapshot-derived index covers every mutation path (restore, merge, toggle, import).
@@ -521,6 +554,7 @@ class UserData(context: Context) {
                 libraryMetadata = loadedMetadata
                 dataLoaded = true
                 globalBackup.start()
+                ListenSave.start(appContext, this@UserData)
             }
         }
     }
@@ -1051,7 +1085,8 @@ class UserData(context: Context) {
     // Temporary streaming URLs, script URLs, device permissions and credentials are excluded.
     fun exportBackup(): String = BackupCodec.encode(favorites.toList(), recent.toList(),
         importedPlaylists.toList(), searches.toList(), statistics.records(),
-        preferredSources.map { PreferredSourceEntry(it.key, it.value) }, localStore.snapshots())
+        preferredSources.map { PreferredSourceEntry(it.key, it.value) }, localStore.snapshots(),
+        BackupPersonalization.capture(prefs, lyricOffsetPrefs))
 
     internal fun backupRevision(): Long = localStore.backupRevision()
 
@@ -1064,7 +1099,8 @@ class UserData(context: Context) {
         }
         withContext(Dispatchers.IO) {
             BackupCodec.encode(lists.favorites, lists.recent, lists.playlists, lists.searches,
-                statistics.backupRecords(), lists.preferredSources, localStore.snapshots())
+                statistics.backupRecords(), lists.preferredSources, localStore.snapshots(),
+                BackupPersonalization.capture(prefs, lyricOffsetPrefs))
         }
     }
 
@@ -1074,7 +1110,8 @@ class UserData(context: Context) {
             check(dataLoaded && !backupRestoring) { "音乐库正在加载或恢复" }
             backupRestoring = true
             try {
-                val safeSearches = if (settings.searchHistory) backup.searches else emptyList()
+                val restoreHistory = backup.personalization?.preferences?.get("searchHistory") as? Boolean
+                val safeSearches = if (restoreHistory ?: settings.searchHistory) backup.searches else emptyList()
                 withContext(Dispatchers.IO) {
                     val editor = prefs.edit()
                         .putString("favorites", BackupCodec.tracksJson(backup.favorites).toString())
@@ -1083,11 +1120,20 @@ class UserData(context: Context) {
                         .putString("searches", JSONArray(safeSearches).toString())
                     if (backup.preferredIncluded) editor.putString("preferredSources",
                         BackupCodec.preferredJson(backup.preferredSources).toString())
+                    backup.personalization?.let { BackupPersonalization.applyPreferences(prefs, editor, it) }
                     fun persist() {
                         if (backup.statsIncluded) statistics.restore(backup.statistics) { editor.commit() }
                         else check(editor.commit()) { "保存备份失败，未更新界面" }
                     }
                     if (backup.localIncluded) localStore.replaceAll(backup.localPlaylists) { persist() } else persist()
+                    backup.personalization?.let { BackupPersonalization.restoreOffsets(lyricOffsetPrefs, it) }
+                }
+                if (backup.personalization != null) {
+                    // Reapply validated settings through the existing runtime hooks and compatibility guards.
+                    updateSettings(readSettings())
+                    downloadSettingsState.value = readDownloadSettings()
+                    lyricOffsetRevision++
+                    MusicRuntime.player(appContext).setMode(playMode())
                 }
                 androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
                     favorites.clear(); favorites.addAll(backup.favorites)

@@ -427,7 +427,9 @@ internal object MusicResourceCache {
             // Some OEMs deny StorageStatsManager even to the same package.
             byteSize(context.applicationInfo.dataDir?.let(::File) ?: context.filesDir.parentFile!!)
         }.coerceAtLeast(resources)
-        return StorageSnapshot(total, deviceUsed, app.coerceAtMost(total), resources,
+        // App storage stats may omit owned shared Downloads rows.
+        val archive = ListenSave.archiveBytes(context)
+        return StorageSnapshot(total, deviceUsed, (app + archive).coerceAtMost(deviceUsed), resources,
             categorySizes(context))
     }
 }

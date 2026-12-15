@@ -12,6 +12,7 @@ data class LibraryBackup(
     val preferredSources: List<PreferredSourceEntry> = emptyList(),
     val preferredIncluded: Boolean = false,
     val localPlaylists: List<LocalPlaylistSnapshot> = emptyList(), val localIncluded: Boolean = false,
+    val personalization: PersonalizationBackup? = null,
 )
 
 /** LX's typed list export/import concept, using Nailong's existing native data model.
@@ -20,7 +21,7 @@ data class LibraryBackup(
 internal object BackupCodec {
     const val MAX_BYTES = 32 * 1024 * 1024
     private const val TYPE = "nailong.music.library"
-    private const val VERSION = 4
+    private const val VERSION = 5
     private fun portable(song: MusicTrack): MusicTrack {
         // Local content:// grants belong to the original installation; never replay remote URLs
         // saved by another device. Preserve the SAF URI so the same installation can reuse its grant.
@@ -53,7 +54,8 @@ internal object BackupCodec {
     fun encode(favorites: List<MusicTrack>, recent: List<MusicTrack>,
                playlists: List<MusicCollection>, searches: List<String>,
                statistics: List<ListeningRecord> = emptyList(),
-               preferredSources: List<PreferredSourceEntry> = emptyList(), localPlaylists: List<LocalPlaylistSnapshot> = emptyList()): String =
+               preferredSources: List<PreferredSourceEntry> = emptyList(), localPlaylists: List<LocalPlaylistSnapshot> = emptyList(),
+                personalization: PersonalizationBackup? = null): String =
         JSONObject().put("type", TYPE).put("version", VERSION)
             .put("exportedAt", System.currentTimeMillis())
             .put("favorites", tracksJson(favorites)).put("recent", tracksJson(recent))
@@ -67,7 +69,7 @@ internal object BackupCodec {
                 put(JSONObject().put("day", r.day).put("hour", r.hour)
                     .put("key", r.key).put("title", r.title).put("artist", r.artist)
                     .put("platform", r.platform).put("millis", r.millis).put("plays", r.plays))
-            } }).toString()
+            } }).apply { personalization?.let { put("personalization", BackupPersonalization.encode(it)) } }.toString()
 
     fun decode(text: String): LibraryBackup {
         require(text.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "备份文件过大" }
@@ -173,7 +175,9 @@ internal object BackupCodec {
                 LocalPlaylistSnapshot(collection, songs)
             }.also { require(it.map { x -> x.collection.id }.distinct().size == it.size) }
         } else emptyList()
+        val personalization = if (version >= 5 && root.has("personalization"))
+            BackupPersonalization.decode(root.getJSONObject("personalization")) else null
         return LibraryBackup(tracks("favorites", 10000), tracks("recent", 100), collections, words,
-            stats, version >= 2, preferred, version >= 3, local, version >= 4)
+             stats, version >= 2, preferred, version >= 3, local, version >= 4, personalization)
     }
 }

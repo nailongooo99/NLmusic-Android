@@ -1,5 +1,17 @@
 package com.apple.android.music
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import io.github.neoruaa.glasmio.core.LocalGlassColors
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
+
 internal data class SettingSearchEntry(val title: String, val destination: String)
 internal val settingSearchEntries = listOf(
     SettingSearchEntry("UI样式", "settings:theme"),
@@ -79,6 +91,7 @@ internal val settingSearchEntries = listOf(
     SettingSearchEntry("跨平台优选音源", "backup"),
     SettingSearchEntry("全局实时备份同步", "backup"),
     SettingSearchEntry("备份目录", "backup"),
+    SettingSearchEntry("恢复向导", "backup"),
     SettingSearchEntry("恢复默认备份目录", "backup"),
     SettingSearchEntry("同步状态", "backup"),
     SettingSearchEntry("立即备份", "backup"),
@@ -133,18 +146,123 @@ internal val settingSearchEntries = listOf(
     SettingSearchEntry("边听边存文件夹", "listenSave"),
     SettingSearchEntry("公告", "announcement")
 )
-internal fun searchSettings(query: String): List<SettingSearchEntry> {
-    val term = query.trim().lowercase().filterNot { it.isWhitespace() }
-    if (term.isBlank()) return emptyList()
-    fun score(entry: SettingSearchEntry): Int {
-        val group = settingsSectionTitle(entry.destination.substringAfter("settings:").takeIf { entry.destination.startsWith("settings:") })
-        val text = (entry.title + group).lowercase().filterNot { it.isWhitespace() }
-        if (entry.title.lowercase() == term) return 3
-        if (text.contains(term)) return 2
-        var at = 0
-        for (c in text) if (at < term.length && term[at] == c) at++
-        return if (at == term.length) 1 else 0
+private fun normalizedSearch(value: String): String =
+    value.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
+
+private val synonyms = mapOf(
+    "UI样式" to "界面 皮肤 coloros ios glass 液态玻璃",
+    "明暗外观" to "深色 暗黑 黑夜 夜间 白天 亮色 dark light",
+    "主题颜色" to "壁纸 动态取色 莫奈 monet 配色",
+    "全局界面缩放设置" to "大小 字体 dpi 缩放",
+    "刷新率" to "帧率 高刷 hz fps",
+    "COUI模糊效果" to "毛玻璃 高斯模糊 blur",
+    "时间偏移（仅此歌曲）" to "歌词延迟 提前 对轴 歌词不同步 offset",
+    "歌词动画" to "逐字 卡拉OK 滚动 动效 aml amll",
+    "显示桌面歌词" to "悬浮歌词 浮窗 lyric overlay",
+    "边听边存" to "自动下载 离线 自动缓存 听歌保存 offline",
+    "边听边存存储上限" to "容量 磁盘 空间 限额 自动保存限制",
+    "边听边存文件夹" to "自动下载列表 离线歌曲 缓存音乐",
+    "备份管理" to "恢复 导入 导出 迁移 重装 backup restore",
+    "恢复向导" to "重装 旧备份 恢复目录 文件夹授权 saf",
+    "存储空间管理" to "清理 磁盘 内存 缓存 空间 storage",
+    "音乐平台账号" to "登录 登陆 账户 account",
+    "歌词来源" to "歌词源 lrc lrclib",
+    "网络用量统计" to "流量 数据 网络 消耗",
+    "默认下载音质" to "码率 比特率 无损 flac 音质",
+    "默认搜索范围" to "全网 全平台 搜索引擎",
+    "位于播放页时屏幕常亮" to "防熄屏 不息屏 keep awake",
+    "允许计费网络预加载" to "移动数据 蜂窝流量 预取",
+    "优先全景声" to "杜比 atmos dolby",
+    "点按震动触感反馈" to "触觉 振动 haptic",
+)
+private data class IndexedSetting(val entry: SettingSearchEntry, val text: String, val pinyin: String,
+                                  val initials: String, val aliases: List<String>)
+private val settingIndex: List<IndexedSetting> by lazy {
+    val transliterator = runCatching {
+        android.icu.text.Transliterator.getInstance("Han-Latin; Latin-ASCII")
+    }.getOrNull()
+    settingSearchEntries.map { entry ->
+        val title = entry.title
+        val aliases = synonyms[title].orEmpty().split(Regex("\\s+")).filter { it.isNotBlank() }
+        val group = if (entry.destination.startsWith("settings:")) settingsSectionTitle(entry.destination.substringAfter(":")) else ""
+        fun latin(text: String): String = runCatching { transliterator?.transliterate(text) ?: text }.getOrDefault(text)
+        val words = latin(title).split(Regex("[^A-Za-z0-9]+")).filter { it.isNotBlank() }
+        IndexedSetting(entry, normalizedSearch(title + group), normalizedSearch(latin(title)),
+            words.joinToString("") { it.take(1).lowercase(Locale.ROOT) }, aliases.flatMap {
+                listOf(normalizedSearch(it), normalizedSearch(latin(it)))
+            }.filter { it.isNotBlank() })
     }
-    return settingSearchEntries.map { it to score(it) }.filter { it.second > 0 }
-        .sortedByDescending { it.second }.map { it.first }
+}
+internal fun searchSettings(query: String): List<SettingSearchEntry> {
+    val term = normalizedSearch(query)
+    if (term.isBlank()) return emptyList()
+    fun score(row: IndexedSetting): Int = when {
+        normalizedSearch(row.entry.title) == term -> 100
+        row.pinyin == term || row.initials == term -> 90
+        row.aliases.any { it == term } -> 80
+        row.text.contains(term) -> 70
+        row.pinyin.contains(term) || row.initials.startsWith(term) -> 60
+        row.aliases.any { it.contains(term) } -> 50
+        else -> {
+            var at = 0
+            for (c in row.text) if (at < term.length && term[at] == c) at++
+            if (at == term.length) 20 else 0
+        }
+    }
+    return settingIndex.map { it to score(it) }.filter { it.second > 0 }
+        .sortedByDescending { it.second }.map { it.first.entry }
+}
+
+/** Per-navigation request, not a permanent page selection. Search never toggles a setting. */
+internal class SettingSearchFocus(val entry: SettingSearchEntry) {
+    val title get() = entry.title
+    val rowTitle get() = when (title) {
+        "歌词动画", "时间偏移（仅此歌曲）" -> "歌词设置"
+        "账号设置" -> "音乐平台账号"
+        "允许计费网络预加载" -> "允许计费网络预加载"
+        else -> title
+    }
+    var found by mutableStateOf(false)
+    var highlight by mutableStateOf(true)
+}
+internal val LocalSettingSearchFocus = staticCompositionLocalOf<SettingSearchFocus?> { null }
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+internal fun Modifier.settingSearchAnchor(title: String): Modifier {
+    val focus = LocalSettingSearchFocus.current ?: return this
+    if (title != focus.rowTitle) return this
+    val requester = remember(focus, title) { BringIntoViewRequester() }
+    var placed by remember(focus, title) { mutableStateOf(false) }
+    LaunchedEffect(focus, placed) {
+        if (placed) {
+            focus.found = true
+            requester.bringIntoView()
+        }
+    }
+    val tint = LocalGlassColors.current.accent.copy(alpha = .13f)
+    return this.bringIntoViewRequester(requester).onGloballyPositioned { placed = true }
+        .then(if (focus.highlight) Modifier.background(tint) else Modifier)
+}
+
+@Composable
+internal fun LocateSetting(state: LazyListState, focus: SettingSearchFocus?) {
+    LaunchedEffect(state, focus) {
+        if (focus == null) return@LaunchedEffect
+        val count = withTimeoutOrNull(4_000L) {
+            snapshotFlow { state.layoutInfo.totalItemsCount }.first { it > 0 }
+        } ?: return@LaunchedEffect
+        if (!focus.found) {
+            val original = state.firstVisibleItemIndex
+            for (index in 0 until count.coerceAtMost(160)) {
+                if (focus.found) break
+                state.scrollToItem(index)
+                // Let both LazyColumn and its grouped children measure before trying the next item.
+                withFrameNanos { }; withFrameNanos { }
+            }
+            if (!focus.found) state.scrollToItem(original.coerceIn(0, count - 1))
+        }
+        kotlinx.coroutines.delay(4_000)
+        focus.highlight = false
+    }
 }

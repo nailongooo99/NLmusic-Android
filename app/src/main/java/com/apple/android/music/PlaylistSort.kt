@@ -18,3 +18,6 @@ internal fun sortPlaylist(songs: List<MusicTrack>, sort: PlaylistSort): List<Mus
         if (descending) collator.compare(y, x) else collator.compare(x, y)
     })
 }
+
+internal val MusicCollection.sortPreferenceKey: String
+    get() = "collection:${platform.key}:${kind.name}:$id"

@@ -63,6 +63,7 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
     var confirmKeep by remember { mutableStateOf(false) }
     var confirmDiscardRecovery by remember { mutableStateOf(false) }
     var showVersions by remember { mutableStateOf(false) }
+    var showRecoveryWizard by remember { mutableStateOf(false) }
     var statisticsRowCount by remember(user) { mutableIntStateOf(-1) }
     LaunchedEffect(user, busy, status) {
         statisticsRowCount = withContext(Dispatchers.IO) { user.statistics.rowCount() }
@@ -75,6 +76,7 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
                 try {
                     sync.authorize(uri, result.data?.flags ?: 0)
                     status = ""
+                    showVersions = true
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (e: Exception) { status = "目录授权失败：${e.message.orEmpty().take(100)}" }
                 finally { busy = false }
@@ -145,10 +147,21 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
                 AppListRow("跨平台优选音源", detail = "${user.preferredSources.size} 条")
             }
         }
+        item {
+            AppGroupedList {
+                AppListRow("恢复向导", subtitle = when (sync.intent) {
+                    "disabled" -> "自动同步已关闭；仍可恢复历史备份"
+                    "needsAuthorization" -> "旧目录授权失效，需重新授权"
+                    "unconfigured" -> "新安装：先检查旧备份，再决定是否同步"
+                    else -> "重装、换机或更改目录时使用"
+                }, showTopSeparator = false, leading = { AppIcon("externaldrive", null) },
+                    onClick = { showRecoveryWizard = true })
+            }
+        }
         item { AppPreferenceGroupTitle("全局实时备份同步") }
         item {
             AppGroupedList {
-                AppSwitchPreference(title = { Text("全局实时备份同步") }, checked = sync.enabled,
+                AppSwitchPreference(searchTitle = "全局实时备份同步", title = { Text("全局实时备份同步") }, checked = sync.enabled,
                     description = "变更后自动保存独立版本，关闭不会删除已有备份。",
                     isEnabled = !busy && !sync.busy && sync.hasDirectoryPermission, showTopSeparator = false,
                     onCheckedChange = sync::updateEnabled)
@@ -193,12 +206,28 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
             }
         }
         item {
-            Text("备份包含收藏、历史、公开歌单引用、搜索历史、听歌统计与跨平台优选音源。不会包含音频文件、缓存、账号、音源脚本或授权。换设备后，本地音频需重新授权；旧版 v1/v2 备份仍可导入且不清空新增数据。",
+            Text("v5 备份包含收藏、历史、歌单、搜索历史、听歌统计、优选音源以及主题、显示、歌词、刷歌、排序、下载等可移植个性化设置。不包含音频文件、缓存、账号凭据、音源脚本或系统授权。v1–v4 仍可恢复，旧版缺少的设置不会覆盖当前设置。",
                 style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
         }
         if (busy || status.isNotBlank()) item {
             Text(if (busy) "正在处理备份…" else status, style = AppTypography.subheadline,
                 color = LocalGlassColors.current.content)
+        }
+    }
+    if (showRecoveryWizard) AppAlertDialog(onDismissRequest = { showRecoveryWizard = false },
+        title = "恢复向导", message = "卸载重装后 Android 可能不允许直接读取旧的 Download/NLmusic备份 文件。请选择以前的 NLmusic备份 文件夹授予完整读写权限，或选择单个 JSON 文件。恢复前会验证数据并保留检查点，不会自动开启已关闭的同步。") {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                showRecoveryWizard = false; pickDirectory()
+            }) { Text("授权旧备份目录（SAF）") }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                showRecoveryWizard = false
+                if (!sync.pendingRecovery) importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+            }) { Text("选择单个备份文件") }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                showRecoveryWizard = false; backupAction { sync.refreshVersions(); showVersions = true }
+            }) { Text("检查当前目录历史版本") }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { showRecoveryWizard = false }) { Text("稍后处理") }
         }
     }
     if (confirmDiscardRecovery) AppAlertDialog(onDismissRequest = { confirmDiscardRecovery = false },
@@ -234,7 +263,7 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
     candidate?.let { selected ->
         val pending = selected.backup
         AppAlertDialog(onDismissRequest = { if (!busy) candidate = null }, title = "确认恢复备份",
-            message = "收藏 ${pending.favorites.size} 首，播放历史 ${pending.recent.size} 首，歌单 ${pending.playlists.size} 个，搜索历史 ${pending.searches.size} 条，听歌统计 ${pending.statistics.size} 条，跨平台优选 ${pending.preferredSources.size} 条，本地歌单 ${pending.localPlaylists.size} 个。恢复会暂停播放并覆盖备份中包含的本地数据。") {
+            message = "收藏 ${pending.favorites.size} 首，播放历史 ${pending.recent.size} 首，歌单 ${pending.playlists.size} 个，搜索历史 ${pending.searches.size} 条，听歌统计 ${pending.statistics.size} 条，跨平台优选 ${pending.preferredSources.size} 条，本地歌单 ${pending.localPlaylists.size} 个，${if (pending.personalization != null) "包含个性化设置" else "不包含个性化设置"}。恢复会暂停播放并覆盖备份中包含的本地数据。") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 AppButton(onClick = {
                     if (!busy) {
@@ -347,7 +376,7 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
                 AppListRow("闪退日志", detail = "始终启用", showTopSeparator = false, onClick = {
                     context.startActivity(android.content.Intent(context, RecoveryActivity::class.java).putExtra("history", true))
                 })
-                AppSwitchPreference(title = { Text("全局运行日志") }, checked = logsEnabled,
+                AppSwitchPreference(searchTitle = "全局运行日志", title = { Text("全局运行日志") }, checked = logsEnabled,
                     isEnabled = !logBusy, onCheckedChange = { next ->
                         logBusy = true
                         scope.launch {
@@ -570,7 +599,7 @@ private fun PolicyDocumentScreen(title: String, documentUrl: String,
         }
         if (user != null && documentReady && statisticsVisible) item(key = "policy-statistics") {
             AppGroupedList {
-                AppSwitchPreference(title = { Text("共享使用统计") },
+                AppSwitchPreference(searchTitle = "共享使用统计", title = { Text("共享使用统计") },
                     description = "默认开启。记录前台页面及切入后台后进程存活期间的访问时段、安装随机标识、设备型号、SoC、系统及应用版本；不采集搜索词、歌曲或账号。服务端可通过网络地址识别国家/地区，不存储精确 IP。可随时关闭并重置安装标识；关闭不代表删除此前上报的数据。",
                     checked = user.settings.analyticsEnabled, showTopSeparator = false,
                     onCheckedChange = { user.updateSettings(user.settings.copy(analyticsEnabled = it)) })

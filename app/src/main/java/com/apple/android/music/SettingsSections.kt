@@ -4,3 +4,12 @@ internal val settingsSections = listOf("theme" to "主题设置", "display" to "
     "playback" to "播放设置", "search" to "搜索设置", "data" to "数据与软件")
 internal fun settingsSectionTitle(section: String?): String =
     settingsSections.firstOrNull { it.first == section }?.second ?: "设置"
+
+internal fun settingsSectionIcon(section: String): String = when (section) {
+    "theme" -> "paintbrush"
+    "display" -> "display"
+    "playback" -> "play.circle"
+    "search" -> "magnifyingglass"
+    "data" -> "externaldrive"
+    else -> "gearshape"
+}

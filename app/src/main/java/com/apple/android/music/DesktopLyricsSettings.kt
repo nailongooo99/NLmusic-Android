@@ -198,8 +198,9 @@ internal fun lyricColor(value: String, fallback: Color): Color {
 /** LX player-setting popup pattern, using the existing Glasmio and COUI dialog/picker controls.
  * Draft settings are committed together; dismissal never changes the user's saved preferences. */
 @Composable
-internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null, onClose: () -> Unit) {
-    var offsetText by remember(song?.libraryKey) { mutableStateOf((song?.let(user::lyricOffset) ?: 0).toString()) }
+internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null, recordingOrigin: MusicTrack? = null, expandOffsetInitially: Boolean = false, onClose: () -> Unit) {
+    var offsetText by remember(song?.libraryKey) { mutableStateOf((song?.let { user.lyricOffset(it, recordingOrigin) } ?: 0).toString()) }
+    var offsetExpanded by remember(song?.libraryKey) { mutableStateOf(expandOffsetInitially) }
     val offsetValue = offsetText.toIntOrNull()?.takeIf { it in -60000..60000 }
     var draft by remember { mutableStateOf(user.settings.playerLyrics.normalized()) }
     var fontText by remember { mutableStateOf(draft.fontSize.toString()) }
@@ -207,7 +208,7 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
     val size = fontText.toIntOrNull()?.takeIf { it in 1..200 }
     fun save() {
         val valid = fontText.toIntOrNull()?.takeIf { it in 1..200 } ?: return
-        if (song != null) user.setLyricOffset(song, offsetValue ?: return)
+        if (song != null) user.setLyricOffset(song, offsetValue ?: return, recordingOrigin)
         user.updateSettings(user.settings.copy(playerLyrics = draft.copy(fontSize = valid).normalized()))
         onClose()
     }
@@ -222,8 +223,12 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
         }, fixedHeader = true) {
         Column(Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (song == null && expandOffsetInitially) InfoNote("请先播放一首歌曲，再设置该录音版本的时间偏移。")
             if (song != null) {
-                Text("时间偏移（仅此歌曲）", style = AppTypography.title2)
+                AppListRow("时间偏移（仅此歌曲）", detail = if (offsetExpanded) "收起" else "展开",
+                    showTopSeparator = false, onClick = { offsetExpanded = !offsetExpanded },
+                    trailing = { AppIcon(if (offsetExpanded) "chevron.up" else "chevron.down", null, size = 14.dp) })
+                if (offsetExpanded) {
                 InfoNote("单位：毫秒。正值延后歌词，负值提前歌词。")
                 AppTextField(offsetText, { offsetText = it.take(7) }, Modifier.fillMaxWidth(),
                     placeholder = "-60000 至 60000")
@@ -235,6 +240,7 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
                         modifier = Modifier.weight(1f)) { Text("+100 ms") }
                 }
                 if (offsetValue == null) InfoNote("请输入 -60000 至 60000 的整数")
+                }
             }
             Text("歌词动画", style = AppTypography.title2)
             AppWrappingChoices(items = LyricAnimation.entries.map { it.name to it.label },

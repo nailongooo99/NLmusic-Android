@@ -376,6 +376,7 @@ internal fun BrushScreen(
                     brushAnimation = LyricAnimation.fromStored(it)
                     user.saveBrushChoice("animation", brushAnimation.name)
                 })
+            LyricAnimationPreview(user.settings.playerLyrics.selectAnimation(brushAnimation))
             Text("字号、歌词颜色和翻译设置沿用播放页；刷歌动画单独保存。", style = AppTypography.footnote)
         }
     }

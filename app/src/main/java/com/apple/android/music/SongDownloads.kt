@@ -211,7 +211,7 @@ internal object SongDownloads {
     private data class Selection(val url: String, val size: Long?, val ext: String)
 
     private suspend fun resolve(context: Context, song: MusicTrack, quality: DownloadQuality,
-                                source: String?): Selection {
+                                source: String?, listenSave: Boolean = false): Selection {
         val resolved = try {
             withTimeoutOrNull(SourceResolutionPolicy.LOOKUP_MS) {
                 MusicRuntime.sources(context).resolve(song.copy(playableUri = ""), quality.id,
@@ -229,7 +229,7 @@ internal object SongDownloads {
             var size: Long? = null
             var type = ""
             try {
-                val head = connect(url, song.platform, "HEAD", 5_000)
+                val head = connect(url, song.platform, "HEAD", 5_000, listenSave)
                 try {
                     if (head.code in 200..299) {
                         size = DownloadRules.contentLength(head.header("Content-Range"), head.header("Content-Length"))
@@ -245,7 +245,7 @@ internal object SongDownloads {
 
     // Provider-specific headers are the same as Pride-lee downloadInfo.ts; public
     // host validation and bounded redirects reuse Nailong's existing SafeNet guard.
-    private fun connect(url: String, platform: Platform, method: String, timeout: Int): okhttp3.Response {
+    private fun connect(url: String, platform: Platform, method: String, timeout: Int, listenSave: Boolean = false): okhttp3.Response {
         val referer = when (platform) {
             Platform.NETEASE -> "https://music.163.com/"
             Platform.KUGOU -> "https://www.kugou.com/"
@@ -258,7 +258,9 @@ internal object SongDownloads {
         val request = okhttp3.Request.Builder().url(url).method(method, null)
             .header("User-Agent", "Mozilla/5.0 (Linux; Android 10; Pixel 3) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/79.0.3945.79 Mobile Safari/537.36")
             .header("Referer", referer).header("Accept-Encoding", "identity").build()
-        return SourceTransport.client(timeout, timeout, redirects = true).newCall(request).execute()
+        val call = SourceTransport.client(timeout, timeout, redirects = true).newCall(request)
+        if (listenSave) ListenSave.registerCall(call)
+        return call.execute()
     }
 
     internal suspend fun saveWhileListening(context: Context, song: MusicTrack, settings: DownloadPreferences) {
@@ -291,7 +293,7 @@ internal object SongDownloads {
     private suspend fun runQuality(context: Context, song: MusicTrack, settings: DownloadPreferences,
                                    requestedQuality: DownloadQuality, source: String?, id: String,
                                    published: AtomicReference<Pair<String, List<String>>?>, listenSave: Boolean = false): Pair<String, List<String>> {
-        val selected = resolve(context, song, settings.quality, source)
+        val selected = resolve(context, song, settings.quality, source, listenSave)
         return withContext(Dispatchers.IO) {
             val cacheDir = File(context.noBackupFilesDir, "song-download-staging")
             check(cacheDir.isDirectory || cacheDir.mkdirs()) { "无法创建下载临时目录" }
@@ -301,7 +303,8 @@ internal object SongDownloads {
             var raw: File? = null
             var tagged: File? = null
             try {
-                val connection = try { connect(selected.url, song.platform, "GET", 30_000) }
+                if (listenSave) ListenSave.reserve(context, selected.size ?: 64L * 1024 * 1024)
+                val connection = try { connect(selected.url, song.platform, "GET", 30_000, listenSave) }
                 catch (error: IOException) {
                     currentCoroutineContext().ensureActive()
                     throw DownloadQualityUnavailable("音频连接失败", error)
@@ -317,6 +320,7 @@ internal object SongDownloads {
                     val length = DownloadRules.contentLength(null, connection.header("Content-Length"))
                         ?: selected.size
                     if (length != null && length > cacheDir.usableSpace) throw IOException("本机存储空间不足")
+                    if (listenSave) ListenSave.reserve(context, length ?: 64L * 1024 * 1024)
                     (connection.body?.byteStream() ?: throw DownloadQualityUnavailable("音频响应为空")).buffered().use { input ->
                         val prefix = ByteArray(64)
                         var prefixSize = 0
@@ -344,14 +348,21 @@ internal object SongDownloads {
                             val buffer = ByteArray(64 * 1024)
                             var last = SystemClock.elapsedRealtime()
                             var lastBytes = downloaded
+                            var checkedBytes = 0L
                             while (true) {
                                 currentCoroutineContext().ensureActive()
                                 InteractionNetworkGate.awaitIdleOnWorker()
                                 val n = readAudio(input, buffer, 0, buffer.size)
                                 if (n < 0) break
                                 if (n == 0) continue
+                                val nextBytes = downloaded + n
+                                if (listenSave && (nextBytes - checkedBytes >= 1024 * 1024 || nextBytes > (length ?: 64L * 1024 * 1024))) {
+                                    ListenSave.reserve(context, maxOf(length ?: 64L * 1024 * 1024, nextBytes),
+                                        (length ?: nextBytes).minus(downloaded).coerceAtLeast(n.toLong()))
+                                    checkedBytes = nextBytes
+                                }
                                 output.write(buffer, 0, n)
-                                downloaded += n
+                                downloaded = nextBytes
                                 val now = SystemClock.elapsedRealtime()
                                 if (now - last >= 500L) {
                                     val speed = (downloaded - lastBytes) * 1000 / (now - last).coerceAtLeast(1)
@@ -404,7 +415,9 @@ internal object SongDownloads {
                 val baseName = DownloadRules.fileBase(settings.template, song.title, song.artist, song.albumName,
                     song.platform.key, song.id, settings.quality.id)
                 val file = tagged ?: original
-                val savedName = publish(context, file, baseName, ext, settings.path, reserveLyrics = lyrics.isNotBlank(),
+                if (listenSave) ListenSave.reserve(context, file.length(), 0L)
+                val savedName = publish(context, file, baseName, ext, settings.path,
+                    reserveLyrics = lyrics.isNotBlank() || listenSave, requireIndex = listenSave,
                     onCommitted = { uri ->
                          if (listenSave) ListenSave.remember(context, song, uri, file.length())
                          else DownloadedAudioIndex.remember(context, song, settings.quality.id, uri, file.length())
@@ -496,6 +509,10 @@ internal object SongDownloads {
     private val publishLock = kotlinx.coroutines.sync.Mutex()
 
     /** Scoped storage: MediaStore creates an owned pending row, then atomically publishes it. */
+    internal suspend fun publishArchiveAsset(context: Context, file: File, base: String, ext: String,
+                                               onCommitted: (android.net.Uri) -> Unit): String =
+        publish(context, file, base, ext, ListenSave.PATH, requireIndex = true, onCommitted = onCommitted)
+
     private suspend fun publish(context: Context, file: File, base: String, ext: String, path: String,
                                 reserveLyrics: Boolean = false, requireIndex: Boolean = false, onCommitted: ((android.net.Uri) -> Unit)? = null): String {
         val resolver = context.contentResolver
@@ -523,7 +540,7 @@ internal object SongDownloads {
             }
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
-                put(MediaStore.Downloads.MIME_TYPE, if (ext == "lrc") "text/plain" else DownloadRules.mime(ext))
+                put(MediaStore.Downloads.MIME_TYPE, when (ext) { "lrc" -> "text/plain"; "jpg" -> "image/jpeg"; else -> DownloadRules.mime(ext) })
                 put(MediaStore.Downloads.RELATIVE_PATH, relative)
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }

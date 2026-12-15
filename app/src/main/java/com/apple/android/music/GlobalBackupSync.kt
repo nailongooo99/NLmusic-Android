@@ -44,21 +44,36 @@ internal class GlobalBackupSync(private val context: Context, private val user: 
             config.edit().putString("lineage", it).apply()
         }
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key in setOf("favorites", "recent", "importedPlaylists", "searches", "preferredSources")) markDirty()
+        if (key == null || key in setOf("favorites", "recent", "importedPlaylists", "searches", "preferredSources") ||
+            BackupPersonalization.includesPreference(key)) markDirty()
     }
     private fun migrateDefaultDirectory(): Uri? {
         val old = config.getString("tree", null)?.let(Uri::parse)
-        if (config.getBoolean("defaultMediaStoreMigrated", false)) return old
-        val granted = old != null && runCatching { resolver.persistedUriPermissions.any {
+        val migrated = config.getBoolean("backupIntentMigratedV5", false)
+        val granted = old == null || runCatching { resolver.persistedUriPermissions.any {
             it.uri == old && it.isReadPermission && it.isWritePermission
         } }.getOrDefault(false)
-        // Reset invalid legacy state once; enable the new permission-free default.
-        if (!granted) {
-            config.edit().putBoolean("enabled", false).remove("tree").remove("approvedTree").commit()
-            config.edit().putBoolean("enabled", true).putBoolean("defaultMediaStoreMigrated", true).commit()
-            return null
+        if (migrated) {
+            if (!granted && config.getString("userIntent", null) == "enabled") {
+                config.edit().putString("userIntent", "needsAuthorization")
+                    .putBoolean("enabled", false).remove("approvedTree").commit()
+            }
+            return old
         }
-        config.edit().putBoolean("defaultMediaStoreMigrated", true).commit()
+        val hadChoice = config.contains("enabled")
+        val previousEnabled = config.getBoolean("enabled", false)
+        val intent = when {
+            hadChoice && !previousEnabled -> "disabled"
+            !granted -> "needsAuthorization"
+            !hadChoice -> "unconfigured"
+            else -> "enabled"
+        }
+        val editor = config.edit().putString("userIntent", intent)
+            .putBoolean("enabled", intent == "enabled")
+            .putBoolean("defaultMediaStoreMigrated", true).putBoolean("backupIntentMigratedV5", true)
+        if (!granted || !hadChoice) editor.remove("approvedTree")
+        editor.commit()
+        // Retain the inaccessible tree so the user knows which old directory needs authorization.
         return old
     }
     var tree by mutableStateOf(migrateDefaultDirectory())
@@ -69,7 +84,9 @@ internal class GlobalBackupSync(private val context: Context, private val user: 
             it.uri == uri && it.isReadPermission && it.isWritePermission
         } }.getOrDefault(false)
     }
-    var enabled by mutableStateOf(config.getBoolean("enabled", true) && hasDirectoryPermission)
+    var intent by mutableStateOf(config.getString("userIntent", "unconfigured") ?: "unconfigured")
+        private set
+    var enabled by mutableStateOf(config.getBoolean("enabled", false) && hasDirectoryPermission)
         private set
     var status by mutableStateOf(if (tree == null) "正在检查默认备份目录" else "正在检查备份目录")
         private set
@@ -109,7 +126,12 @@ internal class GlobalBackupSync(private val context: Context, private val user: 
             if (pendingRecovery) status = "上次恢复未完成，自动同步已暂停，请继续恢复"
             while (true) {
                 try {
-                    if (enabled && !hasDirectoryPermission) updateEnabled(false)
+                    if (enabled && !hasDirectoryPermission) {
+                        enabled = false
+                        intent = "needsAuthorization"
+                        config.edit().putBoolean("enabled", false).putString("userIntent", intent).apply()
+                        status = "旧目录授权已失效，请使用恢复向导重新授权"
+                    }
                     if (enabled && !pendingRecovery && !user.backupRestoring && !restoring) {
                         mutex.withLock {
                             if (!checkedFolder) inspectLocked()
@@ -157,7 +179,8 @@ internal class GlobalBackupSync(private val context: Context, private val user: 
     // A delegated var enabled already owns the JVM setEnabled(Boolean) signature.
     fun updateEnabled(value: Boolean) {
         enabled = value && hasDirectoryPermission
-        config.edit().putBoolean("enabled", enabled).apply()
+        intent = if (!value) "disabled" else if (enabled) "enabled" else "needsAuthorization"
+        config.edit().putBoolean("enabled", enabled).putString("userIntent", intent).apply()
         if (!hasDirectoryPermission) status = "请先授权备份目录完整读写权限"
         else if (!enabled) status = "全局实时备份已关闭（保留历史文件）"
         else { checkedFolder = false; markDirty(); status = "等待同步" }
@@ -332,7 +355,8 @@ internal class GlobalBackupSync(private val context: Context, private val user: 
         checkedFolder = false
         needsDecision = true
         enabled = false
-        config.edit().putBoolean("enabled", false).apply()
+        intent = "disabled"
+        config.edit().putBoolean("enabled", false).putString("userIntent", intent).apply()
         status = "恢复日志已放弃，自动同步关闭；请检查音乐库或恢复其他历史版本"
     }
     /** Journal protects process death across the existing multi-store restore.

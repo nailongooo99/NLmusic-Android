@@ -322,14 +322,14 @@ fun StorageManagerScreen(state: LazyListState, padding: PaddingValues, collapse:
     var filter by remember { mutableStateOf("audio") }
     var listing by remember { mutableStateOf(false) }
     val categories = mapOf("audio" to "音频片段", "artworks" to "封面",
-        "lyrics" to "歌词", "catalog" to "歌单详情", "ui" to "UI 素材")
+        "lyrics" to "歌词", "catalog" to "歌单详情", "ui" to "UI 素材", "listenSave" to "边听边存")
     var clearing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
-    LaunchedEffect(refresh) {
+    LaunchedEffect(refresh, ListenSave.revision.intValue) {
         listing = true
         try {
             val snapshot = withContext(Dispatchers.IO) {
-                MusicResourceCache.storage(context) to MusicResourceCache.entries(context)
+                MusicResourceCache.storage(context) to (MusicResourceCache.entries(context) + ListenSave.entries(context))
             }
             stats = snapshot.first
             entries = snapshot.second
@@ -386,12 +386,14 @@ fun StorageManagerScreen(state: LazyListState, padding: PaddingValues, collapse:
                 AppListRow("已访问歌单详情", detail = formatBytes(stats?.resourceCategories?.get("catalog") ?: 0L))
                 AppListRow("临时 UI 素材", detail = formatBytes(stats?.resourceCategories?.get("ui") ?: 0L))
                 AppListRow("缓存容量上限", detail = "20 GB")
+                AppListRow("边听边存", detail = formatBytes(entries.filter { it.category == "listenSave" }.sumOf { it.bytes }),
+                    subtitle = "音频、封面及歌词 · 独立容量上限")
                 AppListRow("刷新使用量", onClick = { refresh++ },
                     leading = { AppIcon(SfSymbol.ArrowClockwise, null) })
                 AppListRow("清理缓存资源", subtitle = "已选 ${selected.size} 项 · ${formatBytes(selected.sumOf { it.bytes })}",
                     onClick = {
                         if (selected.isEmpty()) message = "请在下方选择需要清理的缓存"
-                        else if (selected.any { it.category == "audio" } &&
+                        else if (selected.any { it.category in setOf("audio", "listenSave") } &&
                             (MusicRuntime.player(context).playing || MusicRuntime.player(context).buffering))
                             message = "请先暂停音乐，等待音频缓冲停止后再清理"
                         else if (!clearing && !listing) confirm = true
@@ -442,7 +444,7 @@ fun StorageManagerScreen(state: LazyListState, padding: PaddingValues, collapse:
         item {
             AppButton(modifier = Modifier.fillMaxWidth(), enabled = selected.isNotEmpty() && !clearing && !listing,
                 onClick = {
-                    if (selected.any { it.category == "audio" } &&
+                    if (selected.any { it.category in setOf("audio", "listenSave") } &&
                         (MusicRuntime.player(context).playing || MusicRuntime.player(context).buffering))
                         message = "请先暂停音乐，等待音频缓冲停止后再清理"
                     else confirm = true
@@ -450,13 +452,13 @@ fun StorageManagerScreen(state: LazyListState, padding: PaddingValues, collapse:
         }
     }
     if (confirm) {
-        AppAlertDialog(onDismissRequest = { confirm = false }, title = "确认清理所选缓存",
-            message = "将清理 ${selected.size} 项（${formatBytes(selected.sumOf { it.bytes })}），未选中的磁盘资源及用户数据不会被删除。清理后相关内容需重新加载。") {
+        AppAlertDialog(onDismissRequest = { confirm = false }, title = "确认清理所选资源",
+            message = "将清理 ${selected.size} 项（${formatBytes(selected.sumOf { it.bytes })}），其中边听边存将删除所选歌曲及其附属文件；未选中的资源及其他用户数据不会被删除。") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 AppButton(modifier = Modifier.fillMaxWidth(), enabled = selected.isNotEmpty(), onClick = {
                     confirm = false
                     val targets = selected.toSet()
-                    if (targets.any { it.category == "audio" } &&
+                    if (targets.any { it.category in setOf("audio", "listenSave") } &&
                         (MusicRuntime.player(context).playing || MusicRuntime.player(context).buffering)) {
                         message = "播放或缓冲已恢复，请暂停后重新清理"
                         return@AppButton
@@ -464,7 +466,10 @@ fun StorageManagerScreen(state: LazyListState, padding: PaddingValues, collapse:
                     scope.launch {
                         clearing = true
                         try {
-                            withContext(Dispatchers.IO) { MusicResourceCache.clearEntries(context, targets) }
+                            withContext(Dispatchers.IO) {
+                                ListenSave.clearEntries(context, targets.filter { it.category == "listenSave" }.map { it.id }.toSet(), allowProtected = true)
+                                MusicResourceCache.clearEntries(context, targets.filterNot { it.category == "listenSave" }.toSet())
+                            }
                             selected = emptySet()
                             message = "已清理所选缓存。未选中的磁盘资源已保留。"
                             refresh++

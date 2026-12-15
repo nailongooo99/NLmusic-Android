@@ -784,6 +784,10 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     var brushPagerMoving by remember { mutableStateOf(false) }
     val mineState = rememberLazyListState()
     val settingsState = rememberLazyListState()
+    var settingSearchFocus by remember { mutableStateOf<SettingSearchFocus?>(null) }
+    LaunchedEffect(secondary, tab, searchActive) {
+        if (!searchActive && settingSearchFocus?.entry?.destination != secondary) settingSearchFocus = null
+    }
     val detailState = rememberLazyListState()
     val myDownloadsState = rememberLazyListState()
     val listenSaveState = rememberLazyListState()
@@ -1436,7 +1440,9 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                 onSavePlaylist = saveCollection,
                 onKeyword = { keyword -> searchQuery = TextFieldValue(keyword); user.recordSearch(keyword) },
                 onLoadMore = onSearchMore,
-                onOpenFeature = { destination ->
+                onOpenFeature = { entry ->
+                    val destination = entry.destination
+                    settingSearchFocus = SettingSearchFocus(entry)
                     searchActive = false
                     collection = null
                     when (destination) {
@@ -1539,6 +1545,10 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                         screen.tab == "mine" -> mineState
                         else -> settingsState
                     }
+                    val focus = settingSearchFocus?.takeIf {
+                        active && !searchActive && screen.secondary == it.entry.destination
+                    }
+                    LocateSetting(screenState, focus)
                     val collapseState = if (colorOsStyle) null else rememberGlasmioHeaderCollapseState(screenState)
                     val edgeState = if (colorOsStyle) null else rememberGlasmioHeaderScrollEdgeState(screenState)
                     val collapse = remember(collapseState) { { collapseState?.value ?: 0f } }
@@ -1626,6 +1636,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                             }
                         },
                     ) { padding ->
+                        CompositionLocalProvider(LocalSettingSearchFocus provides focus) {
                         val showSkeleton = active && when {
                             screen.collection != null || screen.secondary == null &&
                                 screen.tab == "home" -> !pageGate.contentReady
@@ -1642,11 +1653,13 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 homeTitleAlpha = { launchHandoff.floatValue })
                         } else when {
                             screen.collection != null -> CollectionScreen(screen.title, requireNotNull(screenTracks), detailState, padding, collapse,
-                                onSong = { song ->
-                                    player.setQueue(requireNotNull(screenTracks).items)
+                                onSong = onSong, user = user,
+                                onSortedSong = { song, sorted, sort, allowMore ->
+                                    player.setQueue(sorted)
                                     onSong(song)
-                                    MusicRuntime.completePlaylistQueue(context.applicationContext, screen.collection, screenTracks)
-                                }, user = user,
+                                    if (allowMore) MusicRuntime.completePlaylistQueue(context.applicationContext,
+                                        screen.collection, requireNotNull(screenTracks), sort)
+                                },
                                 collection = screen.collection,
                                 onLoadMore = onDetailMore,
                                 loadingMore = loadingMoreTracks || forceCollectionRefresh == screen.collection,
@@ -1752,11 +1765,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 onImportFolder = {
                                     if (libraryScanJob == null && duplicateReview == null && !folderScanning) folderLauncher.launch(null)
                                 }, folderScanning = folderScanning,
-                                onSong = { song ->
-                                    player.setQueue((user.recent + user.favorites)
-                                        .distinctBy { "${it.platform.key}:${it.id}" })
-                                    onSong(song)
-                                }, onOpenPlaylist = { collection = it },
+                                onSong = onSong, onOpenPlaylist = { collection = it },
                                 onOpenDownloads = { secondary = "myDownloads"; navScroll.expand() },
                                  onOpenListenSave = { secondary = "listenSave"; navScroll.expand() },
                                 onRefreshPlaylist = refreshCollection,
@@ -1775,6 +1784,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 onAccounts = { secondary = "accounts"; navScroll.expand() },
                                 section = screen.secondary?.takeIf { it.startsWith("settings:") }?.substringAfter(":"),
                                 onSection = { secondary = "settings:$it"; navScroll.expand() })
+                        }
                         }
                     }
                     }

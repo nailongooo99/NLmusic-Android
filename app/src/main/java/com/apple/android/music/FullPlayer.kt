@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.ContentScale
@@ -221,6 +222,17 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     val lyricInk = if (lyricSurface.luminance() > .42f) Color(0xff15151b) else Color.White
     val lyricSecondary = lyricInk.copy(alpha = if (settings.immersiveHighContrast) 1f else .78f)
     val modal = sourceInspector || desktopDialog || lyricSettingsDialog || sleepDialog || speedDialog || effectsDialog || queueDialog
+    var chromeVisible by remember { mutableStateOf(true) }
+    var touchEpoch by remember { mutableIntStateOf(0) }
+    var touching by remember { mutableStateOf(false) }
+    LaunchedEffect(showLyrics, modal, touchEpoch, touching) {
+        chromeVisible = true
+        if (showLyrics && !modal && !touching) {
+            delay(3_000)
+            chromeVisible = false
+        }
+    }
+    val hideLyricStatus = showLyrics && !chromeVisible && !modal
     val motion = LocalPageMotionAllowed.current && android.animation.ValueAnimator.areAnimatorsEnabled() &&
         !MusicRuntime.startupCompatibilityFallback && !modal
     val returnToCover = { portraitPure = false; portraitLyrics = false }
@@ -242,7 +254,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     }
     val lightStatus = if (showLyrics) lyricInk.luminance() < .45f else palette.lightTop
     val lightNav = showLyrics && lyricInk.luminance() < .45f
-    DisposableEffect(context, lightStatus, lightNav, landscapePlayer) {
+    DisposableEffect(context, lightStatus, lightNav) {
         val activity = context as? ComponentActivity
         val controller = activity?.window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         val oldStatus = controller?.isAppearanceLightStatusBars
@@ -251,14 +263,20 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         val wasStatusVisible = activity?.window?.decorView?.let {
             androidx.core.view.ViewCompat.getRootWindowInsets(it)?.isVisible(statusType)
         } ?: true
-        if (landscapePlayer) controller?.hide(statusType)
         controller?.isAppearanceLightStatusBars = lightStatus
         controller?.isAppearanceLightNavigationBars = lightNav
         onDispose {
-            if (landscapePlayer && wasStatusVisible) controller?.show(statusType)
+            if (wasStatusVisible) controller?.show(statusType) else controller?.hide(statusType)
             if (oldStatus != null) controller?.isAppearanceLightStatusBars = oldStatus
             if (oldNav != null) controller?.isAppearanceLightNavigationBars = oldNav
         }
+    }
+
+    LaunchedEffect(context, hideLyricStatus) {
+        val activity = context as? ComponentActivity
+        val controller = activity?.window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        val type = androidx.core.view.WindowInsetsCompat.Type.statusBars()
+        if (hideLyricStatus) controller?.hide(type) else controller?.show(type)
     }
 
     // Both panes share the same loaded lyric data and service-owned clock.
@@ -276,7 +294,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { lyricMessage = "歌词加载失败，点击重试" }
     }
-    val offset = user.lyricOffset(song)
+    val offset = user.lyricOffset(song, player.queueOriginTrack)
     val (renderedLines, renderedNote) = remember(song, player.duration, player.buffering, lines, lyricMessage, offset) {
         val (raw, note) = previewLyrics(song, player.duration.toLong(), player.buffering, lines, lyricMessage)
         shiftedLyrics(raw, offset) to note
@@ -318,7 +336,20 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         CompositionLocalProvider(LocalLyricInk provides lyricInk,
             LocalBrushControlColors provides brushColorsFor(lyricSurface),
             androidx.compose.material3.LocalContentColor provides lyricInk) {
-            BoxWithConstraints(Modifier.fillMaxSize().background(lyricSurface)) {
+            BoxWithConstraints(Modifier.fillMaxSize().background(lyricSurface).pointerInput(song.libraryKey) {
+                // Initial pass observes touches without consuming seek/scroll/click gestures.
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val down = event.changes.any { it.pressed }
+                        if (down || touching) {
+                            chromeVisible = true
+                            touchEpoch++
+                        }
+                        touching = down
+                    }
+                }
+            }) {
                 val width = maxWidth
                 val height = maxHeight
                 val wide = width >= 600.dp || (width > height && width >= 440.dp)
@@ -337,7 +368,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                 // moving pixels behind the chrome. Protect only the chrome bands.
                 val chrome = if (stageOwnBackground) Modifier.background(lyricSurface) else Modifier
                 val header: @Composable () -> Unit = {
-                    Column(Modifier.fillMaxWidth().then(chrome)) {
+                    if (chromeVisible) Column(Modifier.fillMaxWidth().then(chrome)) {
                         if (landscapePlayer) {
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                 ImmersiveAction("chevron.down", "收起播放器", lyricInk, 24.dp, onClick = onDismiss)
@@ -374,7 +405,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                     }
                 }
                 val controls: @Composable () -> Unit = {
-                    if (!pureLyrics) Column(Modifier.fillMaxWidth().then(chrome)) {
+                    if (chromeVisible && !pureLyrics) Column(Modifier.fillMaxWidth().then(chrome)) {
                         ImmersiveActionStrip(slots = 6) {
                             ImmersiveAction(if (favorite) "heart.fill" else "heart", if (favorite) "取消收藏" else "收藏",
                                 if (favorite) Color(0xffe84c68) else lyricSecondary, 24.dp, Modifier.weight(1f),
@@ -418,6 +449,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                 }
                 Box(Modifier.fillMaxSize().safeDrawingPadding()) {
                     when {
+                        !chromeVisible && !split && !tabletop -> lyricPanel(Modifier.fillMaxSize().padding(horizontal = 12.dp))
                         (split && fold?.vertical == false) || fold?.posture == Posture.Tabletop ->
                             FoldColumn(Modifier.fillMaxSize(), top = { lyricPanel(Modifier.fillMaxSize()) }, bottom = controlsPanel)
                         split || (wide && !pureLyrics) ->
@@ -447,7 +479,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         content = { QueuePane(player, emptyBackdrop()) })
     if (sourceInspector) SourceInspectorDialog(song, user) { sourceInspector = false }
     else if (desktopDialog) DesktopLyricsSettingsDialog(user) { desktopDialog = false }
-    else if (lyricSettingsDialog) PlayerLyricsSettingsDialog(user, song) { lyricSettingsDialog = false }
+    else if (lyricSettingsDialog) PlayerLyricsSettingsDialog(user, song, player.queueOriginTrack) { lyricSettingsDialog = false }
     else if (sleepDialog) SleepTimerDialog(player) { sleepDialog = false }
     else if (speedDialog) PlaybackSpeedDialog(player) { speedDialog = false }
     else if (effectsDialog) VendorEffectsDialog { effectsDialog = false }

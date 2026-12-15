@@ -550,12 +550,13 @@ internal fun AppListRow(
     titleAlignment: TextAlign = TextAlign.Start,
 ) {
     val tapClick = ModifierTapFeedback(onClick)
+    val anchored = modifier.settingSearchAnchor(title)
     if (!LocalColorOsFluidStyle.current) {
-        GlasmioListRow(title, modifier, subtitle, detail, systemName, leading, tapClick, trailing,
+        GlasmioListRow(title, anchored, subtitle, detail, systemName, leading, tapClick, trailing,
             showTopSeparator, enabled, showDisclosure, titleColor, titleAlignment)
         return
     }
-    val rowModifier = modifier.fillMaxWidth()
+    val rowModifier = anchored.fillMaxWidth()
     val content: @Composable ColumnScope.() -> Unit = {
         Column(Modifier.fillMaxWidth()) {
             ProvideTextStyle(COUITheme.textStyles.headlineXS) {
@@ -600,9 +601,9 @@ internal fun AppListRow(
 @Composable
 internal fun AppPreferenceGroupTitle(title: String, modifier: Modifier = Modifier) {
     if (!LocalColorOsFluidStyle.current) {
-        GlasmioSectionTitle(title, modifier)
+        GlasmioSectionTitle(title, modifier.settingSearchAnchor(title))
     } else {
-        PreferenceCategory(title, modifier = modifier, titleType = PreferenceCategoryTitleType.Large)
+        PreferenceCategory(title, modifier = modifier.settingSearchAnchor(title), titleType = PreferenceCategoryTitleType.Large)
     }
 }
 
@@ -616,14 +617,16 @@ internal fun AppSwitchPreference(
     onCheckedChange: (Boolean) -> Unit,
     isEnabled: Boolean = true,
     showTopSeparator: Boolean = true,
+    searchTitle: String? = null,
 ) {
     val feedback = rememberTapFeedback()
+    val anchored = if (searchTitle == null) modifier else modifier.settingSearchAnchor(searchTitle)
     if (!LocalColorOsFluidStyle.current) {
-        GlasmioSwitchPreference(modifier, title, description, icon, checked, { value -> feedback(); onCheckedChange(value) },
+        GlasmioSwitchPreference(anchored, title, description, icon, checked, { value -> feedback(); onCheckedChange(value) },
             isEnabled, showTopSeparator)
         return
     }
-    val rowModifier = modifier.fillMaxWidth()
+    val rowModifier = anchored.fillMaxWidth()
     ColorOsRowDivider(showTopSeparator)
     BasicComponent(
         modifier = rowModifier,
