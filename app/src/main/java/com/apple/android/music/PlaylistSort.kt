@@ -12,10 +12,20 @@ internal fun sortPlaylist(songs: List<MusicTrack>, sort: PlaylistSort): List<Mus
     val collator = Collator.getInstance(Locale.SIMPLIFIED_CHINESE).apply { strength = Collator.PRIMARY }
     val artist = sort == PlaylistSort.ARTIST_ASC || sort == PlaylistSort.ARTIST_DESC
     val descending = sort == PlaylistSort.TITLE_DESC || sort == PlaylistSort.ARTIST_DESC
+    val labels = songs.associate { it.libraryKey to playlistIndexLetter(if (artist) it.artist else it.title) }
     return songs.sortedWith(Comparator { a, b ->
         val x = if (artist) a.artist else a.title
         val y = if (artist) b.artist else b.title
-        if (descending) collator.compare(y, x) else collator.compare(x, y)
+        val lx = labels[a.libraryKey] ?: "#"
+        val ly = labels[b.libraryKey] ?: "#"
+        val group = when {
+            lx == ly -> 0
+            lx == "#" -> 1
+            ly == "#" -> -1
+            descending -> ly.compareTo(lx)
+            else -> lx.compareTo(ly)
+        }
+        if (group != 0) group else if (descending) collator.compare(y, x) else collator.compare(x, y)
     })
 }
 

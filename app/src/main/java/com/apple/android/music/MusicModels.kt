@@ -48,7 +48,10 @@ internal val Platform.shortLabel: String get() = when (this) {
 }
 
 enum class SortType(val label: String) { RECOMMEND("推荐"), HOT("最热"), NEW("最新"), COLLECT("热藏"), RISE("飙升") }
-enum class SearchKind(val label: String) { MUSIC("音乐"), PLAYLIST("歌单"), FEATURES("软件功能") }
+enum class SearchKind(val label: String) {
+    MUSIC("歌曲"), ALBUM("专辑"), ARTIST("作者"), LYRIC("歌词"), PLAYLIST("歌单"), FEATURES("软件功能");
+    internal val trackResults get() = this != PLAYLIST && this != FEATURES
+}
 enum class PlaybackMode(val label: String, val symbol: String) {
     ORDER("顺序", "list.number"),
     SHUFFLE("随机", "shuffle"),
@@ -206,6 +209,8 @@ data class Preferences(
     val monetEnabled: Boolean = false,
     val monetWallpaper: Boolean = true,
     val customAccent: String = "#0088FF",
+    val primaryBackgroundId: String = "",
+    val primaryBackgroundBlur: Int = 30,
     val uiStyle: String = "ColorOS流体",
     val columns: Int = 3,
     val homeGrid: Boolean = true,
@@ -234,6 +239,7 @@ data class Preferences(
     val immersiveHighContrast: Boolean = true,
     val preloadOnMetered: Boolean = false,
     val rememberProgress: Boolean = false,
+    val autoPlayOnLaunch: Boolean = false,
     val listenSaveEnabled: Boolean = true,
     val listenSaveLimitGb: Int = 20,
     val allowPreviewPlayback: Boolean = false,
@@ -407,6 +413,8 @@ class UserData(context: Context) {
             monetEnabled = boolPreference("monetEnabled", false),
             monetWallpaper = boolPreference("monetWallpaper", true),
             customAccent = ThemeColors.normalize(stringPreference("customAccent", "#0088FF")),
+            primaryBackgroundId = stringPreference("primaryBackgroundId", ""),
+            primaryBackgroundBlur = intPreference("primaryBackgroundBlur", 30).coerceIn(0, 100),
             uiStyle = safeUiStylePreference()
                 .takeIf { it in setOf("iOS液态玻璃", "ColorOS流体") } ?: "ColorOS流体",
             columns = intPreference("columns", 3).coerceIn(2, 4),
@@ -441,6 +449,7 @@ class UserData(context: Context) {
             immersiveHighContrast = boolPreference("immersiveHighContrast", true),
             preloadOnMetered = boolPreference("preloadOnMetered", false),
             rememberProgress = boolPreference("rememberProgress", false),
+            autoPlayOnLaunch = boolPreference("autoPlayOnLaunch", false),
             listenSaveEnabled = boolPreference("listenSaveEnabled", true),
             listenSaveLimitGb = intPreference("listenSaveLimitGb", 20).coerceIn(1, 200),
             allowPreviewPlayback = boolPreference("allowPreviewPlayback", false),
@@ -567,6 +576,8 @@ class UserData(context: Context) {
             .putBoolean("monetEnabled", next.monetEnabled)
             .putBoolean("monetWallpaper", next.monetWallpaper)
             .putString("customAccent", ThemeColors.normalize(next.customAccent))
+            .putString("primaryBackgroundId", next.primaryBackgroundId)
+            .putInt("primaryBackgroundBlur", next.primaryBackgroundBlur)
             .remove("brushBlurStrength")
             .putString("uiStyle", next.uiStyle.takeIf { it in setOf("iOS液态玻璃", "ColorOS流体") } ?: "ColorOS流体")
             .putInt("columns", next.columns)
@@ -598,6 +609,7 @@ class UserData(context: Context) {
             .putBoolean("immersiveHighContrast", next.immersiveHighContrast)
             .putBoolean("preloadOnMetered", next.preloadOnMetered)
             .putBoolean("rememberProgress", next.rememberProgress)
+            .putBoolean("autoPlayOnLaunch", next.autoPlayOnLaunch)
             .putBoolean("listenSaveEnabled", next.listenSaveEnabled)
             .putInt("listenSaveLimitGb", next.listenSaveLimitGb.coerceIn(1, 200))
             .putBoolean("allowPreviewPlayback", next.allowPreviewPlayback)

@@ -1,0 +1,36 @@
+Compared to uploaded Release30 source archive (SHA-256 of file contents).
+All original files retained. Build output/cache not included.
+
+A RELEASE31_CHANGED_FILES.txt
+A RELEASE31_TEST_LOG.txt
+A app/src/main/java/com/apple/android/music/PlaylistIndexAndReorder.kt
+A app/src/main/java/com/apple/android/music/PrimaryPageBackground.kt
+A app/src/main/java/com/apple/android/music/QualityTestDialog.kt
+A app/src/main/java/com/apple/android/music/RecordShelfDialog.kt
+A docs/NLMUSIC_RELEASE31_DELIVERY.zh-CN.md
+A tests/check_release31_requested.py
+M .github/workflows/build.yml
+M README.md
+M app/src/main/java/com/apple/android/music/AppVisualRoles.kt
+M app/src/main/java/com/apple/android/music/AudioPlayer.kt
+M app/src/main/java/com/apple/android/music/DeveloperOverlay.kt
+M app/src/main/java/com/apple/android/music/FullPlayer.kt
+M app/src/main/java/com/apple/android/music/MainActivity.kt
+M app/src/main/java/com/apple/android/music/MusicCatalogAdapters.kt
+M app/src/main/java/com/apple/android/music/MusicModels.kt
+M app/src/main/java/com/apple/android/music/NetworkUsage.kt
+M app/src/main/java/com/apple/android/music/PageNavigation.kt
+M app/src/main/java/com/apple/android/music/PlaylistSort.kt
+M app/src/main/java/com/apple/android/music/Screens.kt
+M app/src/main/java/com/apple/android/music/SettingsDetail.kt
+M app/src/main/java/com/apple/android/music/SettingsSearch.kt
+M app/src/main/java/com/apple/android/music/SettingsSections.kt
+M app/src/main/java/com/apple/android/music/SourceInspector.kt
+M app/src/main/java/com/apple/android/music/ThemeColors.kt
+M app/src/main/java/com/github/mytv/music/ui/player/stage/modes/AmllLine.kt
+M glasmio-core/src/main/java/io/github/neoruaa/glasmio/core/GlassTokens.kt
+M glasmio-glass/src/main/java/io/github/neoruaa/glasmio/glass/GlassMorphRenderer.kt
+M glasmio-glass/src/main/java/io/github/neoruaa/glasmio/glass/GlassSurface.kt
+M glasmio-glass/src/main/java/io/github/neoruaa/glasmio/glass/NavigationContactRefraction.kt
+M glasmio-glass/src/main/java/io/github/neoruaa/glasmio/glass/render/effects/Lens.kt
+M tests/check_immersive_player_integration.py

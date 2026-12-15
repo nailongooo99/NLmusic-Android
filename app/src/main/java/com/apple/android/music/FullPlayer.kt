@@ -203,7 +203,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         android.content.res.Configuration.ORIENTATION_LANDSCAPE &&
         LocalNLFold.current.posture != Posture.Book && LocalNLFold.current.posture != Posture.Tabletop
     val showLyrics = landscapePlayer || portraitLyrics
-    val pureLyrics = landscapePlayer || portraitPure
+    val pureLyrics = !landscapePlayer && portraitPure
     var desktopDialog by remember { mutableStateOf(false) }
     var sleepDialog by remember { mutableStateOf(false) }
     var lyricSettingsDialog by remember { mutableStateOf(false) }
@@ -225,9 +225,9 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     var chromeVisible by remember { mutableStateOf(true) }
     var touchEpoch by remember { mutableIntStateOf(0) }
     var touching by remember { mutableStateOf(false) }
-    LaunchedEffect(showLyrics, modal, touchEpoch, touching) {
+    LaunchedEffect(showLyrics, landscapePlayer, modal, touchEpoch, touching) {
         chromeVisible = true
-        if (showLyrics && !modal && !touching) {
+        if (showLyrics && !landscapePlayer && !modal && !touching) {
             delay(3_000)
             chromeVisible = false
         }
@@ -370,8 +370,10 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                 val header: @Composable () -> Unit = {
                     if (chromeVisible) Column(Modifier.fillMaxWidth().then(chrome)) {
                         if (landscapePlayer) {
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                ImmersiveAction("chevron.down", "收起播放器", lyricInk, 24.dp, onClick = onDismiss)
+                            ImmersiveActionStrip(slots = 2) {
+                                ImmersiveAction("chevron.down", "收起播放器", lyricInk, 24.dp,
+                                    Modifier.weight(1f), onClick = onDismiss)
+                                PlayerDownloadAction(favoriteSong, user, tint = lyricInk, modifier = Modifier.weight(1f))
                             }
                         } else ImmersiveActionStrip(slots = 3 + (if (pureLyrics) 0 else 1) + (if (tabletop && !pureLyrics) 1 else 0)) {
                             ImmersiveAction("chevron.down", "收起播放器", lyricInk, 22.dp,
@@ -390,7 +392,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                         }
                         if (!pureLyrics) Row(Modifier.fillMaxWidth().padding(vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Box(Modifier.size(48.dp).onGloballyPositioned { onArtworkBoundsChanged(it.boundsInRoot()) }
+                            Box(Modifier.size(if (landscapePlayer) 64.dp else 48.dp).onGloballyPositioned { onArtworkBoundsChanged(it.boundsInRoot()) }
                                 .graphicsLayer { alpha = if (artworkTransitionActive) 0f else 1f }) {
                                 if (bitmap != null) Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                                 else AppIcon("music.note", null, tint = lyricInk, size = 34.dp)
@@ -399,6 +401,9 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                                 Text(song.title, style = AppTypography.headline, color = lyricInk,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(song.artist, style = AppTypography.caption1, color = lyricSecondary,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (song.albumName.isNotBlank()) Text(song.albumName,
+                                    style = AppTypography.caption1, color = lyricSecondary,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }

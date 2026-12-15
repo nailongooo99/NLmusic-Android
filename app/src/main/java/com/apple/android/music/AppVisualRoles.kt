@@ -67,6 +67,13 @@ internal fun AppIcon(systemName: String, contentDescription: String?, modifier: 
 }
 
 internal fun colorOsIcon(systemName: String): ImageVector = when (systemName) {
+    "opticaldisc" -> ColorOsPlaybackIcons.disc
+    "line.3.horizontal" -> ColorOsPlaybackIcons.dragHandle
+    "paintbrush" -> ColorOsPlaybackIcons.appearance
+    "display" -> ColorOsPlaybackIcons.screen
+    "photo" -> ColorOsPlaybackIcons.photo
+    "circle.lefthalf.filled" -> ColorOsPlaybackIcons.contrast
+    "paintpalette" -> ColorOsPlaybackIcons.palette
     "music.note" -> COUIIcons.Music
     "music.note.square.stack.fill" -> COUIIcons.Playlist
     "person.fill" -> COUIIcons.Contacts
@@ -171,6 +178,14 @@ private object ColorOsPlaybackIcons {
                 strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
         }.build()
 
+    // COUI 17 rounded 24dp outline convention for appearance-specific roles.
+    val disc by lazy { outline("COUIDisc", "M12,2A10,10 0 1,0 12,22A10,10 0 1,0 12,2M12,9A3,3 0 1,0 12,15A3,3 0 1,0 12,9M12,5A7,7 0 0,1 19,12M5,12A7,7 0 0,0 12,19") }
+    val dragHandle by lazy { outline("COUIDragHandle", "M5,7H19M5,12H19M5,17H19") }
+    val appearance by lazy { outline("COUIAppearance", "M14,4L20,10L11,19L5,20L6,14ZM12,6L18,12M5,20L3,22") }
+    val screen by lazy { outline("COUIScreen", "M3,4H21V17H3ZM12,17V21M8,21H16") }
+    val photo by lazy { outline("COUIPhoto", "M3,4H21V20H3ZM4,17L9,12L13,16L16,13L21,18M16,8A1,1 0 1,0 18,8A1,1 0 1,0 16,8") }
+    val contrast by lazy { outline("COUIContrast", "M12,3A9,9 0 1,0 12,21A9,9 0 1,0 12,3M12,3V21M12,7L17,5M12,12L20,9M12,17L20,14") }
+    val palette by lazy { outline("COUIPalette", "M12,3A9,9 0 1,0 12,21H14A2,2 0 0,0 15,17A2,2 0 0,1 16,14H19A2,2 0 0,0 21,12A9,9 0 0,0 12,3M7,10H8M11,6H12M16,8H17M7,15H8") }
     val fullscreen by lazy { outline("COUIFullscreen", "M4,10V4H10M4,4L10,10M14,14L20,20M14,20H20V14") }
     val waveform by lazy { outline("COUIWaveform", "M3,12H5M7,8V16M11,4V20M15,7V17M19,10V14M21,12H22") }
     val recognition by lazy { outline("COUIRecognition", "M3,11V15M6,7V17M9,4V19M12,8V15M17,11A4,4 0 1,0 17,19A4,4 0 1,0 17,11M20,18L23,21") }

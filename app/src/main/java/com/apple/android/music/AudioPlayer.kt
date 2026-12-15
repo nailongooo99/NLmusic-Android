@@ -790,7 +790,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         discardStage(); clearPreload(); schedulePreload()
     }
 
-    /** Restore only the compact player state; the last song never starts playing by itself. */
+    /** Restore the previous queue without auto-playing unless the user explicitly opts in. */
     suspend fun restoreLastTrack(song: MusicTrack?) {
         if (track != null) return
         val recentSnapshot = library.recent.toList()
@@ -815,6 +815,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         duration = restored.duration.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
         playing = false
         buffering = false
+        if (library.settings.autoPlayOnLaunch && MusicRuntime.isForeground) toggle()
     }
 
     fun replaceQueueTrack(old: MusicTrack, replacement: MusicTrack) {

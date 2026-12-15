@@ -473,6 +473,90 @@ internal object MusicCatalogAdapters {
         }
     }
 
+    internal suspend fun searchCategoryAll(q: String, page: Int, kind: SearchKind): ResultPage<MusicTrack> {
+        if (kind == SearchKind.LYRIC) return searchCategory(Platform.NETEASE, q, page, kind).let {
+            it.copy(note = listOf(it.note, "当前歌词全文搜索仅支持网易云音乐").filter(String::isNotBlank).joinToString("；"))
+        }
+        val result = MusicApi.aggregateSearch(page, { searchCategory(it, q, page, kind) }, { "${it.platform.key}:${it.id}" })
+        return if (kind == SearchKind.ALBUM || kind == SearchKind.ARTIST)
+            result.copy(note = listOf(result.note, "网易云为目录检索；其他支持平台从歌曲元数据提取，汽水暂不支持")
+                .filter(String::isNotBlank).joinToString("；"))
+        else result
+    }
+
+    /** CurrentMusicX NeteaseGateway category mapping; reuse the existing signed catalog request. */
+    internal suspend fun searchCategory(platform: Platform, q: String, page: Int, kind: SearchKind): ResultPage<MusicTrack> {
+        if (kind == SearchKind.MUSIC) return search(platform, q, page)
+        if (kind == SearchKind.LYRIC && platform != Platform.NETEASE)
+            return ResultPage(emptyList(), "${platform.title} 暂不支持按歌词搜索；请选择网易云音乐", false, page)
+        if (platform != Platform.NETEASE) {
+            if (platform == Platform.QISHUI)
+                return ResultPage(emptyList(), "汽水音乐暂不支持专辑或作者搜索", false, page)
+            val songs = search(platform, q, page)
+            val entries = songs.items.flatMap { track ->
+                when (kind) {
+                    SearchKind.ALBUM -> listOfNotNull(track.albumReference()?.takeIf { it.name.contains(q, true) }?.let {
+                        track.copy(id = "album:${it.id}", title = it.name, playableUri = "")
+                    })
+                    SearchKind.ARTIST -> artistReferences(track).filter { it.name.contains(q, true) }.map {
+                        track.copy(id = "artist:${it.id.ifBlank { it.name }}", title = it.name, artist = it.name,
+                            playableUri = "", extra = JSONObject().put("artistRefs", JSONArray().put(
+                                JSONObject().put("id", it.id).put("name", it.name))).toString())
+                    }
+                    else -> emptyList()
+                }
+            }.distinctBy { it.id }
+            return songs.copy(items = entries, note = if (songs.failed) songs.note else "由歌曲检索结果提取匹配目录；并非平台完整专辑/作者索引")
+        }
+        return kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+            try {
+                val type = when (kind) {
+                    SearchKind.ALBUM -> 10
+                    SearchKind.ARTIST -> 100
+                    SearchKind.LYRIC -> 1006
+                    else -> error("不支持的搜索类型")
+                }
+                val offset = (page - 1) * SEARCH_SIZE
+                val params = JSONObject().put("s", q).put("type", type).put("offset", offset)
+                    .put("limit", SEARCH_SIZE).put("total", page == 1)
+                val headers = mapOf("Referer" to "https://music.163.com/", "Origin" to "https://music.163.com/",
+                    "User-Agent" to "Mozilla/5.0")
+                val result = postForm("https://interface.music.163.com/eapi/cloudsearch/pc",
+                    MusicSignatures.neteaseEapi("/api/cloudsearch/pc", params), headers)
+                if (result.optInt("code", -1) != 200) throw IOException("目录搜索返回 code=${result.optInt("code")}")
+                val data = result.obj("result")
+                val field = when (kind) {
+                    SearchKind.ALBUM -> "album"
+                    SearchKind.ARTIST -> "artist"
+                    else -> "song"
+                }
+                val rows = data.arr(field + "s").objects()
+                val entries = rows.mapNotNull { row ->
+                    when (kind) {
+                        SearchKind.LYRIC -> wyTrack(row)
+                        SearchKind.ALBUM -> {
+                            val id = row.text("id"); val name = row.text("name")
+                            if (id.isBlank() || name.isBlank()) null else MusicTrack(
+                                "album:$id", name, row.obj("artist").text("name").ifBlank { row.artists("artists") },
+                                platform, row.text("picUrl"), extra = JSONObject().put("albumId", id).put("albumName", name).toString())
+                        }
+                        SearchKind.ARTIST -> {
+                            val id = row.text("id"); val name = row.text("name")
+                            if (id.isBlank() || name.isBlank()) null else MusicTrack(
+                                "artist:$id", name, name, platform, row.text("picUrl", "img1v1Url"),
+                                extra = JSONObject().put("artistRefs", JSONArray().put(JSONObject().put("id", id).put("name", name))).toString())
+                        }
+                        else -> null
+                    }
+                }
+                val total = data.optInt(field + "Count")
+                ResultPage(entries.distinctBy { it.id }, "", true, page,
+                    rows.size >= SEARCH_SIZE && (total <= 0 || offset + SEARCH_SIZE < total), total)
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { ResultPage(emptyList(), "平台分类搜索失败，请重试", false, page, failed = true) }
+        }
+    }
+
     private fun checkedSongRows(rows: JSONArray?, decoder: (JSONObject) -> MusicTrack?): List<MusicTrack> {
         if (rows == null) throw IOException("接口缺少歌曲列表")
         val tracks = rows.objects().mapNotNull(decoder)

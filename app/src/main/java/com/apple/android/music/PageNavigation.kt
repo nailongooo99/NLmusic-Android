@@ -39,7 +39,7 @@ internal fun musicDestination(
         "listenSave" -> "边听边存"
         "myDownloads" -> "我的下载"
         "settings:theme" -> "主题设置"
-        "settings:display" -> "显示与兼容性"
+        "settings:display" -> "主题设置"
         "settings:playback" -> "播放设置"
         "settings:search" -> "搜索设置"
         "settings:data" -> "数据与软件"

@@ -27,6 +27,8 @@ internal object DebugRender {
     var uiScale by mutableIntStateOf(0)
     var refresh by mutableIntStateOf(-1)
     var glassClarity by mutableIntStateOf(-1)
+    var dispersionPercent by mutableIntStateOf(100)
+    var refractionPercent by mutableIntStateOf(100)
     var lyricSpeed by mutableIntStateOf(0)
     var lyricIntensity by mutableIntStateOf(-1)
     fun lyrics(value:PlayerLyricPreferences)=value.copy(
@@ -34,7 +36,7 @@ internal object DebugRender {
         animationIntensity=lyricIntensity.takeIf{it>=0}?:value.animationIntensity)
     fun reset(){
         disableMaterial=false;pauseDecoration=false;uiScale=0;refresh=-1;glassClarity=-1
-        lyricSpeed=0;lyricIntensity=-1;DebugFold.simulation=null;DebugFold.position=.5f
+        dispersionPercent=100;refractionPercent=100;lyricSpeed=0;lyricIntensity=-1;DebugFold.simulation=null;DebugFold.position=.5f
     }
 }
 
@@ -63,12 +65,77 @@ internal object DeveloperOverlay {
     }
     private val dropped=AtomicLong()
     private var sampleAt=0L
+    private var watermarkHost:android.view.View?=null
+    private var watermark:android.graphics.drawable.Drawable?=null
+    private val watermarkLayout=android.view.View.OnLayoutChangeListener { v,_,_,_,_,_,_,_,_ ->
+        watermark?.setBounds(0,0,v.width,v.height)
+    }
+    private fun attachWatermark(owner:Activity){
+        detachWatermark()
+        val host=owner.window.decorView
+        val mark=object:android.graphics.drawable.Drawable(){
+            private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{
+                textSize=13f*owner.resources.displayMetrics.scaledDensity
+                typeface=android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL)
+                color=android.graphics.Color.WHITE
+                setShadowLayer(1f,0f,0f,0x66000000)
+                alpha=65
+            }
+            override fun draw(canvas:android.graphics.Canvas){
+                val w=bounds.width().toFloat();val h=bounds.height().toFloat()
+                val edge=kotlin.math.hypot(w.toDouble(),h.toDouble()).toFloat()
+                val text="NLmusic测试版·不代表最终品质"
+                val step=paint.measureText(text)+40f*owner.resources.displayMetrics.density
+                val row=88f*owner.resources.displayMetrics.density
+                canvas.save();canvas.rotate(-25f,w/2,h/2)
+                var y=-edge;var index=0
+                while(y<h+edge){
+                    var x=-edge+if(index%2==0)0f else step/2
+                    while(x<w+edge){canvas.drawText(text,x,y,paint);x+=step}
+                    y+=row;index++
+                }
+                canvas.restore()
+            }
+            override fun setAlpha(alpha:Int){paint.alpha=alpha;invalidateSelf()}
+            override fun setColorFilter(filter:android.graphics.ColorFilter?){paint.colorFilter=filter;invalidateSelf()}
+            @Suppress("DEPRECATION") override fun getOpacity()=android.graphics.PixelFormat.TRANSLUCENT
+        }
+        watermarkHost=host;watermark=mark
+        mark.setBounds(0,0,host.width,host.height);host.overlay.add(mark)
+        host.addOnLayoutChangeListener(watermarkLayout)
+    }
+    private fun detachWatermark(){
+        watermarkHost?.let{host->watermark?.let{host.overlay.remove(it)};host.removeOnLayoutChangeListener(watermarkLayout)}
+        watermarkHost=null;watermark=null
+    }
+    private var previousRx=-1L
+    private var previousTx=-1L
+    private var previousTransport=""
+    private fun resetTraffic(){previousRx=-1;previousTx=-1;previousTransport=""}
+    private fun traffic(owner:Activity,dt:Long):String{
+        val rx=android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid())
+        val tx=android.net.TrafficStats.getUidTxBytes(android.os.Process.myUid())
+        val cm=owner.getSystemService(android.net.ConnectivityManager::class.java)
+        val caps=cm?.getNetworkCapabilities(cm.activeNetwork)
+        val transport=when{
+            caps==null->"离线/未知"
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)->"VPN/未知"
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)&&!caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)->"Wi-Fi"
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)&&!caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)->"移动数据"
+            else->"其他/混合"
+        }
+        val valid=rx>=0&&tx>=0&&previousRx>=0&&previousTx>=0&&rx>=previousRx&&tx>=previousTx&&transport==previousTransport
+        fun size(bytes:Long)=android.text.format.Formatter.formatShortFileSize(owner,bytes)
+        val rate=if(valid)"↓ ${size((rx-previousRx)*1000/dt)}/s  ↑ ${size((tx-previousTx)*1000/dt)}/s" else "等待有效采样"
+        previousRx=rx;previousTx=tx;previousTransport=transport
+        return "当前默认网络：$transport · $rate\nUID 累计：${if(rx>=0)size(rx) else "不可用"} / ${if(tx>=0)size(tx) else "不可用"}\n速率为本应用 UID 合计，非各网络独立计数。"
+    }
     private var awaitingPermission=false
     private var minimized=false
     private val update=object:Runnable{
         override fun run(){
             val label=status?:return
-            if(minimized){frames.set(0);nanos.set(0);slow.set(0);dropped.set(0);resetFramePhases();sampleAt=SystemClock.elapsedRealtime();main.postDelayed(this,1000L);return}
+            if(minimized){resetTraffic();frames.set(0);nanos.set(0);slow.set(0);dropped.set(0);resetFramePhases();sampleAt=SystemClock.elapsedRealtime();main.postDelayed(this,1000L);return}
             val now=SystemClock.elapsedRealtime()
             val dt=(now-sampleAt).coerceAtLeast(1)
             sampleAt=now
@@ -101,6 +168,7 @@ internal object DeveloperOverlay {
                 val owner=activity.get()
                 if(owner!=null){
                     val player=MusicRuntime.player(owner.applicationContext)
+                    appendLine(traffic(owner,dt))
                     val track=player.track
                     appendLine("播放：${if(player.playing)"播放中" else if(player.buffering)"缓冲中" else "暂停"} · ${player.playbackSpeed}x")
                     appendLine("歌曲：${track?.title.orEmpty()} / ${track?.artist.orEmpty()} · ${track?.platform?.title.orEmpty()}")
@@ -128,9 +196,9 @@ internal object DeveloperOverlay {
             awaitingPermission=false
             if(Settings.canDrawOverlays(owner))show(owner)
         }
-        if(view!=null){activity=WeakReference(owner);runCatching{attachMetrics(owner)}.onFailure{detachMetrics()}}
+        if(view!=null){activity=WeakReference(owner);runCatching{attachMetrics(owner);attachWatermark(owner)}.onFailure{detachMetrics();detachWatermark()}}
     }
-    fun pause(owner:Activity){if(activity.get()===owner)detachMetrics()}
+    fun pause(owner:Activity){if(activity.get()===owner){detachMetrics();detachWatermark();resetTraffic()}}
     private fun attachMetrics(owner:Activity){
         detachMetrics()
         val worker=HandlerThread("NLmusic-frame-metrics").apply{start()}
@@ -278,6 +346,9 @@ internal object DeveloperOverlay {
         slider("UI 缩放 %",70,130,DebugRender.uiScale.takeIf{it>0}?:user.settings.uiScalePercent){DebugRender.uiScale=it}
         slider("请求刷新率（0=系统）",0,144,DebugRender.refresh.takeIf{it>=0}?:user.settings.refreshRateHz){DebugRender.refresh=it}
         slider("玻璃清晰度",0,4,DebugRender.glassClarity.takeIf{it>=0}?:user.settings.glassClarityLevel){DebugRender.glassClarity=it}
+        slider("液态玻璃色散强度 %",0,150,DebugRender.dispersionPercent){DebugRender.dispersionPercent=it}
+        slider("液态玻璃折射强度 %",0,150,DebugRender.refractionPercent){DebugRender.refractionPercent=it}
+        body.addView(text("光学调节用于 Glasmio/iOS 自定义镜头；COUI 保留自身材质。"))
         slider("歌词动画速度",25,200,DebugRender.lyricSpeed.takeIf{it>0}?:user.settings.playerLyrics.animationSpeed){DebugRender.lyricSpeed=it}
         slider("歌词动画强度",0,100,DebugRender.lyricIntensity.takeIf{it>=0}?:user.settings.playerLyrics.animationIntensity){DebugRender.lyricIntensity=it}
         body.addView(text("折叠屏模拟（不改变系统实际姿态）"))
@@ -289,14 +360,14 @@ internal object DeveloperOverlay {
         sc.addView(body);panel.addView(sc,LinearLayout.LayoutParams(-1,0,1f))
         try{
             wm.addView(panel,lp);view=panel
-            attachMetrics(owner);sampleAt=SystemClock.elapsedRealtime();main.post(update)
+            attachMetrics(owner);attachWatermark(owner);resetTraffic();sampleAt=SystemClock.elapsedRealtime();main.post(update)
         }catch(e:Exception){
-            status=null;runCatching{wm.removeView(panel)};view=null;detachMetrics()
+            status=null;runCatching{wm.removeView(panel)};view=null;detachMetrics();detachWatermark()
             Toast.makeText(owner,"调试浮窗不可用，请检查系统悬浮窗限制",Toast.LENGTH_LONG).show()
         }
     }
     fun hide(){
-        main.removeCallbacks(update);detachMetrics()
+        main.removeCallbacks(update);detachMetrics();detachWatermark();resetTraffic()
         view?.let{runCatching{manager?.removeView(it)}}
         view=null;status=null;params=null;manager=null;minimized=false;DebugRender.reset()
     }

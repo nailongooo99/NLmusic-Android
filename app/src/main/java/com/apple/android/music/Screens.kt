@@ -1201,6 +1201,7 @@ internal fun CollectionScreen(
     pageActive: Boolean = true,
     onLocalSnapshot: suspend () -> Unit = {}, onLocalChanged: () -> Unit = {},
     onSortedSong: (MusicTrack, List<MusicTrack>, PlaylistSort, Boolean) -> Unit = { song, _, _, _ -> onSong(song) },
+    player: AudioPlayer? = null,
 ) {
     if (pageActive && page.hasMore && !page.failed && !loadingMore) {
         LaunchedEffect(collection.id, collection.kind, collection.platform, page.page, state) {
@@ -1217,6 +1218,8 @@ internal fun CollectionScreen(
     var editMode by remember(collection.id) { mutableStateOf(false) }
     var selectedKeys by remember(collection.id) { mutableStateOf<Set<String>>(emptySet()) }
     var destinationDialog by remember(collection.id) { mutableStateOf(false) }
+    var reorderDialog by remember(collection.id) { mutableStateOf(false) }
+    var shelfDialog by remember(collection.id) { mutableStateOf(false) }
     var batchMode by remember(collection.platform, collection.id) { mutableStateOf(false) }
     var batchKeys by remember(collection.platform, collection.id) { mutableStateOf<Set<String>>(emptySet()) }
     fun songKey(song: MusicTrack) = "${song.platform.key}:${song.id}"
@@ -1241,6 +1244,11 @@ internal fun CollectionScreen(
         value = cover?.let { withContext(Dispatchers.Default) { blurArtwork(it) } }
     }
     val pageColor = LocalGlassColors.current.groupedBackground
+    val filteredSongs = if (collection.isLocalPlaylist && localQuery.isNotBlank()) page.items.filter {
+        it.title.contains(localQuery, true) || it.artist.contains(localQuery, true) || it.albumName.contains(localQuery, true)
+    } else page.items.toList()
+    val visibleSongs = if (editMode) filteredSongs else sortPlaylist(filteredSongs, songSort)
+    val showAlphabetRail = songSort != PlaylistSort.DEFAULT && !editMode && !batchMode && visibleSongs.isNotEmpty()
     Box(Modifier.fillMaxSize()) {
         blurred?.let { background ->
             Image(background.asImageBitmap(), contentDescription = null,
@@ -1251,7 +1259,8 @@ internal fun CollectionScreen(
                 pageColor.copy(alpha = .88f), pageColor,
             ))))
         }
-        LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
+        LazyColumn(state = state, modifier = Modifier.fillMaxSize()
+            .padding(end = if (showAlphabetRail) 30.dp else 0.dp).consumeWindowInsets(padding),
             contentPadding = padding, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             item(key = "detail-title") { LargeTitle(title, collapse) }
             if (!landscape) item(key = "detail-cover") {
@@ -1266,6 +1275,15 @@ internal fun CollectionScreen(
                 }
             }
             if (localMessage.isNotBlank()) item(key = "local-message") { InfoNote(localMessage) }
+            if (collection.kind == CollectionKind.PLAYLIST && player != null && visibleSongs.isNotEmpty()) {
+                item(key = "record-shelf") {
+                    AppGroupedList {
+                        AppListRow("CD 唱片架", subtitle = "浏览、试听与收藏歌单中的唱片",
+                            leading = { AppIcon("opticaldisc", null) }, showTopSeparator = false,
+                            onClick = { shelfDialog = true })
+                    }
+                }
+            }
             if (!collection.isLocalPlaylist && page.items.isNotEmpty()) item(key = "local-snapshot") {
                 AppButton(modifier = Modifier.fillMaxWidth(), enabled = !localBusy, onClick = {
                     scope.launch {
@@ -1311,6 +1329,8 @@ internal fun CollectionScreen(
                         Text(if (editMode) "完成编辑" else "编辑本地歌单")
                     }
                     if (editMode) {
+                        AppButton(modifier = Modifier.fillMaxWidth(), enabled = !localBusy,
+                            onClick = { reorderDialog = true }) { Text("自由拖动排序") }
                         AppButton(modifier = Modifier.fillMaxWidth(), enabled = !localBusy, onClick = {
                             editLocal((page.items + user.favorites).distinctBy(::songKey))
                         }) { Text("添加我的收藏") }
@@ -1334,10 +1354,6 @@ internal fun CollectionScreen(
                 }
             }
             if (page.note.isNotBlank()) item(key = "detail-message") { InfoNote(page.note) }
-            val filteredSongs = if (collection.isLocalPlaylist && localQuery.isNotBlank()) page.items.filter {
-                it.title.contains(localQuery, true) || it.artist.contains(localQuery, true) || it.albumName.contains(localQuery, true)
-            } else page.items.toList()
-            val visibleSongs = if (editMode) filteredSongs else sortPlaylist(filteredSongs, songSort)
             val playVisible: (MusicTrack) -> Unit = { song ->
                 onSortedSong(song, visibleSongs, songSort, localQuery.isBlank())
             }
@@ -1355,7 +1371,7 @@ internal fun CollectionScreen(
                 LandscapeCoverFlow(visibleSongs, { "${it.platform.key}:${it.id}" }, { it.title }, { it.artist },
                     { item, modifier -> Artwork(item.cover, item.platform, item.title, modifier, track = item) }, playVisible)
             }
-            if (!landscape || editMode || batchMode) items(visibleSongs, key = { "${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
+            if (!landscape || editMode || batchMode || showAlphabetRail) items(visibleSongs, key = { "${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
                 if (batchMode) {
                     val key = songKey(song)
                     BatchDownloadRow(song, key in batchKeys) {
@@ -1388,7 +1404,27 @@ internal fun CollectionScreen(
                 }
             }
         }
+        if (showAlphabetRail) {
+            PlaylistAlphabetRail(visibleSongs, songSort, state, page.hasMore,
+                Modifier.align(Alignment.CenterEnd).padding(top = padding.calculateTopPadding(),
+                    bottom = padding.calculateBottomPadding()).width(28.dp).fillMaxHeight())
+        }
     }
+    if (reorderDialog) PlaylistReorderDialog(collection, user,
+        onDismiss = { reorderDialog = false },
+        onSaved = {
+            songSort = PlaylistSort.DEFAULT
+            user.savePlaylistSort(sortKey, songSort)
+            reorderDialog = false
+            onLocalChanged()
+        })
+    if (shelfDialog && player != null) RecordShelfDialog(visibleSongs, user, player,
+        onDismiss = { shelfDialog = false },
+        onPlay = { song, queue, random ->
+            if (random) player.setMode(PlaybackMode.SHUFFLE)
+            onSortedSong(song, queue, songSort, false)
+            shelfDialog = false
+        })
     if (destinationDialog) AppAlertDialog(onDismissRequest = { destinationDialog = false }, title = "复制到本地歌单") {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             user.localPlaylists.filter { it.id != collection.id }.take(30).forEach { target ->
@@ -1847,8 +1883,8 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
             }
         }
         }
-        if (section == "theme") {
-        item { AppPreferenceGroupTitle("主题设置") }
+        if (section == "theme" || section == "display") {
+        item { AppPreferenceGroupTitle("外观与配色") }
         item {
             AppGroupedList {
                 val experimental = "iOS液态玻璃（试验性）"
@@ -1862,7 +1898,15 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                 GlasmioCascadeChoiceRow("明暗外观", s.theme, listOf("跟随系统", "亮色", "暗色"),
                     showTopSeparator = true) { user.updateSettings(user.settings.copy(theme = it)) }
                 AppListRow("主题颜色", detail = if (s.monetEnabled) "Monet" else s.themeColor,
+                    leading = { AppIcon("paintpalette", null) },
                     onClick = { picker = "themeColor" })
+            }
+        }
+        item { AppPreferenceGroupTitle("一级页面背景") }
+        item { PrimaryBackgroundPreference(user) }
+        item { AppPreferenceGroupTitle("交互与布局") }
+        item {
+            AppGroupedList {
                 AppSwitchPreference(searchTitle = "点按震动触感反馈", title = { Text("点按震动触感反馈") }, checked = s.tapHaptics,
                     onCheckedChange = { user.updateSettings(user.settings.copy(tapHaptics = it)) })
                 GlasmioCascadeChoiceRow("悬浮底栏标签显示方式", s.floatingBarLabelMode,
@@ -1870,15 +1914,17 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                     user.updateSettings(user.settings.copy(floatingBarLabelMode = it))
                 }
                 AppListRow("全局界面缩放设置", detail = "${s.uiScalePercent}%",
+                    leading = { AppIcon("display", null) },
                     onClick = { scaleDraft = s.uiScalePercent.toFloat(); picker = "scale" })
             }
         }
         }
-        if (section == "display") {
+        if (section == "theme" || section == "display") {
         item { AppPreferenceGroupTitle("显示与兼容性") }
         item {
             AppGroupedList {
                 AppListRow("刷新率", detail = if (s.refreshRateHz == 0) "跟随系统" else "${s.refreshRateHz} Hz",
+                    leading = { AppIcon("speedometer", null) },
                     showTopSeparator = false,
                     onClick = { refreshDraft = s.refreshRateHz; picker = "refreshRate" },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
@@ -1973,12 +2019,16 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
         }
         }
         if (section == "playback") {
-        item { AppPreferenceGroupTitle("播放设置") }
+        item { AppPreferenceGroupTitle("启动与播放") }
         item {
             AppGroupedList {
                 AppSwitchPreference(searchTitle = "记住播放进度", title = { Text("记住播放进度") },
                     checked = s.rememberProgress, showTopSeparator = false,
                     onCheckedChange = { user.updateSettings(s.copy(rememberProgress = it)) })
+                AppSwitchPreference(searchTitle = "启动软件时自动播放", title = { Text("启动软件时自动播放") },
+                    description = "恢复上次歌曲后自动开始播放；默认关闭",
+                    checked = s.autoPlayOnLaunch,
+                    onCheckedChange = { user.updateSettings(user.settings.copy(autoPlayOnLaunch = it)) })
                 AppSwitchPreference(searchTitle = "边听边存", title = { Text("边听边存") },
                     description = "自动保存有下载权限的完整歌曲，可能额外消耗流量。",
                     checked = s.listenSaveEnabled,
@@ -1990,6 +2040,11 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                     description = "关闭时仅播放可用完整版本，并尝试匹配其他平台。",
                     checked = s.allowPreviewPlayback,
                     onCheckedChange = { user.updateSettings(user.settings.copy(allowPreviewPlayback = it)) })
+            }
+        }
+        item { AppPreferenceGroupTitle("歌词与显示") }
+        item {
+            AppGroupedList {
                 AppListRow("歌词设置", detail = s.playerLyrics.animation.label,
                     onClick = { playerLyricsDialog = true })
                 AppListRow("显示桌面歌词", detail = if (s.desktop.enabled) "已开启" else "已关闭",
@@ -2011,6 +2066,11 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                         if (requested && !s.bluetoothFullLyrics) bluetoothWarning = true
                         else if (!requested) user.updateSettings(user.settings.copy(bluetoothFullLyrics = false))
                     })
+            }
+        }
+        item { AppPreferenceGroupTitle("音频与设备") }
+        item {
+            AppGroupedList {
                 AppSwitchPreference(searchTitle = "与其他应用同时播放", title = { Text("与其他应用同时播放") },
                     description = "不主动抢占其他应用的音频焦点",
                     checked = s.simultaneousPlayback,
@@ -2024,9 +2084,11 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                     val mode = SongTransition.entries.first { it.label == label }
                     user.updateSettings(user.settings.copy(transitionMode = mode))
                 }
-                AppSwitchPreference(searchTitle = "沉浸式封面播放器", title = { Text("沉浸式封面播放器") },
-                    description = "始终启用 · 适配所有窗口，旧版封面已移除",
-                    checked = true, onCheckedChange = {}, isEnabled = false)
+            }
+        }
+        item { AppPreferenceGroupTitle("沉浸式播放器") }
+        item {
+            AppGroupedList {
                 AppSwitchPreference(searchTitle = "封面动态取色", title = { Text("封面动态取色") }, checked = s.immersivePalette,
                     onCheckedChange = { user.updateSettings(user.settings.copy(immersivePalette = it)) })
                 AppSwitchPreference(searchTitle = "环境流体动画", title = { Text("环境流体动画") }, checked = s.immersiveMotion,
@@ -2045,6 +2107,11 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
                     description = "仅在完整播放页显示时阻止自动熄屏",
                     checked = s.keepPlayerScreenOn,
                     onCheckedChange = { user.updateSettings(user.settings.copy(keepPlayerScreenOn = it)) })
+            }
+        }
+        item { AppPreferenceGroupTitle("缓存与预加载") }
+        item {
+            AppGroupedList {
                 AppSwitchPreference(searchTitle = "预加载下一首", title = { Text("预加载下一首") },
                     checked = s.preloadNext,
                     onCheckedChange = { user.updateSettings(user.settings.copy(preloadNext = it)) })
@@ -2181,6 +2248,8 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
 
 @Composable
 fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues, collapse: () -> Float) {
+    var qualityTestOpen by remember { mutableStateOf(false) }
+    if (qualityTestOpen) QualityTestDialog { qualityTestOpen = false }
     var sourceDialog by remember { mutableStateOf(false) }
     var inputUrl by remember { mutableStateOf("") }
     var sourceError by remember { mutableStateOf("") }
@@ -2233,6 +2302,7 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { LargeTitle("音源设置", collapse) }
+        item { AppGroupedList { AppListRow("音质检测", subtitle = "逐平台、逐档测速与音频头核验", showTopSeparator = false, leading = { AppIcon("speedometer", null) }, onClick = { qualityTestOpen = true }) } }
         item { AppPreferenceGroupTitle("期望音质") }
         item {
             AppGroupedList {
@@ -2363,6 +2433,7 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun SearchOverlay(
     state: LazyListState,
@@ -2377,6 +2448,8 @@ internal fun SearchOverlay(
     onSavePlaylist: (MusicCollection) -> Unit,
     onKeyword: (String) -> Unit, onLoadMore: () -> Unit,
     onOpenFeature: (SettingSearchEntry) -> Unit = {},
+    recommended: List<MusicTrack> = emptyList(), landingCharts: List<MusicCollection> = emptyList(),
+    onCatalog: (MusicTrack) -> Unit = {},
 ) {
     var clearHistoryConfirmation by remember { mutableStateOf(false) }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(contentPadding),
@@ -2394,8 +2467,17 @@ internal fun SearchOverlay(
             }
         }
         item(key = "search-types") {
-            AppSegmentedControl(items = SearchKind.entries.map { it to it.label },
-                selected = kind, onSelected = onKind)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(SearchKind.entries) { filter ->
+                    val selected = filter == kind
+                    Box(Modifier.clip(CircleShape)
+                        .background(if (selected) LocalGlassColors.current.accent else LocalGlassColors.current.container)
+                        .clickable { onKind(filter) }.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                        Text(filter.label, color = if (selected) Color.White else LocalGlassColors.current.content,
+                            style = AppTypography.subheadline)
+                    }
+                }
+            }
         }
         if (kind == SearchKind.FEATURES) {
             val matches = searchSettings(query)
@@ -2413,69 +2495,91 @@ internal fun SearchOverlay(
             val showHistory = user.settings.searchHistory
             val hot = if (showHot) hotWords.items.distinct() else emptyList()
             val history = if (showHistory) user.searches.toList() else emptyList()
-            if (showHot || showHistory) {
-                // Use the existing theme-dispatched typography, rows and buttons in both
-                // columns. Lazy rows keep long lists cheap and share one scroll position.
-                item(key = "search-overview-header") {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (showHot) Column(Modifier.weight(1f)) {
-                            Text("平台热搜", style = AppTypography.headline)
-                            Text(platform.title, style = AppTypography.caption1,
-                                color = LocalGlassColors.current.secondaryContent)
-                            if (hotWords.note.isNotBlank()) Text(hotWords.note,
-                                style = AppTypography.caption1, color = LocalGlassColors.current.secondaryContent)
-                            else if (hot.isEmpty()) Text("暂无平台热搜",
-                                style = AppTypography.caption1, color = LocalGlassColors.current.secondaryContent)
+            if (showHistory) {
+                item(key = "search-history") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("最近搜索", Modifier.weight(1f), style = AppTypography.headline)
+                            if (history.isNotEmpty()) AppIconButton(
+                                onClick = { clearHistoryConfirmation = true }, size = 32.dp) {
+                                AppIcon("trash", "清空搜索历史", size = 18.dp)
+                            }
                         }
-                        if (showHistory) Column(Modifier.weight(1f)) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("最近搜索", modifier = Modifier.weight(1f), style = AppTypography.headline)
-                                if (history.isNotEmpty()) AppIconButton(
-                                    onClick = { clearHistoryConfirmation = true }, size = 32.dp) {
-                                    AppIcon("trash", "清空搜索历史", size = 18.dp)
+                        if (history.isEmpty()) InfoNote("暂无最近搜索")
+                        else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            history.forEach { word ->
+                                Box(Modifier.clip(CircleShape)
+                                    .background(LocalGlassColors.current.container)
+                                    .combinedClickable(onClick = { onKeyword(word) },
+                                        onLongClick = { user.removeSearch(word) }, onLongClickLabel = "删除搜索记录")
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                    Text(word, style = AppTypography.subheadline, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
-                            if (history.isEmpty()) Text("暂无最近搜索",
-                                style = AppTypography.caption1, color = LocalGlassColors.current.secondaryContent)
                         }
                     }
                 }
-                items(count = maxOf(hot.size, history.size), key = { index -> "search-overview:$index" }) { index ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (showHot) Box(Modifier.weight(1f)) {
-                            hot.getOrNull(index)?.let { word ->
-                                AppListRow(word, modifier = appStandaloneRowBackground(),
-                                    showTopSeparator = false, showDisclosure = false,
-                                    onClick = { onKeyword(word) })
+            }
+            if (recommended.isNotEmpty()) {
+                item(key = "search-recommendations") {
+                    SectionHeader("猜你喜欢", "来自当前平台的每日推荐")
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(recommended.take(24).chunked(3)) { group ->
+                            Column(Modifier.width(242.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                group.forEach { track ->
+                                    SongRow(track, user, onSong, favorite = false, allowDownload = false)
+                                }
                             }
                         }
-                        if (showHistory) Box(Modifier.weight(1f)) {
-                            history.getOrNull(index)?.let { word ->
-                                AppListRow(word, modifier = appStandaloneRowBackground(),
-                                    showTopSeparator = false, showDisclosure = false,
-                                    trailing = {
-                                        AppIconButton(onClick = { user.removeSearch(word) },
-                                            size = 44.dp, sampleBackdrop = false) {
-                                            AppIcon("xmark", "删除搜索记录 $word", size = 16.dp)
-                                        }
-                                    }, onClick = { onKeyword(word) })
+                    }
+                }
+            }
+            if (showHot) item(key = "search-hot") {
+                SectionHeader("平台热搜", platform.title)
+                if (hot.isEmpty()) InfoNote(hotWords.note.ifBlank { "暂无平台热搜" })
+                else LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(hot.chunked(6)) { group ->
+                        AppGroupedList(Modifier.width(210.dp)) {
+                            group.forEach { word ->
+                                AppListRow(word, showDisclosure = false, onClick = { onKeyword(word) })
+                            }
+                        }
+                    }
+                }
+            }
+            if (landingCharts.isNotEmpty()) item(key = "search-charts") {
+                SectionHeader("音乐榜单", platform.title)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(landingCharts.take(30).chunked(3)) { group ->
+                        Column(Modifier.width(240.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            group.forEach { card ->
+                                AppListRow(card.name, subtitle = card.subtitle.ifBlank { card.platform.title },
+                                    modifier = appStandaloneRowBackground(), showTopSeparator = false,
+                                    leading = { CollectionArtwork(card, Modifier.size(46.dp)) },
+                                    onClick = { onOpenPlaylist(card) })
                             }
                         }
                     }
                 }
             }
         } else {
-            val page = if (kind == SearchKind.MUSIC) results else null
+            val page = if (kind.trackResults) results else null
             val listPage = if (kind == SearchKind.PLAYLIST) playlists else null
             if (loading) item(key = "search-busy") { InfoNote("正在搜索…") }
             if (page?.note?.isNotBlank() == true) item(key = "search-note") { InfoNote(page.note) }
             if (listPage?.note?.isNotBlank() == true) item(key = "playlist-note") { InfoNote(listPage.note) }
-            if (kind == SearchKind.MUSIC) {
+            if (kind.trackResults) {
                 if (results.items.isNotEmpty()) item(key = "search-result-title") {
-                    SectionHeader("歌曲搜索结果", "已加载 ${results.items.size} 首 · 第 ${results.page} 页")
+                    SectionHeader("${kind.label}搜索结果", "已加载 ${results.items.size} 项 · 第 ${results.page} 页")
                 }
                 items(results.items.distinctBy { "${it.platform.key}:${it.id}" }, key = { "song:${it.platform.key}:${it.id}" }, contentType = { "song" }) { track ->
-                    SongRow(track, user, onSong, showAlbum = true, searchResult = true)
+                    if (kind == SearchKind.ALBUM || kind == SearchKind.ARTIST)
+                        AppListRow(track.title, subtitle = track.artist.ifBlank { track.platform.title },
+                            modifier = appStandaloneRowBackground(), showTopSeparator = false,
+                            leading = { Artwork(track.cover, track.platform, track.title, Modifier.size(48.dp)) },
+                            onClick = { onCatalog(track) })
+                    else SongRow(track, user, onSong, showAlbum = true, searchResult = true)
                 }
             } else {
                 if (playlists.items.isNotEmpty()) item(key = "playlist-result-title") {
@@ -2498,9 +2602,9 @@ internal fun SearchOverlay(
                 if (playlists.items.isEmpty() && !loading && playlists.note.isBlank())
                     item(key = "empty-playlist-results") { InfoNote("没有找到匹配歌单，请检查关键词或切换平台") }
             }
-            if (kind == SearchKind.MUSIC && results.items.isEmpty() && !loading && results.note.isBlank())
+            if (kind.trackResults && results.items.isEmpty() && !loading && results.note.isBlank())
                 item(key = "empty-song-results") { InfoNote("没有找到匹配歌曲，请检查关键词或切换平台") }
-            val more = if (kind == SearchKind.MUSIC) results.hasMore else playlists.hasMore
+            val more = if (kind.trackResults) results.hasMore else playlists.hasMore
             if (more) item(key = "load-more") {
                 AppButton(modifier = Modifier.fillMaxWidth(), onClick = onLoadMore) {
                     Text(if (loadingMore) "正在加载下一页…" else "加载更多结果")

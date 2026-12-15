@@ -562,14 +562,15 @@ fun Modifier.navigationLensSourceBackground(
         blur(lerp(8f, 2f, blurProgress).dp.toPx())
         val contactShape = shape() as? LiquidContactShape
         if (contactShape != null && opticalCenter != null) {
-            navigationContainerLens(contactShape, opticalCenter(), 24.dp.toPx() * press, 28.dp.toPx() * press,
-                chromaticAberration = appearance.chromaticAberration)
+            navigationContainerLens(contactShape, opticalCenter(), 24.dp.toPx() * press, 28.dp.toPx() * press * appearance.refractionMultiplier.coerceIn(0f, 1.5f),
+                chromaticAberration = appearance.chromaticAberration, dispersionMultiplier = appearance.dispersionMultiplier)
         } else {
             lens(
                 24.dp.toPx() * press,
-                28.dp.toPx() * press,
+                28.dp.toPx() * press * appearance.refractionMultiplier.coerceIn(0f, 1.5f),
                 depthEffect = press > 0.01f,
                 chromaticAberration = appearance.chromaticAberration,
+                dispersionMultiplier = appearance.dispersionMultiplier,
             )
         }
         if (innerShadows != null && Build.VERSION.SDK_INT < 36) {
@@ -787,7 +788,7 @@ internal fun Modifier.navigationGlassBackgroundResolved(
                     navigationGlassGeometryProfile(extent, material).also { cachedGeometry = it; geometryExtent = extent }
                 } else requireNotNull(cachedGeometry)
                 val height = if (refractionHeight.value.isFinite()) refractionHeight.toPx() else geometry.innerHeight * density
-                val amount = if (refractionAmount.value.isFinite()) refractionAmount.toPx() else geometry.innerAmount * density
+                val amount = (if (refractionAmount.value.isFinite()) refractionAmount.toPx() else geometry.innerAmount * density) * appearance.refractionMultiplier.coerceIn(0f, 1.5f)
                 val nativeOptics = !refractionHeight.value.isFinite() && !refractionAmount.value.isFinite()
                 val contactShape = surfaceShape as? LiquidContactShape
                 val pressGlow = if (canFusePressOverlay && storage != null && storage.nativeGlassHardwareRendering &&
@@ -813,7 +814,7 @@ internal fun Modifier.navigationGlassBackgroundResolved(
                     nativeNavigationGlassFilter(
                         geometry, isDark,
                         blurRadius = (if (blurRadius.value.isFinite()) blurRadius.toPx() else geometry.blurRadius * density) * appearance.blurMultiplier.coerceIn(1f, 2.4f),
-                        refractionEnabled = appearance.usesRefraction,
+                        refractionEnabled = appearance.usesRefraction && appearance.refractionMultiplier > 0f,
                         clear = material == NavigationGlassMaterial.Clear,
                         field = nativeField,
                         completion = completion,
@@ -827,8 +828,8 @@ internal fun Modifier.navigationGlassBackgroundResolved(
                         if (appearance.usesRefraction && height > 0f && amount > 0f) {
                             if (contactShape != null && opticalCenter != null) {
                                 navigationContainerLens(contactShape, opticalCenter(), height, amount,
-                                    chromaticAberration = appearance.chromaticAberration)
-                            } else lens(height, amount, depthEffect = true, chromaticAberration = appearance.chromaticAberration)
+                                    chromaticAberration = appearance.chromaticAberration, dispersionMultiplier = appearance.dispersionMultiplier)
+                            } else lens(height, amount, depthEffect = true, chromaticAberration = appearance.chromaticAberration, dispersionMultiplier = appearance.dispersionMultiplier)
                         }
                     }
                     if (completion != null) nativeControlGlassImpl(isDark, materialPaintAlpha,

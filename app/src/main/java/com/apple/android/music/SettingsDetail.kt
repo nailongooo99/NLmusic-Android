@@ -354,7 +354,7 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
         item {
             AppGroupedList {
                 AppListRow("软件名称", detail = "NLmusic", showTopSeparator = false)
-                AppListRow("软件版本", detail = version, onClick = {
+                AppListRow("软件版本", detail = version, showDisclosure = false, onClick = {
                     val now = android.os.SystemClock.elapsedRealtime()
                     versionTapCount = if (now-lastVersionTap > 1800L) 1 else versionTapCount + 1
                     lastVersionTap = now

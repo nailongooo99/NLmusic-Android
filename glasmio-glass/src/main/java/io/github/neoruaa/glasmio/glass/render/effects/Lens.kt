@@ -19,6 +19,7 @@ fun BackdropEffectScope.lens(
     outerRefractionHeight: Float = 0f,
     outerRefractionAmount: Float = 0f,
     refractionOpacity: Float = .6f,
+    dispersionMultiplier: Float = 1f,
 ) {
     if (refractionHeight <= 0f || refractionAmount <= 0f || size.minDimension <= 0f) return
     val shader = obtainRuntimeShader("Glasmio.SDF.Refraction", GlassRefractionShader)
@@ -32,7 +33,7 @@ fun BackdropEffectScope.lens(
     shader.setFloatUniform("refractionOpacity", refractionOpacity.coerceIn(0f, 1f))
     shader.setFloatUniform("refractionEdgeWidth", density)
     shader.setFloatUniform("depthEffect", if (depthEffect) 1f else 0f)
-    shader.setFloatUniform("chromatic", if (chromaticAberration) 1f else 0f)
+    shader.setFloatUniform("chromatic", if (chromaticAberration) dispersionMultiplier.coerceIn(0f, 1.5f) else 0f)
     effect(RenderEffect.createRuntimeShaderEffect(shader.asAndroidRuntimeShader(), "content").asComposeRenderEffect())
 }
 
@@ -57,10 +58,10 @@ half4 main(float2 coordinate) {
     float innerDistance = nativeGlassDisplacement(sd, 1.0 / max(height, 0.001), -amount);
     float2 displacement = field.yz * innerDistance;
     half4 result = nativeGlassSample(coordinate + displacement, 0.0);
-    if (chromatic > 0.5) {
+    if (chromatic > 0.0) {
         // The legacy caller-controlled vector is not an inferred UIKit uniform default.
         result = nativeGlassAberrate(coordinate + displacement,
-            customGlassChromaticVector(displacement, p - size * 0.5, size * 0.5), 0.0);
+            customGlassChromaticVector(displacement, p - size * 0.5, size * 0.5) * chromatic, 0.0);
     }
     if (outerHeight > 0.0 && outerAmount != 0.0 && refractionOpacity > 0.0) {
         float outerDistance = nativeGlassDisplacement(sd, 1.0 / outerHeight, outerAmount);

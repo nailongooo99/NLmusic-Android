@@ -430,7 +430,7 @@ class GlassMorphRenderer(
             navigationGlassGeometryProfile(bounds.size.minDimension / scope.density, materialPreset)
         else navigationGlassMorphProfile(bounds.size.minDimension / scope.density, sourceFilterMaterial, materialPreset, sourceFilterProgress)
         val lensHeight = if (refractionHeight.value.isFinite()) with(scope) { refractionHeight.toPx() } else geometry.innerHeight * scope.density
-        val lensAmount = if (refractionAmount.value.isFinite()) with(scope) { refractionAmount.toPx() } else geometry.innerAmount * scope.density
+        val lensAmount = (if (refractionAmount.value.isFinite()) with(scope) { refractionAmount.toPx() } else geometry.innerAmount * scope.density) * appearance.refractionMultiplier.coerceIn(0f, 1.5f)
         val nativeBackgroundEffect = if (nativeBackgroundFilter) {
             val transformScale = minOf(sampleScale.x, sampleScale.y)
             nativeFilterScope.configure(this, shape,
@@ -444,7 +444,7 @@ class GlassMorphRenderer(
                     isDark = isDark,
                     darkFraction = presentationDarkFraction,
                     blurRadius = with(scope) { sourceEffectRadius.toPx() } * transformScale * renderScale,
-                    refractionEnabled = appearance.usesRefraction && (!customOptics || additionalOptics),
+                    refractionEnabled = appearance.usesRefraction && appearance.refractionMultiplier > 0f && (!customOptics || additionalOptics),
                     clear = sourceFilterProgress == null && materialPreset == NavigationGlassMaterial.Clear,
                     sourceOrigin = effectOrigin,
                     sourceSize = Size(viewport.width * renderScale, viewport.height * renderScale),
@@ -499,7 +499,7 @@ class GlassMorphRenderer(
         }
         // Keep the A texture barrier; eligible menus evaluate B in final completion.
         // Capability stays present at zero amount, without initializing the unused B builder.
-        val fuseTransitionRefraction = appearance.chromaticAberration && completeNativeMaterial && nativeBackgroundFilter && customOptics &&
+        val fuseTransitionRefraction = appearance.dispersionMultiplier == 1f && appearance.chromaticAberration && completeNativeMaterial && nativeBackgroundFilter && customOptics &&
             appearance.usesRefraction && menuField != null && cornerRadii != null && filterField != null &&
             drawContext.canvas.nativeCanvas.isHardwareAccelerated && !nativeFilterScope.colorManagedNativeGlass
         val shader: RuntimeShader? = if (!fuseTransitionRefraction && (!nativeBackgroundFilter || customOptics))
@@ -546,7 +546,7 @@ class GlassMorphRenderer(
             shader.setFloatUniform("outerAmount", if (customOptics) 0f else geometry.outerAmount * scope.density * renderScale)
             shader.setFloatUniform("refractionOpacity", .6f)
             shader.setFloatUniform("refractionEdgeWidth", scope.density * renderScale)
-            shader.setFloatUniform("chromatic", if (customOptics && appearance.chromaticAberration) 1f else 0f)
+            shader.setFloatUniform("chromatic", if (customOptics && appearance.chromaticAberration) appearance.dispersionMultiplier.coerceIn(0f, 1.5f) else 0f)
             RenderEffect.createRuntimeShaderEffect(shader, "content")
         } else null
         val liftProgress = shadowLiftProgress.coerceIn(0f, 1f)
@@ -1108,8 +1108,8 @@ half4 main(float2 coord) {
     float2 grad = liquid.yz;
     float2 refracted = coord + d * grad;
     half4 result = sampleContent(refracted);
-    if (chromatic > 0.5) result = nativeGlassAberrate(refracted,
-        customGlassChromaticVector(d * grad, p, halfSize), 0.0);
+    if (chromatic > 0.0) result = nativeGlassAberrate(refracted,
+        customGlassChromaticVector(d * grad, p, halfSize) * chromatic, 0.0);
     if (outerHeight > 0.0 && outerAmount != 0.0 && refractionOpacity > 0.0) {
         float outerDistance = nativeGlassDisplacement(sd, 1.0 / outerHeight, outerAmount);
         half4 outer = sampleContent(coord + outerDistance * grad);

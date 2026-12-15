@@ -393,14 +393,16 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
 
     // MediaPlaybackService is the sole progress publisher, including in the background.
     // Activity recomposition must never launch an independent media polling loop.
-    LaunchedEffect(player, user, user.dataLoaded, introCompleted) {
-        // Avoid reading an empty list before UserData has restored previous sessions.
-        if (user.dataLoaded && introCompleted) {
+    var startupTrackRestored by remember(player, user) { mutableStateOf(false) }
+    LaunchedEffect(player, user, user.dataLoaded, introCompleted, updater.gate, MusicRuntime.isForeground) {
+        // Only restore after the version gate permits playback and the app is foregrounded.
+        if (!startupTrackRestored && user.dataLoaded && introCompleted && updater.gate is VersionGate.Ready && MusicRuntime.isForeground) {
             delay(180L)
             InteractionNetworkGate.awaitIdle()
             MusicRuntime.refreshCloudAtStartup(context)
             runCatching { player.restoreLastTrack(user.recent.firstOrNull()) }
             .onFailure { android.util.Log.e("NailongMusic", "Track restore failed", it) }
+            startupTrackRestored = true
         }
     }
     LaunchedEffect(user, user.settings.desktop, introCompleted) {
@@ -575,6 +577,8 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
                     liquidGlassEnabled = liquidGlassEnabled,
                     reduceTransparency = !liquidGlassEnabled,
                     chromaticAberration = user.settings.glassChromaticAberration,
+                    dispersionMultiplier = DebugRender.dispersionPercent / 100f,
+                    refractionMultiplier = DebugRender.refractionPercent / 100f,
                     // Level 0 is the upstream Glasmio look, with unchanged shader parameters.
                     blurMultiplier = 1f + (DebugRender.glassClarity.takeIf { it >= 0 } ?: user.settings.glassClarityLevel).coerceIn(0, 4) * 0.35f,
                 ),
@@ -1075,9 +1079,13 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         if (searchKind == SearchKind.FEATURES) searchRequestGate.contentReady = true
         if (!searchBusy) return@LaunchedEffect
         try {
+            val requestedKind = searchKind
+            val requestedPlatform = platform
+            val requestedAll = searchAllPlatforms
             delay(480)
-            if (searchKind == SearchKind.MUSIC) searchResults = if (searchAllPlatforms)
-                MusicApi.searchAll(term) else MusicApi.search(platform, term)
+            if (requestedKind.trackResults) searchResults = if (requestedAll)
+                MusicCatalogAdapters.searchCategoryAll(term, 1, requestedKind)
+                else MusicCatalogAdapters.searchCategory(requestedPlatform, term, 1, requestedKind)
             else searchPlaylists = if (searchAllPlatforms) MusicApi.searchAllPlaylists(term)
                 else MusicApi.searchPlaylists(platform, term)
             searchRequestGate.contentReady = true
@@ -1089,6 +1097,18 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         if (searchGate.ready && searchActive && MusicRuntime.isForeground && user.settings.hotSearch)
             hotWords = MusicApi.hotWords(platform)
     }
+    LaunchedEffect(searchActive, searchQuery.text.isBlank(), searchGate.ready, dailyAccountKey, platform,
+        MusicRuntime.isForeground) {
+        if (!searchActive || searchQuery.text.isNotBlank() || !searchGate.ready || !MusicRuntime.isForeground) return@LaunchedEffect
+        kotlinx.coroutines.coroutineScope {
+            launch { charts = MusicApi.charts(platform) }
+            if (!dailyLoaded) launch {
+                daily = MusicApi.dailyRecommendations(dailyPlatform, accountCookie = dailyCookie, qishuiMode = dailyQishuiMode)
+                dailyLoaded = !daily.failed
+                dailyLoadedAccountKey = dailyAccountKey
+            }
+        }
+    }
     val onSearchMore: () -> Unit = {
         if (searchKind != SearchKind.FEATURES && !loadingMore && !searchBusy && searchQuery.text.isNotBlank()) {
             val expectedPlatform = platform
@@ -1099,9 +1119,11 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             loadingMore = true
             playScope.launch {
                 try {
-                    if (expectedKind == SearchKind.MUSIC) {
+                    if (expectedKind.trackResults) {
                         val original = searchResults
-                        val next = if (all) MusicApi.searchAll(expectedTerm, original.page + 1) else MusicApi.search(expectedPlatform, expectedTerm, original.page + 1)
+                        val nextPage = original.page + 1
+                        val next = if (all) MusicCatalogAdapters.searchCategoryAll(expectedTerm, nextPage, expectedKind)
+                        else MusicCatalogAdapters.searchCategory(expectedPlatform, expectedTerm, nextPage, expectedKind)
                         if (generation == searchGeneration && all == searchAllPlatforms && platform == expectedPlatform && searchKind == expectedKind &&
                             searchQuery.text.trim() == expectedTerm && searchResults === original) {
                             searchResults = original.appendPage(next) { "${it.platform.key}:${it.id}" }
@@ -1228,7 +1250,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     }
     val backPage: () -> Unit = {
         when {
-            collection != null && searchReturns.isNotEmpty() -> {
+            (collection != null || secondary == "artist" || secondary == "album" && !albumReturnToArtist) &&
+                searchReturns.isNotEmpty() -> {
                 val previous = searchReturns.removeAt(searchReturns.lastIndex)
                 tab = previous.parent.tab
                 secondary = previous.parent.secondary
@@ -1418,10 +1441,21 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                 results = searchResults,
                 playlists = searchPlaylists,
                 hotWords = hotWords,
+                recommended = daily.items,
+                landingCharts = charts.items,
                 loading = searchBusy,
                 loadingMore = loadingMore,
                 user = user,
                 contentPadding = padding,
+                onCatalog = { hit ->
+                    val previous = SearchPlaylistReturn(musicDestination(tab, secondary, collection), searchQuery,
+                        searchKind, platform, searchAllPlatforms)
+                    if (searchKind == SearchKind.ALBUM) {
+                        hit.albumReference()?.let { openBrushAlbum(it); searchReturns.add(previous) }
+                    } else if (searchKind == SearchKind.ARTIST) {
+                        artistReferences(hit).firstOrNull()?.let { openArtist(hit, it); searchReturns.add(previous) }
+                    }
+                },
                 onSong = { track ->
                         if (player.playing && player.track?.let { it.platform == track.platform && it.id == track.id } == false) {
                             player.queueSearchNext(track)
@@ -1636,6 +1670,9 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                             }
                         },
                     ) { padding ->
+                        if (screen.collection == null && screen.secondary == null &&
+                            screen.tab in setOf("home", "mine", "settings"))
+                            PrimaryPageBackground(user.settings, Modifier.matchParentSize())
                         CompositionLocalProvider(LocalSettingSearchFocus provides focus) {
                         val showSkeleton = active && when {
                             screen.collection != null || screen.secondary == null &&
@@ -1653,7 +1690,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 homeTitleAlpha = { launchHandoff.floatValue })
                         } else when {
                             screen.collection != null -> CollectionScreen(screen.title, requireNotNull(screenTracks), detailState, padding, collapse,
-                                onSong = onSong, user = user,
+                                onSong = onSong, user = user, player = player,
                                 onSortedSong = { song, sorted, sort, allowMore ->
                                     player.setQueue(sorted)
                                     onSong(song)

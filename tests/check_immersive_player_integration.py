@@ -22,7 +22,7 @@ checks = {
      f"val {k}: Boolean = true" in model and f'boolPreference("{k}", true)' in model
      and f'.putBoolean("{k}", next.{k})' in model and f'copy({k} = it)' in settings for k in keys),
  "cover always enabled, old stored preference ignored": 'val immersivePlayer:' not in model
-     and '.remove("immersivePlayer")' in model and 'checked = true, onCheckedChange = {}, isEnabled = false' in settings,
+     and '.remove("immersivePlayer")' in model and 'searchTitle = "沉浸式封面播放器"' not in settings,
  "no obsolete cover / seek / comment UI path": all(x not in full+screen+overlays+brush for x in
      ["PlayerHeader(", "PlayerPaneBody(", "PlayerSeekControls(", "PlayerControls(", "PlayerSourceSpeedRow(",
       "ImmersiveCommentsDialog(", "切换为经典播放器", "BrushImmersiveBackdrop(", "封面卡片"]),

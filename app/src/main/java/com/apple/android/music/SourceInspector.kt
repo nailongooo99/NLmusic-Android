@@ -112,7 +112,7 @@ private object SourceInspection {
         kotlinx.coroutines.flow.StateFlow<ScanSnapshot> {
         val id = fingerprint(context, song, user)
         val now = android.os.SystemClock.elapsedRealtime()
-        if (!force && key == id && now - startedAt < 90_000 && (job?.isActive == true || snapshot.value.complete)) return snapshot
+        if (!force && key == id && (job?.isActive == true || (snapshot.value.complete && now - startedAt < 30 * 60_000L))) return snapshot
         job?.cancel()
         key = id
         startedAt = now

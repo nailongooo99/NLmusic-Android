@@ -1,6 +1,10 @@
 package com.apple.android.music
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.neoruaa.glasmio.core.LocalGlassColors
 import androidx.compose.runtime.*
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
@@ -95,7 +99,13 @@ internal fun ThemeColorDialog(user: UserData, onDismiss: () -> Unit) {
             if (!monet) {
                 ThemeColors.presets.forEach { name ->
                     AppListRow(name, detail = if (preset == name) "已选择" else "",
-                        onClick = { preset = name })
+                        onClick = { preset = name }, trailing = {
+                            val preview = ThemeColors.preset(current.copy(themeColor = name, customAccent = hex))
+                                ?: Color(0xFFF9F9FA)
+                            Box(Modifier.size(32.dp, 22.dp)
+                                .background(preview, RoundedCornerShape(6.dp))
+                                .border(1.dp, LocalGlassColors.current.secondaryContent.copy(alpha = .30f), RoundedCornerShape(6.dp)))
+                        })
                 }
             }
             AppSwitchPreference(title = { Text("启用 Monet 颜色") }, checked = monet,

@@ -7,6 +7,11 @@ import android.net.ConnectivityManager
 import android.os.Process
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import io.github.neoruaa.glasmio.core.LocalGlassColors
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.Text
@@ -122,25 +127,52 @@ internal fun NetworkUsageScreen(state: LazyListState, padding: PaddingValues, co
             }
         }
         if (loading) item { LoadingNote("正在读取系统流量统计…") }
-        else if (applied != null) item {
-            AppGroupedList {
-                AppListRow("本机实时累计（全部网络）", detail = liveTotal?.takeIf { it.observed }?.let {
-                    Formatter.formatFileSize(context, it.rx + it.tx)
-                } ?: "等待采样")
-                liveTotal?.takeIf { it.observed }?.let {
-                    AppListRow("实时接收", detail = Formatter.formatFileSize(context, it.rx))
-                    AppListRow("实时发送", detail = Formatter.formatFileSize(context, it.tx))
-                }
-                for ((label, value) in listOf("Wi-Fi · 系统历史" to wifi, "移动数据 · 系统历史" to mobile)) {
-                    AppListRow(label, detail = value?.let { Formatter.formatFileSize(context, it.total) } ?: "不可读取")
-                    if (value != null) {
-                        AppListRow("接收", detail = Formatter.formatFileSize(context, value.rx))
-                        AppListRow("发送", detail = Formatter.formatFileSize(context, value.tx))
-                    }
-                }
+        else if (applied != null) {
+            item(key = "traffic-all") {
+                TrafficGroup("本机实时累计（全部网络）", "应用 UID · 本地增量",
+                    liveTotal?.takeIf { it.observed }?.let { Traffic(it.rx, it.tx) }, "等待采样")
+            }
+            item(key = "traffic-wifi") {
+                TrafficGroup("Wi-Fi", "系统历史统计", wifi, "不可读取")
+            }
+            item(key = "traffic-mobile") {
+                TrafficGroup("移动数据", "系统历史统计", mobile, "不可读取")
             }
         } else item { InfoNote("请选择有效日期区间后查询") }
         item { AppButton(onClick = { apply() }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) { Text("刷新统计") } }
         item { InfoNote("仅统计本应用 UID 的系统网络用量（包含前后台发送与接收）。系统保留周期、统计分桶、VPN 和厂商限制会影响历史完整性；不可读取不会显示为 0。实时累计从本版本首次有效采样起记录全部网络的 UID 增量，跨日间隔归入后一日；不与系统历史重复相加，不能追溯旧版本数据。") }
+    }
+}
+
+@Composable
+private fun TrafficGroup(title: String, subtitle: String, value: Traffic?, unavailable: String) {
+    val context = LocalContext.current
+    val colors = LocalGlassColors.current
+    val rxColor = colors.accent
+    val txColor = Color(0xFFDB974D)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        AppPreferenceGroupTitle(title)
+        AppGroupedList {
+            AppListRow("总流量", subtitle = subtitle,
+                detail = value?.let { Formatter.formatFileSize(context, it.total) } ?: unavailable,
+                showTopSeparator = false)
+            if (value != null) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val rxFraction = if (value.total > 0) value.rx.toDouble() / value.total else 0.0
+                    Row(Modifier.fillMaxWidth().height(9.dp).clip(RoundedCornerShape(5.dp))
+                        .background(colors.secondaryContent.copy(alpha = .12f))) {
+                        if (rxFraction > 0) Box(Modifier.weight(rxFraction.toFloat()).fillMaxHeight().background(rxColor))
+                        if (value.total > 0 && rxFraction < 1) Box(Modifier.weight((1 - rxFraction).toFloat()).fillMaxHeight().background(txColor))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("下载 / 接收", color = rxColor, style = AppTypography.caption1)
+                        Text("上传 / 发送", color = txColor, style = AppTypography.caption1)
+                    }
+                }
+                AppListRow("接收", detail = Formatter.formatFileSize(context, value.rx))
+                AppListRow("发送", detail = Formatter.formatFileSize(context, value.tx))
+            }
+        }
     }
 }

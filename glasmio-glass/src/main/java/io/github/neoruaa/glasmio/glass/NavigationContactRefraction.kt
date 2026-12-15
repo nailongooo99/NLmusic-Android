@@ -102,6 +102,7 @@ internal fun BackdropEffectScope.navigationContainerLens(
     outerRefractionAmount: Float = 0f,
     refractionOpacity: Float = .6f,
     chromaticAberration: Boolean = true,
+    dispersionMultiplier: Float = 1f,
 ) {
     if (!isRuntimeShaderSupported()) return
     if (refractionHeight <= 0f || refractionAmount <= 0f) return
@@ -125,7 +126,7 @@ internal fun BackdropEffectScope.navigationContainerLens(
         setFloatUniform("outerAmount", outerRefractionAmount.coerceAtLeast(0f))
         setFloatUniform("refractionOpacity", refractionOpacity.coerceIn(0f, 1f))
         setFloatUniform("refractionEdgeWidth", density)
-        setFloatUniform("chromatic", if (chromaticAberration) 1f else 0f)
+        setFloatUniform("chromatic", if (chromaticAberration) dispersionMultiplier.coerceIn(0f, 1.5f) else 0f)
     }
 }
 
@@ -157,8 +158,8 @@ half4 main(float2 coord) {
     float2 gradient = field.yz;
     float2 refracted = coord + d * gradient;
     half4 result = nativeGlassSample(refracted, 0.0);
-    if (chromatic > 0.5) result = nativeGlassAberrate(refracted,
-        customGlassChromaticVector(d * gradient, depth, size * 0.5), 0.0);
+    if (chromatic > 0.0) result = nativeGlassAberrate(refracted,
+        customGlassChromaticVector(d * gradient, depth, size * 0.5) * chromatic, 0.0);
     if (outerHeight > 0.0 && outerAmount != 0.0 && refractionOpacity > 0.0) {
         float outerDistance = nativeGlassDisplacement(distance, 1.0 / outerHeight, outerAmount);
         half4 outer = nativeGlassSample(coord + outerDistance * gradient, 0.0);

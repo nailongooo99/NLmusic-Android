@@ -1,3 +1,21 @@
+# NLmusic 3.4 · Release31 源码候选
+
+**软件所有代码由 ChatGPT 辅助生成。**
+
+## 固定必看提示词
+
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
+
+本候选基于 Release30，保留应用标识、Android 13 最低要求、原版本号与签名 R8 Full 构建。离线测试通过，但 Android 编译受 Gradle 下载 DNS 错误阻断，尚非经真机验证的正式版本。
+
+- [本轮 20 项需求交付、限制和发行步骤](docs/NLMUSIC_RELEASE31_DELIVERY.zh-CN.md)
+- [实际测试日志](RELEASE31_TEST_LOG.txt)
+- [变更文件清单](RELEASE31_CHANGED_FILES.txt)
+
+Git 提交：`feat: 完善横屏沉浸式播放、音源预检、主题与调试设置、搜索及歌单CD唱片架`
+
+---
+
 # NLmusic 3.4 · Release29 源码候选
 
 ## 固定必看提示词
