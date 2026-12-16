@@ -28,7 +28,9 @@ checks = {
     "durable COUI guard before enabling": "GlassStartupGuard.arm(couiGuardStore(context))" in main and "recoverCouiSession(applicationContext)" in main and ".remove(GlassStartupGuard.PENDING).commit()" in guard,
     "five-second foreground retry / circuit breaker": "while (eligible())" in main and "delay(CouiRecoveryPolicy.RETRY_DELAY_MS)" in main and "couiRetryBlocked" in main and "resetCouiRecoveryBudget" in model,
     "preference not overridden in compatibility mode": "checked = s.couiBlurEnabled," in ui and "手动重试 COUI 模糊效果" in ui,
-    "same immutable recent/favorite snapshots for keys and rows": all(x in ui for x in ["val recentItems = sortPlaylist(user.recent.toList()", "val favoriteItems = sortPlaylist(user.favorites.toList()", "items(recentItems,", "items(favoriteItems,"]) and "items(user.recent," not in ui and "items(user.favorites," not in ui,
+    "same immutable recent/favorite snapshots for keys and rows": all(x in ui for x in ["val recentItems = sortPlaylist(user.recent.toList()", "items(recentItems,", "items(favoriteItems,"]) and re.search(r"val\s+favoriteSnapshot\s*=\s*user\.favorites\.toList\(\)", ui) is not None
+        and re.search(r"val\s+favoriteItems\s*=\s*sortPlaylist\(\s*sortPlaylist\(\s*favoriteSnapshot\s*,", ui) is not None
+        and "items(user.recent," not in ui and "items(user.favorites," not in ui,
     "atomic recent publication": "Snapshot.withMutableSnapshot {\n            recent.clear()" in model,
     "coverflow stale index guarded": "latestItems.getOrNull(index)?.let(itemKey)" in ui and "latestItems.getOrNull(index) ?: return@HorizontalPager" in ui and "pageCount = { latestItems.size }" in ui,
     "lyrics active index guarded": "val lyricItems = remember(lines) { lines.toList() }" in full and "val activeLine = lyricItems.getOrNull(active)" in full and "val activeStart = lyricItems.getOrNull(active)" in full,
