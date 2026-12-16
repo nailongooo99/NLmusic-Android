@@ -371,6 +371,9 @@ internal fun Artwork(
         if (image != null) {
             Image(image, contentDescription = fallback,
                 contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        } else if (platform == Platform.BILIBILI && url.isBlank() && fallback == Platform.BILIBILI.title && track == null) {
+            Image(androidx.compose.ui.res.painterResource(R.drawable.nlmusic_platform_bilibili),
+                contentDescription = fallback, modifier = Modifier.fillMaxSize(.85f))
         } else if (platform == Platform.QISHUI && url.isBlank() && fallback == Platform.QISHUI.title && track == null) {
             Image(androidx.compose.ui.res.painterResource(R.drawable.nlmusic_platform_soda),
                 contentDescription = fallback, modifier = Modifier.fillMaxSize(.78f),
@@ -763,7 +766,15 @@ private fun CollectionArtwork(card: MusicCollection, modifier: Modifier) {
         colorOsSurfaceShape(CardDefaults.CornerRadius, COUIRoundCorner.Normal.Weight)
     else com.kyant.capsule.ContinuousRoundedRectangle(io.github.neoruaa.glasmio.core.LocalGlassDimensions.current.regularCornerRadius)
     Box(modifier.clip(cardShape)) {
-        Artwork(card.cover, card.platform, card.name, Modifier.matchParentSize(), edgeToEdge = true)
+        if (card.kind == CollectionKind.BOARD && card.cover.isBlank() &&
+            card.platform in setOf(Platform.KUWO, Platform.MIGU)) {
+            Box(Modifier.matchParentSize().background(platformAccent(card.platform)), contentAlignment = Alignment.Center) {
+                Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    AppIcon("chart.bar.xaxis", null, tint = Color.White, size = 24.dp)
+                    Text(card.name, color = Color.White, style = AppTypography.headline, maxLines = 2)
+                }
+            }
+        } else Artwork(card.cover, card.platform, card.name, Modifier.matchParentSize(), edgeToEdge = true)
         card.playCount?.takeIf { it >= 0 && card.kind == CollectionKind.PLAYLIST }?.let { count ->
             Text(formatPlayCount(count), modifier = Modifier.align(Alignment.BottomStart)
                 .background(Color.Black.copy(alpha = .66f), RoundedCornerShape(topEnd = 6.dp))
@@ -871,8 +882,6 @@ fun HomeScreen(
     catalogPlatform: Platform = dailyPlatform,
     onBiliAccountChanged: () -> Unit = {},
 ) {
-    var biliAccountDialog by remember { mutableStateOf(false) }
-    if (biliAccountDialog) BilibiliAccountDialog(onBiliAccountChanged) { biliAccountDialog=false }
     // Only nine cards of each category enter the Glasmio lazy grid on a page.
     // The next featured API batch is fetched when the next nine are not yet cached.
     val chartPages = ((charts.items.size + 8) / 9).coerceAtLeast(1)
@@ -894,17 +903,6 @@ fun HomeScreen(
         item(key = "daily-recommendations") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 DailyRecommendationHero(daily, dailyLoading, currentTrack, playing, onDailyPlay, onDailyRetry, dailyPlatform)
-            }
-        }
-        if (catalogPlatform == Platform.BILIBILI) {
-            item(key = "bili-account") {
-                AppCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                        Text("哔哩哔哩音乐")
-                        InfoNote(if(BilibiliProvider.loggedIn) "已登录 · 收藏夹与个性化推荐" else "未登录 · 可播放公开视频；登录查看个人收藏夹")
-                        AppButton(modifier=Modifier.fillMaxWidth(),onClick={biliAccountDialog=true}) { Text("哔哩哔哩账号") }
-                    }
-                }
             }
         }
         if (catalogPlatform == Platform.QISHUI) {
@@ -1975,7 +1973,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                     onClick = { picker = "themeColor" })
             }
         }
-        item { AppPreferenceGroupTitle("一级页面背景") }
+        item { AppPreferenceGroupTitle("页面背景") }
         item { PrimaryBackgroundPreference(user) }
         item { AppPreferenceGroupTitle("交互与布局") }
         item {

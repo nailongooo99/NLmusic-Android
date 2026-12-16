@@ -449,6 +449,8 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                 val wide = width >= 600.dp || (width > height && width >= 440.dp)
                 val split = fold?.separating == true
                 if (mvBackdrop != null) mvBackdrop(Modifier.matchParentSize())
+                else if (settings.primaryBackgroundId.isNotBlank() && !stageOwnBackground)
+                    PrimaryPageBackground(settings, Modifier.matchParentSize())
                 else if (lyricAppearance.coverBackground && !stageOwnBackground)
                     ImmersiveBackdrop(palette, player.playing && MusicRuntime.isForeground && settings.immersiveMotion, motion)
                 if (useFullStage) {

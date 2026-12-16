@@ -214,6 +214,7 @@ data class Preferences(
     val monetEnabled: Boolean = false,
     val monetWallpaper: Boolean = true,
     val customAccent: String = "#0088FF",
+    val homePlatformKey: String = "wy",
     val primaryBackgroundId: String = "",
     val primaryBackgroundBlur: Int = 30,
     val uiStyle: String = "ColorOS流体",
@@ -422,6 +423,7 @@ class UserData(context: Context) {
             monetEnabled = boolPreference("monetEnabled", false),
             monetWallpaper = boolPreference("monetWallpaper", true),
             customAccent = ThemeColors.normalize(stringPreference("customAccent", "#0088FF")),
+            homePlatformKey = stringPreference("homePlatformKey", Platform.NETEASE.key),
             primaryBackgroundId = stringPreference("primaryBackgroundId", ""),
             primaryBackgroundBlur = intPreference("primaryBackgroundBlur", 30).coerceIn(0, 100),
             uiStyle = safeUiStylePreference()
@@ -585,6 +587,7 @@ class UserData(context: Context) {
             .putBoolean("monetEnabled", next.monetEnabled)
             .putBoolean("monetWallpaper", next.monetWallpaper)
             .putString("customAccent", ThemeColors.normalize(next.customAccent))
+            .putString("homePlatformKey", next.homePlatformKey)
             .putString("primaryBackgroundId", next.primaryBackgroundId)
             .putInt("primaryBackgroundBlur", next.primaryBackgroundBlur)
             .remove("brushBlurStrength")

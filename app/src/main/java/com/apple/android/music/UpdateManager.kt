@@ -36,7 +36,7 @@ data class UpdateRelease(val message: String, val channels: List<UpdateChannel>,
 /** Metadata, verified download and Android PackageInstaller Session self-update. */
 class UpdateManager(private val context: Context) {
     companion object {
-        const val VERSION_URL = "https://www.nailong.link/nlmusic/banbenhao.md"
+        const val VERSION_URL = "https://www.nailong.link/nlmusic/7.3.5banbenhao.md"
         const val RELEASE_URL = "https://www.nailong.link/nlmusic/gengxindizhi.json"
         val FOLDER = "${Environment.DIRECTORY_DOWNLOADS}/"
         private const val MAX_APK_BYTES = 500L * 1024 * 1024

@@ -135,7 +135,28 @@ object MusicApi {
         return data.map { (id, name) -> MusicCollection(id, name, p, CollectionKind.BOARD) }
     }
 
-    private fun chartKey(p: Platform) = if(p == Platform.BILIBILI) "boards:bili:v2" else "boards:${p.key}"
+    private fun rankRecords(root: JSONObject): List<JSONObject> {
+        val records = mutableListOf<JSONObject>()
+        fun visit(value: Any?, depth: Int) {
+            if (depth > 12) return
+            when (value) {
+                is JSONObject -> {
+                    records.add(value)
+                    val keys = value.keys()
+                    while (keys.hasNext()) visit(value.opt(keys.next()), depth + 1)
+                }
+                is JSONArray -> for (i in 0 until value.length()) visit(value.opt(i), depth + 1)
+            }
+        }
+        visit(root, 0)
+        return records
+    }
+
+    private fun chartKey(p: Platform) = when (p) {
+        Platform.BILIBILI -> "boards:bili:v2"
+        Platform.KUWO, Platform.MIGU -> "boards:${p.key}:v2"
+        else -> "boards:${p.key}"
+    }
     private fun playlistKey(p: Platform, sort: SortType, page: Int) =
         "lists:${p.key}:${sort.name}:$page"
 
@@ -160,27 +181,33 @@ object MusicApi {
                 Platform.QISHUI -> error("汽水榜单使用独立适配器")
                 Platform.BILIBILI -> error("哔哩哔哩榜单使用独立适配器")
             }
-            val root = get(url)
+            val root = if (p == Platform.MIGU) JSONObject(MusicCatalogAdapters.requestBytes(url,
+                headers = mapOf("Referer" to "https://app.c.nf.migu.cn/", "channel" to "0146921",
+                    "User-Agent" to "Mozilla/5.0 (Linux; Android 5.1.1) AppleWebKit/537.36 Chrome/59.0 Mobile Safari/537.36")).toString(Charsets.UTF_8))
+                else get(url)
             val records: List<JSONObject> = when (itemsPath) {
                 "qq" -> root.obj("data").arr("topList").objects()
                 "wy" -> root.arr("list").objects()
                 "kg" -> root.obj("rank").arr("list").objects()
-                "kw" -> root.arr("child").objects().flatMap { parent -> parent.arr("child").objects() }
-                else -> root.obj("data").arr("contents").objects()
+                "kw", "mg" -> rankRecords(root)
+                else -> emptyList()
             }
             // LX providers do not all call the identifier `id` or the image `pic`.
             val liveCharts = records.mapNotNull { entry ->
-                val id = entry.string("id", "rankid", "sourceid", "resId", "columnId", "topId")
-                val name = entry.string("title", "name", "rankname", "topTitle", "columnTitle", "title_h5")
+                val param = entry.obj("displayLogId").obj("param")
+                val id = if (p == Platform.KUWO) entry.string("sourceid", "sourceId")
+                    else if (p == Platform.MIGU) param.string("rankId").ifBlank { entry.string("rankId", "columnId") }
+                    else entry.string("id", "rankid", "sourceid", "resId", "columnId", "topId")
+                val name = param.string("rankName").ifBlank { entry.string("title", "name", "rankname", "rankName", "topTitle", "columnTitle", "title_h5") }
                 if (id.isBlank() || name.isBlank()) return@mapNotNull null
                 val cover = entry.string("picUrl", "coverImgUrl", "imgurl", "imgUrl", "pic",
-                    "imageUrl", "img", "frontPicUrl", "cover", "cover_url")
+                    "imageUrl", "img", "frontPicUrl", "cover", "cover_url", "picurl", "image", "img1", "img2", "rankPic", "bigPic", "smallPic")
                 MusicCollection(id, name, p, CollectionKind.BOARD, artworkUrl(cover))
-            }.distinctBy { it.id }
+            }.groupBy { it.id }.values.map { group -> group.firstOrNull { it.cover.isNotBlank() } ?: group.first() }
             val known = liveCharts.mapTo(mutableSetOf()) { it.id }
             val updated = (liveCharts + baseline.filterNot { it.id in known }).distinctBy { it.id }
             ResultPage(updated,
-                if (updated.any { it.cover.isNotBlank() }) "" else "榜单名称已加载，平台暂未提供有效封面",
+                if (updated.any { it.cover.isNotBlank() }) "" else "暂未获取官方榜单封面，已使用本地榜单样式",
                 liveCharts.isNotEmpty())
         } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
         catch (e: Exception) {

@@ -563,7 +563,12 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
         }
         if (colorOsStyle) {
             ColorOsFluidTheme(user.settings, couiBlurEnabled) {
-                ColorOsRootScaffold(modifier = touchGate) { appContent() }
+                ColorOsRootScaffold(modifier = touchGate) {
+                    Box(Modifier.fillMaxSize()) {
+                        PrimaryPageBackground(user.settings, Modifier.matchParentSize())
+                        appContent()
+                    }
+                }
             }
         } else {
             val palette = ThemeColors.iosColors(user.settings, isDark)
@@ -593,12 +598,18 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
                         remember(canvasColor) { { drawRect(canvasColor) } }
                     val canvasBackdrop = io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop(drawCanvas)
                     GlasmioBackdropProvider(canvasBackdrop) {
-                        Box(touchGate.background(canvasColor)) { appContent() }
+                        Box(touchGate.background(canvasColor)) {
+                            PrimaryPageBackground(user.settings, Modifier.matchParentSize())
+                            appContent()
+                        }
                     }
                 } else {
                     // Compatibility fallback is kept inside the iOS-style branch only.
                     GlasmioBackdropProvider(emptyBackdrop()) {
-                        Box(touchGate.background(canvasColor)) { appContent() }
+                        Box(touchGate.background(canvasColor)) {
+                            PrimaryPageBackground(user.settings, Modifier.matchParentSize())
+                            appContent()
+                        }
                     }
                 }
             }
@@ -675,7 +686,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { qishuiModesNote = "场景列表暂不可用，保留已读取的模式" }
     }
-    var platform by remember { mutableStateOf(Platform.NETEASE) }
+    var platform by remember(user) { mutableStateOf(Platform.entries.firstOrNull { it.key == user.settings.homePlatformKey } ?: Platform.NETEASE) }
     var collection by remember { mutableStateOf<MusicCollection?>(null) }
     var collectionRefreshGeneration by remember { mutableIntStateOf(0) }
     var forceCollectionRefresh by remember { mutableStateOf<MusicCollection?>(null) }
@@ -1490,6 +1501,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                     Modifier.recordGlassBackdrop(searchBackdropLayer, reuseContent = true).trackBackdropPosition(searchBackdropLayer)
                     else Modifier)
                 .padding(bottom = if (landscape && showSearchNav) 76.dp else 0.dp)) {
+            PrimaryPageBackground(user.settings, Modifier.matchParentSize())
             if (!searchGate.ready || (searchQuery.text.isNotBlank() &&
                 !searchRequestGate.contentReady)) {
                 PageSkeleton("搜索", cards = false, columns = user.settings.columns,
@@ -1714,6 +1726,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 CollectionDisplayMenu(user)
                                 PlatformSelector(platform) {
                                     platform = it
+                                    user.updateSettings(user.settings.copy(homePlatformKey = it.key))
                                 }
                             } else if (screen.key == destination.key && screen.collection == null &&
                                 screen.secondary == null && screen.tab == "mine") {
@@ -1743,9 +1756,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                             }
                         },
                     ) { padding ->
-                        if (screen.collection == null && screen.secondary == null &&
-                            screen.tab in setOf("home", "mine", "settings"))
-                            PrimaryPageBackground(user.settings, Modifier.matchParentSize())
+                        PrimaryPageBackground(user.settings, Modifier.matchParentSize())
                         CompositionLocalProvider(LocalSettingSearchFocus provides focus) {
                         val showSkeleton = active && when {
                             screen.collection != null || screen.secondary == null &&

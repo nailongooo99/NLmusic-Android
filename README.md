@@ -1,3 +1,15 @@
+# NLmusic 7.3.5 · 源码候选
+
+**软件所有代码由 ChatGPT 辅助生成。**
+
+## 固定必看提示词
+
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
+
+本轮变更及验证限制见 `NLMUSIC_7.3.5_TEST_REPORT.md`。
+
+---
+
 # NLmusic 3.4 · Release33 源码候选
 
 **软件所有代码由 ChatGPT 辅助生成。**

@@ -17,7 +17,7 @@ internal val settingSearchEntries = listOf(
     SettingSearchEntry("UI样式", "settings:theme"),
     SettingSearchEntry("明暗外观", "settings:theme"),
     SettingSearchEntry("主题颜色", "settings:theme"),
-    SettingSearchEntry("一级页面背景", "settings:theme"),
+    SettingSearchEntry("页面背景", "settings:theme"),
     SettingSearchEntry("点按震动触感反馈", "settings:theme"),
     SettingSearchEntry("悬浮底栏标签显示方式", "settings:theme"),
     SettingSearchEntry("全局界面缩放设置", "settings:theme"),

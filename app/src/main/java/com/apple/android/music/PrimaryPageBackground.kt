@@ -116,7 +116,7 @@ internal fun PrimaryBackgroundPreference(user: UserData) {
         }
     }
     AppGroupedList {
-        AppListRow("一级页面背景", subtitle = "首页、我的、设置", showTopSeparator = false,
+        AppListRow("页面背景", subtitle = "应用页面统一背景", showTopSeparator = false,
             leading = { AppIcon("photo", null) }, detail = if (settings.primaryBackgroundId.isBlank()) "默认" else "自定义",
             onClick = { if (!importing) picker.launch(arrayOf("image/*")) })
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
