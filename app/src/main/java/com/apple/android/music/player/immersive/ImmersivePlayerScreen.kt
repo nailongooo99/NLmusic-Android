@@ -46,11 +46,12 @@ internal fun ImmersiveCoverLayout(
     hidden: Boolean, onArtworkBoundsChanged: (Rect?) -> Unit,
     identity: String, onDismiss: (() -> Unit)? = null, onLyrics: (() -> Unit)? = null,
     embedded: Boolean = false, modifier: Modifier = Modifier,
+    videoBackdrop: (@Composable (Modifier) -> Unit)? = null,
     header: @Composable (Color) -> Unit, content: @Composable (Boolean) -> Unit,
 ) {
     val dismiss by rememberUpdatedState(onDismiss)
     val openLyrics by rememberUpdatedState(onLyrics)
-    val topInk = if (palette.lightTop) Color(0xff18212b) else Color.White
+    val topInk = if (videoBackdrop == null && palette.lightTop) Color(0xff18212b) else Color.White
     val dragOffset = remember(identity) { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
     var rebound by remember { mutableStateOf<Job?>(null) }
@@ -76,12 +77,15 @@ internal fun ImmersiveCoverLayout(
             width < 360.dp -> 12.dp
             else -> 28.dp
         }
-        ImmersiveBackdrop(palette, running, motion)
+        if (videoBackdrop != null) videoBackdrop(Modifier.matchParentSize())
+        else ImmersiveBackdrop(palette, running, motion)
         val artPanel: @Composable (Dp, Dp, Boolean) -> Unit = { artHeight, fadeEnd, gestures ->
             Box(Modifier.fillMaxWidth().height(artHeight)) {
-                ImmersiveArtwork(bitmap, artHeight, fadeEnd, hidden, onArtworkBoundsChanged, motion = motion)
-                Box(Modifier.fillMaxWidth().height(minOf(120.dp, artHeight)).background(Brush.verticalGradient(listOf(
-                    (if (palette.lightTop) Color.White else Color.Black).copy(alpha = .25f), Color.Transparent))))
+                if (videoBackdrop == null) {
+                    ImmersiveArtwork(bitmap, artHeight, fadeEnd, hidden, onArtworkBoundsChanged, motion = motion)
+                    Box(Modifier.fillMaxWidth().height(minOf(120.dp, artHeight)).background(Brush.verticalGradient(listOf(
+                        (if (palette.lightTop) Color.White else Color.Black).copy(alpha = .25f), Color.Transparent))))
+                } else Box(Modifier.matchParentSize().onGloballyPositioned { onArtworkBoundsChanged(null) })
                 if (gestures && !embedded) Box(Modifier.fillMaxWidth().height(fadeEnd.coerceAtMost(artHeight))
                     .pointerInput(identity) {
                         var dx = 0f
@@ -173,6 +177,8 @@ internal fun ImmersivePlayerScreen(
     onSleep: () -> Unit, onSource: () -> Unit, onDesktop: () -> Unit,
     onLyricSettings: () -> Unit, onPureLyrics: () -> Unit,
     parentModal: Boolean, queueContent: @Composable () -> Unit,
+    mvBackdrop: (@Composable (Modifier) -> Unit)? = null, mvSupported: Boolean = false,
+    mvActive: Boolean = false, mvLoading: Boolean = false, onMv: () -> Unit = {}, onMvOnly: () -> Unit = {},
     lyrics: @Composable (Modifier) -> Unit,
 ) {
     val settings = user.settings
@@ -181,7 +187,6 @@ internal fun ImmersivePlayerScreen(
     var effects by remember { mutableStateOf(false) }
     var queue by remember { mutableStateOf(false) }
     var titleInfo by remember(song.platform, song.id) { mutableStateOf(false) }
-    val canEffects = player.track?.platform in setOf(Platform.NETEASE, Platform.KUGOU)
     val modal = more || speed || effects || queue || titleInfo || parentModal
     val motion = LocalPageMotionAllowed.current && android.animation.ValueAnimator.areAnimatorsEnabled() &&
         !MusicRuntime.startupCompatibilityFallback && !modal
@@ -200,8 +205,11 @@ internal fun ImmersivePlayerScreen(
         player.playing && MusicRuntime.isForeground && settings.immersiveMotion && !artworkTransitionActive,
         motion, artworkTransitionActive, onArtworkBoundsChanged,
         identity = "${song.platform.key}:${song.id}", onDismiss = onDismiss, onLyrics = onLyrics,
+        videoBackdrop = mvBackdrop,
         header = { topInk ->
             ImmersiveAction("chevron.down", "收起播放器", topInk, 24.dp, onClick = onDismiss)
+            if (mvSupported) PlayerMvAction(mvActive, mvLoading, topInk, Modifier, onMv)
+            if (mvActive) ImmersiveAction("eye.slash", "仅展示 MV", topInk, 24.dp, onClick = onMvOnly)
             PlayerDownloadAction(favoriteSong, user, tint = topInk)
         }) { compact ->
         Column(Modifier.fillMaxWidth()) {
@@ -221,8 +229,8 @@ internal fun ImmersivePlayerScreen(
                 onClick = { speed = true })
             ImmersiveAction("timer", if (player.sleepDeadline > 0L) "睡眠定时已开启" else "睡眠定时",
                 if (player.sleepDeadline > 0L) Color(0xffe9c77d) else controlTint, 24.dp, Modifier.weight(1f), onClick = onSleep)
-            ImmersiveAction("waveform", if (canEffects) "音效" else "音源优选", controlTint, 24.dp, Modifier.weight(1f),
-                onClick = { if (canEffects) effects = true else onSource() })
+            ImmersiveAction("waveform", "音效设置", controlTint, 24.dp, Modifier.weight(1f),
+                onClick = { effects = true })
             ImmersiveAction("ellipsis", "更多操作", controlTint, 24.dp, Modifier.weight(1f), onClick = { more = true })
         }
         ImmersiveSeekControls(player, palette, settings, onSource, compact = compact)

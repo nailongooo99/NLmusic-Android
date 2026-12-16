@@ -2,6 +2,9 @@
 package com.apple.android.music
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import org.json.JSONArray
@@ -23,8 +26,22 @@ internal object BilibiliProvider {
         .readTimeout(10, TimeUnit.SECONDS).callTimeout(14, TimeUnit.SECONDS)
         .followRedirects(false).followSslRedirects(false).build()
     private fun prefs(context: Context) = context.getSharedPreferences("nlmusic_bili_subtitles", Context.MODE_PRIVATE)
-    // Session is deliberately process-local, not included in app backups or URLs.
-    // Use official QR authorization, never a fabricated or privileged account token.
+    // Official QR authorization only. Credentials are isolated in Keystore-backed no-backup storage.
+    private var storage: BilibiliSessionStorage? = null
+    var accountProfile by mutableStateOf<NeteaseAccountProfile?>(null)
+        private set
+    @Synchronized fun initialize(context: Context) {
+        if (storage != null) return
+        val saved = BilibiliSessionStorage(context.applicationContext)
+        storage = saved
+        val document = saved.load() ?: return
+        val profile = document.optJSONObject("profile")?.let { NeteaseAccountProfile.fromJson(it) } ?: return
+        val cookie = document.optString("cookie")
+        val mid = profile.id.toLongOrNull()?.takeIf { it > 0 } ?: return
+        if (cookie.isNotBlank()) {
+            session = cookie; owner = mid; accountProfile = profile; revision++
+        }
+    }
     @Volatile private var session = ""
     @Volatile private var owner = 0L
     @Volatile private var revision = 0L
@@ -33,7 +50,10 @@ internal object BilibiliProvider {
     val loggedIn: Boolean get() = owner > 0 && session.isNotBlank()
     private data class Session(val cookie: String, val mid: Long, val revision: Long)
     @Synchronized private fun snapshot() = Session(session, owner, revision)
-    @Synchronized fun logout() { session = ""; owner = 0; revision++; wbiKey = ""; wbiTime = 0 }
+    @Synchronized fun logout() {
+        storage?.clear()
+        session = ""; owner = 0; accountProfile = null; revision++; wbiKey = ""; wbiTime = 0
+    }
     private fun checkSession(s: Session) { if (snapshot().revision != s.revision) throw IOException("哔哩哔哩账号已切换，请重试") }
     private fun enc(value: String) = URLEncoder.encode(value, "UTF-8").replace("+","%20").replace("*","%2A").replace("%7E","~")
     internal fun signedQuery(values: Map<String,String>, key: String, timestamp: Long): String {
@@ -151,6 +171,24 @@ internal object BilibiliProvider {
             }
         }
         throw IOException("暂无可用的授权视频音轨；请检查网络或登录状态")
+    }
+    fun mvUrls(song: MusicTrack): List<String> {
+        val s = snapshot()
+        val bv = videoId(song)
+        val c = cid(song, s)
+        val params = mapOf("bvid" to bv, "cid" to c, "qn" to "80", "fnval" to "16", "fnver" to "0")
+        val d = signed("/x/player/wbi/playurl", params, s)
+        val rows = d.optJSONObject("dash")?.optJSONArray("video").rows()
+            .sortedWith(compareByDescending<JSONObject> { it.optString("codecs").startsWith("avc") }
+                .thenByDescending { it.optInt("id") })
+        val urls = rows.flatMap { row ->
+            listOf(row.optString("baseUrl").ifBlank { row.optString("base_url") }) +
+                (row.optJSONArray("backupUrl") ?: row.optJSONArray("backup_url")).let { array ->
+                    if (array == null) emptyList() else (0 until array.length()).map { array.optString(it) }
+                }
+        }.filter(::mediaAllowed).distinct()
+        checkSession(s)
+        return urls
     }
     fun search(query: String,page: Int): ResultPage<MusicTrack> = safePage(page) {
         val s=snapshot()
@@ -342,7 +380,11 @@ internal object BilibiliProvider {
         val mid=profile.optLong("mid")
         require(profile.optBoolean("isLogin") && mid>0) {"账号验证失败"}
         synchronized(this) {
-            checkSession(before);session=d;owner=mid;revision++;wbiKey="";wbiTime=0
+            checkSession(before)
+            val verified = NeteaseAccountProfile(mid.toString(), profile.optString("uname"),
+                secure(profile.optString("face")).takeIf(SafeNet::validHttps).orEmpty(), -1)
+            requireNotNull(storage) { "账号存储尚未初始化" }.save(d, verified)
+            session=d;owner=mid;accountProfile=verified;revision++;wbiKey="";wbiTime=0
         }
         "登录成功"
     }

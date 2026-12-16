@@ -20,7 +20,8 @@ import org.json.JSONObject
 internal object SearchLyricSnippet {
     private val requests = Semaphore(2)
     private val cache = LruCache<String, List<LyricLine>>(96)
-    fun match(raw: String, query: String): String? = Release32FeaturePolicy.matchedLyric(raw, query)
+    fun match(raw: String, query: String): String? =
+        LyricSearchContext.around(Release32FeaturePolicy.cleanLyric(raw).lineSequence().toList(), query)
 
     /** Extract only known lyric fields. Never recursively scan title/artist metadata. */
     fun fromProvider(row: JSONObject, query: String): String? {
@@ -39,7 +40,10 @@ internal object SearchLyricSnippet {
     }
 
     fun window(text: String, query: String, limit: Int = 24): String =
-        Release32FeaturePolicy.lyricWindow(text, query, limit)
+        if ('\n' in text) text.lineSequence().take(3).joinToString("\n") {
+            if (it.contains(query.trim(), ignoreCase = true)) Release32FeaturePolicy.lyricWindow(it, query, maxOf(limit, 48))
+            else Release32FeaturePolicy.lyricWindow(it, "", 96)
+        } else Release32FeaturePolicy.lyricWindow(text, query, maxOf(limit, 48))
 
     fun highlight(text: String, query: String, accent: Color): AnnotatedString {
         val builder = AnnotatedString.Builder(text)
@@ -59,8 +63,9 @@ internal object SearchLyricSnippet {
     }.getOrNull()
 
     suspend fun resolve(context: Context, song: MusicTrack, query: String): String? {
-        immediate(song, query)?.let { return it }
-        if (song.platform != Platform.NETEASE || query.isBlank()) return null
+        val provided = immediate(song, query)
+        if (provided?.contains('\n') == true) return provided
+        if (song.platform != Platform.NETEASE || query.isBlank()) return provided
         val key = song.libraryKey
         val lyrics = cache.get(key) ?: requests.withPermit {
             cache.get(key) ?: try {
@@ -70,7 +75,9 @@ internal object SearchLyricSnippet {
             } catch (c: CancellationException) { throw c }
             catch (_: Exception) { emptyList() }
         }
-        return lyrics.firstNotNullOfOrNull { match(it.text, query) ?: match(it.translation, query) }
+        return LyricSearchContext.around(lyrics.map { it.text }, query)
+            ?: LyricSearchContext.around(lyrics.map { it.translation }, query)
+            ?: provided
     }
 }
 
@@ -82,7 +89,7 @@ internal fun rememberSearchLyricSnippet(song: MusicTrack, query: String?): Strin
         mutableStateOf(SearchLyricSnippet.immediate(song, word))
     }
     LaunchedEffect(song.libraryKey, song.extra, word) {
-        if (word.isBlank() || snippet != null) return@LaunchedEffect
+        if (word.isBlank() || snippet?.contains('\n') == true) return@LaunchedEffect
         // Cancel queued lookups on rapid scrolling or a changed query.
         delay(250)
         snippet = SearchLyricSnippet.resolve(context, song, word)

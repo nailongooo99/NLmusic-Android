@@ -801,6 +801,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     val networkUsageState = rememberLazyListState()
     val statsState = rememberLazyListState()
     var statsRefresh by remember { mutableIntStateOf(0) }
+    var networkUsageRefresh by remember { mutableIntStateOf(0) }
     val neteaseProfileId = accountSummaries.firstOrNull { it.provider == MusicAccountProvider.NETEASE }
         ?.neteaseProfile?.id
     LaunchedEffect(additionalAccountKeys, tab, secondary, MusicRuntime.isForeground, statsRefresh) {
@@ -1644,6 +1645,10 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                             else LocalGlassColors.current.content,
                                         size = 20.dp)
                                 }
+                            } else if (screen.key == destination.key && screen.secondary == "networkUsage") {
+                                AppToolbarIconButton(onClick = { networkUsageRefresh++ }) {
+                                    AppIcon(SfSymbol.ArrowClockwise, "刷新统计", size = 20.dp)
+                                }
                             } else if (screen.key == destination.key && screen.secondary == "stats") {
                                 AppToolbarIconButton(onClick = { statsRefresh++ }) {
                                     AppIcon(SfSymbol.ArrowClockwise, "刷新统计", size = 20.dp)
@@ -1750,7 +1755,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 })
                             screen.secondary == "backup" -> BackupScreen(user, backupState, padding, collapse)
                             screen.secondary == "storage" -> StorageManagerScreen(storageState, padding, collapse)
-                            screen.secondary == "networkUsage" -> NetworkUsageScreen(networkUsageState, padding, collapse)
+                            screen.secondary == "networkUsage" -> NetworkUsageScreen(networkUsageState, padding, collapse, networkUsageRefresh)
                             screen.secondary == "stats" -> ListeningStatisticsScreen(user, statsState, padding, collapse, statsRefresh, accountVault.combinedLibrary)
                             screen.secondary == "myDownloads" -> MyDownloadsScreen(user, player, myDownloadsState, padding, collapse, onSong)
                             screen.secondary == "listenSave" -> MyDownloadsScreen(user, player, listenSaveState, padding, collapse, onSong, listenSave = true)
@@ -1838,7 +1843,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 neteaseCloudAvailable = neteaseOwnerId != null,
                                 onOpenNeteaseCloud = { secondary = "neteaseCloud"; navScroll.expand() },
                                 localImportBusy = libraryScanJob != null || duplicateReview != null || folderScanning)
-                            else -> SettingsScreen(user, screenState, padding, collapse,
+                            else -> SettingsScreen(user, screenState, padding, collapse, accountVault = accountVault,
                                 onAnnouncement = onAnnouncement,
                                 onBackup = { secondary = "backup"; navScroll.expand() },
                                 onStorage = { secondary = "storage"; navScroll.expand() },

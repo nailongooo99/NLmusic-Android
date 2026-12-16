@@ -141,6 +141,29 @@ internal class MusicAccountVault(private val context: Context) {
         // provider accounts and the shared public KuGou music catalog are untouched.
         runCatching { context.applicationContext.deleteSharedPreferences("kugou_qr_device_v1") }
         load()
+        BilibiliProvider.initialize(context.applicationContext)
+    }
+
+    private val avatarPrefs = context.applicationContext.getSharedPreferences("account_avatar_display", Context.MODE_PRIVATE)
+    var avatarChoice by mutableStateOf(avatarPrefs.getString("platform", "auto") ?: "auto")
+        private set
+    fun selectAvatar(key: String) {
+        if (key !in setOf("auto", "wy", "tx", "qs", "bili")) return
+        avatarPrefs.edit().putString("platform", key).apply()
+        avatarChoice = key
+    }
+    fun avatarProfiles(): List<Pair<Platform, NeteaseAccountProfile>> {
+        val ordered = listOf(MusicAccountProvider.NETEASE to Platform.NETEASE,
+            MusicAccountProvider.QQ to Platform.QQ, MusicAccountProvider.QISHUI to Platform.QISHUI)
+        return ordered.mapNotNull { (provider, platform) ->
+            state[provider]?.takeIf { it.hasSession && it.enabled }?.neteaseProfile
+                ?.takeIf { SafeNet.validHttps(it.avatar) }?.let { platform to it }
+        } + listOfNotNull(BilibiliProvider.accountProfile?.takeIf { BilibiliProvider.loggedIn && SafeNet.validHttps(it.avatar) }
+            ?.let { Platform.BILIBILI to it })
+    }
+    fun entryAvatar(): Pair<Platform, NeteaseAccountProfile>? {
+        val available = avatarProfiles()
+        return available.firstOrNull { it.first.key == avatarChoice } ?: available.firstOrNull()
     }
 
     fun accounts(): List<MusicAccountSummary> = MusicAccountProvider.entries.map { provider ->
@@ -510,7 +533,7 @@ internal class MusicAccountVault(private val context: Context) {
                 val item = saved.optJSONObject(index) ?: continue
                 val provider = MusicAccountProvider.entries.firstOrNull { it.id == item.optString("provider") } ?: continue
                 val cookie = item.optString("cookie").takeIf { it.isNotBlank() && it.length <= 40_000 } ?: continue
-                val profile = item.optJSONObject("profile")?.let(NeteaseAccountProfile::fromJson) ?: continue
+                val profile = item.optJSONObject("profile")?.let { NeteaseAccountProfile.fromJson(it) } ?: continue
                 if (profile.id.isBlank() || profile.id == "0" || records[provider]?.profile?.id == profile.id) continue
                 if (inactive.keys.count { it.first == provider } >= maxAccountsPerProvider) continue
                 inactive[provider to profile.id] = Record(cookie, false, profile.nickname, profile)
@@ -631,9 +654,21 @@ internal fun AccountSettingsScreen(
     var signerToken by remember { mutableStateOf("") }
     var signerError by remember { mutableStateOf("") }
     val accounts = vault.accounts()
+    var biliDialog by remember { mutableStateOf(false) }
+    val biliProfile = BilibiliProvider.accountProfile
+    val avatarOptions = listOf("auto" to "自动（网易云 > QQ > 汽水 > 哔哩哔哩）") +
+        vault.avatarProfiles().map { it.first.key to it.first.title }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding,
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { LargeTitle("账号设置", collapse) }
+        item(key = "account-avatar-choice") {
+            AppGroupedList {
+                AppListRow("设置入口头像", subtitle = "指定已登录账号，退出后自动回退", showTopSeparator = false,
+                    detail = vault.entryAvatar()?.first?.title ?: "默认图标")
+                AppWrappingChoices(avatarOptions, avatarOptions.firstOrNull { it.first == vault.avatarChoice }?.first ?: "auto",
+                    onSelected = vault::selectAvatar, modifier = Modifier.fillMaxWidth().padding(10.dp))
+            }
+        }
         items(accounts, key = { it.provider.id }) { account ->
             val profile = account.neteaseProfile
             val accountPlatform = when (account.provider) {
@@ -743,9 +778,22 @@ internal fun AccountSettingsScreen(
                 }
             }
         }
+        item(key = "bilibili-account") {
+            AppGroupedList {
+                AppListRow("哔哩哔哩", subtitle = biliProfile?.nickname ?: "尚未登录", showTopSeparator = false,
+                    leading = { if (biliProfile != null) Artwork(biliProfile.avatar, Platform.BILIBILI,
+                        biliProfile.nickname, Modifier.size(44.dp), circular = true)
+                        else AppIcon("person.crop.circle", null) },
+                    detail = if (BilibiliProvider.loggedIn) "已登录" else "扫码登录", onClick = { biliDialog = true })
+                AppListRow("管理哔哩哔哩账号", subtitle = "官方扫码授权及退出登录",
+                    onClick = { biliDialog = true })
+            }
+        }
         if (vault.combinedLibrary.status.isNotBlank()) item { InfoNote(vault.combinedLibrary.status) }
         if (notice.isNotBlank()) item { InfoNote(notice) }
     }
+    if (biliDialog) BilibiliAccountDialog(onChanged = { notice = if (BilibiliProvider.loggedIn)
+        "哔哩哔哩账号已登录" else "哔哩哔哩账号已退出" }, onClose = { biliDialog = false })
     removeSaved?.let { (provider, profile) ->
         AppAlertDialog(onDismissRequest = { removeSaved = null }, title = "删除已保存账号",
             message = "仅删除 ${profile.nickname} 的本机登录态，不影响当前活动账号。") {

@@ -47,9 +47,14 @@ internal fun BilibiliAccountDialog(onChanged:()->Unit,onClose:()->Unit) {
         Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)) {
             qrImage?.let { Image(it.asImageBitmap(),"哔哩哔哩登录二维码",Modifier.size(220.dp)) }
             InfoNote(status)
-            InfoNote("登录状态仅保留在当前应用进程，不写入备份、日志或 Git。重新启动后需再次授权。")
+            BilibiliProvider.accountProfile?.let { profile ->
+                Artwork(profile.avatar, Platform.BILIBILI, profile.nickname, Modifier.size(56.dp), circular = true)
+                Text(profile.nickname.ifBlank { "哔哩哔哩" })
+            }
+            InfoNote("登录态由 Android Keystore 加密保存在本机，不写入备份、日志或 Git。平台会话失效后需重新授权。")
             if(loggedIn) AppButton(modifier=Modifier.fillMaxWidth(),onClick={
-                BilibiliProvider.logout();loggedIn=false;onChanged();onClose()
+                try { BilibiliProvider.logout();loggedIn=false;onChanged();onClose() }
+                catch (_: Exception) { status="退出登录失败，请重试" }
             }) { Text("退出登录") }
             else AppButton(modifier=Modifier.fillMaxWidth(),onClick={generation++}) { Text("刷新二维码") }
             AppButton(modifier=Modifier.fillMaxWidth(),onClick=onClose) { Text("关闭") }

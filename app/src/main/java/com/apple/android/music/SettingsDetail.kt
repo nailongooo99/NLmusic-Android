@@ -546,16 +546,10 @@ private fun PolicyDocumentScreen(title: String, documentUrl: String,
     var renderedDocument by remember(documentUrl, retry) { mutableStateOf(false) }
     val foreground = MusicRuntime.isForeground
     val documentReady = !loading && error.isBlank() && markdown.isNotBlank() && renderedDocument
-    val reachedEnd by remember(state, documentReady) { derivedStateOf {
-        val info = state.layoutInfo
-        val end = info.visibleItemsInfo.firstOrNull { it.key == "policy-reading-end" }
-        documentReady && end != null && end.offset + end.size <= info.viewportEndOffset &&
-            end.offset >= info.viewportStartOffset && !state.isScrollInProgress && !state.canScrollForward
-    } }
-    LaunchedEffect(documentUrl, retry, documentReady, reachedEnd, foreground) {
-        if (user != null && documentReady && reachedEnd && !statisticsVisible &&
-            foreground) {
-            delay(5000L)
+    LaunchedEffect(documentUrl, retry, documentReady, foreground) {
+        if (!foreground) statisticsVisible = false
+        if (user != null && documentReady && foreground && !statisticsVisible) {
+            delay(300_000L)
             statisticsVisible = true
         }
     }

@@ -607,48 +607,87 @@ internal object QishuiProvider {
                 (range.optLong("duration") in 1L until (full - 1000L).coerceAtLeast(1L)))) return null
         val player = data.obj("track_player") ?: seo?.obj("track_player") ?: data.obj("track_wrapper")?.obj("track_player") ?: return null
         if (player.flag("is_preview") || player.flag("preview_only")) return null
-        val expiry = player.optLong("expire_at").let { if (it > 10_000_000_000L) it / 1000 else it }
-        if (expiry in 1L..(System.currentTimeMillis() / 1000L)) return null
-        val model = when (val value = player.opt("video_model")) {
-            is JSONObject, is JSONArray -> value
-            is String -> runCatching { JSONObject(value) }.getOrNull()
-            else -> null
-        } ?: return null
-        data class Candidate(val url: String, val bitrate: Long, val lossless: Boolean)
-        val candidates = mutableListOf<Candidate>()
-        fun collect(node: Any?, inheritedDuration: Long, depth: Int, restrictedParent: Boolean) {
-            if (depth > 10 || candidates.size >= 50 || restrictedParent) return
+        fun expired(node: JSONObject): Boolean {
+            val expiry = node.optLong("expire_at").let { if (it > 10_000_000_000L) it / 1000 else it }
+            return expiry in 1L..(System.currentTimeMillis() / 1000L)
+        }
+        fun isProtected(node: JSONObject): Boolean {
+            val encryption = node.obj("encrypt_info") ?: node.obj("EncryptInfo") ?: node.obj("encryptInfo")
+            return node.text("play_auth", "PlayAuth", "spade_a", "encrypt_key").isNotBlank() ||
+                (encryption != null && encryption.length() > 0) ||
+                node.flag("encrypted") || node.flag("is_encrypted") || node.flag("Encrypt") ||
+                node.text("drm_type").let { it.isNotBlank() && it.lowercase() !in setOf("0", "none") }
+        }
+        if (expired(player) || isProtected(player)) return null
+        val fullVariant = player.obj("full")
+        if (fullVariant != null && (expired(fullVariant) || isProtected(fullVariant) ||
+                fullVariant.flag("is_preview") || fullVariant.flag("preview_only"))) return null
+        val grant = fullVariant?.obj("video_model_info") ?: player.obj("video_model_info") ?: player
+        if (expired(grant) || isProtected(grant) || grant.flag("is_preview") || grant.flag("preview_only")) return null
+        // Explicit full grant comes from the verified track_v2 response; generic models still
+        // need a duration check. Never traverse preview variants or encrypted media grants.
+        val explicitFull = player.obj("full")?.obj("video_model_info") != null
+        val candidates = mutableListOf<QishuiDirectQuality.Candidate>()
+        fun collect(node: Any?, inheritedDuration: Long, depth: Int) {
+            if (depth > 10 || candidates.size >= 50) return
             when (node) {
-                is JSONArray -> for (index in 0 until node.length()) collect(node.opt(index), inheritedDuration, depth + 1, restrictedParent)
+                is JSONArray -> for (index in 0 until minOf(node.length(), 100)) collect(node.opt(index), inheritedDuration, depth + 1)
                 is JSONObject -> {
-                    val encryption = node.obj("encrypt_info") ?: node.obj("EncryptInfo") ?: node.obj("encryptInfo")
-                    val auth = node.text("play_auth", "PlayAuth", "spade_a", "encrypt_key")
-                    val protectedHere = auth.isNotBlank() || (encryption != null && encryption.length() > 0) ||
-                        node.flag("encrypted") || node.flag("is_encrypted") ||
-                        node.text("drm_type").let { it.isNotBlank() && it !in setOf("0", "none") }
-                    if (protectedHere) return
+                    if (isProtected(node) || expired(node) || node.flag("is_preview") || node.flag("preview_only")) return
+                    val meta = node.obj("video_meta") ?: node
+                    val ms = node.optLong("duration_ms", meta.optLong("duration_ms"))
                     val rawDuration = node.optDouble("video_duration", node.optDouble("duration", node.optDouble("Duration", 0.0)))
-                    val duration = if (rawDuration > 0) {
-                        if (rawDuration > 1000) rawDuration.toLong() else (rawDuration * 1000).toLong()
-                    } else inheritedDuration
-                    val url = node.text("main_url", "main_play_url", "MainPlayUrl", "MainUrl", "backup_url")
-                    if (duration >= full - 1000 && authorizedMediaUrl(url)) {
-                        val format = node.text("format", "Format", "codec_type", "vtype").lowercase()
-                        candidates += Candidate(url, node.optLong("bitrate", node.optLong("Bitrate")).let { if (it in 1..2000) it * 1000L else it },
-                            format in setOf("flac", "alac", "wav", "ape"))
+                    val duration = when {
+                        ms > 0 -> ms
+                        rawDuration > 1000 -> rawDuration.toLong()
+                        rawDuration > 0 -> (rawDuration * 1000).toLong()
+                        else -> inheritedDuration
                     }
-                    node.keys().asSequence().forEach { key -> collect(node.opt(key), duration, depth + 1, protectedHere) }
+                    val format = meta.text("format", "Format", "codec_type", "Codec", "vtype").lowercase()
+                    val label = meta.text("quality", "Quality").ifBlank { node.text("quality", "Quality") }
+                    val rate = meta.optLong("bitrate", meta.optLong("Bitrate")).let { if (it in 1..2000) it * 1000L else it }
+                    val audio = !format.startsWith("h26") && format !in setOf("avc", "hevc", "av1", "vp9") &&
+                        node.optInt("width", meta.optInt("width")) == 0
+                    if (duration >= full - 1000 && audio) {
+                        listOf(node.text("main_url", "main_play_url", "MainPlayUrl", "MainUrl"),
+                            node.text("backup_url", "BackupPlayUrl")).filter { authorizedMediaUrl(it) }.forEach { url ->
+                            candidates += QishuiDirectQuality.Candidate(url, QishuiDirectQuality.tier(label, format, rate), rate)
+                        }
+                    }
+                    node.keys().asSequence().filterNot { it.contains("preview", ignoreCase = true) }.forEach { key ->
+                        collect(node.opt(key), duration, depth + 1)
+                    }
                 }
             }
         }
-        collect(model, 0, 0, player.text("play_auth", "spade_a", "PlayAuth").isNotBlank())
-        val choice = when (AudioQualityPolicy.normalize(quality)) {
-            "flac", "flac24bit", "master", "highest" -> candidates.filter { it.lossless }.maxByOrNull { it.bitrate }
-                ?: candidates.maxByOrNull { it.bitrate }
-            "128k" -> candidates.filter { !it.lossless }.minByOrNull { kotlin.math.abs(it.bitrate - 128000L) }
-            else -> candidates.filter { !it.lossless }.maxByOrNull { it.bitrate }
-        } ?: return null
-        return markStream(song, choice.url, "entitled-clear")
+        val model = when (val value = grant.opt("video_model")) {
+            is JSONObject, is JSONArray -> value
+            is String -> runCatching { JSONObject(value) }.getOrNull()
+            else -> null
+        }
+        val inherited = if (explicitFull) full else 0L
+        collect(model, inherited, 0)
+        val infoUrl = grant.text("url_player_info")
+        val requested = QishuiDirectQuality.requested(quality)
+        // The upstream player-info grant can expose higher clear quality tiers. No Cookie is
+        // ever attached to this CDN request; redirects are disabled and responses bounded.
+        if (explicitFull && candidates.none { it.tier == requested } && authorizedMediaUrl(infoUrl)) {
+            val info = try {
+                client.newCall(Request.Builder().url(infoUrl).header("Accept", "application/json").build()).execute().use { response ->
+                    if (!response.isSuccessful) null else {
+                        val source = response.body?.source()
+                        if (source == null || source.request(2L * 1024 * 1024 + 1)) null else JSONObject(source.readUtf8())
+                    }
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+              catch (_: Exception) { null }
+            collect(info, inherited, 0)
+        }
+        val choice = QishuiDirectQuality.select(candidates.distinctBy { it.url }, quality) ?: return null
+        val selected = markStream(song, choice.url, "entitled-clear")
+        val extra = JSONObject(selected.extra).put("qishuiGrantedTier", choice.tier)
+            .put("qishuiGrantedBitrate", choice.bitrate)
+        return selected.copy(extra = extra.toString())
     }
 
     fun stream(song: MusicTrack, cookie: String?, quality: String): MusicTrack? {

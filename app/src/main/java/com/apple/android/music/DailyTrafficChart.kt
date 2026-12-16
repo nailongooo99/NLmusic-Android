@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -20,10 +21,17 @@ import io.github.neoruaa.glasmio.core.LocalGlassColors
 import java.time.LocalDate
 import kotlin.math.roundToInt
 
+/** Missing transport measurements remain unknown, never zero-filled. */
+internal data class DailyChannelTraffic(val wifi: Traffic?, val mobile: Traffic?) {
+    val observed get() = wifi != null || mobile != null
+    val complete get() = wifi != null && mobile != null
+    val total: Double get() = (wifi?.total?.toDouble() ?: 0.0) + (mobile?.total?.toDouble() ?: 0.0)
+}
+
 /** Rolling seven local calendar days; independent of the selected totals range. */
 @Composable
 internal fun DailyTrafficChart(first: LocalDate, last: LocalDate,
-                              values: Map<LocalDate, NetworkTrafficLedger.Total>) {
+                              values: Map<LocalDate, DailyChannelTraffic>) {
     val context = LocalContext.current
     val colors = LocalGlassColors.current
     var line by remember { mutableStateOf(false) }
@@ -31,7 +39,9 @@ internal fun DailyTrafficChart(first: LocalDate, last: LocalDate,
     if (days.isEmpty()) return
     val points = remember(days, values) { days.map { values[it]?.takeIf { v -> v.observed } } }
     var selected by remember(days) { mutableIntStateOf(days.lastIndex) }
-    val maxValue = points.filterNotNull().maxOfOrNull { it.rx.toDouble() + it.tx.toDouble() } ?: 0.0
+    val maxValue = points.filterNotNull().maxOfOrNull { it.total } ?: 0.0
+    val wifiColor = colors.accent
+    val mobileColor = Color(0xFFDB974D)
     val scale = maxValue.coerceAtLeast(1.0)
     val detail = points.getOrNull(selected)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -41,7 +51,11 @@ internal fun DailyTrafficChart(first: LocalDate, last: LocalDate,
                 showTopSeparator = false, onClick = { line = !line })
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("最近7日（含今天） · 全部网络 · 本机 UID 日增量", style = AppTypography.caption1, color = colors.secondaryContent)
+                Text("最近7日（含今天） · 系统 UID 历史统计", style = AppTypography.caption1, color = colors.secondaryContent)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("● Wi-Fi", color = wifiColor, style = AppTypography.caption1)
+                    Text("● 移动数据", color = mobileColor, style = AppTypography.caption1)
+                }
                 Text("峰值 ${Formatter.formatFileSize(context, maxValue.toLong())}", style = AppTypography.caption1,
                     color = colors.secondaryContent)
                 Canvas(Modifier.fillMaxWidth().height(164.dp).semantics {
@@ -65,19 +79,29 @@ internal fun DailyTrafficChart(first: LocalDate, last: LocalDate,
                     points.forEachIndexed { index, point ->
                         if (point == null) { previous = null; return@forEachIndexed }
                         val x = slot * (index + .5f)
-                        val amount = point.rx.toDouble() + point.tx.toDouble()
+                        val amount = point.total
                         val h = (amount / scale).toFloat() * plotHeight
                         val y = plotBottom - h
                         if (line) {
+                            if (!point.complete) { previous = null; return@forEachIndexed }
                             val next = Offset(x, y)
-                            previous?.let { drawLine(colors.accent, it, next, 2.dp.toPx(), StrokeCap.Round) }
-                            drawCircle(colors.accent, if (index == selected) 4.dp.toPx() else 2.dp.toPx(), next)
+                            previous?.let { drawLine(wifiColor, it, next, 2.dp.toPx(), StrokeCap.Round) }
+                            drawCircle(wifiColor, if (index == selected) 4.dp.toPx() else 2.dp.toPx(), next)
                             previous = next
                         } else {
                             val barWidth = (slot * .64f).coerceAtLeast(1f)
-                            drawRect(colors.accent.copy(alpha = if (index == selected) 1f else .68f),
-                                Offset(x - barWidth / 2, plotBottom - h.coerceAtLeast(1.dp.toPx())),
-                                Size(barWidth, h.coerceAtLeast(1.dp.toPx())))
+                            var bottom = plotBottom
+                            listOf(point.wifi to wifiColor, point.mobile to mobileColor).forEach { (channel, ink) ->
+                                val bytes = channel?.total ?: 0L
+                                val part = (bytes / scale).toFloat() * plotHeight
+                                if (part > 0f) {
+                                    drawRect(ink.copy(alpha = if (index == selected) 1f else .78f),
+                                        Offset(x - barWidth / 2, bottom - part), Size(barWidth, part))
+                                    bottom -= part
+                                }
+                            }
+                            if (!point.complete) drawLine(colors.secondaryContent, Offset(x - barWidth/2, bottom),
+                                Offset(x + barWidth/2, bottom), 2.dp.toPx())
                         }
                     }
                 }
@@ -99,10 +123,13 @@ internal fun DailyTrafficChart(first: LocalDate, last: LocalDate,
                     Text(days[selected].toString(), style = AppTypography.subheadline)
                     AppIconButton(onClick = { selected++ }, enabled = selected < days.lastIndex, size = 44.dp) { AppIcon("chevron.right", "后一天") }
                 }
-                Text(detail?.let { "接收 ${Formatter.formatFileSize(context, it.rx)} · 发送 ${Formatter.formatFileSize(context, it.tx)}" }
-                    ?: "未采样（不计为零）", style = AppTypography.caption1, color = colors.secondaryContent)
+                Text("Wi-Fi：${detail?.wifi?.let { Formatter.formatFileSize(context, it.total) } ?: "不可读取"}",
+                    style = AppTypography.caption1, color = wifiColor)
+                Text("移动数据：${detail?.mobile?.let { Formatter.formatFileSize(context, it.total) } ?: "不可读取"}",
+                    style = AppTypography.caption1, color = mobileColor)
+                if (detail != null && !detail.complete) InfoNote("部分网络数据不可读取，柱体仅显示已知用量。")
             }
         }
-        InfoNote("点击图表或日期箭头查看当天数据；折线断点表示未采样。每日数据与系统历史统计不相加。")
+        InfoNote("点击图表或日期箭头查看当天数据。柱体为两种网络各自的发送与接收总量；灰线或折线断点表示数据不完整。不与本地 UID 增量重复相加。")
     }
 }

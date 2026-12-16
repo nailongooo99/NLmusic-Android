@@ -162,6 +162,7 @@ internal object MusicCatalogAdapters {
             .put("strMediaMid", mediaMid).put("albumMid", albumMid)
             .put("albumId", albumMid).put("albumName", album.text("name", "title").ifBlank { item.text("albumname", "albumName") })
         extra.put("artistRefs", nativeArtistRefs(item.optJSONArray("singer")))
+        extra.put("mvVid", item.obj("mv").text("vid").ifBlank { item.text("mvVid", "mv_vid", "vid") })
         quality(extra, "128k", file.optLong("size_128mp3", item.optLong("size_128mp3")))
         quality(extra, "320k", file.optLong("size_320mp3", item.optLong("size_320mp3")))
         quality(extra, "flac", file.optLong("size_flac", item.optLong("size_flac")))
@@ -174,11 +175,12 @@ internal object MusicCatalogAdapters {
             item.artists("singer"), Platform.QQ, cover, extra, item.optLong("interval"))
     }
 
-    internal fun completeQqMetadata(song: MusicTrack): MusicTrack {
+    internal fun completeQqMetadata(song: MusicTrack): MusicTrack = completeQqMetadata(song, false)
+    internal fun completeQqMetadata(song: MusicTrack, force: Boolean): MusicTrack {
         if (song.platform != Platform.QQ) return song
         val old = runCatching { JSONObject(song.extra) }.getOrDefault(JSONObject())
         val mid = LxProtocol.qqMid(old.optString("songmid")) ?: LxProtocol.qqMid(song.id) ?: return song
-        if (old.optString("strMediaMid").isNotBlank() && old.optString("strMediaMid") != "null" &&
+        if (!force && old.optString("strMediaMid").isNotBlank() && old.optString("strMediaMid") != "null" &&
             LxProtocol.qqNumericId(old.optString("songId")) != null && (old.optJSONObject("_types")?.length() ?: 0) > 0)
             return song
         val payload = JSONObject().put("comm", JSONObject().put("ct", "19").put("cv", "1859").put("uin", "0"))
@@ -203,6 +205,7 @@ internal object MusicCatalogAdapters {
         val extra = JSONObject().put("songmid", id).put("albumId", album.text("id"))
             .put("albumName", album.text("name"))
         extra.put("artistRefs", nativeArtistRefs(item.optJSONArray("ar") ?: item.optJSONArray("artists")))
+        extra.put("mvId", item.optLong("mv", item.optLong("mvid")))
         quality(extra, "128k", item.obj("l").optLong("size", 1L))
         quality(extra, "320k", item.obj("h").optLong("size"))
         quality(extra, "flac", item.obj("sq").optLong("size"))
@@ -265,6 +268,7 @@ internal object MusicCatalogAdapters {
             refs.put(JSONObject().put("id", singerId).put("name", author))
         extra.put("artistRefs", refs)
         extra.put("albumAudioId", item.text("album_audio_id", "albumAudioId"))
+        extra.put("mvHash", item.text("mvhash", "MVHash", "mv_hash").ifBlank { audio.text("mvhash", "mv_hash") })
         quality(extra, "128k", item.optLong("filesize", item.optLong("FileSize",
             audio.optLong("filesize", 1L))), hash)
         quality(extra, "320k", item.optLong("320filesize", item.optLong("HQFileSize",

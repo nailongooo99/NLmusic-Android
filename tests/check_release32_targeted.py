@@ -6,9 +6,9 @@ def require(name, *tokens):
     for token in tokens:
         assert token in value, (name, token)
 require("NetworkTrafficLedger.kt", "fun daily(")
-require("NetworkUsage.kt", "DailyTrafficChart", "NetworkTrafficLedger.daily")
+require("NetworkUsage.kt", "DailyTrafficChart", "DailyChannelTraffic")
 require("DailyTrafficChart.kt", "chartDays", "Canvas", "drawLine", "drawRect")
-require("SearchLyricSnippet.kt", "matchedLyric", "lyricWindow", "Semaphore(2)", "withTimeoutOrNull")
+require("SearchLyricSnippet.kt", "LyricSearchContext.around", "lyricWindow", "Semaphore(2)", "withTimeoutOrNull")
 require("Screens.kt", "lyricQuery", "rememberSearchLyricSnippet", "ListenSave.decodeCover")
 require("FullPlayer.kt", "landscapeAutoHide", "3_000", "chromeVisible")
 require("RecordShelfDialog.kt", "RecordShelfView", "ShelfPreviewMode", "ExoPlayer", "AppAlertDialog")

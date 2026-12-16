@@ -4,6 +4,8 @@ import android.icu.text.AlphabeticIndex
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import kotlinx.coroutines.Job
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -54,21 +56,39 @@ internal fun PlaylistAlphabetRail(songs: List<MusicTrack>, sort: PlaylistSort,
     val letters = (if (descending) ('Z' downTo 'A') else ('A'..'Z')).map(Char::toString) + "#"
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val cell = minOf(maxHeight / letters.size, 19.dp)
+        var jumpJob by remember { mutableStateOf<Job?>(null) }
+        var activeLetter by remember { mutableStateOf<String?>(null) }
+        fun jump(letter: String) {
+            val target = firstByLetter[letter] ?: return
+            jumpJob?.cancel()
+            jumpJob = scope.launch {
+                val base = state.layoutInfo.totalItemsCount - songs.size - if (hasMore) 1 else 0
+                if (base >= 0 && base + target < state.layoutInfo.totalItemsCount) state.scrollToItem(base + target)
+            }
+        }
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .background(colors.container.copy(alpha = .90f)), horizontalAlignment = Alignment.CenterHorizontally) {
+            .background(colors.container.copy(alpha = .90f))
+            .pointerInput(letters, firstByLetter, songs.size, hasMore) {
+                var y = 0f
+                fun move(position: Float) {
+                    val index = ((position / size.height.coerceAtLeast(1)) * letters.size).toInt().coerceIn(letters.indices)
+                    val next = letters[index]
+                    if (activeLetter != next) { activeLetter = next; jump(next) }
+                }
+                detectVerticalDragGestures(
+                    onDragStart = { y = it.y; move(y) },
+                    onVerticalDrag = { change, delta -> change.consume(); y += delta; move(y) },
+                    onDragEnd = { activeLetter = null },
+                    onDragCancel = { activeLetter = null })
+            }, horizontalAlignment = Alignment.CenterHorizontally) {
             letters.forEach { letter ->
                 val target = firstByLetter[letter]
                 Box(Modifier.fillMaxWidth().height(cell)
                     .semantics { contentDescription = "跳转 $letter" }
                     .clickable(enabled = target != null) {
-                        if (target != null) scope.launch {
-                            // Track rows are the last contiguous group before the optional load-more item.
-                            val base = state.layoutInfo.totalItemsCount - songs.size - if (hasMore) 1 else 0
-                            if (base >= 0 && base + target < state.layoutInfo.totalItemsCount)
-                                state.scrollToItem(base + target)
-                        }
+                        jump(letter)
                     }, contentAlignment = Alignment.Center) {
-                    Text(letter, color = if (target != null) colors.accent else colors.tertiaryContent,
+                    Text(letter, color = if (letter == activeLetter) colors.content else if (target != null) colors.accent else colors.tertiaryContent,
                         fontSize = if (cell < 15.dp) 9.sp else 11.sp, maxLines = 1)
                 }
             }

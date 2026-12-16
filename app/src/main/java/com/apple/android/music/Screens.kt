@@ -420,13 +420,16 @@ internal fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> U
     val source = alternate?.let { "$badge → ${if (shortSource) it.platform.shortLabel else it.platform.title}" } ?: badge
     val colors = LocalGlassColors.current
     val feedback = rememberTapFeedback()
+    val longPress = rememberLibraryLongPress()
+    var quickMenu by remember(song.libraryKey) { mutableStateOf(false) }
     val rowBackground = if (LocalColorOsFluidStyle.current) {
         val shape = colorOsSurfaceShape(CardDefaults.CornerRadius, COUIRoundCorner.Normal.Weight)
         Modifier.clip(shape).background(COUITheme.colorScheme.card, shape)
     } else appStandaloneRowBackground()
-    Row(Modifier.fillMaxWidth().heightIn(min = if (lyricSnippet != null) 104.dp else if (showAlbum) 84.dp else 68.dp)
+    Row(Modifier.fillMaxWidth().heightIn(min = if (lyricSnippet != null) 140.dp else if (showAlbum) 84.dp else 68.dp)
         .then(rowBackground)
-        .clickable { feedback(); onSong(song) }
+        .combinedClickable(onClick = { feedback(); onSong(song) },
+            onLongClick = { longPress(); quickMenu = true }, onLongClickLabel = "歌曲快捷操作")
         .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         val thumbnailPx = with(LocalDensity.current) { if (48.dp.toPx() <= 192f) 192 else 360 }
         Artwork(displayed.cover, song.platform, song.title, Modifier.size(48.dp), track = displayed, thumbnailPx = thumbnailPx)
@@ -448,7 +451,7 @@ internal fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> U
             if (lyricSnippet != null) Text(
                 SearchLyricSnippet.highlight("歌词：$lyricSnippet", lyricQuery.orEmpty(), colors.accent),
                 modifier = Modifier.fillMaxWidth().padding(top = 3.dp), style = AppTypography.caption1,
-                color = colors.secondaryContent, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                color = colors.secondaryContent, maxLines = 6, overflow = TextOverflow.Ellipsis)
         }
         if (onMoveFavorite != null) AppIconButton(onClick = onMoveFavorite, size = 44.dp, sampleBackdrop = false) {
             AppIcon("heart", "收藏 ${song.title}", tint = colors.secondaryContent, size = 21.dp)
@@ -470,6 +473,7 @@ internal fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> U
             }
         } else if (favorite) FavoriteButton(song, user)
     }
+    if (quickMenu) SongQuickActions(song, user, { onSong(song) }, allowDownload) { quickMenu = false }
 }
 
 @Composable
@@ -772,7 +776,11 @@ private fun CollectionArtwork(card: MusicCollection, modifier: Modifier) {
 @Composable
 private fun CollectionCard(card: MusicCollection, onClick: () -> Unit, modifier: Modifier,
                            saved: Boolean, onSave: (MusicCollection) -> Unit) {
-    AppCard(modifier = modifier, onClick = onClick) {
+    var quickMenu by remember(card.platform, card.id, card.kind) { mutableStateOf(false) }
+    val feedback = rememberTapFeedback()
+    val longPress = rememberLibraryLongPress()
+    AppCard(modifier = modifier.combinedClickable(onClick = { feedback(); onClick() },
+        onLongClick = { longPress(); quickMenu = true }, onLongClickLabel = "歌单快捷操作")) {
         Box(Modifier.fillMaxWidth().padding(5.dp)) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 CollectionArtwork(card, Modifier.fillMaxWidth().aspectRatio(1f))
@@ -793,6 +801,7 @@ private fun CollectionCard(card: MusicCollection, onClick: () -> Unit, modifier:
             }
         }
     }
+    if (quickMenu) CollectionQuickActions(card, onClick, saved, { onSave(card) }) { quickMenu = false }
 }
 
 private fun LazyListScope.collectionGrid(
@@ -803,7 +812,11 @@ private fun LazyListScope.collectionGrid(
     if (!grid) {
         items(cards.size, key = { i -> "$keyPrefix-list-${cards[i].platform.key}-${cards[i].id}-$i" }, contentType = { "collection-list" }) { i ->
             val card = cards[i]
-            AppCard(Modifier.fillMaxWidth(), onClick = { onOpen(card) }) {
+            var quickMenu by remember(card.platform, card.id, card.kind) { mutableStateOf(false) }
+            val feedback = rememberTapFeedback()
+            val longPress = rememberLibraryLongPress()
+            AppCard(Modifier.fillMaxWidth().combinedClickable(onClick = { feedback(); onOpen(card) },
+                onLongClick = { longPress(); quickMenu = true }, onLongClickLabel = "歌单快捷操作")) {
                 Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     CollectionArtwork(card, Modifier.size(56.dp))
                     Spacer(Modifier.width(12.dp))
@@ -819,6 +832,7 @@ private fun LazyListScope.collectionGrid(
                     }
                 }
             }
+            if (quickMenu) CollectionQuickActions(card, { onOpen(card) }, isSaved(card), { onSave(card) }) { quickMenu = false }
         }
         return
     }
@@ -1549,6 +1563,7 @@ internal fun MineScreen(
     var favoriteBatch by remember(user) { mutableStateOf(false) }
     var favoriteKeys by remember(user) { mutableStateOf<Set<String>>(emptySet()) }
     var actionsFor by remember { mutableStateOf<MusicCollection?>(null) }
+    val playlistLongPress = rememberLibraryLongPress()
     var renameFor by remember { mutableStateOf<MusicCollection?>(null) }
     var renameValue by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -1643,7 +1658,7 @@ internal fun MineScreen(
                 AppListRow(list.name, subtitle = list.subtitle,
                     modifier = appStandaloneRowBackground().combinedClickable(
                         interactionSource = null, indication = null,
-                        onClick = { onOpenPlaylist(list) }, onLongClick = { actionsFor = list }),
+                        onClick = { onOpenPlaylist(list) }, onLongClick = { playlistLongPress(); actionsFor = list }),
                     showTopSeparator = false,
                     leading = { Artwork(list.cover, list.platform, list.name, Modifier.size(48.dp)) },
                     trailing = {
@@ -1698,21 +1713,8 @@ internal fun MineScreen(
                     else "$remoteLabel 暂无账号歌单，请检查账号登录状态及同步结果")
             }
             items(filteredRemote, key = { "remote:${it.platform.key}:${it.id}:${it.kind}" }) { list ->
-                AppListRow(list.name, subtitle = list.subtitle, showTopSeparator = false,
-                    onClick = { onOpenPlaylist(list) },
-                    leading = { Artwork(list.cover, list.platform, list.name, Modifier.size(48.dp)) })
-            }
-        }
-        item(key = "recent-heading") { SectionHeader("试听列表", "${recentItems.size} 首", recentExpanded) { recentExpanded = !recentExpanded; user.saveMineSectionExpanded("recent", recentExpanded) } }
-        if (recentExpanded) {
-            item(key = "recent-sort") { GlasmioCascadeChoiceRow("歌曲排序", recentSort.label, PlaylistSort.entries.map { it.label }) {
-                recentSort = PlaylistSort.entries.first { sort -> sort.label == it }
-                user.savePlaylistSort("mine:recent", recentSort)
-            } }
-            if (recentItems.isEmpty()) item(key = "recent-empty") { InfoNote("暂无试听记录") }
-            items(recentItems, key = { "recent:${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
-                SongRow(song, user, { player.setQueue(recentItems); onSong(it) }, favorite = false, onRemove = { user.removeRecent(song) },
-                    onMoveFavorite = { user.moveRecentToFavorites(song) }, shortSource = true)
+                CollectionQuickRow(list, { onOpenPlaylist(list) }, saved = user.isCollectionSaved(list),
+                    onSave = { if (user.isCollectionSaved(list)) user.deleteImportedPlaylist(list) else user.saveImportedPlaylist(list) })
             }
         }
         item(key = "favorite-heading") { SectionHeader("我的收藏", "${favoriteItems.size} 首", favoritesExpanded) { favoritesExpanded = !favoritesExpanded; user.saveMineSectionExpanded("favorites", favoritesExpanded) } }
@@ -1751,6 +1753,18 @@ internal fun MineScreen(
                 } else SongRow(song, user, { player.setQueue(favoriteItems); onSong(it) }, favorite = false, onRemove = { user.removeFavorite(song) }, shortSource = true)
             }
         }
+        item(key = "recent-heading") { SectionHeader("试听列表", "${recentItems.size} 首", recentExpanded) { recentExpanded = !recentExpanded; user.saveMineSectionExpanded("recent", recentExpanded) } }
+        if (recentExpanded) {
+            item(key = "recent-sort") { GlasmioCascadeChoiceRow("歌曲排序", recentSort.label, PlaylistSort.entries.map { it.label }) {
+                recentSort = PlaylistSort.entries.first { sort -> sort.label == it }
+                user.savePlaylistSort("mine:recent", recentSort)
+            } }
+            if (recentItems.isEmpty()) item(key = "recent-empty") { InfoNote("暂无试听记录") }
+            items(recentItems, key = { "recent:${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
+                SongRow(song, user, { player.setQueue(recentItems); onSong(it) }, favorite = false, onRemove = { user.removeRecent(song) },
+                    onMoveFavorite = { user.moveRecentToFavorites(song) }, shortSource = true)
+            }
+        }
     }
     if (remotePicker) AppAlertDialog(onDismissRequest = { remotePicker = false }, title = "音乐平台账号歌单") {
         AppWrappingChoices(remoteOptions, selectedRemote.first, onSelected = {
@@ -1764,8 +1778,9 @@ internal fun MineScreen(
     }
     actionsFor?.let { item ->
         AppAlertDialog(onDismissRequest = { actionsFor = null }, title = item.name,
-            message = "长按歌单可以刷新歌曲内容或重命名。") {
+            message = "歌单快捷操作") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppButton(modifier = Modifier.fillMaxWidth(), onClick = { actionsFor = null; onOpenPlaylist(item) }) { Text("打开歌单") }
                 if (!item.isLocalPlaylist) AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                     actionsFor = null
                     onRefreshPlaylist(item)
@@ -1852,10 +1867,11 @@ internal fun LibraryDuplicateDialog(duplicates: List<LibraryDuplicate>, onDismis
 }
 
 @Composable
-fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues, collapse: () -> Float,
+internal fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues, collapse: () -> Float,
                    onAnnouncement: () -> Unit, onAccounts: () -> Unit, onBackup: () -> Unit,
                    onStorage: () -> Unit, onDownloads: () -> Unit, onAbout: () -> Unit, onNetwork: () -> Unit,
-                   onNetworkUsage: () -> Unit, section: String? = null, onSection: (String) -> Unit = {}) {
+                   onNetworkUsage: () -> Unit, section: String? = null, onSection: (String) -> Unit = {},
+                   accountVault: MusicAccountVault? = null) {
     var picker by remember { mutableStateOf<String?>(null) }
     var scaleDraft by remember { mutableFloatStateOf(90f) }
     var refreshDraft by remember { mutableIntStateOf(0) }
@@ -1886,9 +1902,15 @@ fun SettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues,
         }
         item {
             AppGroupedList {
-                AppListRow("音乐平台账号", subtitle = "网易云音乐、QQ音乐、汽水音乐",
+                AppListRow("音乐平台账号", subtitle = "网易云音乐、QQ音乐、汽水音乐、哔哩哔哩",
                     showTopSeparator = false, onClick = onAccounts,
-                    leading = { AppIcon("person.crop.circle", "账号设置") },
+                    leading = {
+                        val avatar = accountVault?.entryAvatar()
+                        val image = rememberArtworkBitmap(avatar?.second?.avatar.orEmpty(), thumbnailPx = 192)
+                        if (image != null && avatar != null) Image(image.asImageBitmap(), "账号头像",
+                            Modifier.size(32.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                        else AppIcon("person.crop.circle", "账号设置")
+                    },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
             }
         }
@@ -2582,10 +2604,8 @@ internal fun SearchOverlay(
                     items(landingCharts.take(30).chunked(3)) { group ->
                         Column(Modifier.width(240.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             group.forEach { card ->
-                                AppListRow(card.name, subtitle = card.subtitle.ifBlank { card.platform.title },
-                                    modifier = appStandaloneRowBackground(), showTopSeparator = false,
-                                    leading = { CollectionArtwork(card, Modifier.size(46.dp)) },
-                                    onClick = { onOpenPlaylist(card) })
+                                CollectionQuickRow(card, { onOpenPlaylist(card) }, modifier = appStandaloneRowBackground(),
+                                    saved = user.isCollectionSaved(card), onSave = { onSavePlaylist(card) })
                             }
                         }
                     }
@@ -2615,18 +2635,15 @@ internal fun SearchOverlay(
                     SectionHeader("歌单搜索结果", "已加载 ${playlists.items.size} 个 · 第 ${playlists.page} 页")
                 }
                 items(playlists.items.distinctBy { "${it.platform.key}:${it.id}:${it.kind}" }, key = { "playlist:${it.platform.key}:${it.id}:${it.kind}" }) { collection ->
-                    AppListRow(collection.name, subtitle = collection.subtitle.ifBlank { collection.platform.title },
-                        modifier = appStandaloneRowBackground(),
-                        showTopSeparator = false,
-                        leading = { CollectionArtwork(collection, Modifier.size(48.dp)) },
-                        trailing = {
+                    CollectionQuickRow(collection, { onOpenPlaylist(collection) },
+                        modifier = appStandaloneRowBackground(), saved = user.isCollectionSaved(collection),
+                        onSave = { onSavePlaylist(collection) }, trailing = {
                             AppIconButton(onClick = { onSavePlaylist(collection) }, size = 40.dp) {
                                 AppIcon(if (user.isCollectionSaved(collection)) "heart.fill" else "heart",
                                     "收藏歌单", size = 18.dp,
                                     tint = if (user.isCollectionSaved(collection)) Color(0xFFEA394B) else LocalGlassColors.current.content)
                             }
-                        },
-                        onClick = { onOpenPlaylist(collection) })
+                        })
                 }
                 if (playlists.items.isEmpty() && !loading && playlists.note.isBlank())
                     item(key = "empty-playlist-results") { InfoNote("没有找到匹配歌单，请检查关键词或切换平台") }

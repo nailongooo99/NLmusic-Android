@@ -35,6 +35,8 @@ jobs:
           python3 -S tests/check_actions15_candidate.py
       - name: Bilibili and adaptive audio integration checks
         run: python3 -S tests/check_bili_adaptive_integration.py
+      - name: Release37 account, player and library integration checks
+        run: python3 -S tests/check_release37_requested_changes.py
       - name: NLmusic live material and fold pane policy tests
         run: bash tests/check_actions16_policies.sh
       - name: NLmusic original effects, icon and performance regression tests

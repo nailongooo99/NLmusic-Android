@@ -1,0 +1,174 @@
+{
+  "baseline": "NLmusic-3.4-Bilibili-Audio-Release36-Fix.zip",
+  "offline_checks": [
+    {
+      "command": "node tests/check_user_api_bridge.js",
+      "exit": 0,
+      "seconds": 0.1,
+      "tail": "PASS LX standard status-free init, song/quality mapping, signed HTTP+HTTPS URLs, POST callback and binary response\n"
+    },
+    {
+      "command": "node tests/check_lx_bridge_refresh.js",
+      "exit": 0,
+      "seconds": 0.2,
+      "tail": "PASS LX raw script, new script instance, callback this, cancel/duplicate response, HTTP status, syntax/rejection, oversized request fixtures\n"
+    },
+    {
+      "command": "node tests/check_targeted_reliability.js",
+      "exit": 0,
+      "seconds": 0.1,
+      "tail": "PASS normalized URL forms, signed query, invalid protocol, abort and stale callback\n"
+    },
+    {
+      "command": "python3 -S tests/check_lx_playback_pipeline.py",
+      "exit": 0,
+      "seconds": 0.1,
+      "tail": "PASS AndroidManifest.xml parses and permits LX HTTP media\nPASS LX standard inited event accepted without status field\nPASS LX sources validated by advertised action and quality\nPASS actual HTTP(S) music URL is not rewritten\nPASS private/local music hosts rejected\nPASS configured user/cloud group order\nPASS cloud Markdown links and cached plain JS URLs both parsed\nPASS HTTPS-only source JS downloads\nPASS HTTP source API GET/POST form and multipart supported\nPASS binary source HTTP response round-trips as bytes\nPASS source callback response includes url, source, and type\nPASS failed expired URL is not reused\nPASS cloud refresh bounded to one retry\nPASS same-URL cloud update invalidates script cache and WebView\nPASS foreground playback does not wait for the interaction gate\nPASS source failures are surfaced after initialization\nPASS outer budget uses shared resolution policy\nPASS cross-platform alternatives require song/artist/duration match\nPASS NetEase 128/320/FLAC quality maps to actual request levels\nPASS Media3 accepts HTTP(S) and evicts invalid cache\nPASS Kotlin error diagnostics support HTTP status\nPASS original readme prompt untouched\nPASS 22 offline LX playback pipeline checks; live licensed source still required.\n"
+    },
+    {
+      "command": "python3 -S tests/check_targeted_update.py",
+      "exit": 0,
+      "seconds": 0.1,
+      "tail": "PASS mine platform persisted\nPASS brush source/platform persisted; one artwork style\nPASS brush active-track identity and bounded feed memory\nPASS brush lyric stage reused\nPASS full-window stage and measured rail\nPASS stage honors explicit text palette\nPASS fixed save header\nPASS bounded feed pagination\nPASS no public substitution for authenticated recommendation\nPASS home preference mode routed\nPASS welfare current session and explicit eligibility\nPASS cache URL bytes isolated\nPASS private media and playlists not cached\nPASS merge history without double-counting ranks\nPASS wall preview/export share tile generator\nPASS multiple qualities use one source traversal\nPASS new COUI glyphs are not generic info\nPASS minimum SDK/R8 preserved\n18 targeted source-level assertions passed.\n"
+    },
+    {
+      "command": "python3 -S tests/check_runtime_diagnostics.py",
+      "exit": 0,
+      "seconds": 0.0,
+      "tail": "PASS exact nested R8 bridge\nPASS bounded continuous worker dispatch\nPASS per-quality timeout not outer cancellation\nPASS cold script download cancellable\nPASS foreground cancels speculative lookup\nPASS bounded optional log\nPASS snapshot and disk write outside Compose\nPASS independent process log files\nPASS privacy rules present\nPASS TXT export with SAF\nPASS lazy log display\nPASS large scrollable banners for both UI styles\nPASS existing release guarantees\nPASS 13 source-level runtime diagnostics assertions (not an Android compile).\n"
+    },
+    {
+      "command": "python3 -S tests/check_source_refactor.py",
+      "exit": 0,
+      "seconds": 0.1,
+      "tail": "PASS safe COUI default matches model, persistence and JVM test\nPASS per-source budget covers initialization and URL\nPASS cold group budget includes actual 1s script preparation grace\nPASS outer budgets allow both groups\nPASS downloaded before complete cache\nPASS cache marked offline-only\nPASS shared source resolution\nPASS network policy uses current capabilities\nPASS independent desired quality fields\nPASS bounded inspection\nPASS unknown actual quality remains possible\nPASS provider authorization retained\nPASS startup renderer repair marker\nPASS source enable state retained\nPASS source inspector present\nPASS 15 source-level refactor assertions; Android compilation and live playback are still required.\n"
+    },
+    {
+      "command": "python3 -S tests/check_release31_requested.py",
+      "exit": 0,
+      "seconds": 0.1,
+      "tail": "PASS landscape controls initially visible and wakeable\nPASS source preload and reusable completed result\nPASS display settings under theme\nPASS always-on cover without redundant toggle\nPASS watermark attach and remove\nPASS real debug network metrics and optical parameters\nPASS hidden version entry no disclosure\nPASS separate traffic groups and proportional bars\nPASS local background and default 30 percent\nPASS palette swatches\nPASS AMLL renderer\nPASS typed search and directory navigation\nPASS recent search removal and landing recommendations\nPASS quality test bounded reads and backoff\nPASS alphabet index only in sorted mode\nPASS persist reorder only on save\nPASS independent CD shelf preview lifecycle\nPASS startup autoplay opt-in\nPASS release config retained\nPASS 19 Release31 source wiring checks; Android compile and device tests still required.\n"
+    },
+    {
+      "command": "python3 -S tests/check_actions14_candidate.py",
+      "exit": 0,
+      "seconds": 0.1,
+      "tail": "PASS: Actions14 candidate source wiring checks (not Android compilation)\n"
+    },
+    {
+      "command": "node tests/check_song_recognition_wasm.js",
+      "exit": 0,
+      "seconds": 0.3,
+      "tail": "[afp] input samples n= \u001b[33m24000\u001b[39m\n[afp] begin fingerprinting\n[afp] input samples n= \u001b[33m24000\u001b[39m\n[afp] begin fingerprinting\nPASS reference WASM generates a deterministic fingerprint from 3 seconds of synthesized 8 kHz PCM\n"
+    },
+    {
+      "command": "python3 -S tests/check_actions15_candidate.py",
+      "exit": 0,
+      "seconds": 0.1,
+      "tail": "PASS mic permission and UI\nPASS both recognition routes\nPASS local audio bounded decode\nPASS Kugou QR and encrypted account storage\nPASS four postures and hardware source\nPASS fold player components\nPASS runtime-only debugging and measured frames\nPASS render gates\nPASS real PCM bridge\nPASS account-scoped prediction\nPASS authorized VIP route and ten minute cooldown\nPASS route telemetry\nPASS pinned asset 3d_output2.vpf\nPASS pinned asset 3d_spatial_lower.vpf\nPASS pinned asset libCore_MNN_JNI.so\nPASS pinned asset libMNN.so\nPASS pinned asset libMNN_Express.so\nPASS pinned asset libSAudio.so\nPASS pinned asset libc++_shared.so\nPASS pinned asset libeffect0.so\nPASS pinned asset libneaudioeffects.so\nPASS pinned asset libviper4android.so\nPASS pinned asset libvipercreativecore.so\nPASS pinned asset smartae.ncae\nPASS pinned asset viper_blackdiamond.irs\nPASS pinned asset viper_blackdiamond_headset.irs\nPASS source wiring + 14 pinned assets; not an Android compile or device run\n"
+    },
+    {
+      "command": "python3 -S tests/check_bili_adaptive_integration.py",
+      "exit": 0,
+      "seconds": 0.1,
+      "tail": "PASS: Bilibili/adaptive-audio source wiring, provider isolation and R8 release invariants\n"
+    },
+    {
+      "command": "python3 -S tests/check_release37_requested_changes.py",
+      "exit": 0,
+      "seconds": 0.0,
+      "tail": "PASS Bilibili account entry and verified local storage\nPASS Qishui authorized grant tier selection\nPASS Search lyric neighbors\nPASS MV cover / lyric / pure video wiring\nPASS Toolbar refresh and channel-separated seven-day chart\nPASS Long press quick actions\nPASS Account avatar preference\nPASS Draggable alphabet index\nPASS Audio effects shortcut in both players\nPASS Five minute foreground policy visibility\nPASS Audition section after favorites\nPASS Seven-platform coverage remains explicit\nPASS Release37 requested source wiring.\n"
+    },
+    {
+      "command": "bash tests/check_actions16_policies.sh",
+      "exit": 0,
+      "seconds": 3.2,
+      "tail": "PASS gesture-independent material, book/tabletop pane geometry, clipped hinge\n"
+    },
+    {
+      "command": "bash tests/check_actions17_policies.sh",
+      "exit": 0,
+      "seconds": 3.4,
+      "tail": "PASS membership expiry, monotonic deadline, account/song/generation binding, hash/size/host validation, 120/144Hz budgets\n"
+    },
+    {
+      "command": "python3 -S tests/check_actions17_candidate.py",
+      "exit": 0,
+      "seconds": 0.4,
+      "tail": "PASS actual bundled smart resource contains 18 song-category objects and default 0\nPASS smart preset selects a single verified resource category\nPASS song/account/generation binding and periodic verification wired\nPASS actual playback and preloaded PCM use track-bound smart presets\nPASS official entitlement/catalog/component-resolution routes wired\nPASS bounded resource cache, digest validation, cookie isolation and redirect checks\nPASS existing DTS/Plus/CreativeCore choices use on-demand official assets\nPASS all 35 literal AppIcon names mapped in ColorOS\nPASS all 12 app-used SF enum symbols mapped in ColorOS\nPASS Glasmio exact fallback for distinct new roles\nPASS no generic Info substitution for unknown roles and queue is distinct\nPASS indexed collection membership, bounded row-cover lookup and nonrecursive list buttons\nPASS primary glass visibility and independent COUI blur gate retained\nPASS actual deadline and phase instrumentation wired\nPASS no stale app-volume references: \nPASS internal playback and crossfade gain retained\nPASS Actions17 source/data checks (not Android compilation or real-device measurements)\n"
+    },
+    {
+      "command": "bash tests/check_actions20_backup.sh",
+      "exit": 0,
+      "seconds": 3.7,
+      "tail": "PASS SHA-256 known vector\nPASS strict immutable version naming\nPASS version metadata roundtrip\nPASS intact snapshot validates\nPASS partial snapshot rejected\nPASS corrupted snapshot rejected\nPASS unrelated paths not treated as backups\nPASS pruning never removes newest, foreign or arbitrary documents\nPASS retain twelve recent plus six older representative days\nPASS seven distinct daily representatives retained\nPASS reinstall with old versions requires explicit decision\nPASS empty or approved folder can sync\nPASS library changes are due after two seconds\nPASS rapid edits coalesced\nPASS statistics use thirty-second interval\nPASS unapproved history blocks automatic writes\nPASS unchanged library does not generate versions\nPASS interrupted restore only permits explicit replay\nPASS simulated interrupted new write leaves previous file recoverable\n19 Actions20 backup policy checks passed.\nPASS explicit backup intent, scoped MediaStore or granted custom directory\nPASS backup switch JVM setter does not clash with explicit API\nPASS no all-files access permission\nPASS library prefs and both databases tracked\nPASS new file verified before pruning\nPASS reinstall gate and pending journal protect previous versions\nPASS private checkpoint and explicit rollback\nPASS main snapshots, IO serialization, full statistics\nPASS UI native components and lifecycle\nPASS brush seek and navigation retained\nPASS R8 full release\n"
+    },
+    {
+      "command": "bash tests/check_actions22_targeted.sh",
+      "exit": 0,
+      "seconds": 4.1,
+      "tail": "PASS 20480 contrast cases and 5 synthetic KuGou crypto checks\nPASS per-record search deletion\nPASS mode-specific lyric settings persistence\nPASS contrast roles and pink favorite\nPASS glass dispersion preference\nPASS player comments UI removed\nPASS landscape mode and restore\nPASS downloaded library and index\nPASS real UID sampling\nPASS early preload\nPASS linear queue extension and exit reports\nPASS startup cloud refresh and timestamp\nPASS search pending play\nPASS matching corners\nPASS IME material guard\nPASS backup grant\nPASS login modes\nPASS full R8\n17 targeted wiring assertions (not Android runtime tests)\n"
+    },
+    {
+      "command": "bash tests/check_actions24_targeted.sh",
+      "exit": 0,
+      "seconds": 3.2,
+      "tail": "PASS 12 executable two-song preload budget and freshness assertions\nPASS desktop lock default\nPASS single migration marker\nPASS shared daily platform\nPASS same actual card shape\nPASS independent account slots\nPASS encrypted rollback and persistence\nPASS account switch invalidation\nPASS login methods inside dialog\nPASS brush second candidate\nPASS brush original labels removed\nPASS direct speed download and favorite\nPASS landscape restore and sleep\nPASS queue contrast palette\nPASS scroll material deferral\nPASS optics switch controls effective enablement\nPASS search promotion handoff\nPASS R8 Full retained\nPASS 17 integration wiring checks (not Android runtime tests)\n"
+    },
+    {
+      "command": "bash tests/check_actions25_targeted.sh",
+      "exit": 0,
+      "seconds": 2.6,
+      "tail": "PASS 266 executable COUI retry, interruption and safety-gate assertions\nPASS remember progress default off (constructor and saved-preference default)\nPASS explicit setting honored at first play\nPASS QR text updated\nPASS warning red in both themes\nPASS landscape shares artwork layout and one favorite per pane\nPASS direct speed/download and retained source/sleep/desktop\nPASS landscape transport and return retained\nPASS single download confirmation host\nPASS confirmation consumes request before enqueue\nPASS single batch and retry confirmation\nPASS durable COUI guard before enabling\nPASS five-second foreground retry / circuit breaker\nPASS preference not overridden in compatibility mode\nPASS same immutable recent/favorite snapshots for keys and rows\nPASS atomic recent publication\nPASS coverflow stale index guarded\nPASS lyrics active index guarded\nPASS R8 Full kept\nPASS 18 Actions25 integration checks (source assertions, not Android runtime tests)\n"
+    },
+    {
+      "command": "bash tests/check_immersive_player_unified.sh",
+      "exit": 0,
+      "seconds": 2.5,
+      "tail": "PASS 27 executable immersive layout / gesture / seek assertions\nPASS all adjustable immersive settings have defaults, read/write, and UI\nPASS cover always enabled, old stored preference ignored\nPASS no obsolete cover / seek / comment UI path\nPASS all windows use same cover\nPASS brush cover and full lyrics use same renderer and real track\nPASS return to cover, pure lyrics, and back navigation\nPASS full window stage and tabletop clock preserved\nPASS artwork mask isolated, no stretch, bounded cache\nPASS real direct speed and download, no duplicate more entries\nPASS removed player share and comments\nPASS transparent accessible controls and both icon languages\nPASS lyric chrome and seek adapt to background\nPASS real lyric clock and safe current lines\nPASS guarded source-bound seek and vertical gesture handoff\nPASS one import entry and native SAF choices\nPASS playback owner / feed / navigation unchanged\nPASS no new player or clock\nPASS package/min SDK/R8 retained\nPASS 18 source integration checks (not Android compilation)\n"
+    },
+    {
+      "command": "python3 -S tests/check_github_release.py",
+      "exit": 0,
+      "seconds": 7.5,
+      "tail": "PASS valid_tag\nPASS valid_manual_branch\nPASS colon_uppercase_fingerprint\nPASS missing_secret\nPASS malformed_base64\nPASS missing_fingerprint\nPASS malformed_fingerprint\nPASS wrong_original_certificate\nPASS wrong_keystore_password\nPASS wrong_alias\nPASS gradle_failed\nPASS missing_r8_mapping\nPASS wrong_application_id\nPASS wrong_tag\nPASS apk_verification_failure\nPASS wrong_apk_certificate\nPASS extra_apk_signer\n17 offline release orchestration cases passed (mocked Gradle/apksigner).\n"
+    },
+    {
+      "command": "bash tests/check_nlmusic_playback_clock.sh",
+      "exit": 0,
+      "seconds": 2.6,
+      "tail": "PASS QishuiPlaybackClock: audible duration, pause, resume, count once, 15-second cadence, new session\nPASS: 48 Qishui diagnostic assertions\n"
+    },
+    {
+      "command": "bash tests/check_nlmusic_signer_policy.sh",
+      "exit": 0,
+      "seconds": 2.2,
+      "tail": "PASS 19 signer policy assertions (no network or real credentials)\n"
+    },
+    {
+      "command": "bash tests/check_nlmusic_soda_sdk.sh",
+      "exit": 0,
+      "seconds": 2.1,
+      "tail": "PASS 34 SDK session/origin/device assertions\nPASS 6 exact SDK asset hashes, all JS/HTML script syntax checks, 5 mocked challenge cases\n"
+    },
+    {
+      "command": "bash tests/check_release32_targeted.sh",
+      "exit": 0,
+      "seconds": 2.1,
+      "tail": "Release32 production Java policy: 28 checks passed.\nRelease32 source integration checks passed (not Android runtime tests).\n"
+    },
+    {
+      "command": "bash tests/check_release33_targeted.sh",
+      "exit": 0,
+      "seconds": 1.1,
+      "tail": "PASS 380 calendar and cloud-pagination assertions\nPASS weekly range and fixed independent trend\nPASS bar default and no paging\nPASS four real sign paths\nPASS real task progress endpoints\nPASS account-scoped opt-in and foreground retry backoff\nPASS authenticated transport and account recheck\nPASS cloud private paging and count\nPASS task and cloud navigation with back route\nPASS new pages use existing Glasmio COUI wrapper components\nPASS landscape edge bands before half-screen fallback\nPASS build configuration retained\n"
+    }
+  ],
+  "gradle_attempt": {
+    "exit": 1,
+    "tail": "Downloading https://services.gradle.org/distributions/gradle-9.6.0-bin.zip\n\nException in thread \"main\" java.net.UnknownHostException: services.gradle.org\n\tat java.base/sun.nio.ch.NioSocketImpl.connect(NioSocketImpl.java:567)\n\tat java.base/java.net.SocksSocketImpl.connect(SocksSocketImpl.java:327)\n\tat java.base/java.net.Socket.connect(Socket.java:751)\n\tat java.base/sun.security.ssl.SSLSocketImpl.connect(SSLSocketImpl.java:304)\n\tat java.base/sun.net.NetworkClient.doConnect(NetworkClient.java:178)\n\tat java.base/sun.net.www.http.HttpClient.openServer(HttpClient.java:539)\n\tat java.base/sun.net.www.http.HttpClient.openServer(HttpClient.java:644)\n\tat java.base/sun.net.www.protocol.https.HttpsClient.<init>(HttpsClient.java:265)\n\tat java.base/sun.net.www.protocol.https.HttpsClient.New(HttpsClient.java:378)\n\tat java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.getNewHttpClient(AbstractDelegateHttpsURLConnection.java:196)\n\tat java.base/sun.net.www.protocol.http.HttpURLConnection.plainConnect0(HttpURLConnection.java:1260)\n\tat java.base/sun.net.www.protocol.http.HttpURLConnection.plainConnect(HttpURLConnection.java:1146)\n\tat java.base/sun.net.www.protocol.http.HttpURLConnection.connect(HttpURLConnection.java:1075)\n\tat java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.connect(AbstractDelegateHttpsURLConnection.java:181)\n\tat java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream0(HttpURLConnection.java:1707)\n\tat java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream(HttpURLConnection.java:1632)\n\tat java.base/sun.net.www.protocol.https.HttpsURLConnectionImpl.getInputStream(HttpsURLConnectionImpl.java:223)\n\tat org.gradle.wrapper.Download.downloadInternal(Download.java:87)\n\tat org.gradle.wrapper.Download.download(Download.java:67)\n\tat org.gradle.wrapper.Install$1.call(Install.java:68)\n\tat org.gradle.wrapper.Install$1.call(Install.java:48)\n\tat org.gradle.wrapper.ExclusiveFileAccessManager.access(ExclusiveFileAccessManager.java:69)\n\tat org.gradle.wrapper.Install.createDist(Install.java:48)\n\tat org.gradle.wrapper.WrapperExecutor.execute(WrapperExecutor.java:107)\n\tat org.gradle.wrapper.GradleWrapperMain.main(GradleWrapperMain.java:63)\n"
+  },
+  "android_compiled": false,
+  "device_verified": false,
+  "live_platform_verified": false
+}
