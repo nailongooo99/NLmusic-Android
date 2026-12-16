@@ -208,13 +208,15 @@ internal object SongDownloads {
             }
         }
 
-    private data class Selection(val url: String, val size: Long?, val ext: String)
+    private data class Selection(val url: String, val size: Long?, val ext: String, val actualQuality: String)
 
     private suspend fun resolve(context: Context, song: MusicTrack, quality: DownloadQuality,
                                 source: String?, listenSave: Boolean = false): Selection {
         val resolved = try {
             withTimeoutOrNull(SourceResolutionPolicy.LOOKUP_MS) {
-                MusicRuntime.sources(context).resolve(song.copy(playableUri = ""), quality.id,
+                if (song.platform == Platform.BILIBILI) runInterruptible(Dispatchers.IO) {
+                    BilibiliProvider.resolve(song, quality = quality.id, exact = !listenSave, audioOnly = true)
+                } else MusicRuntime.sources(context).resolve(song.copy(playableUri = ""), quality.id,
                     downloadOnly = true, downloadSource = source)
             }
         } catch (error: IOException) {
@@ -239,7 +241,8 @@ internal object SongDownloads {
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: IOException) { /* some CDNs refuse HEAD */ }
             if (DownloadRules.badType(type)) throw DownloadQualityUnavailable("音源返回了非音频响应")
-            Selection(url, size, DownloadRules.extension(url, quality.id, type))
+            Selection(url, size, DownloadRules.extension(url, quality.id, type),
+                runCatching { JSONObject(resolved.extra).optString("nlmusicActualQuality").ifBlank { quality.id } }.getOrDefault(quality.id))
         }
     }
 
@@ -276,7 +279,7 @@ internal object SongDownloads {
                                 listenSave: Boolean = false): Pair<String, List<String>> {
         val user = MusicRuntime.user(context)
         val remote = MusicRuntime.remote(context)
-        if (user.customScriptUrls.isEmpty() && remote.sourceUrls.isEmpty()) {
+        if (song.platform != Platform.BILIBILI && user.customScriptUrls.isEmpty() && remote.sourceUrls.isEmpty()) {
             withTimeoutOrNull(20_000L) { remote.refresh() }
         }
         // Exact quality selection shares the source/quality ledger with playback and prefetch.
@@ -337,9 +340,9 @@ internal object SongDownloads {
                         // an ID3-prefixed stream with a credible declared audio container.
                         ext = if (actual == "mp3" && first.size >= 3 && first.copyOfRange(0, 3).contentEquals("ID3".toByteArray()) &&
                             declared in setOf("flac", "aac")) declared else actual
-                        if (settings.quality in setOf(DownloadQuality.LOSSLESS, DownloadQuality.HIRES) && ext != "flac")
+                        if (song.platform != Platform.BILIBILI && settings.quality in setOf(DownloadQuality.LOSSLESS, DownloadQuality.HIRES) && ext != "flac")
                             throw DownloadQualityUnavailable("音源没有返回所选 FLAC 音质")
-                        if (settings.quality in setOf(DownloadQuality.ATMOS, DownloadQuality.ATMOS_PLUS, DownloadQuality.MASTER) &&
+                        if (song.platform != Platform.BILIBILI && settings.quality in setOf(DownloadQuality.ATMOS, DownloadQuality.ATMOS_PLUS, DownloadQuality.MASTER) &&
                             ext == "mp3") throw DownloadQualityUnavailable("音源未返回所选高阶音质")
                         raw = File.createTempFile("nlm-raw-", ".$ext", cacheDir)
                         update(id) { it.copy(status = DownloadStatus.RUNNING, total = length, message = "下载中") }
@@ -380,10 +383,12 @@ internal object SongDownloads {
                 currentCoroutineContext().ensureActive()
                 val original = requireNotNull(raw)
                 verifyAudio(original, song, settings.quality)
+                if(song.platform == Platform.BILIBILI) verifyBilibiliAudio(original, selected.actualQuality)
                 update(id) { it.copy(status = DownloadStatus.WRITING, written = downloaded,
                     total = downloaded, speed = 0, message = "写入歌曲信息") }
                 val warnings = mutableListOf<String>()
-                if (settings.quality != requestedQuality)
+                if (song.platform == Platform.BILIBILI) warnings += "实际音质："+AudioQualityPolicy.label(selected.actualQuality)
+                else if (settings.quality != requestedQuality)
                     warnings += "原选音质 ${requestedQuality.label} 不可用，已按 ${settings.quality.label} 下载"
                 var lyricLines = emptyList<LyricLine>()
                 var lyrics = ""
@@ -414,14 +419,14 @@ internal object SongDownloads {
                 }
                 currentCoroutineContext().ensureActive()
                 val baseName = DownloadRules.fileBase(settings.template, song.title, song.artist, song.albumName,
-                    song.platform.key, song.id, settings.quality.id)
+                    song.platform.key, song.id, selected.actualQuality)
                 val file = tagged ?: original
                 if (listenSave) ListenSave.reserve(context, file.length(), 0L)
                 val savedName = publish(context, file, baseName, ext, settings.path,
                     reserveLyrics = lyrics.isNotBlank() || listenSave, requireIndex = listenSave,
                     onCommitted = { uri ->
-                         if (listenSave) ListenSave.remember(context, song, uri, file.length())
-                         else DownloadedAudioIndex.remember(context, song, settings.quality.id, uri, file.length())
+                         if (listenSave) ListenSave.remember(context, song.copy(extra = runCatching { JSONObject(song.extra) }.getOrDefault(JSONObject()).put("nlmusicActualQuality", selected.actualQuality).toString()), uri, file.length())
+                         else DownloadedAudioIndex.remember(context, song, selected.actualQuality, uri, file.length())
                      })
                 // The audio is committed: cancellation/fallback failures must not turn it into a failed download.
                 published.set(savedName to (warnings.toList() +
@@ -473,6 +478,21 @@ internal object SongDownloads {
      * Guard against previews or mislabeled/lower-tier audio when Android can read metadata.
      * Bit depth/Atmos/master cannot be universally authenticated from a URL, and are not fabricated.
      */
+    private fun verifyBilibiliAudio(file: File, tier: String) {
+        val extractor=android.media.MediaExtractor()
+        try {
+            extractor.setDataSource(file.absolutePath)
+            val formats=(0 until extractor.trackCount).map { extractor.getTrackFormat(it) }
+            val mimes=formats.map { it.getString(android.media.MediaFormat.KEY_MIME).orEmpty() }
+            if(mimes.none { it.startsWith("audio/") } || mimes.any { it.startsWith("video/") })
+                throw DownloadQualityUnavailable("哔哩哔哩返回的不是独立音轨")
+            if(tier == "flac" && mimes.none { it.contains("flac",true) })
+                throw DownloadQualityUnavailable("无损音轨编码验证失败")
+        } catch(e: DownloadQualityUnavailable) { throw e }
+        catch(e: Exception) { throw DownloadQualityUnavailable("设备无法验证独立音轨",e) }
+        finally { extractor.release() }
+    }
+
     private fun verifyAudio(file: File, song: MusicTrack, quality: DownloadQuality) {
         // ID3 by itself is not evidence of FLAC/AAC. Read the real stream header
         // after the tag before accepting an opaque URL as a higher-quality file.

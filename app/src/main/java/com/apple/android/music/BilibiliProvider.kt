@@ -39,12 +39,14 @@ internal object BilibiliProvider {
         val cookie = document.optString("cookie")
         val mid = profile.id.toLongOrNull()?.takeIf { it > 0 } ?: return
         if (cookie.isNotBlank()) {
-            session = cookie; owner = mid; accountProfile = profile; revision++
+            session = cookie; owner = mid; accountProfile = profile; revision++; sessionGeneration = revision
         }
     }
     @Volatile private var session = ""
     @Volatile private var owner = 0L
     @Volatile private var revision = 0L
+    var sessionGeneration by mutableStateOf(0L)
+        private set
     @Volatile private var wbiKey = ""
     @Volatile private var wbiTime = 0L
     val loggedIn: Boolean get() = owner > 0 && session.isNotBlank()
@@ -52,7 +54,7 @@ internal object BilibiliProvider {
     @Synchronized private fun snapshot() = Session(session, owner, revision)
     @Synchronized fun logout() {
         storage?.clear()
-        session = ""; owner = 0; accountProfile = null; revision++; wbiKey = ""; wbiTime = 0
+        session = ""; owner = 0; accountProfile = null; revision++; sessionGeneration = revision; wbiKey = ""; wbiTime = 0
     }
     private fun checkSession(s: Session) { if (snapshot().revision != s.revision) throw IOException("哔哩哔哩账号已切换，请重试") }
     private fun enc(value: String) = URLEncoder.encode(value, "UTF-8").replace("+","%20").replace("*","%2A").replace("%7E","~")
@@ -117,7 +119,7 @@ internal object BilibiliProvider {
         val mid = author?.optLong("mid") ?: row.optLong("mid")
         if(mid > 0) metadata.put("artistRefs", JSONArray().put(JSONObject().put("id",mid.toString()).put("name",name)))
         return MusicTrack(bv,title,name,Platform.BILIBILI,
-            secure(row.optString("pic").ifBlank { row.optString("cover") }),
+            secure(row.optString("pic").ifBlank { row.optString("cover").ifBlank { row.optString("cover_url") } }),
             duration=seconds(row.optString("duration"))*1000,extra=metadata.toString())
     }
     private fun videoId(song: MusicTrack): String = song.id.substringBefore(':').also { require(bvidPattern.matches(it)) }
@@ -133,12 +135,12 @@ internal object BilibiliProvider {
     private fun mediaAllowed(url: String) = SafeNet.validHttps(url) && runCatching {
         mediaHost(java.net.URI(url).host.orEmpty().lowercase(Locale.ROOT))
     }.getOrDefault(false)
-    fun resolve(song: MusicTrack, rejected: Set<String> = emptySet()): MusicTrack {
+    fun resolve(song: MusicTrack, rejected: Set<String> = emptySet(), quality: String = "highest", exact: Boolean = false, audioOnly: Boolean = false): MusicTrack {
         val s=snapshot()
         val bv=videoId(song); val c=cid(song,s)
         var segmented=false
         val checked=rejected.toMutableSet()
-        for((format,qn) in listOf("16" to 80,"1" to 80,"0" to 80,"0" to 16)) {
+        for((format,qn) in listOf("4048" to 80,"16" to 80,"1" to 80,"0" to 80,"0" to 16)) {
             if(qn==16&&!segmented) continue
             val params=mapOf("bvid" to bv,"cid" to c,"fnval" to format,"qn" to qn.toString(),"fnver" to "0",
                 "platform" to if(format=="0") "html5" else "pc")
@@ -147,38 +149,48 @@ internal object BilibiliProvider {
                     try { api("/x/player/playurl?"+params.entries.joinToString("&"){enc(it.key)+"="+enc(it.value)},s) }
                     catch (_: IOException) { continue }
                 }
-            val rows=if(format=="16") d.optJSONObject("dash")?.optJSONArray("audio").rows() else {
+            val dash = d.optJSONObject("dash")
+            val rows = if (dash != null) {
+                val normal = dash.optJSONArray("audio").rows().map { it to BilibiliAudioPolicy.quality(it.optInt("id"), it.optString("codecs"), false, false) }
+                val flac = listOfNotNull(dash.optJSONObject("flac")?.optJSONObject("audio")).map { it to "flac" }
+                val dolby = dash.optJSONObject("dolby")?.optJSONArray("audio").rows().map { it to "atmos" }
+                (normal + flac + dolby).filter { BilibiliAudioPolicy.eligible(it.second, quality, exact) }
+                    .sortedWith(compareByDescending<Pair<JSONObject,String>> { it.second == quality }
+                        .thenByDescending { BilibiliAudioPolicy.rank(it.second) }.thenByDescending { it.first.optLong("bandwidth") })
+            } else {
                 val parts=d.optJSONArray("durl").rows()
                 if(parts.size>1) segmented=true
-                if(parts.size==1) parts else emptyList()
+                if(!audioOnly && !exact && parts.size==1) parts.map { it to "unknown" } else emptyList()
             }
-            val urls=rows.flatMap { row ->
-                listOf(row.optString("baseUrl").ifBlank { row.optString("base_url").ifBlank { row.optString("url") } })+
+            val urls=rows.flatMap { (row, actual) ->
+                (listOf(row.optString("baseUrl").ifBlank { row.optString("base_url").ifBlank { row.optString("url") } })+
                     (row.optJSONArray("backupUrl") ?: row.optJSONArray("backup_url")).let { array ->
                         if(array==null) emptyList() else (0 until array.length()).map { array.optString(it) }
-                    }
-            }.filter { mediaAllowed(it) && checked.add(it) }
-            for(url in urls.take(4)) {
+                    }).map { Triple(secure(it), actual, row.optLong("bandwidth")) }
+            }.filter { mediaAllowed(it.first) && it.first !in checked }
+            for((url, actual, bandwidth) in urls.take(8)) {
+                if (!checked.add(url)) continue
                 checkSession(s)
                 val accepted=try { request(url,range=true).use { it.isSuccessful && !MediaResponsePolicy.isErrorType(it.header("Content-Type")) } }
                     catch (_: IOException) { false }
                 if(accepted) {
                     checkSession(s)
                     val extra=runCatching { JSONObject(song.extra) }.getOrDefault(JSONObject()).put("cid",c)
-                        .put("nlmusicActualQuality","128k").put("nlmusicSource","Bilibili")
+                        .put("nlmusicActualQuality",actual).put("nlmusicBitrate",bandwidth).put("nlmusicSource","Bilibili")
                     return song.copy(playableUri=url,extra=extra.toString())
                 }
             }
         }
         throw IOException("暂无可用的授权视频音轨；请检查网络或登录状态")
     }
-    fun mvUrls(song: MusicTrack): List<String> {
+    fun mvUrls(song: MusicTrack, height: Int = 720): List<String> {
         val s = snapshot()
         val bv = videoId(song)
         val c = cid(song, s)
         val params = mapOf("bvid" to bv, "cid" to c, "qn" to "80", "fnval" to "16", "fnver" to "0")
         val d = signed("/x/player/wbi/playurl", params, s)
         val rows = d.optJSONObject("dash")?.optJSONArray("video").rows()
+            .filter { it.optInt("height", 720) <= height }
             .sortedWith(compareByDescending<JSONObject> { it.optString("codecs").startsWith("avc") }
                 .thenByDescending { it.optInt("id") })
         val urls = rows.flatMap { row ->
@@ -242,6 +254,16 @@ internal object BilibiliProvider {
         "chart" to "音乐区热榜","new" to "音乐区新投稿","roam-default" to "漫游 · 默认模式",
         "roam-chart" to "漫游 · 热榜模式","roam-explore" to "漫游 · 探索模式"
     ).map { (id,title)-> MusicCollection(id,title,Platform.BILIBILI,CollectionKind.BOARD) }
+    fun charts(): ResultPage<MusicCollection> = try {
+        val feed = home(1, snapshot())
+        val covers = mapOf("chart" to feed.chart, "new" to feed.fresh,
+            "roam-default" to feed.picks, "roam-chart" to feed.chart.drop(1), "roam-explore" to feed.fresh.drop(1))
+        ResultPage(baseline().map { item ->
+            item.copy(cover = (covers[item.id].orEmpty() + feed.picks + feed.chart + feed.fresh)
+                .firstOrNull { SafeNet.validHttps(it.cover) }?.cover.orEmpty())
+        }, isLive = true)
+    } catch (c: kotlinx.coroutines.CancellationException) { throw c }
+    catch (_: Exception) { ResultPage(baseline(), "排行榜封面暂不可用", false, failed=true) }
     fun daily():ResultPage<MusicTrack> = safePage(1) {
         ResultPage(home(1,snapshot()).picks,"哔哩哔哩 · 音乐精选",true)
     }
@@ -376,16 +398,46 @@ internal object BilibiliProvider {
             if(cookie.isBlank()) throw IOException("未收到授权会话")
             cookie
         }
+        installVerified(d, before)
+        "登录成功"
+    }
+    suspend fun authorizeWeb(cookie: String) = runInterruptible(Dispatchers.IO) {
+        val safe = cookie.split(';').map(String::trim).filter {
+            it.substringBefore('=') in setOf("SESSDATA","bili_jct","DedeUserID","DedeUserID__ckMd5","sid")
+        }.joinToString("; ")
+        require(safe.length in 1..40000 && !safe.contains('\n') && !safe.contains('\r') &&
+            safe.split(';').any { it.trim().startsWith("SESSDATA=") && it.substringAfter('=').isNotBlank() })
+        installVerified(safe, snapshot())
+    }
+    suspend fun checkAccount(): String = runInterruptible(Dispatchers.IO) {
+        val s = snapshot()
+        if (s.mid <= 0) return@runInterruptible "未登录"
+        val response = root(BASE + "/x/web-interface/nav", s.cookie)
+        checkSession(s)
+        val profile = response.optJSONObject("data")
+        when {
+            response.optInt("code") == -101 || (response.optInt("code") == 0 && profile?.optBoolean("isLogin") == false) -> "登录已过期，请重新授权"
+            response.optInt("code") == 0 && profile?.optLong("mid") == s.mid -> "账号有效"
+            else -> "验证暂不可用"
+        }
+    }
+    suspend fun savedProfiles() = runInterruptible(Dispatchers.IO) { storage?.profiles().orEmpty() }
+    suspend fun switchAccount(id: String) = runInterruptible(Dispatchers.IO) {
+        val before = snapshot()
+        val cookie = storage?.account(id)?.optString("cookie").orEmpty()
+        require(cookie.isNotBlank())
+        installVerified(cookie, before, expectedId = id)
+    }
+    private fun installVerified(d: String, before: Session, expectedId: String? = null) {
         val profile=data(root(BASE+"/x/web-interface/nav",d))
         val mid=profile.optLong("mid")
-        require(profile.optBoolean("isLogin") && mid>0) {"账号验证失败"}
+        require(profile.optBoolean("isLogin") && mid>0 && (expectedId == null || expectedId == mid.toString())) {"账号验证失败"}
         synchronized(this) {
             checkSession(before)
             val verified = NeteaseAccountProfile(mid.toString(), profile.optString("uname"),
                 secure(profile.optString("face")).takeIf(SafeNet::validHttps).orEmpty(), -1)
             requireNotNull(storage) { "账号存储尚未初始化" }.save(d, verified)
-            session=d;owner=mid;accountProfile=verified;revision++;wbiKey="";wbiTime=0
+            session=d;owner=mid;accountProfile=verified;revision++; sessionGeneration = revision;wbiKey="";wbiTime=0
         }
-        "登录成功"
     }
 }

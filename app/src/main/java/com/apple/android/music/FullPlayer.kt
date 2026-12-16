@@ -217,17 +217,40 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     var mvSource by remember(song.libraryKey) { mutableStateOf<PlayerMvSource?>(null) }
     var mvLoading by remember(song.libraryKey) { mutableStateOf(false) }
     var mvNotice by remember(song.libraryKey) { mutableStateOf("") }
+    val mvContext = LocalContext.current
+    val mvPrefs = remember(mvContext) { mvContext.getSharedPreferences("nlmusic_mv_policy", android.content.Context.MODE_PRIVATE) }
+    var mvHeight by remember { mutableIntStateOf(mvPrefs.getInt("height",720)) }
+    var wifiOnly by remember { mutableStateOf(mvPrefs.getBoolean("wifiOnly",true)) }
+    var lowPowerClose by remember { mutableStateOf(mvPrefs.getBoolean("lowPowerClose",true)) }
+    var mvOffset by remember(song.libraryKey) { mutableLongStateOf(mvPrefs.getLong("offset:"+song.libraryKey,0L)) }
+    var mvOptions by remember { mutableStateOf(false) }
+    var mvOriginal by remember(song.libraryKey) { mutableStateOf(false) }
+    var mvVideoPlaying by remember(song.libraryKey) { mutableStateOf(true) }
     val mvSupported = PlayerMvResolver.supported(song.platform)
-    val toggleMv = {
-        if (mvEnabled) { mvEnabled = false; mvOnly = false; mvSource = null }
-        else if (mvSupported) { mvNotice = ""; mvEnabled = true }
+    fun wifiAvailable(): Boolean {
+        val cm=mvContext.getSystemService(android.net.ConnectivityManager::class.java)
+        return cm?.let { it.getNetworkCapabilities(it.activeNetwork) }?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true
     }
-    LaunchedEffect(song.libraryKey, mvEnabled) {
+    LaunchedEffect(mvEnabled, mvOnly, lowPowerClose) {
+        while(mvEnabled && !mvOnly && lowPowerClose) {
+            val power=mvContext.getSystemService(android.os.PowerManager::class.java)
+            val battery=mvContext.getSystemService(android.os.BatteryManager::class.java)
+            if(power?.isPowerSaveMode==true || (battery?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 100) in 0..15) {
+                mvEnabled=false; mvSource=null; mvNotice="低电量：已关闭背景 MV"; break
+            }
+            kotlinx.coroutines.delay(2000)
+        }
+    }
+    val toggleMv = {
+        if (mvEnabled) { mvEnabled = false; mvOnly = false; mvOriginal=false; mvSource = null }
+        else if (mvSupported) { mvNotice = ""; mvOptions = true }
+    }
+    LaunchedEffect(song.libraryKey, mvEnabled, mvHeight) {
         mvSource = null
         if (!mvEnabled) { mvLoading = false; return@LaunchedEffect }
         mvLoading = true
         try {
-            mvSource = kotlinx.coroutines.withTimeoutOrNull(20_000L) { PlayerMvResolver.resolve(song) }
+            mvSource = kotlinx.coroutines.withTimeoutOrNull(20_000L) { PlayerMvResolver.resolve(song,mvHeight) }
             if (mvSource == null) { mvEnabled = false; mvOnly = false; mvNotice = "暂无可用 MV 播放地址" }
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { mvEnabled = false; mvOnly = false; mvNotice = "MV 加载失败，请重试" }
@@ -342,17 +365,28 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
 
     val activeMv = mvSource
     val mvBackdrop: (@Composable (Modifier) -> Unit)? = if (activeMv == null) null else { modifier ->
-        PlayerMvBackdrop(activeMv, player, fit = false, onFailure = mvFailure, modifier = modifier)
+        PlayerMvBackdrop(activeMv, player, fit = false, onFailure = mvFailure, modifier = modifier, offsetMs=mvOffset)
         Box(modifier.background(Color.Black.copy(alpha = .34f)))
     }
     if (mvOnly && mvSource != null) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
-            PlayerMvBackdrop(requireNotNull(mvSource), player, fit = true, onFailure = mvFailure, modifier = Modifier.matchParentSize())
+            PlayerMvBackdrop(requireNotNull(mvSource), player, fit = true, onFailure = mvFailure, modifier = Modifier.matchParentSize(), offsetMs=mvOffset, originalAudio=mvOriginal, videoPlaying=mvVideoPlaying)
             Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().safeDrawingPadding().padding(horizontal = 12.dp)
                 .background(Color.Black.copy(alpha = .38f)), horizontalArrangement = Arrangement.SpaceBetween) {
-                ImmersiveAction("chevron.down", "恢复播放器", Color.White, 24.dp, onClick = { mvOnly = false })
-                ImmersiveAction("text.alignleft", "显示歌词", Color.White, 24.dp, onClick = { mvOnly = false; portraitLyrics = true })
+                ImmersiveAction("chevron.down", "恢复播放器", Color.White, 24.dp, onClick = { mvOnly = false; mvOriginal=false })
+                ImmersiveAction("text.alignleft", "显示歌词", Color.White, 24.dp, onClick = { mvOnly = false; mvOriginal=false; portraitLyrics = true })
+                ImmersiveAction("slider.horizontal.3", "MV 设置", Color.White, 24.dp, onClick = { mvOptions=true })
                 ImmersiveAction("xmark", "关闭 MV", Color.White, 24.dp, onClick = toggleMv)
+            }
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().safeDrawingPadding().padding(12.dp),
+                horizontalAlignment=Alignment.CenterHorizontally) {
+                if (song.platform != Platform.BILIBILI || mvSource?.audioUrl != null) {
+                    AppButton(onClick={
+                        if(!mvOriginal) { player.pause(); mvVideoPlaying=true; mvOriginal=true }
+                        else { mvOriginal=false }
+                    }) { Text(if(mvOriginal) "切换至高音质音乐音源" else "播放 MV 原声") }
+                    if(mvOriginal) AppButton(onClick={mvVideoPlaying=!mvVideoPlaying}) { Text(if(mvVideoPlaying) "暂停视频" else "播放视频") }
+                }
             }
         }
     } else if (!showLyrics) {
@@ -453,7 +487,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                                 })
                             if (!pureLyrics) PlayerDownloadAction(favoriteSong, user, tint = lyricInk, modifier = Modifier.weight(1f))
                             if (mvSupported) PlayerMvAction(mvSource != null, mvLoading, lyricInk, Modifier.weight(1f), toggleMv)
-                            if (mvSource != null) ImmersiveAction("eye.slash", "仅展示 MV", lyricInk, 22.dp,
+                            if (mvSource != null) ImmersiveAction("arrow.up.left.and.arrow.down.right", "全屏 MV", lyricInk, 22.dp,
                                 Modifier.weight(1f), onClick = { mvOnly = true })
                         }
                         if (!pureLyrics) Row(Modifier.fillMaxWidth().padding(vertical = 3.dp),
@@ -522,7 +556,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                             ImmersiveActionStrip(slots = 7 + (if (mvSupported) 1 else 0) + (if (mvSource != null) 1 else 0)) {
                                 PlayerDownloadAction(favoriteSong, user, tint = lyricInk, modifier = Modifier.weight(1f))
                                 if (mvSupported) PlayerMvAction(mvSource != null, mvLoading, lyricInk, Modifier.weight(1f), toggleMv)
-                                if (mvSource != null) ImmersiveAction("eye.slash", "仅展示 MV", lyricInk, 22.dp,
+                                if (mvSource != null) ImmersiveAction("arrow.up.left.and.arrow.down.right", "全屏 MV", lyricInk, 22.dp,
                                     Modifier.weight(1f), onClick = { mvOnly = true })
                                 shortcutActions(this)
                             }
@@ -600,6 +634,25 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                         }))
                 }
             }
+        }
+    }
+    if (mvOptions) AppAlertDialog(onDismissRequest={mvOptions=false},title="MV 设置") {
+        Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            AppWrappingChoices(listOf("480" to "480p","720" to "720p","1080" to "1080p"),mvHeight.toString(),
+                onSelected={mvHeight=it.toInt(); mvPrefs.edit().putInt("height",mvHeight).apply()}, modifier=Modifier.fillMaxWidth())
+            AppSwitchPreference(title={Text("仅 Wi-Fi 加载 MV")},checked=wifiOnly,onCheckedChange={wifiOnly=it;mvPrefs.edit().putBoolean("wifiOnly",it).apply()})
+            AppSwitchPreference(title={Text("低电量关闭背景视频")},checked=lowPowerClose,onCheckedChange={lowPowerClose=it;mvPrefs.edit().putBoolean("lowPowerClose",it).apply()})
+            Text("时间校准：${mvOffset} ms（正值提前视频）")
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                AppButton(onClick={mvOffset=(mvOffset-500).coerceAtLeast(-60000);mvPrefs.edit().putLong("offset:"+song.libraryKey,mvOffset).apply()}) {Text("-0.5s")}
+                AppButton(onClick={mvOffset=0;mvPrefs.edit().remove("offset:"+song.libraryKey).apply()}) {Text("归零")}
+                AppButton(onClick={mvOffset=(mvOffset+500).coerceAtMost(60000);mvPrefs.edit().putLong("offset:"+song.libraryKey,mvOffset).apply()}) {Text("+0.5s")}
+            }
+            AppButton(modifier=Modifier.fillMaxWidth(),onClick={
+                mvOptions=false
+                if(wifiOnly && !wifiAvailable()) { mvEnabled=false; mvSource=null; mvNotice="当前非 Wi-Fi 网络，已阻止加载" }
+                else mvEnabled=true
+            }) {Text("应用并播放 MV")}
         }
     }
     if (mvNotice.isNotBlank()) AppAlertDialog(onDismissRequest = { mvNotice = "" }, title = "MV 播放", message = mvNotice) {

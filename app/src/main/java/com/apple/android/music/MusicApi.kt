@@ -135,7 +135,7 @@ object MusicApi {
         return data.map { (id, name) -> MusicCollection(id, name, p, CollectionKind.BOARD) }
     }
 
-    private fun chartKey(p: Platform) = "boards:${p.key}"
+    private fun chartKey(p: Platform) = if(p == Platform.BILIBILI) "boards:bili:v2" else "boards:${p.key}"
     private fun playlistKey(p: Platform, sort: SortType, page: Int) =
         "lists:${p.key}:${sort.name}:$page"
 
@@ -149,7 +149,7 @@ object MusicApi {
     private fun fetchCharts(p: Platform): ResultPage<MusicCollection> {
         val baseline = baselineCharts(p)
         if (p == Platform.QISHUI) return ResultPage(baseline, "汽水公开榜单", true)
-        if (p == Platform.BILIBILI) return ResultPage(baseline, "哔哩哔哩音乐区及漫游", true)
+        if (p == Platform.BILIBILI) return BilibiliProvider.charts()
         return try {
             val (url, itemsPath) = when (p) {
                 Platform.QQ -> "https://c.y.qq.com/v8/fcg-bin/fcg_myqq_toplist.fcg?g_tk=1928093487&inCharset=utf-8&outCharset=utf-8&notice=0&format=json&uin=0&needNewCode=1&platform=h5" to "qq"

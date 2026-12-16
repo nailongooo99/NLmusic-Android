@@ -209,7 +209,7 @@ internal fun ImmersivePlayerScreen(
         header = { topInk ->
             ImmersiveAction("chevron.down", "收起播放器", topInk, 24.dp, onClick = onDismiss)
             if (mvSupported) PlayerMvAction(mvActive, mvLoading, topInk, Modifier, onMv)
-            if (mvActive) ImmersiveAction("eye.slash", "仅展示 MV", topInk, 24.dp, onClick = onMvOnly)
+            if (mvActive) ImmersiveAction("arrow.up.left.and.arrow.down.right", "全屏 MV", topInk, 24.dp, onClick = onMvOnly)
             PlayerDownloadAction(favoriteSong, user, tint = topInk)
         }) { compact ->
         Column(Modifier.fillMaxWidth()) {

@@ -25,7 +25,7 @@ cover = read("player/immersive/ImmersivePlayerScreen.kt")
 mv = read("PlayerMvBackdrop.kt")
 check("MV cover / lyric / pure video wiring",
     all(x in full for x in ("PlayerMvBackdrop", "mvOnly", "PlayerMvAction"))
-    and "PlayerMvAction" in cover and "C.TRACK_TYPE_AUDIO, true" in mv
+    and "PlayerMvAction" in cover and "C.TRACK_TYPE_AUDIO, !originalAudio" in mv
     and "player.release()" in mv and "music.positionForLyrics()" in mv)
 usage, chart = read("NetworkUsage.kt"), read("DailyTrafficChart.kt")
 check("Toolbar refresh and channel-separated seven-day chart",

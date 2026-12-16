@@ -16,6 +16,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun BilibiliAccountDialog(onChanged:()->Unit,onClose:()->Unit) {
@@ -23,8 +24,13 @@ internal fun BilibiliAccountDialog(onChanged:()->Unit,onClose:()->Unit) {
     var status by remember { mutableStateOf(if(BilibiliProvider.loggedIn) "已登录" else "正在获取官方登录二维码…") }
     var qrImage by remember { mutableStateOf<Bitmap?>(null) }
     var loggedIn by remember { mutableStateOf(BilibiliProvider.loggedIn) }
-    LaunchedEffect(generation,loggedIn) {
-        if(loggedIn) return@LaunchedEffect
+    var webLogin by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    var profiles by remember { mutableStateOf(emptyList<NeteaseAccountProfile>()) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(BilibiliProvider.sessionGeneration) { profiles = BilibiliProvider.savedProfiles() }
+    LaunchedEffect(generation,loggedIn,adding,webLogin) {
+        if((loggedIn && !adding) || webLogin) return@LaunchedEffect
         qrImage=null;status="正在获取官方登录二维码…"
         try {
             val qr=BilibiliProvider.qr()
@@ -34,7 +40,7 @@ internal fun BilibiliAccountDialog(onChanged:()->Unit,onClose:()->Unit) {
             repeat(90) {
                 status=BilibiliProvider.poll(qr)
                 if(status=="登录成功") {
-                    loggedIn=true;qrImage=null;onChanged();return@LaunchedEffect
+                    loggedIn=true;adding=false;qrImage=null;onChanged();return@LaunchedEffect
                 }
                 if(status=="二维码已过期") return@LaunchedEffect
                 delay(2000)
@@ -43,8 +49,13 @@ internal fun BilibiliAccountDialog(onChanged:()->Unit,onClose:()->Unit) {
         } catch(e:CancellationException) { throw e }
         catch(e:Exception) { status="登录暂不可用，请刷新重试" }
     }
-    AppAlertDialog(onDismissRequest=onClose,title="哔哩哔哩账号",message="使用官方客户端扫码授权") {
-        Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)) {
+    if (webLogin) {
+        BilibiliWebLoginDialog(onSaved = { webLogin=false; loggedIn=true; adding=false; onChanged() },
+            onClose = { webLogin=false })
+        return
+    }
+    AppAlertDialog(onDismissRequest=onClose,title="哔哩哔哩账号",message="扫码或在哔哩哔哩官方登录页使用手机号与密码") {
+        Column(Modifier.fillMaxWidth().heightIn(max=500.dp).verticalScroll(rememberScrollState()),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)) {
             qrImage?.let { Image(it.asImageBitmap(),"哔哩哔哩登录二维码",Modifier.size(220.dp)) }
             InfoNote(status)
             BilibiliProvider.accountProfile?.let { profile ->
@@ -52,10 +63,23 @@ internal fun BilibiliAccountDialog(onChanged:()->Unit,onClose:()->Unit) {
                 Text(profile.nickname.ifBlank { "哔哩哔哩" })
             }
             InfoNote("登录态由 Android Keystore 加密保存在本机，不写入备份、日志或 Git。平台会话失效后需重新授权。")
-            if(loggedIn) AppButton(modifier=Modifier.fillMaxWidth(),onClick={
+            if (loggedIn && !adding) {
+                profiles.filter { it.id != BilibiliProvider.accountProfile?.id }.forEach { profile ->
+                    AppButton(modifier=Modifier.fillMaxWidth(), onClick={
+                        scope.launch {
+                            try { BilibiliProvider.switchAccount(profile.id); status="已切换账号"; onChanged() }
+                            catch (c: CancellationException) { throw c }
+                            catch (_: Exception) { status="账号验证失败，请重新登录" }
+                        }
+                    }) { Text("切换至 "+profile.nickname) }
+                }
+                AppButton(modifier=Modifier.fillMaxWidth(),onClick={adding=true; generation++}) { Text("添加账号（扫码）") }
+            }
+            AppButton(modifier=Modifier.fillMaxWidth(),onClick={webLogin=true}) { Text("手机号 / 密码登录") }
+            if(loggedIn && !adding) AppButton(modifier=Modifier.fillMaxWidth(),onClick={
                 try { BilibiliProvider.logout();loggedIn=false;onChanged();onClose() }
                 catch (_: Exception) { status="退出登录失败，请重试" }
-            }) { Text("退出登录") }
+            }) { Text("退出并清除所有哔哩哔哩账号") }
             else AppButton(modifier=Modifier.fillMaxWidth(),onClick={generation++}) { Text("刷新二维码") }
             AppButton(modifier=Modifier.fillMaxWidth(),onClick=onClose) { Text("关闭") }
         }

@@ -5,7 +5,7 @@ import java.util.Locale
 /** Requested tiers are not proof of the actual media quality. */
 internal object AudioQualityPolicy {
     val labels = linkedMapOf(
-        "128k" to "标准", "320k" to "较高", "exhigh" to "极高",
+        "64k" to "64 kbps AAC", "192k" to "192 kbps AAC", "128k" to "标准", "320k" to "较高", "exhigh" to "极高",
         "flac" to "无损", "flac24bit" to "Hi-Res", "master" to "母带",
         "atmos" to "全景声", "atmos_plus" to "全景声", "hd" to "高清臻音",
         "highest" to "最高"

@@ -282,6 +282,10 @@ class UserData(context: Context) {
     internal fun playlistSort(key: String): PlaylistSort = runCatching {
         PlaylistSort.valueOf(prefs.getString("playlistSort:$key", null) ?: PlaylistSort.DEFAULT.name)
     }.getOrDefault(PlaylistSort.DEFAULT)
+    internal fun playlistAddedTimes(key: String, songs: List<MusicTrack>): Map<String, Long> =
+        songs.mapIndexed { index, song -> song.libraryKey to prefs.getLong("added:$key:${song.libraryKey}", -index.toLong()) }.toMap()
+    internal fun playlistSecondarySort(key: String): PlaylistSort = playlistSort("$key:secondary")
+    internal fun savePlaylistSecondarySort(key: String, sort: PlaylistSort) = savePlaylistSort("$key:secondary",sort)
     internal fun savePlaylistSort(key: String, sort: PlaylistSort) {
         prefs.edit().putString("playlistSort:$key", sort.name).apply()
         globalBackup.markDirty()
@@ -736,7 +740,13 @@ class UserData(context: Context) {
     fun addFavorite(song: MusicTrack) {
         if (!libraryMutationAllowed()) return
         val existing = favorites.indexOfFirst { it.id == song.id && it.platform == song.platform }
-        if (existing >= 0) favorites.removeAt(existing) else favorites.add(0, song)
+        if (existing >= 0) {
+            favorites.removeAt(existing)
+            prefs.edit().remove("added:mine:favorites:${song.libraryKey}").apply()
+        } else {
+            favorites.add(0, song)
+            prefs.edit().putLong("added:mine:favorites:${song.libraryKey}",System.currentTimeMillis()).apply()
+        }
         saveTracks("favorites", favorites)
     }
 
@@ -744,7 +754,10 @@ class UserData(context: Context) {
 
     fun moveRecentToFavorites(song: MusicTrack) {
         if (!libraryMutationAllowed()) return
-        if (!isFavorite(song)) favorites.add(0, song)
+        if (!isFavorite(song)) {
+            favorites.add(0,song)
+            prefs.edit().putLong("added:mine:favorites:${song.libraryKey}",System.currentTimeMillis()).apply()
+        }
         recent.removeAll { it.id == song.id && it.platform == song.platform }
         fun json(tracks: List<MusicTrack>) = JSONArray().apply { tracks.forEach { put(it.toJson()) } }.toString()
         prefs.edit().putString("favorites", json(favorites)).putString("recent", json(recent)).apply()
@@ -753,6 +766,7 @@ class UserData(context: Context) {
     fun removeFavorite(song: MusicTrack) {
         if (!libraryMutationAllowed()) return
         favorites.removeAll { it.id == song.id && it.platform == song.platform }
+        prefs.edit().remove("added:mine:favorites:${song.libraryKey}").apply()
         saveTracks("favorites", favorites)
     }
 
@@ -980,7 +994,14 @@ class UserData(context: Context) {
         check(libraryMutationAllowed()) { "音乐库正在恢复" }
         withContext(Dispatchers.IO) {
             require(songs.size <= 10_000) { "本地歌单最多保存 10000 首，请分批导入" }
+            val oldKeys=localStore.songs(collection.id).map { it.libraryKey }.toSet()
             localStore.save(collection, songs)
+            val editor=prefs.edit()
+            val now=System.currentTimeMillis()
+            val newKeys=songs.map { it.libraryKey }.toSet()
+            (oldKeys-newKeys).forEach { editor.remove("added:${collection.sortPreferenceKey}:$it") }
+            (newKeys-oldKeys).forEach { editor.putLong("added:${collection.sortPreferenceKey}:$it",now) }
+            editor.apply()
             // Bulk import is metadata-only: visible rows load remaining artwork lazily.
             ArtworkCache.warm(sequenceOf(collection.cover) + songs.asSequence().take(32).map(MusicTrack::cover), priority = true)
         }

@@ -42,7 +42,7 @@ internal object PlaybackSources {
     suspend fun official(track: MusicTrack, quality: String): MusicTrack? {
         return try {
             withTimeoutOrNull(15_000L) {
-                if (track.platform == Platform.BILIBILI) return@withTimeoutOrNull kotlinx.coroutines.runInterruptible(Dispatchers.IO) { BilibiliProvider.resolve(track) }
+                if (track.platform == Platform.BILIBILI) return@withTimeoutOrNull kotlinx.coroutines.runInterruptible(Dispatchers.IO) { BilibiliProvider.resolve(track, quality = quality) }
                 when (NativeProviderAdapter.primaryRoute(track.platform)) {
                     NativePlaybackRoute.CURRENT -> CurrentMusicServices.resolveNetEase(track, quality)
                         .let { marked(it, quality, "Current") }
@@ -81,7 +81,7 @@ internal object PlaybackSources {
         val clean = track.copy(playableUri = "", extra = extra.toString())
         // Current is the default NetEase route. Qishui only uses authorized official audio.
         if (clean.platform == Platform.BILIBILI) return try {
-            withTimeoutOrNull(15_000L) { kotlinx.coroutines.runInterruptible(Dispatchers.IO) { BilibiliProvider.resolve(clean, rejected) } }
+            withTimeoutOrNull(15_000L) { kotlinx.coroutines.runInterruptible(Dispatchers.IO) { BilibiliProvider.resolve(clean, rejected, qualities.firstOrNull() ?: "highest") } }
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { null }
         if (clean.platform == Platform.NETEASE || clean.platform == Platform.QISHUI) {

@@ -31,7 +31,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
 
-internal data class PlayerMvSource(val platform: Platform, val urls: List<String>)
+internal data class PlayerMvSource(val platform: Platform, val urls: List<String>, val audioUrl: String? = null, val maxHeight: Int = 720)
 
 /** Resolve only the video's own platform and exact catalog identifier, never title-based guesses. */
 internal object PlayerMvResolver {
@@ -54,18 +54,23 @@ internal object PlayerMvResolver {
     private fun json(url: String, method: String = "GET", body: String? = null, headers: Map<String,String> = emptyMap()) =
         JSONObject(MusicCatalogAdapters.requestBytes(url, method, body, headers, foregroundPlayback = true).toString(Charsets.UTF_8))
 
-    suspend fun resolve(song: MusicTrack): PlayerMvSource? = runInterruptible(Dispatchers.IO) {
+    suspend fun resolve(song: MusicTrack, height: Int = 720): PlayerMvSource? = runInterruptible(Dispatchers.IO) {
         val urls = when (song.platform) {
-            Platform.BILIBILI -> BilibiliProvider.mvUrls(song)
-            Platform.NETEASE -> netease(song)
+            Platform.BILIBILI -> BilibiliProvider.mvUrls(song, height)
+            Platform.NETEASE -> netease(song,height)
             Platform.QQ -> qq(song)
             Platform.KUGOU -> kugou(song)
             else -> emptyList()
         }.filter { trusted(song.platform, it) }.distinct().take(8)
-        urls.takeIf { it.isNotEmpty() }?.let { PlayerMvSource(song.platform, it) }
+        urls.takeIf { it.isNotEmpty() }?.let {
+            val audio = if(song.platform == Platform.BILIBILI) runCatching {
+                BilibiliProvider.resolve(song, audioOnly=true).playableUri
+            }.getOrNull() else null
+            PlayerMvSource(song.platform,it,audio,height)
+        }
     }
 
-    private fun netease(song: MusicTrack): List<String> {
+    private fun netease(song: MusicTrack, height: Int): List<String> {
         if (!song.id.matches(Regex("[0-9]{1,20}"))) return emptyList()
         val headers = mapOf("Referer" to "https://music.163.com/", "Content-Type" to "application/x-www-form-urlencoded")
         var id = objectOf(song).optLong("mvId")
@@ -77,7 +82,7 @@ internal object PlayerMvResolver {
         }
         if (id <= 0) return emptyList()
         val path = "/api/song/enhance/play/mv/url"
-        for (resolution in listOf(1080,720,480,240)) {
+        for (resolution in listOf(1080,720,480,240).filter { it <= height }) {
             val data = try {
                 json("https://interface3.music.163.com/eapi/song/enhance/play/mv/url", "POST",
                     MusicSignatures.neteaseEapi(path, JSONObject().put("id", id).put("r", resolution)), headers)
@@ -138,19 +143,23 @@ private fun cropTexture(view: TextureView, video: VideoSize, fit: Boolean) {
 @OptIn(UnstableApi::class)
 @Composable
 internal fun PlayerMvBackdrop(source: PlayerMvSource, music: AudioPlayer, fit: Boolean,
-    onFailure: () -> Unit, modifier: Modifier = Modifier) {
+    onFailure: () -> Unit, modifier: Modifier = Modifier, offsetMs: Long = 0L, originalAudio: Boolean = false, videoPlaying: Boolean = true) {
     val context = LocalContext.current
     val failure by rememberUpdatedState(onFailure)
     var attempt by remember(source) { mutableIntStateOf(0) }
     var size by remember(source) { mutableStateOf(VideoSize.UNKNOWN) }
     var texture by remember { mutableStateOf<TextureView?>(null) }
-    val player = remember(source) {
+    val player = remember(source, originalAudio) {
         val selector = DefaultTrackSelector(context).apply {
-            parameters = buildUponParameters().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
+            parameters = buildUponParameters().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, !originalAudio).setMaxVideoSize(Int.MAX_VALUE, source.maxHeight).build()
         }
         ExoPlayer.Builder(context).setTrackSelector(selector)
             .setMediaSourceFactory(DefaultMediaSourceFactory(SourceTransport.mediaFactory(10_000, 20_000, source.platform)))
-            .build().apply { repeatMode = Player.REPEAT_MODE_ONE; volume = 0f }
+            .build().apply {
+                repeatMode = if(originalAudio) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
+                volume = if(originalAudio) 1f else 0f
+                if(originalAudio) setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT,true)
+            }
     }
     val latestAttempt by rememberUpdatedState(attempt)
     DisposableEffect(player) {
@@ -164,19 +173,25 @@ internal fun PlayerMvBackdrop(source: PlayerMvSource, music: AudioPlayer, fit: B
         onDispose { player.removeListener(listener); player.clearVideoSurface(); player.release() }
     }
     LaunchedEffect(player, attempt) {
-        player.setMediaItem(MediaItem.fromUri(source.urls[attempt]))
+        val factory = DefaultMediaSourceFactory(SourceTransport.mediaFactory(10_000,20_000,source.platform))
+        val video = factory.createMediaSource(MediaItem.fromUri(source.urls[attempt]))
+        if(originalAudio && source.audioUrl != null) {
+            val audio = factory.createMediaSource(MediaItem.fromUri(source.audioUrl))
+            player.setMediaSource(androidx.media3.exoplayer.source.MergingMediaSource(video,audio))
+        } else player.setMediaSource(video)
         player.prepare()
-        player.seekTo(music.positionForLyrics().toLong().coerceAtLeast(0L))
+        player.seekTo((music.positionForLyrics().toLong()+offsetMs).coerceAtLeast(0L))
     }
-    LaunchedEffect(player, music.playing, music.buffering, music.playbackSpeed, MusicRuntime.isForeground) {
-        player.playWhenReady = music.playing && !music.buffering && MusicRuntime.isForeground
-        player.playbackParameters = PlaybackParameters(music.playbackSpeed.coerceIn(.25f, 4f))
+    LaunchedEffect(player, music.playing, music.buffering, music.playbackSpeed, MusicRuntime.isForeground, originalAudio, videoPlaying) {
+        player.playWhenReady = MusicRuntime.isForeground && if(originalAudio) videoPlaying else music.playing && !music.buffering
+        player.playbackParameters = PlaybackParameters(if(originalAudio) 1f else music.playbackSpeed.coerceIn(.25f, 4f))
     }
-    LaunchedEffect(player, attempt) {
+    LaunchedEffect(player, attempt, offsetMs, originalAudio) {
+        if(originalAudio) return@LaunchedEffect
         while (isActive) {
             if (MusicRuntime.isForeground && player.playbackState == Player.STATE_READY) {
-                val target = music.positionForLyrics().toLong().coerceAtLeast(0L)
-                val synced = player.duration.takeIf { it > 0 }?.let { target % it } ?: target
+                val target = (music.positionForLyrics().toLong()+offsetMs).coerceAtLeast(0L)
+                val synced = player.duration.takeIf { it > 0 }?.let { target.coerceAtMost((it-1).coerceAtLeast(0)) } ?: target
                 if (abs(player.currentPosition - synced) > 700) player.seekTo(synced)
             }
             delay(400)
@@ -201,6 +216,6 @@ internal fun PlayerMvBackdrop(source: PlayerMvSource, music: AudioPlayer, fit: B
 
 @Composable
 internal fun PlayerMvAction(active: Boolean, loading: Boolean, tint: Color, modifier: Modifier, onClick: () -> Unit) {
-    ImmersiveAction("play.rectangle", if (loading) "正在加载 MV" else if (active) "关闭 MV" else "播放 MV",
+    ImmersiveAction(if(loading) "hourglass" else if(active) "xmark" else "play.rectangle", if (loading) "正在加载 MV" else if (active) "关闭 MV" else "播放 MV",
         tint, 24.dp, modifier, onClick = onClick)
 }

@@ -284,6 +284,22 @@ internal object MusicResourceCache {
         }.distinctBy { it.second.playableUri }
     }
 
+    internal fun allCompleteTracks(context: Context): List<MusicTrack> {
+        val index = synchronized(metadataLock) {
+            indexDirectory(context, "lookup").listFiles().orEmpty().mapNotNull { readIndex(context, "lookup", it.name) }
+        }
+        val cache = audioCache(context)
+        return index.mapNotNull { stored -> runCatching {
+            val track = MusicTrack.fromJson(stored.getJSONObject("track"))
+            val url = track.playableUri
+            if (track.platform == Platform.QISHUI || !SafeNet.validAudio(url) || url.substringBefore('?').endsWith(".m3u8", true)) return@runCatching null
+            val length = ContentMetadata.getContentLength(cache.getContentMetadata(url))
+            if (length <= 0 || !cache.isCached(url, 0, length)) return@runCatching null
+            val meta = runCatching { JSONObject(track.extra) }.getOrDefault(JSONObject()).put("nlmusicCachedOnly", true)
+            track.copy(extra=meta.toString())
+        }.getOrNull() }.distinctBy { it.libraryKey }
+    }
+
     fun entries(context: Context): List<Entry> {
         val cache = audioCache(context)
         // Recover old entries when a validated lookup descriptor still exists.

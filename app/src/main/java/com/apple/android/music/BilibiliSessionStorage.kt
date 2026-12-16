@@ -12,7 +12,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Store only the official, verified QR session. No credentials enter exported library backups. */
+/** Store only official, verified sessions. No credentials enter exported library backups. */
 internal class BilibiliSessionStorage(context: Context) {
     private val file = AtomicFile(File(context.noBackupFilesDir, "bilibili_session_v1.bin"))
     private val alias = "com.apple.android.music.bilibili.v1"
@@ -36,10 +36,28 @@ internal class BilibiliSessionStorage(context: Context) {
         JSONObject(cipher.doFinal(bytes.copyOfRange(13, bytes.size)).toString(Charsets.UTF_8))
     }.getOrNull()
     fun save(cookie: String, profile: NeteaseAccountProfile) {
+        val previous = load()
+        val accounts = previous?.optJSONObject("accounts") ?: JSONObject().apply {
+            val old = previous?.optJSONObject("profile")
+            if (old != null) put(old.optString("id"), JSONObject().put("profile", old).put("cookie", previous?.optString("cookie").orEmpty()))
+        }
+        accounts.put(profile.id, JSONObject().put("profile", profile.json()).put("cookie", cookie))
+        write(JSONObject().put("cookie", cookie).put("profile", profile.json()).put("accounts", accounts))
+    }
+    fun profiles(): List<NeteaseAccountProfile> {
+        val all = load() ?: return emptyList()
+        val accounts = all.optJSONObject("accounts") ?: return listOfNotNull(all.optJSONObject("profile")?.let { NeteaseAccountProfile.fromJson(it) })
+        return accounts.keys().asSequence().mapNotNull { id ->
+            accounts.optJSONObject(id)?.optJSONObject("profile")?.let { NeteaseAccountProfile.fromJson(it) }
+        }.toList()
+    }
+    fun account(id: String): JSONObject? = load()?.optJSONObject("accounts")?.optJSONObject(id)
+    private fun write(document: JSONObject) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, requireNotNull(key(true)))
         require(cipher.iv.size == 12)
-        val plain = JSONObject().put("cookie", cookie).put("profile", profile.json()).toString().toByteArray(Charsets.UTF_8)
+        val plain = document.toString().toByteArray(Charsets.UTF_8)
+        require(plain.size < 64000) { "已保存账号过多" }
         val bytes = byteArrayOf(1) + cipher.iv + cipher.doFinal(plain)
         val output = file.startWrite()
         try { output.write(bytes); file.finishWrite(output) }

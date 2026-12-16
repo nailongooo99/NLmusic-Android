@@ -72,6 +72,19 @@ object MusicRuntime {
     private var engine: UserApiEngine? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var request: Job? = null
+    var resolutionPhase by mutableStateOf("正在获取音源")
+        private set
+    internal fun reportResolutionPhase(track: MusicTrack, phase: String) {
+        scope.launch {
+            if (resolving && pendingRequestKey == track.libraryKey) {
+                resolutionPhase = when {
+                    phase.contains("检测") || phase.contains("校验") || phase.contains("质量") -> "正在检测音质与媒体地址"
+                    phase.contains("备用") -> "正在尝试备用线路"
+                    else -> "正在获取音源 · $phase"
+                }
+            }
+        }
+    }
     private var pendingRequestKey: String? = null
     private var lastDuplicateNoticeAt = 0L
     private var backgroundWarmup: Job? = null
@@ -428,6 +441,7 @@ object MusicRuntime {
         previous?.cancel()
         music.cancelSpeculativeSourceLookup()
         pendingRequestKey = origin.libraryKey
+        resolutionPhase = "正在获取音源"
         resolving = true
         music.showMessage("正在解析音乐音源，请勿重复点击…")
         request = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
@@ -451,6 +465,7 @@ object MusicRuntime {
                     val settings = user(app).settings
                     val quality = PlaybackNetwork.expected(app, settings)
                     val order = AudioQualityPolicy.attempts(quality, settings.preferAtmos)
+                    resolutionPhase = "正在检查本地与缓存音质"
                     val local = PlaybackSources.local(app, origin).sortedWith(
                         compareBy<PlaybackSources.LocalCopy> { !it.downloaded }
                             .thenBy { order.indexOf(it.quality).let { n -> if (n < 0) Int.MAX_VALUE else n } })
@@ -459,6 +474,7 @@ object MusicRuntime {
                         if (tryPlay(copy.track)) return@withTimeoutOrNull true
                     }
                     if (!current()) return@withTimeoutOrNull false
+                    if (!OfflineMode.online(app)) return@withTimeoutOrNull false
                     // Only the player-owned speculative result is eligible; ordinary catalog URLs are never trusted.
                     val prepared = validatedNext?.takeIf {
                         it.sameSong(origin) && SafeNet.validAudio(it.playableUri) &&
@@ -466,6 +482,7 @@ object MusicRuntime {
                     }
                     if (prepared != null && tryPlay(prepared)) return@withTimeoutOrNull true
                     // Only the known authorized platform route can supply private streams.
+                    resolutionPhase = "正在获取音源并检测音质"
                     val full = PlaybackSources.online(app, origin, order, session.rejectedUrls) {
                         if (sample == null) sample = it
                     }
@@ -479,6 +496,7 @@ object MusicRuntime {
                         if (refreshed != null && tryPlay(refreshed)) return@withTimeoutOrNull true
                     }
                     if (origin.platform != Platform.BILIBILI && session.beginCrossPlatformFallback()) {
+                        resolutionPhase = "正在尝试备用线路"
                         val remembered = user(app).preferredFor(origin)?.takeIf { verifiedVersionMatch(origin, it) }
                         val alternatives = (listOfNotNull(remembered) + findVerifiedAlternatives(origin, song))
                             .distinctBy { it.libraryKey }
@@ -542,6 +560,7 @@ object MusicRuntime {
             // Do not release ExoPlayer synchronously inside its own READY/error callback.
             kotlinx.coroutines.yield()
             if (previewRecovery !== preview || preview.complete || generation != requestGeneration) return@launch
+            resolutionPhase = "正在获取音源"
             resolving = true
             music.showMessage("检测到约30秒或44秒试听，正在尝试其他平台的相同歌曲…")
             try {

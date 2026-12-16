@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -51,6 +52,7 @@ import io.github.neoruaa.glasmio.ui.GlasmioButtonSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -105,17 +107,19 @@ internal class MusicAccountVault(private val context: Context) {
     var qishuiLibrary by mutableStateOf(NeteaseAccountLibrary())
         private set
     private val additionalLibraries = mutableStateMapOf<MusicAccountProvider, NeteaseAccountLibrary>()
+    private var biliLibrary by mutableStateOf(NeteaseAccountLibrary())
+    private var biliOwner = ""
     val combinedLibrary: NeteaseAccountLibrary by derivedStateOf {
             val snapshots = listOf(MusicAccountProvider.NETEASE to neteaseLibrary,
                 MusicAccountProvider.QISHUI to qishuiLibrary) + additionalLibraries.entries.map { it.key to it.value }
             NeteaseAccountLibrary(
-                snapshots.flatMap { it.second.playlists }.distinctBy { "${it.platform.key}:${it.id}" },
+                (snapshots.flatMap { it.second.playlists } + biliLibrary.playlists).distinctBy { "${it.platform.key}:${it.id}" },
                 snapshots.flatMap { it.second.history }.distinctBy {
                     "${it.track.platform.key}:${it.track.id}:${it.playedAtMs}"
                 }.sortedByDescending { it.playedAtMs },
                 snapshots.mapNotNull { (provider, library) ->
                     library.status.takeIf(String::isNotBlank)?.let { "${provider.title}：$it" }
-                }.joinToString("；"),
+                }.plus(biliLibrary.status.takeIf { it.isNotBlank() }.orEmpty()).filter { it.isNotBlank() }.joinToString("；"),
                 snapshots.flatMap { it.second.ranks }, neteaseLibrary.cloudCount)
         }
     companion object {
@@ -370,6 +374,7 @@ internal class MusicAccountVault(private val context: Context) {
         neteaseLibrary = NeteaseAccountLibrary(lists ?: old.playlists, history ?: old.history,
             if (lists == null || history == null || cloudCount == null) "部分账号数据同步失败，保留上次已验证的数据" else "账号数据已同步",
             cloudCount = cloudCount ?: old.cloudCount)
+        if (lists != null && history != null && cloudCount != null) markSync(provider)
     }
 
     fun saveQishuiAccount(cookie: String, profile: NeteaseAccountProfile,
@@ -427,6 +432,7 @@ internal class MusicAccountVault(private val context: Context) {
         qishuiLibrary = NeteaseAccountLibrary(lists ?: qishuiLibrary.playlists,
             history ?: qishuiLibrary.history,
             if (lists == null || history == null) "部分数据同步失败，保留已验证快照" else "账号数据已同步")
+        if(lists != null && history != null) markSync(provider)
     }
 
     fun saveAdditionalAccount(provider: MusicAccountProvider, credential: String, profile: NeteaseAccountProfile) {
@@ -469,6 +475,68 @@ internal class MusicAccountVault(private val context: Context) {
             lists ?: old.playlists, old.history,
             if (lists == null || ranks == null) "部分账号数据同步失败，保留已验证快照" else "账号数据已同步",
             ranks ?: old.ranks)
+        if(lists != null && ranks != null) markSync(provider)
+    }
+
+    suspend fun syncBilibiliLibrary() {
+        val owner = BilibiliProvider.accountProfile?.id.orEmpty()
+        val generation = BilibiliProvider.sessionGeneration
+        if (biliOwner != owner) { biliLibrary = NeteaseAccountLibrary(); biliOwner = owner }
+        if (owner.isBlank()) return
+        val result = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+            val rows=mutableListOf<MusicCollection>()
+            var failed=false
+            for(page in 1..50) {
+                val next=BilibiliProvider.playlists(page)
+                if(next.failed) {failed=true;break}
+                rows.addAll(next.items)
+                if(!next.hasMore) break
+            }
+            ResultPage(rows.distinctBy {it.id},failed=failed)
+        }
+        if (generation != BilibiliProvider.sessionGeneration) return
+        biliLibrary = if (result.failed) biliLibrary.copy(status="哔哩哔哩歌单同步失败，可在账号设置重试")
+            else NeteaseAccountLibrary(playlists=result.items, status="哔哩哔哩歌单已同步："+java.text.DateFormat.getDateTimeInstance().format(java.util.Date()))
+
+    }
+
+    suspend fun checkAllAccounts(): String {
+        val messages = mutableListOf<String>()
+        for (provider in MusicAccountProvider.entries) {
+            val record = records[provider] ?: continue
+            val message = try {
+                val profile = withContext(Dispatchers.IO) {
+                    when (provider) {
+                        MusicAccountProvider.NETEASE -> NeteaseAccountSession(context, record.cookie).profile()
+                        MusicAccountProvider.QISHUI -> QishuiProvider.profile(record.cookie)
+                        MusicAccountProvider.QQ -> QQAccountData.profile(record.cookie)
+                        MusicAccountProvider.KUGOU -> KugouAccountAdapter.profile(record.cookie)
+                    }
+                }
+                if (records[provider] !== record) "账号已切换"
+                else if (record.profile?.id == profile.id) "账号有效" else "身份不一致，请重新登录"
+            } catch (c: CancellationException) { throw c }
+            catch (_: Exception) { "验证失败（网络或登录过期），请重试" }
+            messages += provider.title+"："+message
+        }
+        if (BilibiliProvider.loggedIn) messages += "哔哩哔哩："+try { BilibiliProvider.checkAccount() }
+            catch (c: CancellationException) { throw c } catch (_: Exception) { "暂无法验证" }
+        return messages.joinToString("；").ifBlank { "暂无已保存账号" }
+    }
+
+    fun lastSync(provider: MusicAccountProvider): String {
+        val time=prefs.getLong("last_sync:"+provider.id+":"+(records[provider]?.profile?.id ?: ""),0L)
+        return if(time>0) java.text.DateFormat.getDateTimeInstance().format(java.util.Date(time)) else "尚无成功同步记录"
+    }
+    private fun markSync(provider:MusicAccountProvider) {
+        val id=records[provider]?.profile?.id ?: return
+        prefs.edit().putLong("last_sync:"+provider.id+":"+id,System.currentTimeMillis()).apply()
+    }
+    suspend fun retryAllSync() {
+        syncNeteaseLibrary()
+        syncQishuiLibrary()
+        syncAdditionalLibrary(MusicAccountProvider.QQ)
+        syncBilibiliLibrary()
     }
 
     private fun key(name: String, create: Boolean): SecretKey {
@@ -653,14 +721,41 @@ internal fun AccountSettingsScreen(
     var signerEndpoint by remember { mutableStateOf(vault.signerEndpoint()) }
     var signerToken by remember { mutableStateOf("") }
     var signerError by remember { mutableStateOf("") }
+    val accountScope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
     val accounts = vault.accounts()
     var biliDialog by remember { mutableStateOf(false) }
     val biliProfile = BilibiliProvider.accountProfile
+    var biliValidity by remember { mutableStateOf("") }
+    LaunchedEffect(BilibiliProvider.sessionGeneration, MusicRuntime.isForeground) {
+        if(!MusicRuntime.isForeground || !BilibiliProvider.loggedIn) { biliValidity=""; return@LaunchedEffect }
+        while(kotlinx.coroutines.currentCoroutineContext().isActive) {
+            biliValidity=try { BilibiliProvider.checkAccount() }
+            catch(c:CancellationException){throw c} catch(_:Exception){"验证暂不可用"}
+            delay(300_000)
+        }
+    }
     val avatarOptions = listOf("auto" to "自动（网易云 > QQ > 汽水 > 哔哩哔哩）") +
         vault.avatarProfiles().map { it.first.key to it.first.title }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding,
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { LargeTitle("账号设置", collapse) }
+        item(key="check-all-accounts") {
+            AppGroupedList {
+                AppListRow("检查全部账号有效性", subtitle=if(checking) "正在验证…" else "向各平台核验当前登录态",
+                    enabled=!checking, onClick={
+                        checking=true
+                        accountScope.launch { try { notice=vault.checkAllAccounts() } finally { checking=false } }
+                    })
+                AppListRow("重试歌单同步", enabled=!checking, onClick={
+                    checking=true
+                    accountScope.launch {
+                        try { vault.retryAllSync(); notice="同步已结束，请查看平台状态" }
+                        finally { checking=false }
+                    }
+                })
+            }
+        }
         item(key = "account-avatar-choice") {
             AppGroupedList {
                 AppListRow("设置入口头像", subtitle = "指定已登录账号，退出后自动回退", showTopSeparator = false,
@@ -723,6 +818,7 @@ internal fun AccountSettingsScreen(
                 AppSwitchPreference(title = { Text("启用${account.provider.title}账号", softWrap = true) },
                     checked = account.enabled, isEnabled = account.hasSession,
                     onCheckedChange = { vault.setEnabled(account.provider, it) })
+                if (profile != null && account.provider != MusicAccountProvider.KUGOU) AppListRow("上次成功同步", subtitle=vault.lastSync(account.provider), showDisclosure=false)
                 if (profile != null) AppListRow("当前账号",
                     subtitle = "${profile.nickname} · ID 尾号 ${profile.id.takeLast(4)}",
                     detail = if (account.enabled) "使用中" else "已停用", showDisclosure = false)
@@ -784,8 +880,8 @@ internal fun AccountSettingsScreen(
                     leading = { if (biliProfile != null) Artwork(biliProfile.avatar, Platform.BILIBILI,
                         biliProfile.nickname, Modifier.size(44.dp), circular = true)
                         else AppIcon("person.crop.circle", null) },
-                    detail = if (BilibiliProvider.loggedIn) "已登录" else "扫码登录", onClick = { biliDialog = true })
-                AppListRow("管理哔哩哔哩账号", subtitle = "官方扫码授权及退出登录",
+                    detail = if (BilibiliProvider.loggedIn) biliValidity.ifBlank { "已登录" } else "登录", onClick = { biliDialog = true })
+                AppListRow("管理哔哩哔哩账号", subtitle = "扫码、手机号密码登录、多账号管理",
                     onClick = { biliDialog = true })
             }
         }

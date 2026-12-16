@@ -293,7 +293,11 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                         preferred[track.platform], cooling.keys)
                     if (downloadOnly && downloadSource != null) ordered.filter { it == downloadSource }
                     else ordered
-                }.filterNot { it in attempted }
+                }.filterNot { it in attempted }.let { ordered ->
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val available = ordered.filterNot { SourceHealth.cooling(track.platform.key + ":" + it, now) }
+                    available.sortedByDescending { SourceHealth.score(track.platform.key + ":" + it) }
+                }
                 // Continuously fill a free worker; a slow script must not block the next
                 // candidate behind a completed failed sibling. Limit downloads and slots.
                 val ordinal = candidates.withIndex().associate { it.value to it.index + 1 }
@@ -306,6 +310,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                         attempted.add(link)
                         val sourceId = RuntimeLog.sourceId(link)
                         val started = android.os.SystemClock.elapsedRealtime()
+                        val healthKey = track.platform.key + ":" + link
                         var phase = "脚本下载"
                         RuntimeLog.event("source.attempt", "id=$sourceId cloud=$isCloud number=${ordinal[link]} platform=${track.platform.key} start")
                         try {
@@ -318,14 +323,19 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                                 slot.resolveOne(link, bundle, revision, lxTrack,
                                     qualities, rejectedUrls, downloadOnly) {
                                     phase = it
+                                    MusicRuntime.reportResolutionPhase(track, it)
                                     RuntimeLog.event("source.phase", "id=$sourceId platform=${track.platform.key} phase=$phase")
                                 }
                             }
                             RuntimeLog.event("source.attempt", "id=$sourceId resolved elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
+                            val actual = resolved?.let { runCatching { JSONObject(it.extra).optString("nlmusicActualQuality") }.getOrDefault("") }.orEmpty()
+                            SourceHealth.record(healthKey, resolved != null, android.os.SystemClock.elapsedRealtime()-started,
+                                BilibiliAudioPolicy.rank(actual), android.os.SystemClock.elapsedRealtime())
                             SourceAttempt(link, resolved, "")
                         } catch (timeout: TimeoutCancellationException) {
                             currentCoroutineContext().ensureActive()
                             RuntimeLog.event("source.attempt", "id=$sourceId timeout phase=$phase elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
+                            SourceHealth.record(healthKey, false, android.os.SystemClock.elapsedRealtime()-started, 0, android.os.SystemClock.elapsedRealtime())
                             SourceAttempt(link, null, "$phase 超时")
                         } catch (cancel: CancellationException) {
                             RuntimeLog.event("source.attempt", "id=$sourceId cancelled phase=$phase")
@@ -333,10 +343,12 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                         } catch (e: Exception) {
                             val diagnostic = SourceResolutionPolicy.safeDiagnostic(e.message)
                             RuntimeLog.error("source.attempt", "id=$sourceId phase=$phase detail=$diagnostic", e)
+                            SourceHealth.record(healthKey, false, android.os.SystemClock.elapsedRealtime()-started, 0, android.os.SystemClock.elapsedRealtime())
                             SourceAttempt(link, null, "$phase：$diagnostic")
                         }
                     }
                 }, succeeds = { it.track != null }, onFailure = { attempt ->
+                    MusicRuntime.reportResolutionPhase(track, "正在尝试备用线路")
                     failures.add("${if (isCloud) "云端" else "自定义"}音源 #${ordinal[attempt.link]}：${attempt.failure}")
                     onMain {
                         cooldown(track.platform)[attempt.link] = android.os.SystemClock.elapsedRealtime() + 60_000L

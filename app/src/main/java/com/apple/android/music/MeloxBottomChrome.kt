@@ -23,10 +23,10 @@ internal fun MeloxBottomNavigation(
     onItemBoundsChanged: ((String, Rect) -> Unit)? = null,
 ) {
     val expanded = remember { mutableFloatStateOf(0f) }
-    Row(modifier.height(64.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Row(modifier.height(62.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         GlasmioNavigationBar(items, selectedKey, onSelected, onExpand,
-            compactProgress, 48.dp, modifier = Modifier.weight(1f), backdrop = backdrop)
+            compactProgress, 48.dp, modifier = Modifier.weight(1f), backdrop = backdrop, onItemBoundsChanged = onItemBoundsChanged)
         GlasmioFloatingSearchButton(expanded, { onSelected(trailingItem.key) }, trailingItem.label,
             modifier = Modifier.size(62.dp).onGloballyPositioned {
                 onItemBoundsChanged?.invoke(trailingItem.key, it.boundsInWindow())

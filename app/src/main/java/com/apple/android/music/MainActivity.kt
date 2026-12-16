@@ -736,6 +736,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     }
     var searchQuery by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     var searchKind by remember { mutableStateOf(SearchKind.MUSIC) }
+    var inPlaylistSearch by remember { mutableStateOf(false) }
     var searchAllPlatforms by rememberSaveable { mutableStateOf(user.settings.defaultSearchAllPlatforms) }
     var searchBounds by remember { mutableStateOf<Rect?>(null) }
     var searchEntryBounds by remember { mutableStateOf<Rect?>(null) }
@@ -914,11 +915,13 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     }
 
     var charts by remember(platform) { mutableStateOf(ResultPage(MusicApi.baselineCharts(platform), "正在更新封面…", false)) }
+    val online by OfflineMode.rememberOnline(context)
     val dailyPlatform = platform
     var dailyQishuiMode by remember(user) { mutableStateOf(normalizeQishuiFeedMode(
         user.brushChoice("homeQishuiMode", "default"))) }
     var dailyRefreshGeneration by remember(platform) { mutableIntStateOf(0) }
-    var biliSessionGeneration by remember { mutableIntStateOf(0) }
+    val biliSessionGeneration = BilibiliProvider.sessionGeneration
+
     val dailyCookie = when (dailyPlatform) {
         Platform.NETEASE -> neteaseAccountCookie
         Platform.QISHUI -> qishuiAccountCookie
@@ -932,8 +935,43 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     var dailyLoadedAccountKey by remember(dailyAccountKey) { mutableStateOf("") }
     var daily by remember(dailyAccountKey) { mutableStateOf(ResultPage<MusicTrack>(emptyList(), "正在读取每日推荐…", false)) }
     var recentPlaylists by remember(platform) { mutableStateOf(ResultPage<MusicCollection>(emptyList(), "正在加载…", false)) }
+    var seenBiliGeneration by remember { mutableLongStateOf(biliSessionGeneration) }
+    LaunchedEffect(biliSessionGeneration) {
+        if(seenBiliGeneration != biliSessionGeneration) {
+            seenBiliGeneration=biliSessionGeneration
+            player.invalidateAccountPlayback(Platform.BILIBILI)
+            if(collection?.platform == Platform.BILIBILI) collectionRefreshGeneration++
+        }
+        if (platform == Platform.BILIBILI) {
+            dailyRefreshGeneration++
+            recentPlaylists = ResultPage(emptyList(), "正在加载收藏夹…", false)
+            featuredPage = 1
+        }
+        accountVault.syncBilibiliLibrary()
+    }
     var detailTracks by remember(collection, collectionRefreshGeneration) { mutableStateOf(ResultPage<MusicTrack>(emptyList(), "正在加载…", false)) }
     var searchResults by remember { mutableStateOf(ResultPage<MusicTrack>(emptyList())) }
+    var playlistSearchItems by remember(collection, searchActive, inPlaylistSearch, biliSessionGeneration) { mutableStateOf<ResultPage<MusicTrack>?>(null) }
+    LaunchedEffect(collection, searchActive, inPlaylistSearch, online, biliSessionGeneration) {
+        val target=collection ?: return@LaunchedEffect
+        if(!searchActive || !inPlaylistSearch) return@LaunchedEffect
+        val loaded=detailTracks.items.toMutableList()
+        var page=detailTracks.page
+        var more=detailTracks.hasMore
+        try {
+            if(loaded.isEmpty() && (online || target.isLocalPlaylist)) {
+                val first=MusicApi.tracks(target,1,priority=true)
+                loaded.addAll(first.items);page=first.page;more=first.hasMore
+            }
+            while(more && page<100 && online) {
+                val next=MusicApi.tracks(target,page+1,priority=true)
+                if(next.failed || next.items.isEmpty()) break
+                loaded.addAll(next.items);more=next.hasMore;page++
+            }
+        } catch(c: kotlinx.coroutines.CancellationException) {throw c}
+        catch(_: Exception) {more=true}
+        playlistSearchItems=ResultPage(loaded.distinctBy {it.libraryKey},note=if(more) "仅搜索已读取的歌曲" else "")
+    }
     var searchPlaylists by remember { mutableStateOf(ResultPage<MusicCollection>(emptyList())) }
     var hotWords by remember { mutableStateOf(ResultPage<String>(emptyList())) }
     var loadingMore by remember { mutableStateOf(false) }
@@ -988,7 +1026,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         else -> "tab:$tab"
     }
     val pageGate = remember(pageRequestKey) { PageLoadGate() }
-    val searchRequestGate = remember(searchActive, searchQuery.text, searchKind, platform, searchAllPlatforms) {
+    val searchRequestGate = remember(searchActive, searchQuery.text, searchKind, platform, searchAllPlatforms, inPlaylistSearch) {
         PageLoadGate()
     }
     LaunchedEffect(pageGate, pageTransition.currentState, pageTransition.targetState,
@@ -1006,8 +1044,9 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         }
     }
 
-    LaunchedEffect(platform, tab, collection, secondary, searchActive, MusicRuntime.isForeground, pageGate) {
-        if (!MusicRuntime.isForeground || tab != "home" ||
+    LaunchedEffect(platform, tab, collection, secondary, searchActive, MusicRuntime.isForeground, pageGate, online) {
+        if (!online && tab == "home" && collection == null && secondary == null) { pageGate.contentReady=true; chartBusy=false; return@LaunchedEffect }
+        if (!online || !MusicRuntime.isForeground || tab != "home" ||
             collection != null || secondary != null || searchActive) return@LaunchedEffect
         val cached = MusicApi.cachedCharts(platform)
         if (cached != null) charts = cached
@@ -1020,8 +1059,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         } finally { chartBusy = false }
     }
     LaunchedEffect(tab, collection, secondary, searchActive, MusicRuntime.isForeground,
-        pageGate.ready, dailyRefreshGeneration, dailyAccountKey) {
-        if (!pageGate.ready || !MusicRuntime.isForeground || tab != "home" ||
+        pageGate.ready, dailyRefreshGeneration, dailyAccountKey, online) {
+        if (!online || !pageGate.ready || !MusicRuntime.isForeground || tab != "home" ||
             collection != null || secondary != null || searchActive ||
             (dailyLoaded && dailyLoadedAccountKey == dailyAccountKey && dailyRefreshGeneration == 0)) return@LaunchedEffect
         dailyBusy = true
@@ -1043,8 +1082,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     } }
     val featuredSort = if (SortType.RECOMMEND in platform.availableSorts()) SortType.RECOMMEND else SortType.HOT
     LaunchedEffect(platform, tab, collection, secondary, searchActive, MusicRuntime.isForeground,
-        featuredVisible, pageGate, biliSessionGeneration) {
-        if (!MusicRuntime.isForeground || tab != "home" || collection != null || secondary != null ||
+        featuredVisible, pageGate, biliSessionGeneration, online) {
+        if (!online || !MusicRuntime.isForeground || tab != "home" || collection != null || secondary != null ||
             searchActive || !featuredVisible || recentPlaylists.items.isNotEmpty()) return@LaunchedEffect
         MusicApi.cachedPlaylists(platform, featuredSort)?.let { recentPlaylists = it }
         val previous = recentPlaylists
@@ -1054,7 +1093,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     }
     LaunchedEffect(platform, featuredPage, recentPlaylists, pageGate, MusicRuntime.isForeground, featuredVisible, searchActive) {
         val visible = recentPlaylists
-        if (!MusicRuntime.isForeground || tab != "home" || collection != null || secondary != null ||
+        if (!online || !MusicRuntime.isForeground || tab != "home" || collection != null || secondary != null ||
             searchActive || !featuredVisible || !visible.hasMore || visible.failed ||
             (featuredPage + 1) * 9 < visible.items.size) return@LaunchedEffect
         snapshotFlow { pageGate.ready }.first { it }
@@ -1081,16 +1120,26 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         if (forceCollectionRefresh == selected) forceCollectionRefresh = null
         pageGate.contentReady = true
     }
-    LaunchedEffect(searchActive, searchQuery.text, searchKind, platform, searchAllPlatforms,
-        MusicRuntime.isForeground, searchGate.ready) {
+    LaunchedEffect(searchActive, searchQuery.text, searchKind, platform, searchAllPlatforms, inPlaylistSearch, collection, playlistSearchItems,
+        MusicRuntime.isForeground, searchGate.ready, online) {
         searchGeneration++
         searchResults = ResultPage(emptyList())
         searchPlaylists = ResultPage(emptyList())
         loadingMore = false
         val term = searchQuery.text.trim()
-        searchBusy = searchActive && searchGate.ready && MusicRuntime.isForeground && term.isNotBlank() && searchKind != SearchKind.FEATURES
+        searchBusy = online && searchActive && searchGate.ready && MusicRuntime.isForeground && term.isNotBlank() && searchKind != SearchKind.FEATURES
+        if (inPlaylistSearch && collection != null && searchActive) {
+            val loaded=playlistSearchItems
+            searchBusy=loaded==null
+            val matches=loaded?.items.orEmpty().filter {
+                term.isBlank() || it.title.contains(term,true) || it.artist.contains(term,true) || it.albumName.contains(term,true)
+            }
+            searchResults=ResultPage(matches,note=loaded?.note.orEmpty(),total=matches.size)
+            searchRequestGate.contentReady=true
+            return@LaunchedEffect
+        }
         if (searchKind == SearchKind.FEATURES) searchRequestGate.contentReady = true
-        if (!searchBusy) return@LaunchedEffect
+        if (!searchBusy) { if (!online) searchRequestGate.contentReady=true; return@LaunchedEffect }
         try {
             val requestedKind = searchKind
             val requestedPlatform = platform
@@ -1112,7 +1161,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     }
     LaunchedEffect(searchActive, searchQuery.text.isBlank(), searchGate.ready, dailyAccountKey, platform,
         MusicRuntime.isForeground) {
-        if (!searchActive || searchQuery.text.isNotBlank() || !searchGate.ready || !MusicRuntime.isForeground) return@LaunchedEffect
+        if (inPlaylistSearch || !online || !searchActive || searchQuery.text.isNotBlank() || !searchGate.ready || !MusicRuntime.isForeground) return@LaunchedEffect
         kotlinx.coroutines.coroutineScope {
             launch { charts = MusicApi.charts(platform) }
             if (!dailyLoaded) launch {
@@ -1123,7 +1172,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         }
     }
     val onSearchMore: () -> Unit = {
-        if (searchKind != SearchKind.FEATURES && !loadingMore && !searchBusy && searchQuery.text.isNotBlank()) {
+        if (!inPlaylistSearch && searchKind != SearchKind.FEATURES && !loadingMore && !searchBusy && searchQuery.text.isNotBlank()) {
             val expectedPlatform = platform
             val expectedKind = searchKind
             val expectedTerm = searchQuery.text.trim()
@@ -1375,6 +1424,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         if (key == "search") {
             if (!searchActive) {
                 searchAllPlatforms = user.settings.defaultSearchAllPlatforms
+                inPlaylistSearch = collection != null
+                if (inPlaylistSearch) searchKind = SearchKind.MUSIC
                 searchEntryBounds = searchBounds
                 couiSearchEntryBounds = couiSearchBounds
                 navScroll.expand()
@@ -1419,7 +1470,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         onQueryChange = { searchQuery = it },
         onSearch = { user.recordSearch(it) },
         onDismiss = { searchActive = false },
-        placeholder = "搜索音乐、歌单",
+        placeholder = if (inPlaylistSearch && collection != null) "在此歌单内搜索" else "搜索音乐、歌单",
         cancelLabel = "取消",
         transition = searchTransition,
         backdrop = backdrop,
@@ -1448,6 +1499,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                 query = searchQuery.text,
                 platform = platform,
                 onPlatform = { platform = it; searchAllPlatforms = false },
+                playlistScope = collection?.name, inPlaylist = inPlaylistSearch,
+                onPlaylistScope = { inPlaylistSearch = it; if(it) searchKind=SearchKind.MUSIC },
                 allPlatforms = searchAllPlatforms,
                 onAllPlatforms = { searchAllPlatforms = it },
                 kind = searchKind,
@@ -1696,7 +1749,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                         CompositionLocalProvider(LocalSettingSearchFocus provides focus) {
                         val showSkeleton = active && when {
                             screen.collection != null || screen.secondary == null &&
-                                screen.tab == "home" -> !pageGate.contentReady
+                                screen.tab == "home" -> online && !pageGate.contentReady
                             else -> false
                         }
                         if (showSkeleton) {
@@ -1787,6 +1840,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                             screen.secondary == "album" -> albumAnchor?.let {
                                 AlbumScreen(it, user, albumState, padding, collapse, player, onSong)
                             } ?: AppGroupedList { AppListRow("专辑信息不可用", showTopSeparator = false) }
+                            screen.tab == "home" && !online -> OfflineHomeScreen(user, player, padding, onSong)
                             screen.tab == "home" -> HomeScreen(charts, recentPlaylists, chartBusy, homeState,
                                 padding, collapse, user.settings.columns, user.settings.homeGrid,
                                 daily = daily, dailyLoading = dailyBusy, currentTrack = player.track,
@@ -1805,10 +1859,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 },
                                 onDailyRetry = { dailyRefreshGeneration++ },
                                  onBiliAccountChanged = {
-                                     biliSessionGeneration++
-                                     dailyRefreshGeneration++
-                                     recentPlaylists=ResultPage(emptyList(),"正在加载收藏夹…",false)
-                                     featuredPage=1
+                                     // Shared sessionGeneration effect refreshes both account entry points.
                                  },
                                 onHomeTitleBounds = measureLaunchTitle,
                                 chartPage = chartPage, onChartPage = { chartPage = it },
@@ -2108,7 +2159,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             if (glassFallback) enqueueNotice("检测到液态玻璃可能导致异常退出，已自动切换兼容材质；可在设置中重新尝试")
         }
         val currentNotice = notices.firstOrNull()
-        val statusMessage = currentNotice?.second.orEmpty()
+        val statusMessage = if (MusicRuntime.resolving && currentNotice?.second?.startsWith("正在解析音乐音源") == true) MusicRuntime.resolutionPhase else currentNotice?.second.orEmpty()
         val resolvingNotice = currentNotice?.third == true
         val dismissNotice: () -> Unit = {
             if (notices.firstOrNull()?.first == currentNotice?.first && notices.isNotEmpty()) notices.removeAt(0)
@@ -2280,7 +2331,7 @@ private fun Modifier.miniPlayerMorph(progress: State<Float>, landscape: Boolean)
     val compact = (maxWidth - 166.dp).coerceIn(1.dp, 260.dp)
     val width = if (landscape) 330.dp.coerceAtMost((maxWidth - 116.dp).coerceAtLeast(1.dp))
         else expanded + (compact - expanded) * fraction
-    val height = 64.dp - 16.dp * fraction
+    val height = 52.dp - 10.dp * fraction
     val child = measurable.measure(Constraints.fixed(
         constraints.constrainWidth(width.roundToPx().coerceAtLeast(1)),
         constraints.constrainHeight(height.roundToPx())))
