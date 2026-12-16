@@ -10,6 +10,42 @@ screen = read("player/immersive/ImmersivePlayerScreen.kt")
 more = screen.split('if (more) AppAlertDialog',1)[1].split('/** Equal-width',1)[0]
 direct = [p.name for p in app.glob("*.kt")
           if re.search(r"SongDownloads\.(startBatch|start|retry)\(", p.read_text(encoding="utf-8"))]
+
+def same_immutable_mine_snapshots(ui):
+    # Accept both the historical direct copy and Release39's named copy
+    # followed by two sortPlaylist calls. Keep lazy rows tied to the result.
+    def direct(name, prop):
+        return re.search(
+            rf"(?m)^[ \t]*val[ \t]+{name}\s*=\s*sortPlaylist\s*\("
+            rf"\s*(?:songs\s*=\s*)?user\s*\.\s*{prop}\s*\.\s*toList\s*\(\s*\)\s*,",
+            ui,
+        )
+
+    recent = direct("recentItems", "recent")
+    favorite = direct("favoriteItems", "favorites")
+    snapshot = re.search(
+        r"(?m)^[ \t]*val[ \t]+favoriteSnapshot\s*=\s*user\s*\.\s*favorites"
+        r"\s*\.\s*toList\s*\(\s*\)[ \t]*;?[ \t]*(?://[^\r\n]*)?$",
+        ui,
+    )
+    nested = re.search(
+        r"(?m)^[ \t]*val[ \t]+favoriteItems\s*=\s*sortPlaylist\s*\("
+        r"\s*sortPlaylist\s*\(\s*favoriteSnapshot\s*,\s*favoriteSecondSort"
+        r"\s*,\s*playCounts\s*,\s*favoriteTimes\s*,?\s*\)"
+        r"\s*,\s*favoriteSort\s*,\s*playCounts\s*,\s*favoriteTimes\s*,?\s*\)",
+        ui,
+    )
+    if not recent or not (favorite or (snapshot and nested and snapshot.end() <= nested.start())):
+        return False
+
+    for name in ("recentItems", "favoriteItems"):
+        if not re.search(rf"\bitems\s*\(\s*(?:items\s*=\s*)?{name}\s*,", ui):
+            return False
+    return not re.search(
+        r"\bitems\s*\(\s*(?:items\s*=\s*)?user\s*\.\s*(?:recent|favorites)\s*(?=[,)])",
+        ui,
+    )
+
 checks = {
     "remember progress default off (constructor and saved-preference default)": "rememberProgress: Boolean = false" in model and 'boolPreference("rememberProgress", false)' in model,
     "explicit setting honored at first play": "library.settings.rememberProgress &&" in player,
@@ -28,7 +64,7 @@ checks = {
     "durable COUI guard before enabling": "GlassStartupGuard.arm(couiGuardStore(context))" in main and "recoverCouiSession(applicationContext)" in main and ".remove(GlassStartupGuard.PENDING).commit()" in guard,
     "five-second foreground retry / circuit breaker": "while (eligible())" in main and "delay(CouiRecoveryPolicy.RETRY_DELAY_MS)" in main and "couiRetryBlocked" in main and "resetCouiRecoveryBudget" in model,
     "preference not overridden in compatibility mode": "checked = s.couiBlurEnabled," in ui and "手动重试 COUI 模糊效果" in ui,
-    "same immutable recent/favorite snapshots for keys and rows": all(x in ui for x in ["val recentItems = sortPlaylist(user.recent.toList()", "val favoriteItems = sortPlaylist(user.favorites.toList()", "items(recentItems,", "items(favoriteItems,"]) and "items(user.recent," not in ui and "items(user.favorites," not in ui,
+    "same immutable recent/favorite snapshots for keys and rows": same_immutable_mine_snapshots(ui),
     "atomic recent publication": "Snapshot.withMutableSnapshot {\n            recent.clear()" in model,
     "coverflow stale index guarded": "latestItems.getOrNull(index)?.let(itemKey)" in ui and "latestItems.getOrNull(index) ?: return@HorizontalPager" in ui and "pageCount = { latestItems.size }" in ui,
     "lyrics active index guarded": "val lyricItems = remember(lines) { lines.toList() }" in full and "val activeLine = lyricItems.getOrNull(active)" in full and "val activeStart = lyricItems.getOrNull(active)" in full,
