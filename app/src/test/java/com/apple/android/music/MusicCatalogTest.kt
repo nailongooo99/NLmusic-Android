@@ -6,14 +6,16 @@ import org.junit.Test
 /** Pure catalog/settings invariants; no platform network dependency in these tests. */
 class MusicCatalogTest {
     @Test fun platformCoverage() {
-        val expectedKeys = setOf("tx", "wy", "kg", "kw", "mg", "qs")
+        val expectedKeys = setOf("tx", "wy", "kg", "kw", "mg", "qs", "bili")
         assertEquals(expectedKeys.size, Platform.entries.size)
         assertEquals("tx", Platform.QQ.key)
+        assertEquals("bili", Platform.BILIBILI.key)
         assertEquals(expectedKeys, Platform.entries.map { it.key }.toSet())
         Platform.entries.forEach {
-            // Qishui currently has no remote logo; Artwork uses its existing music-note fallback.
-            assertTrue("${it.title} logo must use HTTPS or the Qishui fallback",
-                it.logoUrl.startsWith("https://") || (it == Platform.QISHUI && it.logoUrl.isEmpty()))
+            // Qishui uses a bundled icon; Bilibili uses the existing music-note fallback.
+            val usesLocalArtwork = it == Platform.QISHUI || it == Platform.BILIBILI
+            assertTrue("${it.title} logo must use HTTPS or an explicitly supported local fallback",
+                it.logoUrl.startsWith("https://") || (usesLocalArtwork && it.logoUrl.isEmpty()))
             assertTrue("${it.title} homepage must use HTTPS", it.homepage.startsWith("https://"))
         }
     }
