@@ -137,24 +137,27 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.zxing:core:3.5.3")
     // COUI 17 components are composed only when the user selects ColorOS流体.
-    // Keep the Android-only artifact version aligned with the uploaded coui-coui17 source (2.1.0).
-    implementation("io.github.suqi8.coui.kmp:coui-ui-android:2.1.0")
-    implementation("io.github.suqi8.coui.kmp:coui-preference-android:2.1.0")
-    implementation("io.github.suqi8.coui.kmp:coui-icons-android:2.1.0")
-    implementation("io.github.suqi8.coui.kmp:coui-blur-android:2.1.0")
+    // Keep the Android-only artifact version aligned with the uploaded coui-coui17 source (2.3.0).
+    implementation("io.github.suqi8.coui.kmp:coui-ui-android:2.3.0")
+    implementation("io.github.suqi8.coui.kmp:coui-preference-android:2.3.0")
+    implementation("io.github.suqi8.coui.kmp:coui-icons-android:2.3.0")
+    implementation("io.github.suqi8.coui.kmp:coui-blur-android:2.3.0")
     // Android-native tag writer, aligned with CurrentMusicX (LGPL-3.0 option).
     implementation("net.jthink:jaudiotagger:3.0.1")
-    // COUI 17 expects the 5.x DynamicScheme ABI. Keep the Compose extensions
+    // COUI 17 expects the 6.x DynamicScheme ABI. Keep the Compose extensions
     // from the explicit Android artifact; use ONE shared pure JVM color engine.
     // Do not allow the multiplatform metadata or Android engine to re-enter
     // the dependency graph through COUI or MaterialKolor's transitive dependencies.
-    implementation("com.materialkolor:material-kolor-android:5.0.1") {
-        version { strictly("5.0.1") }
+    implementation("com.materialkolor:material-kolor-android:6.1.0") {
+        version { strictly("6.1.0") }
     }
-    implementation("com.materialkolor:material-color-utilities-jvm:5.0.1") {
-        version { strictly("5.0.1") }
+    implementation("com.materialkolor:material-color-utilities-jvm:6.1.0") {
+        version { strictly("6.1.0") }
     }
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
     androidTestImplementation("androidx.test:core-ktx:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
@@ -166,13 +169,13 @@ dependencies {
 configurations.configureEach {
     resolutionStrategy.dependencySubstitution {
         substitute(module("com.materialkolor:material-color-utilities"))
-            .using(module("com.materialkolor:material-color-utilities-jvm:5.0.1"))
-            .because("COUI 17 requires one consistent 5.x color-engine ABI")
+            .using(module("com.materialkolor:material-color-utilities-jvm:6.1.0"))
+            .because("COUI 17 requires one consistent 6.x color-engine ABI")
         substitute(module("com.materialkolor:material-color-utilities-android"))
-            .using(module("com.materialkolor:material-color-utilities-jvm:5.0.1"))
+            .using(module("com.materialkolor:material-color-utilities-jvm:6.1.0"))
             .because("Avoid the Android engine AAR; use the pure JVM engine")
         substitute(module("com.materialkolor:material-kolor"))
-            .using(module("com.materialkolor:material-kolor-android:5.0.1"))
+            .using(module("com.materialkolor:material-kolor-android:6.1.0"))
             .because("Use the explicit Android Compose extensions")
     }
 }
@@ -222,8 +225,8 @@ val materialKolorPreflight = tasks.register("verifyMaterialKolorReleaseClasspath
     notCompatibleWithConfigurationCache("Inspects resolved Gradle artifacts at execution time")
     doLast {
         val required = listOf(
-            "com/materialkolor/scheme/DynamicScheme.class",
-            "com/materialkolor/scheme/DynamicScheme\$Platform.class",
+            "com/materialkolor/dynamiccolor/DynamicScheme.class",
+            "com/materialkolor/dynamiccolor/DynamicScheme\$Platform.class",
             "com/materialkolor/dynamiccolor/ColorSpec\$SpecVersion.class",
             "com/materialkolor/hct/Hct.class",
             "com/materialkolor/scheme/SchemeContent.class",
@@ -242,13 +245,22 @@ val materialKolorPreflight = tasks.register("verifyMaterialKolorReleaseClasspath
         )
         for (configurationName in listOf("releaseCompileClasspath", "releaseRuntimeClasspath")) {
             val configuration = configurations.getByName(configurationName)
+            val coui = configuration.incoming.resolutionResult.allComponents
+                .mapNotNull { it.id as? ModuleComponentIdentifier }
+                .filter { it.group == "io.github.suqi8.coui.kmp" }
+            val expectedCoui = setOf("coui-ui-android", "coui-preference-android", "coui-icons-android", "coui-blur-android")
+            check(coui.map { it.module }.toSet().containsAll(expectedCoui) &&
+                coui.all { it.version == "2.3.0" }) {
+                "[COUI] Unexpected resolved modules in $configurationName: $coui"
+            }
+            println("[COUI] $configurationName resolved: $coui")
             val selected = configuration.incoming.resolutionResult.allComponents
                 .mapNotNull { it.id as? ModuleComponentIdentifier }
                 .filter { it.group == "com.materialkolor" }
             println("[MaterialKolor] $configurationName resolved: " +
                 selected.joinToString { "${it.group}:${it.module}:${it.version}" })
             check(selected.map { it.module }.toSet() == expectedModules &&
-                selected.all { it.version == "5.0.1" }) {
+                selected.all { it.version == "6.1.0" }) {
                 "[MaterialKolor] Unexpected resolved modules in $configurationName: $selected"
             }
 

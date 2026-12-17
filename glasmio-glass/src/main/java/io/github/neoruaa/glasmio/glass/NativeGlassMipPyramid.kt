@@ -1,15 +1,21 @@
 package io.github.neoruaa.glasmio.glass
 
+import android.os.Build
+import androidx.annotation.RequiresApi
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.GraphicsContext
 import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -18,8 +24,12 @@ import io.github.neoruaa.glasmio.glass.render.BackdropEffectScope
 import io.github.neoruaa.glasmio.glass.render.BackdropEffectScopeImpl
 import io.github.neoruaa.glasmio.glass.render.GlassColorSpaceShaderFunctions
 import io.github.neoruaa.glasmio.glass.render.asAndroidRuntimeShader
+import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.SharedBackdropMipCache
+import io.github.neoruaa.glasmio.glass.render.internal.withFullHardwareBacking
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import kotlin.math.ceil
+import kotlin.math.floor
 
 /** Recovered VariableBlurDownsample profiles; their rounded sums are deliberately retained. */
 internal data class NativeGlassMipKernel(
@@ -35,6 +45,21 @@ internal data class NativeGlassMipKernel(
     val oddQuadExpansion: Boolean = false,
     val clampToZero: Boolean = false,
 ) {
+    private val texturePrograms = Array(2) { color ->
+        Array(2) { sampler ->
+            lazy {
+                val managedDecode = color == 1
+                nativeGlassAtlasColorFunctions(managedDecode) +
+                    nativeMipTextureGridFunctions(clampToZero, sampler == 1, managedDecode) +
+                    nativeMipTextureKernelFunctions(halfArithmetic, flushSmallRgb, managedDecode) +
+                    nativeMipTextureDownsampleMain(outputGridOffsets)
+            }
+        }
+    }
+
+    fun textureProgram(managedDecode: Boolean, hardwareLinear: Boolean): String =
+        texturePrograms[if (managedDecode) 1 else 0][if (hardwareLinear) 1 else 0].value
+
     companion object {
         val Fragment13Tap = NativeGlassMipKernel(
             innerOffset = 1.9600850343704224f,
@@ -68,6 +93,7 @@ internal class NativeGlassMipLevel(
     private val sourceSize: IntSize,
     private val lastLevel: Int,
 ) {
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     fun configure(shader: RuntimeShader, sampling: Boolean = true, weighting: Boolean = true) {
         if (sampling) {
             shader.setFloatUniform("nativeMipBaseSize", sourceSize.width.toFloat(), sourceSize.height.toFloat())
@@ -82,6 +108,120 @@ internal class NativeGlassMipLevel(
 }
 
 internal class NativeGlassMipProducer(val effect: RenderEffect?, val stages: List<RenderEffect>)
+
+internal data class NativeMipSampleIslands(
+    val first: Rect,
+    val second: Rect,
+    val rayGuard: Float,
+    val fillGuard: Float,
+    val lastRayLevel: Int,
+)
+
+/** Materialize only when the disjoint 13-tap support saves at least a fifth of the texels. */
+private fun sparseNativeMipLevels(levels: List<IntRect>, islands: NativeMipSampleIslands): List<Pair<IntRect, IntRect>>? {
+    // Overlap on every direct level makes two disjoint producer scissors impossible.
+    val directGuard = minOf(islands.rayGuard, islands.fillGuard)
+    if (islands.first.right + directGuard >= islands.second.left - directGuard) return null
+    fun project(left: Double, top: Double, right: Double, bottom: Double, src: IntRect, dst: IntRect): IntRect {
+        // Includes both bilinear neighbors and 0.005 texel for the managed shader's float
+        // projection for extents <= 16384. Keep rectangle end points exclusive.
+        fun low(value: Double, from: Int, to: Int) = (floor(value * to / from - .505).toInt()).coerceIn(0, to - 1)
+        fun high(value: Double, from: Int, to: Int) = (floor(value * to / from - .495).toInt() + 2).coerceIn(1, to)
+        return IntRect(low(left, src.width, dst.width), low(top, src.height, dst.height),
+            high(right, src.width, dst.width), high(bottom, src.height, dst.height))
+    }
+    fun support(body: Rect): List<IntRect> {
+        val result = levels.mapIndexed { index, level ->
+            val bounds = body.inflate(if (index <= islands.lastRayLevel) maxOf(islands.rayGuard, islands.fillGuard) else islands.fillGuard)
+            project(bounds.left.toDouble(), bounds.top.toDouble(), bounds.right.toDouble(), bounds.bottom.toDouble(), levels.first(), level)
+        }.toMutableList()
+        for (i in levels.lastIndex downTo 2) {
+            val r = result[i]
+            // Compute13Tap uses ±2 output-grid offsets from the preceding level's midpoint.
+            val dependency = project(r.left - 1.5, r.top - 1.5, r.right + 1.5, r.bottom + 1.5, levels[i], levels[i - 1])
+            val own = result[i - 1]
+            result[i - 1] = IntRect(minOf(own.left, dependency.left), minOf(own.top, dependency.top),
+                maxOf(own.right, dependency.right), maxOf(own.bottom, dependency.bottom))
+        }
+        return result
+    }
+    val first = support(islands.first)
+    val second = support(islands.second)
+    val result = (1 until levels.size).map { index -> first[index] to second[index] }
+    // Avoid a double-filtered overlapping rectangle, or a crossing layout whose clips
+    // cannot be issued in the original left-to-right order.
+    if (result.isEmpty() || result.any { (a, b) -> a.right >= b.left }) return null
+    fun area(r: IntRect) = r.width.toLong() * r.height
+    val full = levels.drop(1).sumOf(::area)
+    val used = result.sumOf { (a, b) -> area(a) + area(b) }
+    return result.takeIf { used * 5 <= full * 4 }
+}
+
+private fun nativeMipConsumerRegions(levels: List<IntRect>, region: IntRect): List<IntRect> {
+    val base = levels.first()
+    return levels.map { level ->
+        // These are the consumer's original source-to-mip coordinates, expanded through
+        // both bilinear neighbors and a guard for the shader's floating-point projection.
+        val left = (floor(region.left.toDouble() / base.width * level.width - .5).toInt() - 1).coerceIn(0, level.width - 1)
+        val top = (floor(region.top.toDouble() / base.height * level.height - .5).toInt() - 1).coerceIn(0, level.height - 1)
+        val right = (ceil(region.right.toDouble() / base.width * level.width - .5).toInt() + 2).coerceIn(left + 1, level.width)
+        val bottom = (ceil(region.bottom.toDouble() / base.height * level.height - .5).toInt() + 2).coerceIn(top + 1, level.height)
+        IntRect(left, top, right, bottom)
+    }
+}
+
+/** Propagate nontransparent input bounds forward through the unchanged Compute13Tap kernel. */
+private fun nativeMipSourceRegions(levels: List<IntRect>, source: IntRect): List<IntRect>? {
+    val base = levels.first()
+    if (base.width > 16384 || base.height > 16384 || levels.size < 2) return null
+    val full = IntRect(0, 0, base.width, base.height)
+    if (source == full) return null
+    val regions = ArrayList<IntRect>(levels.size)
+    regions += source
+    fun first(index: Int, input: Int, output: Int) =
+        if (index == 0) 0 else (floor((index - 1.0) * output / input).toInt() - 3).coerceAtLeast(0)
+    fun last(index: Int, input: Int, output: Int) =
+        if (index == input) output else (ceil((index + 1.0) * output / input).toInt() + 3).coerceAtMost(output)
+    for (index in 1 until levels.size) {
+        val from = levels[index - 1]
+        val to = levels[index]
+        val rect = regions.last()
+        // A tap reaches two output spacings, both bilinear neighbors and one rounding guard.
+        // Input-edge texels may be repeated by the recovered clamp-to-edge sampler.
+        regions += if (rect.isEmpty) IntRect.Zero else IntRect(
+            first(rect.left, from.width, to.width), first(rect.top, from.height, to.height),
+            last(rect.right, from.width, to.width), last(rect.bottom, from.height, to.height),
+        )
+    }
+    return regions
+}
+
+/** Compact consumer packing for sampled-scene Tabs: omits unused portal/blur planes and outer padding. */
+internal class NativeControlConsumerPacking(
+    val baseSize: IntSize,
+    val cropInset: Int,
+    val rawRect: IntRect,
+    val sceneRect: IntRect,
+    val storageSize: IntSize,
+) {
+    private val packedRects = FloatArray(32 * 4).apply {
+        this[0] = rawRect.left.toFloat()
+        this[1] = rawRect.top.toFloat()
+        this[2] = rawRect.width.toFloat()
+        this[3] = rawRect.height.toFloat()
+        this[12] = sceneRect.left.toFloat()
+        this[13] = sceneRect.top.toFloat()
+        this[14] = sceneRect.width.toFloat()
+        this[15] = sceneRect.height.toFloat()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    fun configure(shader: RuntimeShader) {
+        shader.setFloatUniform("nativeAtlasBaseSize", baseSize.width.toFloat(), baseSize.height.toFloat())
+        shader.setFloatUniform("nativeAtlasRects", packedRects)
+        shader.setFloatUniform("nativeAtlasLastLevel", 3f)
+    }
+}
 
 /** Packed real-resolution mip texels. The producer must render over [size] before sampling it. */
 internal class NativeGlassMipAtlas(
@@ -99,8 +239,8 @@ internal class NativeGlassMipAtlas(
     val controlBlurPlane: IntRect? = null,
     /** A separately materialized optical scene; packing happens only at the consumer. */
     val controlScenePlane: IntRect? = null,
-    /** SDR geometry data is packed independently for the scene and final consumer. */
-    val controlFieldPlane: NativeControlLensFieldPlane? = null,
+    /** Compact consumer-only packing for sampled-scene Tabs that never read portal or blur planes. */
+    val controlConsumerPacking: NativeControlConsumerPacking? = null,
     /** Owned SDR Tab Gaussian H reads its raw input without an extracted quarter texture. */
     val controlUnwarpedBlurSource: Boolean = false,
     /** Internal native-gamma channel transport; only the sampler may display these values. */
@@ -108,6 +248,11 @@ internal class NativeGlassMipAtlas(
     /** Only the owned regular pyramid uses an analytically addressed row or column strip. */
     private val regularMipRow: Boolean? = null,
     allowHardwareLinearSampling: Boolean = false,
+    val consumerRegions: List<IntRect>? = null,
+    val sparseLevels: List<Pair<IntRect, IntRect>>? = null,
+    val canPropagateSourceBounds: Boolean = false,
+    /** SDR hardware-linear Compute13Tap tiles run directly at output size with an exact 8-tap bilinear kernel. */
+    val quarterAreaTiles: Boolean = false,
     compatibilityProducer: (() -> NativeGlassMipProducer)? = null,
 ) {
     var controlSceneEffect: RenderEffect? = null
@@ -115,7 +260,7 @@ internal class NativeGlassMipAtlas(
         controlSceneEffect?.asComposeRenderEffect()
     }
     internal val hasControlPlanes: Boolean
-        get() = controlBlurPlane != null || controlScenePlane != null || controlFieldPlane != null
+        get() = controlBlurPlane != null || controlScenePlane != null
     private val immediateEffect = producerEffect
     private val immediateStages = producerStages
     private val compatibility by lazy(LazyThreadSafetyMode.NONE) { compatibilityProducer?.invoke() }
@@ -136,12 +281,19 @@ internal class NativeGlassMipAtlas(
         rects.size <= 16 -> 16
         else -> 32
     }
-    private val hardwareLinearSampling = allowHardwareLinearSampling && (nativeGammaStorage || !colorManaged)
+    internal val hasRegularMipLayout: Boolean get() = regularMipRow != null
+    private val hardwareLinearSampling = allowHardwareLinearSampling
+    // Share one color-managed texel decode site in a 4-corner loop whenever manual bilinear is used.
+    private val sharedControlDecode = !hardwareLinearSampling && colorManaged && !nativeGammaStorage
     val samplingLayoutKey: String = (if (regularMipRow == null) "packed$lookupCapacity" else "mip") +
-        ".linear=$hardwareLinearSampling"
+        ".linear=$hardwareLinearSampling" + if (sharedControlDecode) ".control" else ""
     val samplingFunctions: String = (if (regularMipRow == null)
         NativeAtlasSamplingFunctionBuckets.getValue(lookupCapacity).value
-    else NativeAtlasRegularSamplingFunctions)[if (hardwareLinearSampling) 1 else 0][when {
+    else NativeAtlasRegularSamplingFunctions)[when {
+        sharedControlDecode -> 2
+        hardwareLinearSampling -> 1
+        else -> 0
+    }][when {
         nativeGammaStorage -> 2
         colorManaged -> 1
         else -> 0
@@ -156,12 +308,25 @@ internal class NativeGlassMipAtlas(
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     fun configure(shader: RuntimeShader) {
         shader.setFloatUniform("nativeAtlasBaseSize", baseSize.width.toFloat(), baseSize.height.toFloat())
         shader.setFloatUniform("nativeAtlasRects", packedRects)
         shader.setFloatUniform("nativeAtlasLastLevel", (rects.size - 1).toFloat())
         if (regularMipRow != null) shader.setFloatUniform("nativeAtlasMipRow", if (regularMipRow) 1f else 0f)
     }
+}
+
+/** Low-rate optical pre-filter output + cropped full-rate L0 packed tightly for full-rate completion. */
+internal class NativeGlassTwoRateOpticalStage(
+    val effect: RenderEffect,
+    val opticalOrigin: Offset,
+    val opticalSize: IntSize,
+    val originalConsumerRect: IntRect,
+    val opticalConsumerRect: IntRect,
+    val packedConsumerInputSize: IntSize,
+) {
+    val composeEffect by lazy(LazyThreadSafetyMode.NONE) { effect.asComposeRenderEffect() }
 }
 
 /** Keep packed storage separate from the padded base image and its original coordinates. */
@@ -172,6 +337,177 @@ internal fun BackdropEffectScope.materializeNativeGlassAtlas(atlas: NativeGlassM
     storage.materializedInputEffects = if (storage.materializedMipAtlas != null) emptyList()
         else atlas.composeProducerStages
     return true
+}
+
+/**
+ * Retains 64-pixel aligned hardware backing sizes across live resizes (e.g. expanding sheets)
+ * so RenderThread avoids synchronous VkImage allocations on every height step. Static surfaces
+ * keep exact 64-pixel alignment with zero extra allocation overhead.
+ */
+internal class RetainedBackingSize {
+    private var lastRequired = IntSize.Zero
+    private var resizeStreak = 0
+    private var retained = IntSize.Zero
+
+    fun resolve(required: IntSize, alignTo64: Boolean, inset: Int = 0): IntSize {
+        val aligned = if (alignTo64) required.withFullHardwareBacking(inset) else required
+        if (!alignTo64) {
+            retained = aligned
+            lastRequired = required
+            resizeStreak = 0
+            return aligned
+        }
+        if (lastRequired != IntSize.Zero && lastRequired != required) {
+            resizeStreak = (resizeStreak + 1).coerceAtMost(4)
+        }
+        lastRequired = required
+        if (retained.width >= aligned.width && retained.height >= aligned.height &&
+            retained.width <= aligned.width * 2 + 256 && retained.height <= aligned.height * 2 + 256
+        ) {
+            return retained
+        }
+        val next = if (resizeStreak >= 2) {
+            fun grow(cur: Int, prev: Int): Int {
+                if (cur <= prev) return prev
+                val step = if (cur >= 512) 512 else 256
+                return ((cur + step - 1) / step) * step
+            }
+            IntSize(grow(aligned.width, retained.width), grow(aligned.height, retained.height))
+        } else aligned
+        retained = next
+        return next
+    }
+
+    fun reset() {
+        lastRequired = IntSize.Zero
+        resizeStreak = 0
+        retained = IntSize.Zero
+    }
+}
+
+/**
+ * Shared half-resolution Compute13Tap mip pyramid owned by a static [LayerBackdrop].
+ * Built once per backdrop recordingRevision so all scrolling glass cards over static
+ * wallpapers skip per-surface base captures and mip downsample passes completely.
+ */
+internal class SharedStaticMipPyramid : SharedBackdropMipCache {
+    private var base: GraphicsLayer? = null
+    private val tiles = ArrayList<GraphicsLayer>()
+    private val levelSizes = ArrayList<IntSize>()
+    private var recordedRevision = -1L
+    private var recordedSourceSize = IntSize.Zero
+    private var recordedDensity = Float.NaN
+    private var recordedDirection: LayoutDirection? = null
+    private var recordedColorManaged = false
+    private var cachedContext: GraphicsContext? = null
+
+    fun levelLayer(index: Int): GraphicsLayer =
+        if (index == 0) requireNotNull(base) else tiles[index - 1]
+
+    fun levelSize(index: Int): IntSize = levelSizes[index]
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    fun ensureUpdated(
+        backdrop: LayerBackdrop,
+        requiredLevels: Int,
+        colorManaged: Boolean,
+        context: GraphicsContext,
+        shaders: RuntimeShaderCache,
+        density: Density,
+        layoutDirection: LayoutDirection,
+    ): Boolean {
+        if (Build.VERSION.SDK_INT < 36 || !backdrop.staticContent) return false
+        val sourceSize = backdrop.graphicsLayer.size
+        if (sourceSize.width !in 1..4096 || sourceSize.height !in 1..4096) return false
+        val targetLevels = maxOf(requiredLevels, 6)
+        if (cachedContext === context &&
+            recordedRevision == backdrop.recordingRevision &&
+            recordedSourceSize == sourceSize &&
+            recordedDensity == density.density &&
+            recordedDirection == layoutDirection &&
+            recordedColorManaged == colorManaged &&
+            base != null &&
+            levelSizes.size >= requiredLevels
+        ) {
+            return true
+        }
+        if (cachedContext != null && cachedContext !== context) {
+            release(requireNotNull(cachedContext))
+        }
+        cachedContext = context
+        val baseSize = IntSize(
+            ceil(sourceSize.width * 0.5f).toInt().coerceAtLeast(1),
+            ceil(sourceSize.height * 0.5f).toInt().coerceAtLeast(1),
+        )
+        levelSizes.clear()
+        levelSizes += baseSize
+        var prev = baseSize
+        while (levelSizes.size < targetLevels && (prev.width > 1 || prev.height > 1)) {
+            prev = IntSize((prev.width / 2).coerceAtLeast(1), (prev.height / 2).coerceAtLeast(1))
+            levelSizes += prev
+        }
+        if (levelSizes.size < requiredLevels) return false
+        val original = base ?: context.createGraphicsLayer().also { base = it }
+        original.clip = true
+        original.compositingStrategy = CompositingStrategy.Offscreen
+        original.renderEffect = null
+        original.record(density, layoutDirection, baseSize.withFullHardwareBacking()) {
+            clipRect(0f, 0f, baseSize.width.toFloat(), baseSize.height.toFloat()) {
+                scale(0.5f, 0.5f, Offset.Zero) {
+                    drawLayer(backdrop.graphicsLayer)
+                }
+            }
+        }
+        val tileCount = levelSizes.size - 1
+        while (tiles.size > tileCount) context.releaseGraphicsLayer(tiles.removeAt(tiles.lastIndex))
+        while (tiles.size < tileCount) tiles += context.createGraphicsLayer()
+        val shader = shaders.obtainRuntimeShader(
+            "Glasmio.NativeMip.quarter8.$colorManaged.true",
+            nativeMipQuarter8TapShader(colorManaged = colorManaged, flushSmallRgb = true),
+        ).asAndroidRuntimeShader()
+        var previousLayer = original
+        for (index in 0 until tileCount) {
+            val support = levelSizes[index]
+            val output = levelSizes[index + 1]
+            val tile = tiles[index]
+            shader.setFloatUniform("nativeMipOutputSize", output.width.toFloat(), output.height.toFloat())
+            tile.clip = true
+            tile.compositingStrategy = CompositingStrategy.Offscreen
+            tile.renderEffect = RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
+            val input = previousLayer
+            tile.record(density, layoutDirection, output.withFullHardwareBacking()) {
+                clipRect(0f, 0f, output.width.toFloat(), output.height.toFloat()) {
+                    scale(
+                        scaleX = output.width.toFloat() / support.width.toFloat(),
+                        scaleY = output.height.toFloat() / support.height.toFloat(),
+                        pivot = Offset.Zero,
+                    ) {
+                        drawLayer(input)
+                    }
+                }
+            }
+            previousLayer = tile
+        }
+        recordedRevision = backdrop.recordingRevision
+        recordedSourceSize = sourceSize
+        recordedDensity = density.density
+        recordedDirection = layoutDirection
+        recordedColorManaged = colorManaged
+        return true
+    }
+
+    override fun release(context: GraphicsContext) {
+        tiles.forEach(context::releaseGraphicsLayer)
+        tiles.clear()
+        base?.let(context::releaseGraphicsLayer)
+        base = null
+        levelSizes.clear()
+        recordedRevision = -1L
+        recordedSourceSize = IntSize.Zero
+        recordedDensity = Float.NaN
+        recordedDirection = null
+        cachedContext = null
+    }
 }
 
 /** Explicit texture barriers keep child image-filter programs from expanding across passes. */
@@ -198,6 +534,17 @@ internal class NativeGlassAtlasPasses(private val context: GraphicsContext) {
     private var base: GraphicsLayer? = null
     private var assembled: GraphicsLayer? = null
     private val tiles = ArrayList<GraphicsLayer>()
+    private val sparseTiles = ArrayList<GraphicsLayer>()
+    private val baseBacking = RetainedBackingSize()
+    private val opticalBacking = RetainedBackingSize()
+    private val tileBackings = ArrayList<RetainedBackingSize>()
+    private var opticalAtlasSize = IntSize.Zero
+    private var sharedPyramidBase: GraphicsLayer? = null
+    private var sharedPyramidBaseSize = IntSize.Zero
+    private var sharedPyramidOffset = Offset.Zero
+
+    /** Active raw base layer (shared or private) for zero-copy luminance probing. */
+    fun rawBaseLayer(): GraphicsLayer? = sharedPyramidBase ?: base
     private data class RecordingContext(
         val densityBits: Int,
         val fontScaleBits: Int,
@@ -210,53 +557,29 @@ internal class NativeGlassAtlasPasses(private val context: GraphicsContext) {
     )
     private var recordedPyramid: NativeGlassMipAtlas? = null
     private var pyramidContext: RecordingContext? = null
+    private var pyramidSourceRegions: List<IntRect>? = null
+    private var pyramidSource: GraphicsLayer? = null
+    private var pyramidSourceSize = IntSize.Zero
+    private var pyramidSourceEffect: androidx.compose.ui.graphics.RenderEffect? = null
+    private var privateBase = false
+    private var opticalLayer: GraphicsLayer? = null
+    private var opticalContext: RecordingContext? = null
     private var recordedControl: NativeGlassMipAtlas? = null
     private var controlContext: RecordingContext? = null
     private var controlInput: GraphicsLayer? = null
     private var controlOutput: GraphicsLayer? = null
     private var controlSource: GraphicsLayer? = null
     private var sceneInput: GraphicsLayer? = null
-    private var fieldLayer: GraphicsLayer? = null
-    private var recordedFieldKey: NativeControlLensFieldKey? = null
-    private var recordedFieldProducer: RuntimeShader? = null
-    private val fieldPaint = android.graphics.Paint()
-
-    private fun recordControlField(
-        plane: NativeControlLensFieldPlane?,
-        record: (GraphicsLayer, IntSize, DrawScope.() -> Unit) -> Unit,
-    ) {
-        if (plane == null) {
-            fieldLayer?.let(context::releaseGraphicsLayer)
-            fieldLayer = null
-            recordedFieldKey = null
-            recordedFieldProducer = null
-            fieldPaint.shader = null
-            return
-        }
-        val layer = fieldLayer ?: context.createGraphicsLayer().also { fieldLayer = it }
-        layer.clip = true
-        layer.compositingStrategy = CompositingStrategy.Offscreen
-        layer.renderEffect = null
-        if (recordedFieldKey != plane.key || recordedFieldProducer !== plane.producer) {
-            fieldPaint.shader = plane.producer
-            record(layer, plane.size) {
-                drawContext.canvas.nativeCanvas.drawRect(0f, 0f,
-                    plane.size.width.toFloat(), plane.size.height.toFloat(), fieldPaint)
-            }
-            recordedFieldKey = plane.key
-            recordedFieldProducer = plane.producer
-        }
-    }
 
     /** Capture, optional blur and optical scene have independent GPU owners and extents. */
     fun recordControlPlanes(
         atlas: NativeGlassMipAtlas,
         record: (GraphicsLayer, IntSize, DrawScope.() -> Unit) -> Unit,
         sourceBlock: DrawScope.() -> Unit,
+        fullHardwareBacking: Boolean = false,
     ) {
-        recordControlField(atlas.controlFieldPlane, record)
         if (atlas.controlScenePlane == null) {
-            recordControlBlur(atlas, record, sourceBlock)
+            recordControlBlur(atlas, record, sourceBlock, fullHardwareBacking)
             return
         }
         recordedPyramid = null
@@ -268,7 +591,7 @@ internal class NativeGlassAtlasPasses(private val context: GraphicsContext) {
             maxOf(captureBottom, atlas.controlBlurPlane?.bottom ?: 0, scene.height),
         )
         if (atlas.controlBlurPlane != null) {
-            recordControlBlur(atlas, record, sourceBlock)
+            recordControlBlur(atlas, record, sourceBlock, fullHardwareBacking)
         } else {
             val raw = controlSource ?: context.createGraphicsLayer().also { controlSource = it }
             raw.clip = true
@@ -282,16 +605,34 @@ internal class NativeGlassAtlasPasses(private val context: GraphicsContext) {
         input.renderEffect = requireNotNull(atlas.composeControlSceneEffect)
         // HWUI's image-filter input subset is the logical RenderNode size. Keep every
         // input plane available; clip only its output when packing the consumer input.
-        val fieldRect = atlas.controlFieldPlane?.sceneRect
-        val inputSize = IntSize(maxOf(supportSize.width, fieldRect?.right ?: 0),
-            maxOf(supportSize.height, fieldRect?.bottom ?: 0))
-        record(input, inputSize) { drawControlInputs(this, atlas, sceneInput = true) }
+        // Extending the private input subset to the 64-pixel hardware backing keeps one
+        // Skia GrTextureEffect domain variant across warmup and every animation size.
+        val sceneRecordSize = if (fullHardwareBacking) supportSize.withFullHardwareBacking() else supportSize
+        record(input, sceneRecordSize) { drawControlInputs(this, atlas) }
         recordedControl = atlas
     }
 
     fun drawControlPlanes(scope: DrawScope, atlas: NativeGlassMipAtlas) = with(scope) {
         if (atlas.controlScenePlane == null) {
             drawControlBlurAtlas(this, atlas)
+            return@with
+        }
+        val consumer = atlas.controlConsumerPacking
+        if (consumer != null) {
+            // Sampled-scene Tab consumers read the raw backdrop and precomposed scene.
+            // Crop the outer padding beyond their sampling range.
+            val raw = if (atlas.controlBlurPlane != null) {
+                if (atlas.controlUnwarpedBlurSource) requireNotNull(controlSource) else retained[0]
+            } else requireNotNull(controlSource)
+            val inset = consumer.cropInset.toFloat()
+            val rawRect = consumer.rawRect
+            clipRect(rawRect.left.toFloat(), rawRect.top.toFloat(), rawRect.right.toFloat(), rawRect.bottom.toFloat()) {
+                translate(rawRect.left - inset, rawRect.top - inset) { drawLayer(raw) }
+            }
+            val sceneRect = consumer.sceneRect
+            clipRect(sceneRect.left.toFloat(), sceneRect.top.toFloat(), sceneRect.right.toFloat(), sceneRect.bottom.toFloat()) {
+                translate(sceneRect.left - inset, sceneRect.top - inset) { drawLayer(requireNotNull(sceneInput)) }
+            }
             return@with
         }
         drawControlInputs(this, atlas)
@@ -304,7 +645,7 @@ internal class NativeGlassAtlasPasses(private val context: GraphicsContext) {
         }
     }
 
-    private fun drawControlInputs(scope: DrawScope, atlas: NativeGlassMipAtlas, sceneInput: Boolean = false) = with(scope) {
+    private fun drawControlInputs(scope: DrawScope, atlas: NativeGlassMipAtlas) = with(scope) {
         if (atlas.controlBlurPlane != null) drawControlBlurPlanes(this, atlas)
         else {
             val captureBottom = if (atlas.composeProducerStages.singleOrNull() != null)
@@ -313,25 +654,18 @@ internal class NativeGlassAtlasPasses(private val context: GraphicsContext) {
                 drawLayer(requireNotNull(controlSource))
             }
         }
-        atlas.controlFieldPlane?.let { plane ->
-            val rect = if (sceneInput) plane.sceneRect else plane.consumerRect
-            translate(rect.left.toFloat(), rect.top.toFloat()) {
-                clipRect(0f, 0f, rect.width.toFloat(), rect.height.toFloat()) {
-                    drawLayer(requireNotNull(fieldLayer))
-                }
-            }
-        }
     }
 
     fun recordControlBlur(
         atlas: NativeGlassMipAtlas,
         record: (GraphicsLayer, IntSize, DrawScope.() -> Unit) -> Unit,
         sourceBlock: DrawScope.() -> Unit,
+        fullHardwareBacking: Boolean = false,
     ) {
         recordedPyramid = null
         val plane = requireNotNull(atlas.controlBlurPlane)
         if (atlas.controlUnwarpedBlurSource) {
-            recordControlUnwarpedBlur(atlas, record, sourceBlock)
+            recordControlUnwarpedBlur(atlas, record, sourceBlock, fullHardwareBacking)
             return
         }
         check(atlas.producerStages.size in 3..4)
@@ -373,8 +707,9 @@ internal class NativeGlassAtlasPasses(private val context: GraphicsContext) {
         atlas: NativeGlassMipAtlas,
         record: (GraphicsLayer, IntSize, DrawScope.() -> Unit) -> Unit,
         sourceBlock: DrawScope.() -> Unit,
+        fullHardwareBacking: Boolean = false,
     ) {
-        check(!atlas.colorManaged && atlas.producerStages.size == 2)
+        check(atlas.producerStages.size == 2)
         val plane = requireNotNull(atlas.controlBlurPlane)
         val stages = configureLayers(atlas.composeProducerStages)
         val raw = controlSource ?: context.createGraphicsLayer().also { controlSource = it }
@@ -384,16 +719,24 @@ internal class NativeGlassAtlasPasses(private val context: GraphicsContext) {
         val rawSize = IntSize(atlas.baseSize.width, atlas.baseSize.height * 2)
         record(raw, rawSize, sourceBlock)
         var environment: RecordingContext? = null
-        // RuntimeShader inputs are clipped to their owner's logical bounds. H therefore
-        // retains the complete raw plane; the shader writes only the quarter-sized result.
-        record(stages[0], atlas.baseSize) {
-            environment = recordingContext()
-            clipRect(0f, 0f, atlas.baseSize.width.toFloat(), atlas.baseSize.height.toFloat()) { drawLayer(raw) }
-        }
+        // Pre-scale raw by 0.25x directly into the quarter-sized Gaussian H FBO (16x fewer pixels
+        // than recording H at full raw baseSize). Keep 64-pixel alignment for one Skia domain variant.
         val planeSize = IntSize(plane.width, plane.height)
+        val stage0Size = if (fullHardwareBacking) planeSize.withFullHardwareBacking() else planeSize
+        record(stages[0], stage0Size) {
+            environment = recordingContext()
+            clipRect(0f, 0f, plane.width.toFloat(), plane.height.toFloat()) {
+                scale(0.25f, 0.25f, Offset.Zero) {
+                    clipRect(0f, 0f, atlas.baseSize.width.toFloat(), atlas.baseSize.height.toFloat()) {
+                        drawLayer(raw)
+                    }
+                }
+            }
+        }
+        val stage1Size = if (fullHardwareBacking) planeSize.withFullHardwareBacking() else planeSize
         if (recordedControl !== atlas || controlInput !== stages[0] || controlOutput !== stages[1] ||
             controlContext != environment || environment?.hardware != true) {
-            record(stages[1], planeSize) {
+            record(stages[1], stage1Size) {
                 clipRect(0f, 0f, plane.width.toFloat(), plane.height.toFloat()) { drawLayer(stages[0]) }
             }
         }
@@ -422,13 +765,98 @@ internal class NativeGlassAtlasPasses(private val context: GraphicsContext) {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    fun recordFromSharedPyramid(
+        atlas: NativeGlassMipAtlas,
+        shared: SharedStaticMipPyramid,
+        translation: Offset,
+        padding: Float,
+        record: (GraphicsLayer, IntSize, DrawScope.() -> Unit) -> Unit,
+        recordingScope: DrawScope,
+    ): GraphicsLayer {
+        recordedControl = null
+        recordedPyramid = null
+        pyramidContext = recordingScope.recordingContext()
+        val sharedBase = shared.levelLayer(0)
+        val sharedBaseSize = shared.levelSize(0)
+        val baseOffsetX = padding + translation.x * 0.5f
+        val baseOffsetY = padding + translation.y * 0.5f
+        sharedPyramidBase = sharedBase
+        sharedPyramidBaseSize = sharedBaseSize
+        sharedPyramidOffset = Offset(baseOffsetX, baseOffsetY)
+        val output = assembled ?: context.createGraphicsLayer().also { assembled = it }
+        output.clip = true
+        output.compositingStrategy = CompositingStrategy.Auto
+        output.renderEffect = null
+        val cw0 = atlas.baseSize.width.toFloat()
+        val ch0 = atlas.baseSize.height.toFloat()
+        val sw0 = sharedBaseSize.width.toFloat()
+        val sh0 = sharedBaseSize.height.toFloat()
+        record(output, atlas.size) {
+            atlas.rects.forEachIndexed { index, rect ->
+                val srcLayer = shared.levelLayer(index)
+                val srcSize = shared.levelSize(index)
+                val sx = (rect.width.toFloat() / cw0) * (sw0 / srcSize.width.toFloat())
+                val sy = (rect.height.toFloat() / ch0) * (sh0 / srcSize.height.toFloat())
+                val tx = baseOffsetX * (rect.width.toFloat() / cw0)
+                val ty = baseOffsetY * (rect.height.toFloat() / ch0)
+                translate(rect.left.toFloat(), rect.top.toFloat()) {
+                    clipRect(0f, 0f, rect.width.toFloat(), rect.height.toFloat()) {
+                        translate(tx, ty) {
+                            scale(sx, sy, Offset.Zero) {
+                                clipRect(0f, 0f, srcSize.width.toFloat(), srcSize.height.toFloat()) {
+                                    drawLayer(srcLayer)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return output
+    }
+
     fun recordPyramid(
         atlas: NativeGlassMipAtlas,
         record: (GraphicsLayer, IntSize, DrawScope.() -> Unit) -> Unit,
         sourceBlock: DrawScope.() -> Unit,
         inputEffects: List<androidx.compose.ui.graphics.RenderEffect> = emptyList(),
+        // Only private rectangular captures without elevation may retain the complete graph:
+        // drawLayer must not rebuild their outline or toggle the parent's Z recording.
+        // Arbitrary backdrop callbacks still run on every call.
+        sourceLayer: GraphicsLayer? = null,
+        recordingScope: DrawScope? = null,
+        sourceSupport: IntRect? = null,
+        privateCapture: Boolean = false,
     ): GraphicsLayer {
         recordedControl = null
+        sharedPyramidBase = null
+        val directSource = sourceLayer?.takeIf { inputEffects.isEmpty() }
+        val canReplayBase = privateCapture && directSource == null && inputEffects.isEmpty()
+        val directContext = recordingScope?.recordingContext()
+        val hardware = directContext?.hardware == true
+        val alignBacking = atlas.quarterAreaTiles && Build.VERSION.SDK_INT >= 36 && hardware
+        val regions = if (sourceSupport != null && atlas.canPropagateSourceBounds && inputEffects.isEmpty())
+            nativeMipSourceRegions(atlas.rects, sourceSupport) else null
+        val regionChanged = regions != pyramidSourceRegions
+        if (!regionChanged && hardware &&
+            recordedPyramid === atlas && pyramidContext == directContext
+        ) {
+            if (canReplayBase && privateBase) {
+                val baseRecordSize = baseBacking.resolve(atlas.baseSize, alignTo64 = alignBacking)
+                record(requireNotNull(base), baseRecordSize) {
+                    if (baseRecordSize != atlas.baseSize) {
+                        clipRect(0f, 0f, atlas.baseSize.width.toFloat(), atlas.baseSize.height.toFloat()) {
+                            sourceBlock()
+                        }
+                    } else sourceBlock()
+                }
+                return requireNotNull(assembled)
+            }
+            if (directSource != null && pyramidSource === directSource &&
+                pyramidSourceSize == directSource.size && pyramidSourceEffect === directSource.renderEffect
+            ) return requireNotNull(assembled)
+        }
         var prepared: GraphicsLayer? = null
         for (pass in configureLayers(inputEffects)) {
             val input = prepared
@@ -440,9 +868,28 @@ internal class NativeGlassAtlasPasses(private val context: GraphicsContext) {
         original.compositingStrategy = CompositingStrategy.Offscreen
         original.renderEffect = atlas.composeTextureSource
         val input = prepared
-        record(original, atlas.baseSize, if (input == null) sourceBlock else { { drawLayer(input) } })
+        val baseRecordSize = baseBacking.resolve(atlas.baseSize, alignTo64 = alignBacking && atlas.composeTextureSource == null)
+        record(original, baseRecordSize) {
+            if (baseRecordSize != atlas.baseSize) {
+                clipRect(0f, 0f, atlas.baseSize.width.toFloat(), atlas.baseSize.height.toFloat()) {
+                    if (input == null) sourceBlock() else drawLayer(input)
+                }
+            } else {
+                if (input == null) sourceBlock() else drawLayer(input)
+            }
+        }
         while (tiles.size > atlas.textureStages.size) context.releaseGraphicsLayer(tiles.removeAt(tiles.lastIndex))
         while (tiles.size < atlas.textureStages.size) tiles += context.createGraphicsLayer()
+        while (tileBackings.size > atlas.textureStages.size) tileBackings.removeAt(tileBackings.lastIndex)
+        while (tileBackings.size < atlas.textureStages.size) tileBackings += RetainedBackingSize()
+        val sparseLevels = atlas.sparseLevels
+        val sparseCount = sparseLevels?.size ?: 0
+        // Keep the small owner pool across repeated compact/expanded transitions. Idle nodes
+        // are absent from the active graph and release() drops every owner on detach.
+        while (sparseTiles.size < sparseCount) sparseTiles += context.createGraphicsLayer().apply {
+            clip = true
+            compositingStrategy = CompositingStrategy.Offscreen
+        }
         var previous = original
         var environment: RecordingContext? = null
         tiles.forEachIndexed { index, tile ->
@@ -450,23 +897,88 @@ internal class NativeGlassAtlasPasses(private val context: GraphicsContext) {
             tile.clip = true
             tile.compositingStrategy = CompositingStrategy.Offscreen
             tile.renderEffect = atlas.composeTextureStages[index]
-            // HWUI clips a RuntimeShader's input to its layer bounds. Retain the complete
-            // preceding mip as input support; only the top-left output tile is evaluated.
             val support = atlas.rects[index]
-            if (index == 0) {
-                // This direct source draw must run even with a stable atlas: sourceBlock
-                // can modify original's public layer state, including outline and Z.
-                record(tile, IntSize(support.width, support.height)) {
-                    environment = recordingContext()
-                    drawLayer(input)
+            val levelOut = atlas.rects[index + 1]
+            if (atlas.quarterAreaTiles) {
+                val outSize = IntSize(levelOut.width, levelOut.height)
+                val tileRecordSize = tileBackings[index].resolve(outSize, alignTo64 = alignBacking)
+                val sx = levelOut.width.toFloat() / support.width.toFloat()
+                val sy = levelOut.height.toFloat() / support.height.toFloat()
+                if (index == 0) {
+                    record(tile, tileRecordSize) {
+                        environment = recordingContext()
+                        clipRect(0f, 0f, levelOut.width.toFloat(), levelOut.height.toFloat()) {
+                            scale(sx, sy, Offset.Zero) {
+                                clipRect(0f, 0f, support.width.toFloat(), support.height.toFloat()) {
+                                    drawLayer(input)
+                                }
+                            }
+                        }
+                    }
+                } else if (recordedPyramid !== atlas || pyramidContext != environment || environment?.hardware != true ||
+                    (sparseLevels == null && regions?.get(index) != pyramidSourceRegions?.get(index))
+                ) {
+                    val crop = if (sparseLevels == null) regions?.get(index) else null
+                    record(tile, tileRecordSize) {
+                        clipRect(0f, 0f, levelOut.width.toFloat(), levelOut.height.toFloat()) {
+                            scale(sx, sy, Offset.Zero) {
+                                if (crop == null) {
+                                    clipRect(0f, 0f, support.width.toFloat(), support.height.toFloat()) {
+                                        drawLayer(input)
+                                    }
+                                } else if (!crop.isEmpty) {
+                                    clipRect(crop.left.toFloat(), crop.top.toFloat(),
+                                        crop.right.toFloat(), crop.bottom.toFloat()) { drawLayer(input) }
+                                }
+                            }
+                        }
+                    }
                 }
-            } else if (recordedPyramid !== atlas || pyramidContext != environment || environment?.hardware != true) {
-                // Deeper stages contain only a fixed draw of another private RenderNode.
-                // Retaining their display lists preserves every GPU texture barrier while
-                // the freshly recorded source propagates through the live child references.
-                record(tile, IntSize(support.width, support.height)) { drawLayer(input) }
+            } else {
+                // HWUI clips a RuntimeShader's input to its layer bounds. Retain the complete
+                // preceding mip as input support; only the top-left output tile is evaluated.
+                if (index == 0) {
+                    // This direct source draw must run even with a stable atlas: sourceBlock
+                    // can modify original's public layer state, including outline and Z.
+                    record(tile, IntSize(support.width, support.height)) {
+                        environment = recordingContext()
+                        drawLayer(input)
+                    }
+                } else if (recordedPyramid !== atlas || pyramidContext != environment || environment?.hardware != true ||
+                    (sparseLevels == null && regions?.get(index) != pyramidSourceRegions?.get(index))) {
+                    // Deeper stages contain only a fixed draw of another private RenderNode.
+                    // Retaining their display lists preserves every GPU texture barrier while
+                    // the freshly recorded source propagates through the live child references.
+                    val crop = if (sparseLevels == null) regions?.get(index) else null
+                    record(tile, IntSize(support.width, support.height)) {
+                        if (crop == null) drawLayer(input)
+                        else if (!crop.isEmpty) clipRect(crop.left.toFloat(), crop.top.toFloat(),
+                            crop.right.toFloat(), crop.bottom.toFloat()) { drawLayer(input) }
+                    }
+                }
             }
-            previous = tile
+            if (sparseLevels == null) previous = tile else {
+                // The filter owner still records the entire preceding image. Issue the two
+                // clipped filter draws once on a private, unfiltered node at the mip's
+                // original resolution. The next mip and final consumer share that texture.
+                val materialized = sparseTiles[index]
+                if (recordedPyramid !== atlas || pyramidContext != environment || environment?.hardware != true ||
+                    regions?.get(index + 1) != pyramidSourceRegions?.get(index + 1)) {
+                    val level = atlas.rects[index + 1]
+                    val (first, second) = sparseLevels[index]
+                    val active = regions?.get(index + 1)
+                    record(materialized, IntSize(level.width, level.height)) {
+                        fun DrawScope.drawRegion(r: IntRect) {
+                            val crop = active?.intersect(r) ?: r
+                            if (!crop.isEmpty) clipRect(crop.left.toFloat(), crop.top.toFloat(),
+                                crop.right.toFloat(), crop.bottom.toFloat()) { drawLayer(tile) }
+                        }
+                        drawRegion(first)
+                        drawRegion(second)
+                    }
+                }
+                previous = materialized
+            }
         }
         val output = assembled ?: context.createGraphicsLayer().also { assembled = it }
         output.clip = true
@@ -474,7 +986,31 @@ internal class NativeGlassAtlasPasses(private val context: GraphicsContext) {
         output.compositingStrategy = CompositingStrategy.Auto
         output.renderEffect = null
         record(output, atlas.size) {
-            drawLayer(original)
+            val consumerCrops = atlas.consumerRegions
+            if (consumerCrops != null || regions != null) {
+                // HWUI evaluates the filter on the original atlas extent and grid. Limit
+                // only the completed texture quads that are copied into the consumer.
+                atlas.rects.forEachIndexed { index, rect ->
+                    val consumer = consumerCrops?.get(index)
+                    val producer = regions?.get(index)
+                    val crop = when {
+                        consumer == null -> requireNotNull(producer)
+                        producer == null -> consumer
+                        else -> consumer.intersect(producer)
+                    }
+                    if (crop.isEmpty) return@forEachIndexed
+                    val layer = if (index == 0) original else (if (sparseLevels == null) tiles else sparseTiles)[index - 1]
+                    translate(rect.left.toFloat(), rect.top.toFloat()) {
+                        clipRect(crop.left.toFloat(), crop.top.toFloat(), crop.right.toFloat(), crop.bottom.toFloat()) {
+                            drawLayer(layer)
+                        }
+                    }
+                }
+                return@record
+            }
+            clipRect(0f, 0f, atlas.baseSize.width.toFloat(), atlas.baseSize.height.toFloat()) {
+                drawLayer(original)
+            }
             tiles.forEachIndexed { index, tile ->
                 val rect = atlas.rects[index + 1]
                 translate(rect.left.toFloat(), rect.top.toFloat()) {
@@ -483,8 +1019,86 @@ internal class NativeGlassAtlasPasses(private val context: GraphicsContext) {
             }
         }
         recordedPyramid = atlas
+        privateBase = canReplayBase
+        pyramidSourceRegions = regions
         pyramidContext = environment
+        pyramidSource = directSource.takeIf { directContext?.hardware == true && directContext == environment }
+        pyramidSourceSize = directSource?.size ?: IntSize.Zero
+        pyramidSourceEffect = directSource?.renderEffect
         return output
+    }
+
+    /** Materialize Stage A optical pre-filter over the padded atlas while bounding its active writes. */
+    fun recordTwoRatePyramid(
+        atlas: NativeGlassMipAtlas,
+        stage: NativeGlassTwoRateOpticalStage,
+        record: (GraphicsLayer, IntSize, DrawScope.() -> Unit) -> Unit,
+        sourceBlock: DrawScope.() -> Unit,
+        inputEffects: List<androidx.compose.ui.graphics.RenderEffect> = emptyList(),
+        sourceLayer: GraphicsLayer? = null,
+        recordingScope: DrawScope? = null,
+        sourceSupport: IntRect? = null,
+        privateCapture: Boolean = false,
+        sharedPyramid: SharedStaticMipPyramid? = null,
+        sharedTranslation: Offset = Offset.Zero,
+        sharedPadding: Float = 0f,
+    ) {
+        val assembledLayer = if (sharedPyramid != null && recordingScope != null && Build.VERSION.SDK_INT >= 33) {
+            recordFromSharedPyramid(atlas, sharedPyramid, sharedTranslation, sharedPadding, record, recordingScope)
+        } else recordPyramid(
+            atlas = atlas,
+            record = record,
+            sourceBlock = sourceBlock,
+            inputEffects = inputEffects,
+            sourceLayer = sourceLayer,
+            recordingScope = recordingScope,
+            sourceSupport = sourceSupport,
+            privateCapture = privateCapture,
+        )
+        val optical = opticalLayer ?: context.createGraphicsLayer().also { opticalLayer = it }
+        optical.clip = true
+        optical.compositingStrategy = CompositingStrategy.Offscreen
+        optical.renderEffect = stage.composeEffect
+        val align = Build.VERSION.SDK_INT >= 36 && pyramidContext?.hardware == true
+        val backing = opticalBacking.resolve(atlas.size, alignTo64 = align)
+        if (optical.size != backing || opticalAtlasSize != atlas.size || opticalContext != pyramidContext ||
+            pyramidContext?.hardware != true
+        ) {
+            record(optical, backing) { drawLayer(assembledLayer) }
+            opticalAtlasSize = atlas.size
+            opticalContext = pyramidContext
+        }
+    }
+
+    /** Pack only cropped L0 and cropped Stage A optical output into the Stage B consumer layer. */
+    fun drawTwoRateConsumerInputs(scope: DrawScope, stage: NativeGlassTwoRateOpticalStage) = with(scope) {
+        val filteredLayer = requireNotNull(opticalLayer)
+        val origRect = stage.originalConsumerRect
+        val optRect = stage.opticalConsumerRect
+        val sharedBase = sharedPyramidBase
+        translate(origRect.left.toFloat(), origRect.top.toFloat()) {
+            clipRect(0f, 0f, origRect.width.toFloat(), origRect.height.toFloat()) {
+                if (sharedBase != null) {
+                    translate(
+                        sharedPyramidOffset.x - stage.opticalOrigin.x,
+                        sharedPyramidOffset.y - stage.opticalOrigin.y,
+                    ) {
+                        clipRect(0f, 0f, sharedPyramidBaseSize.width.toFloat(), sharedPyramidBaseSize.height.toFloat()) {
+                            drawLayer(sharedBase)
+                        }
+                    }
+                } else {
+                    translate(-stage.opticalOrigin.x, -stage.opticalOrigin.y) {
+                        drawLayer(requireNotNull(base))
+                    }
+                }
+            }
+        }
+        translate(optRect.left.toFloat(), optRect.top.toFloat()) {
+            clipRect(0f, 0f, optRect.width.toFloat(), optRect.height.toFloat()) {
+                drawLayer(filteredLayer)
+            }
+        }
     }
 
     fun release() {
@@ -492,21 +1106,33 @@ internal class NativeGlassAtlasPasses(private val context: GraphicsContext) {
         retained.clear()
         tiles.forEach(context::releaseGraphicsLayer)
         tiles.clear()
+        sparseTiles.forEach(context::releaseGraphicsLayer)
+        sparseTiles.clear()
         base?.let(context::releaseGraphicsLayer)
         assembled?.let(context::releaseGraphicsLayer)
+        opticalLayer?.let(context::releaseGraphicsLayer)
         controlSource?.let(context::releaseGraphicsLayer)
         sceneInput?.let(context::releaseGraphicsLayer)
-        fieldLayer?.let(context::releaseGraphicsLayer)
-        fieldLayer = null
-        recordedFieldKey = null
-        recordedFieldProducer = null
-        fieldPaint.shader = null
         controlSource = null
         sceneInput = null
         base = null
         assembled = null
+        opticalLayer = null
+        opticalContext = null
+        opticalAtlasSize = IntSize.Zero
+        baseBacking.reset()
+        opticalBacking.reset()
+        tileBackings.clear()
+        sharedPyramidBase = null
+        sharedPyramidBaseSize = IntSize.Zero
+        sharedPyramidOffset = Offset.Zero
+        privateBase = false
         recordedPyramid = null
         pyramidContext = null
+        pyramidSource = null
+        pyramidSourceRegions = null
+        pyramidSourceSize = IntSize.Zero
+        pyramidSourceEffect = null
         recordedControl = null
         controlContext = null
         controlInput = null
@@ -533,10 +1159,13 @@ internal class NativeGlassMipPyramid(private val shaders: RuntimeShaderCache) {
     private var atlasColorManaged = false
     private var atlasNativeGammaStorage = false
     private var atlasAllowHardwareLinearSampling = false
+    private var atlasFinalSampleRegion: IntRect? = null
+    private var atlasSampleIslands: NativeMipSampleIslands? = null
+    private var atlasPreferredOutputSize: IntSize? = null
     private var cachedAtlas: NativeGlassMipAtlas? = null
-    private val texturePrograms = mutableMapOf<String, String>()
 
     /** One unique single-input stage per level; no shared-prefix branch evaluation. */
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     fun atlas(
         source: RenderEffect?,
         sourceSize: IntSize,
@@ -545,6 +1174,9 @@ internal class NativeGlassMipPyramid(private val shaders: RuntimeShaderCache) {
         colorManaged: Boolean = false,
         nativeGammaStorage: Boolean = colorManaged,
         allowHardwareLinearSampling: Boolean = false,
+        finalSampleRegion: IntRect? = null,
+        sampleIslands: NativeMipSampleIslands? = null,
+        preferredOutputSize: IntSize? = null,
     ): NativeGlassMipAtlas {
         val extent = IntSize(sourceSize.width.coerceAtLeast(1), sourceSize.height.coerceAtLeast(1))
         val requested = ceil(maxLod.takeIf { it.isFinite() }?.coerceAtLeast(0f) ?: 0f).toInt()
@@ -557,9 +1189,20 @@ internal class NativeGlassMipPyramid(private val shaders: RuntimeShaderCache) {
         // A single-level source keeps its existing capture path and does not add a conversion pass.
         val storeNativeGamma = colorManaged && nativeGammaStorage && count > 1
         val retained = cachedAtlas
+        fun requestedSparseLevels(rects: List<IntRect>) =
+            if (finalSampleRegion != null && sampleIslands != null && kernel == NativeGlassMipKernel.Compute13Tap)
+                sparseNativeMipLevels(rects, sampleIslands) else null
         if (retained != null && atlasSource === source && atlasKernel == kernel && atlasColorManaged == colorManaged &&
             atlasNativeGammaStorage == storeNativeGamma && atlasAllowHardwareLinearSampling == allowHardwareLinearSampling &&
-            retained.baseSize == extent && retained.rects.size == count) return retained
+            atlasFinalSampleRegion == finalSampleRegion && atlasPreferredOutputSize == preferredOutputSize &&
+            retained.baseSize == extent && retained.rects.size == count) {
+            // Fractional shape motion may leave every actual raster scissor unchanged. Keep
+            // the producer and its private RenderNodes while the final geometry advances.
+            if (atlasSampleIslands == sampleIslands || requestedSparseLevels(retained.rects) == retained.sparseLevels) {
+                atlasSampleIslands = sampleIslands
+                return retained
+            }
+        }
         val continuousRects = ArrayList<IntRect>()
         continuousRects += IntRect(0, 0, extent.width, extent.height)
         var previous = extent
@@ -601,14 +1244,33 @@ internal class NativeGlassMipPyramid(private val shaders: RuntimeShaderCache) {
                 val candidate = analyticRects(row) ?: continue
                 val candidateSize = bounds(candidate)
                 val candidateArea = area(candidateSize)
-                if (candidateArea <= originalArea && (regularMipRow == null || candidateArea < area(atlasSize))) {
-                    selectedRects = candidate
-                    atlasSize = candidateSize
-                    regularMipRow = row
+                if (candidateArea <= originalArea) {
+                    val better = if (preferredOutputSize != null) {
+                        val candidateConsumerArea = area(IntSize(
+                            maxOf(candidateSize.width, preferredOutputSize.width),
+                            maxOf(candidateSize.height, preferredOutputSize.height),
+                        ))
+                        val currentConsumerArea = area(IntSize(
+                            maxOf(atlasSize.width, preferredOutputSize.width),
+                            maxOf(atlasSize.height, preferredOutputSize.height),
+                        ))
+                        regularMipRow == null || candidateConsumerArea < currentConsumerArea ||
+                            (candidateConsumerArea == currentConsumerArea && candidateArea < area(atlasSize))
+                    } else {
+                        regularMipRow == null || candidateArea < area(atlasSize)
+                    }
+                    if (better) {
+                        selectedRects = candidate
+                        atlasSize = candidateSize
+                        regularMipRow = row
+                    }
                 }
             }
         }
         val rects = selectedRects
+        val consumerRegions = if (finalSampleRegion != null && rects.size > 1)
+            nativeMipConsumerRegions(rects, finalSampleRegion) else null
+        val sparseLevels = requestedSparseLevels(rects)
         val textureSource = if (storeNativeGamma) {
             val program = shaders.obtainRuntimeShader("Glasmio.NativeMip.nativeGammaStorage", NativeAtlasEncodeStorageShader)
                 .asAndroidRuntimeShader()
@@ -646,50 +1308,68 @@ internal class NativeGlassMipPyramid(private val shaders: RuntimeShaderCache) {
             }
             NativeGlassMipProducer(effect, stages)
         }
-        val textureStages = ArrayList<RenderEffect>()
-        // The owned texture input uses HWUI's linear sampler. Interpolate only stored
-        // channels with an identity decode; transparent-border kernels retain four taps.
-        val textureHardwareLinear = allowHardwareLinearSampling &&
-            (storeNativeGamma || !colorManaged) && !kernel.clampToZero
-        val textureMode = "${kernel.outputGridOffsets}.${kernel.halfArithmetic}.${kernel.flushSmallRgb}.${kernel.clampToZero}"
-        val textureProgramKey = "$colorManaged.$storeNativeGamma.$textureMode.linear=$textureHardwareLinear"
-        for (index in 1 until rects.size) {
-            val input = rects[index - 1]
-            val output = rects[index]
-            val textureProgram = texturePrograms.getOrPut(textureProgramKey) {
-                (if (colorManaged && !storeNativeGamma) NativeAtlasManagedColorFunctions else NativeAtlasRawColorFunctions) +
-                    nativeMipTextureGridFunctions(kernel.clampToZero, textureHardwareLinear) +
-                    nativeMipTextureKernelFunctions(kernel.halfArithmetic, kernel.flushSmallRgb) +
-                    nativeMipTextureDownsampleMain(kernel.outputGridOffsets)
+        val textureStages = ArrayList<RenderEffect>(rects.size - 1)
+        // Use HWUI's hardware bilinear sampler in linear working space, then decode once per tap
+        // instead of 4x manual texel fetches + 4x color-space decodes; transparent-border kernels keep 4 taps.
+        val textureHardwareLinear = allowHardwareLinearSampling && !kernel.clampToZero
+        val useQuarterAreaTiles = !storeNativeGamma && textureHardwareLinear &&
+            kernel.outputGridOffsets && kernel.halfArithmetic && rects.size > 1
+        if (useQuarterAreaTiles) {
+            val quarterShader = shaders.obtainRuntimeShader(
+                "Glasmio.NativeMip.quarter8.$colorManaged.${kernel.flushSmallRgb}",
+                nativeMipQuarter8TapShader(colorManaged = colorManaged, flushSmallRgb = kernel.flushSmallRgb),
+            ).asAndroidRuntimeShader()
+            for (index in 1 until rects.size) {
+                val output = rects[index]
+                quarterShader.setFloatUniform("nativeMipOutputSize", output.width.toFloat(), output.height.toFloat())
+                textureStages += RenderEffect.createRuntimeShaderEffect(quarterShader, "content")
             }
-            val texture = shaders.obtainRuntimeShader("Glasmio.NativeMip.texture.$textureProgramKey.$index", textureProgram)
-                .asAndroidRuntimeShader()
-            texture.setFloatUniform("nativeMipBaseSize", input.width.toFloat(), input.height.toFloat())
-            texture.setFloatUniform("nativeMipLevelSize", input.width.toFloat(), input.height.toFloat())
-            texture.setFloatUniform("nativeMipClampZero", if (kernel.clampToZero) 1f else 0f)
-            texture.setFloatUniform("nativeMipOutputSize", output.width.toFloat(), output.height.toFloat())
-            texture.setFloatUniform("nativeMipCenterScale",
-                if (kernel.oddQuadExpansion && input.width > 1) output.width * 2f / input.width else 1f,
-                if (kernel.oddQuadExpansion && input.height > 1) output.height * 2f / input.height else 1f)
-            texture.setFloatUniform("nativeMipKernelOffsets", kernel.innerOffset, kernel.outerOffset)
-            texture.setFloatUniform("nativeMipKernelWeights", kernel.centerWeight, kernel.innerWeight,
-                kernel.diagonalWeight, kernel.outerWeight)
-            texture.setFloatUniform("nativeMipKernelMode", if (kernel.outputGridOffsets) 1f else 0f,
-                if (kernel.halfArithmetic) 1f else 0f, if (kernel.flushSmallRgb) 1f else 0f)
-            textureStages += RenderEffect.createRuntimeShaderEffect(texture, "content")
+        } else {
+            val textureMode = "${kernel.outputGridOffsets}.${kernel.halfArithmetic}.${kernel.flushSmallRgb}.${kernel.clampToZero}"
+            val textureProgramKey = "$colorManaged.$storeNativeGamma.$textureMode.linear=$textureHardwareLinear"
+            val texture = if (rects.size > 1) {
+                val textureProgram = kernel.textureProgram(colorManaged && !storeNativeGamma, textureHardwareLinear)
+                shaders.obtainRuntimeShader("Glasmio.NativeMip.texture.$textureProgramKey", textureProgram)
+                    .asAndroidRuntimeShader().apply {
+                        setFloatUniform("nativeMipClampZero", if (kernel.clampToZero) 1f else 0f)
+                        setFloatUniform("nativeMipKernelOffsets", kernel.innerOffset, kernel.outerOffset)
+                        setFloatUniform("nativeMipKernelWeights", kernel.centerWeight, kernel.innerWeight,
+                            kernel.diagonalWeight, kernel.outerWeight)
+                        setFloatUniform("nativeMipKernelMode", if (kernel.outputGridOffsets) 1f else 0f,
+                            if (kernel.halfArithmetic) 1f else 0f, if (kernel.flushSmallRgb) 1f else 0f)
+                    }
+            } else null
+            if (texture != null) for (index in 1 until rects.size) {
+                val input = rects[index - 1]
+                val output = rects[index]
+                texture.setFloatUniform("nativeMipBaseSize", input.width.toFloat(), input.height.toFloat())
+                texture.setFloatUniform("nativeMipLevelSize", input.width.toFloat(), input.height.toFloat())
+                texture.setFloatUniform("nativeMipOutputSize", output.width.toFloat(), output.height.toFloat())
+                texture.setFloatUniform("nativeMipCenterScale",
+                    if (kernel.oddQuadExpansion && input.width > 1) output.width * 2f / input.width else 1f,
+                    if (kernel.oddQuadExpansion && input.height > 1) output.height * 2f / input.height else 1f)
+                textureStages += RenderEffect.createRuntimeShaderEffect(texture, "content")
+            }
         }
         atlasSource = source
         atlasKernel = kernel
         atlasColorManaged = colorManaged
         atlasNativeGammaStorage = storeNativeGamma
         atlasAllowHardwareLinearSampling = allowHardwareLinearSampling
+        atlasFinalSampleRegion = finalSampleRegion
+        atlasSampleIslands = sampleIslands
+        atlasPreferredOutputSize = preferredOutputSize
         return NativeGlassMipAtlas(extent, atlasSize, rects, null, colorManaged, emptyList(),
             textureStages, textureSource, nativeGammaStorage = storeNativeGamma,
             regularMipRow = regularMipRow,
             allowHardwareLinearSampling = allowHardwareLinearSampling,
+            consumerRegions = consumerRegions, sparseLevels = sparseLevels,
+            canPropagateSourceBounds = kernel == NativeGlassMipKernel.Compute13Tap && textureSource == null,
+            quarterAreaTiles = useQuarterAreaTiles,
             compatibilityProducer = compatibilityProducer).also { cachedAtlas = it }
     }
 
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     fun levels(
         source: RenderEffect?,
         sourceSize: IntSize,
@@ -806,23 +1486,20 @@ uniform float4 nativeMipKernelWeights;
 uniform float3 nativeMipKernelMode;
 """
 
+/** The native kernels use unrolled 13-tap sampling with preserved accumulation orders and precision. */
 private const val NativeMipHalfKernelBody = """
-        half4 centerValue = half4(nativeMipBilinear(center));
-        half4 axisInner = half4(nativeMipBilinear(center + float2(0.0, -inner.y)))
-            + half4(nativeMipBilinear(center + float2(-inner.x, 0.0)));
-        axisInner = axisInner + half4(nativeMipBilinear(center + float2(0.0, inner.y)));
-        axisInner = axisInner + half4(nativeMipBilinear(center + float2(inner.x, 0.0)));
-        half4 diagonal = half4(nativeMipBilinear(center + float2(-inner.x, -inner.y)))
-            + half4(nativeMipBilinear(center + float2(-inner.x, inner.y)));
-        diagonal = diagonal + half4(nativeMipBilinear(center + float2(inner.x, -inner.y)));
-        diagonal = diagonal + half4(nativeMipBilinear(center + inner));
-        half4 axisOuter = half4(nativeMipBilinear(center + float2(-outer.x, 0.0)))
-            + half4(nativeMipBilinear(center + float2(0.0, -outer.y)));
-        axisOuter = axisOuter + half4(nativeMipBilinear(center + float2(0.0, outer.y)));
-        axisOuter = axisOuter + half4(nativeMipBilinear(center + float2(outer.x, 0.0)));
-        half4 value = axisInner * half(nativeMipKernelWeights.y) + centerValue * half(nativeMipKernelWeights.x);
-        value = value + diagonal * half(nativeMipKernelWeights.z);
-        value = value + axisOuter * half(nativeMipKernelWeights.w);
+    half4 axisInner = half4(nativeMipBilinear(center + float2(0.0, -inner.y))) + half4(nativeMipBilinear(center + float2(-inner.x, 0.0)));
+    axisInner = axisInner + half4(nativeMipBilinear(center + float2(0.0, inner.y)));
+    axisInner = axisInner + half4(nativeMipBilinear(center + float2(inner.x, 0.0)));
+    half4 value = axisInner * half(nativeMipKernelWeights.y) + half4(nativeMipBilinear(center)) * half(nativeMipKernelWeights.x);
+    half4 diagonal = half4(nativeMipBilinear(center - inner)) + half4(nativeMipBilinear(center + float2(-inner.x, inner.y)));
+    diagonal = diagonal + half4(nativeMipBilinear(center + float2(inner.x, -inner.y)));
+    diagonal = diagonal + half4(nativeMipBilinear(center + inner));
+    value = value + diagonal * half(nativeMipKernelWeights.z);
+    half4 axisOuter = half4(nativeMipBilinear(center + float2(-outer.x, 0.0))) + half4(nativeMipBilinear(center + float2(0.0, -outer.y)));
+    axisOuter = axisOuter + half4(nativeMipBilinear(center + float2(0.0, outer.y)));
+    axisOuter = axisOuter + half4(nativeMipBilinear(center + float2(outer.x, 0.0)));
+    value = value + axisOuter * half(nativeMipKernelWeights.w);
 """
 
 private const val NativeMipHalfKernelFlush = """
@@ -832,20 +1509,16 @@ private const val NativeMipHalfKernelFlush = """
 """
 
 private const val NativeMipFloatKernelBody = """
-    float4 axisInner = nativeMipBilinear(center + float2(-inner.x, 0.0))
-        + nativeMipBilinear(center + float2(inner.x, 0.0))
-        + nativeMipBilinear(center + float2(0.0, -inner.y))
-        + nativeMipBilinear(center + float2(0.0, inner.y));
+    float4 value = nativeMipBilinear(center) * nativeMipKernelWeights.x;
+    float4 axisInner = nativeMipBilinear(center + float2(-inner.x, 0.0)) + nativeMipBilinear(center + float2(inner.x, 0.0))
+        + nativeMipBilinear(center + float2(0.0, -inner.y)) + nativeMipBilinear(center + float2(0.0, inner.y));
+    value = value + axisInner * nativeMipKernelWeights.y;
     float4 diagonal = nativeMipBilinear(center - inner) + nativeMipBilinear(center + inner)
-        + nativeMipBilinear(center + float2(-inner.x, inner.y))
-        + nativeMipBilinear(center + float2(inner.x, -inner.y));
-    float4 axisOuter = nativeMipBilinear(center + float2(-outer.x, 0.0))
-        + nativeMipBilinear(center + float2(outer.x, 0.0))
-        + nativeMipBilinear(center + float2(0.0, -outer.y))
-        + nativeMipBilinear(center + float2(0.0, outer.y));
-    return half4(nativeMipBilinear(center) * nativeMipKernelWeights.x
-        + axisInner * nativeMipKernelWeights.y + diagonal * nativeMipKernelWeights.z
-        + axisOuter * nativeMipKernelWeights.w);
+        + nativeMipBilinear(center + float2(-inner.x, inner.y)) + nativeMipBilinear(center + float2(inner.x, -inner.y));
+    value = value + diagonal * nativeMipKernelWeights.z;
+    float4 axisOuter = nativeMipBilinear(center + float2(-outer.x, 0.0)) + nativeMipBilinear(center + float2(outer.x, 0.0))
+        + nativeMipBilinear(center + float2(0.0, -outer.y)) + nativeMipBilinear(center + float2(0.0, outer.y));
+    return half4(value + axisOuter * nativeMipKernelWeights.w);
 """
 
 private const val NativeMipKernelFunctions = NativeMipKernelUniforms + """
@@ -861,11 +1534,42 @@ half4 nativeMipKernel(float2 center, float2 inner, float2 outer) {
 }
 """
 
+/** Loop-structured 13-tap half kernel keeping a single managed decode site for fast HDR cold compiles. */
+private const val NativeMipHalfKernelManagedLoopBody = """
+    half4 value = half4(0.0);
+    for (int tap = 0; tap < 13; ++tap) {
+        float2 delta = float2(0.0);
+        half w = half(nativeMipKernelWeights.x);
+        if (tap < 4) {
+            delta = tap == 0 ? float2(0.0, -inner.y)
+                : (tap == 1 ? float2(-inner.x, 0.0)
+                : (tap == 2 ? float2(0.0, inner.y) : float2(inner.x, 0.0)));
+            w = half(nativeMipKernelWeights.y);
+        } else if (tap > 4) {
+            if (tap < 9) {
+                delta = float2((tap == 5 || tap == 6) ? -inner.x : inner.x,
+                    (tap == 5 || tap == 7) ? -inner.y : inner.y);
+                w = half(nativeMipKernelWeights.z);
+            } else {
+                delta = tap == 9 ? float2(-outer.x, 0.0)
+                    : (tap == 10 ? float2(0.0, -outer.y)
+                    : (tap == 11 ? float2(0.0, outer.y) : float2(outer.x, 0.0)));
+                w = half(nativeMipKernelWeights.w);
+            }
+        }
+        value += half4(nativeMipBilinear(center + delta)) * w;
+    }
+"""
+
 /** Only the private texture producer has a statically known arithmetic/flush mode. */
-private fun nativeMipTextureKernelFunctions(halfArithmetic: Boolean, flushSmallRgb: Boolean): String =
+private fun nativeMipTextureKernelFunctions(
+    halfArithmetic: Boolean,
+    flushSmallRgb: Boolean,
+    sharedManagedLoop: Boolean = false,
+): String =
     NativeMipKernelUniforms + """
 half4 nativeMipKernel(float2 center, float2 inner, float2 outer) {
-""" + (if (halfArithmetic) NativeMipHalfKernelBody +
+""" + (if (halfArithmetic) (if (sharedManagedLoop) NativeMipHalfKernelManagedLoopBody else NativeMipHalfKernelBody) +
         (if (flushSmallRgb) NativeMipHalfKernelFlush else "") + "    return value;\n"
     else NativeMipFloatKernelBody) + "}\n"
 
@@ -892,11 +1596,23 @@ float4 nativeAtlasEncodeRelative(float4 relative, float4 backdrop) { return rela
 private const val NativeAtlasManagedEncodeFunctions = """
 float4 nativeAtlasEncode(float4 value) { return glassNativeGammaToWorkingPremul(value); }
 float4 nativeAtlasEncodeRelative(float4 relative, float4 backdrop) {
-    if (relative.a == 1.0) return nativeAtlasEncode(relative);
-    // A signed backdrop-relative operator is not a color under a nonlinear transform.
-    float4 actual = relative + backdrop * (1.0 - relative.a);
-    float4 actualWorking = nativeAtlasEncode(actual);
-    float4 backdropWorking = nativeAtlasEncode(backdrop);
+    // Share one managed encode site across the opaque, actual and backdrop paths.
+    bool singlePass = relative.a == 1.0 ||
+        (backdrop.r == 0.0 && backdrop.g == 0.0 && backdrop.b == 0.0 && backdrop.a == 0.0);
+    float4 actualWorking = float4(0.0);
+    float4 backdropWorking = float4(0.0);
+    for (int i = 0; i < 2; ++i) {
+        float4 sampleInput = i == 0
+            ? (singlePass ? relative : relative + backdrop * (1.0 - relative.a))
+            : backdrop;
+        float4 encoded = nativeAtlasEncode(sampleInput);
+        if (i == 0) {
+            if (singlePass) return encoded;
+            actualWorking = encoded;
+        } else {
+            backdropWorking = encoded;
+        }
+    }
     return float4(actualWorking.rgb - backdropWorking.rgb * (1.0 - relative.a), relative.a);
 }
 """
@@ -971,7 +1687,11 @@ private const val NativeMipAtlasManagedDownsampleShader = NativeAtlasManagedColo
     NativeMipKernelFunctions + NativeMipAtlasDownsampleMain
 
 /** Real-sized intermediate textures keep every recovered tap on its original discrete grid. */
-private fun nativeMipTextureGridFunctions(clampToZero: Boolean, hardwareLinear: Boolean): String = """
+private fun nativeMipTextureGridFunctions(
+    clampToZero: Boolean,
+    hardwareLinear: Boolean,
+    sharedManagedLoop: Boolean = false,
+): String = """
 uniform shader content;
 uniform float2 nativeMipBaseSize;
 uniform float2 nativeMipLevelSize;
@@ -990,6 +1710,19 @@ float4 nativeMipBilinear(float2 coordinate) {
     pixel = clamp(pixel, float2(0.0), nativeMipLevelSize - 1.0);
 """) + (if (hardwareLinear) """
     return nativeAtlasDecode(float4(content.eval(pixel + .5)));
+""" else if (sharedManagedLoop) """
+    float2 index = floor(pixel);
+    float2 fraction = pixel - index;
+    float4 left = float4(0.0), upper = float4(0.0), lower = float4(0.0);
+    for (int corner = 0; corner < 4; ++corner) {
+        bool right = corner == 1 || corner == 3;
+        float2 offset = float2(right ? 1.0 : 0.0, corner >= 2 ? 1.0 : 0.0);
+        float4 value = nativeMipTexel(index + offset);
+        if (!right) left = value;
+        else if (corner == 1) upper = mix(left, value, fraction.x);
+        else lower = mix(left, value, fraction.x);
+    }
+    return mix(upper, lower, fraction.y);
 """ else """
     float2 index = floor(pixel);
     float2 fraction = pixel - index;
@@ -999,6 +1732,65 @@ float4 nativeMipBilinear(float2 coordinate) {
 """) + """
 }
 """
+/**
+ * Exact 8-tap hardware-bilinear Compute13Tap kernel over an already half-scaled output-resolution tile.
+ * The 9 inner taps (center=0.10547, 4x inner=0.09021, 4x diag=0.07709) factor to 4 bilinear fetches
+ * at (±0.6309772, ±0.6309772) with weight 0.19366455 (max tap delta <= 0.00002, < 0.005/255).
+ * In color-managed (HDR/WCG) mode, a compact loop keeps a single decode site for fast cold compiles.
+ */
+private fun nativeMipQuarter8TapShader(colorManaged: Boolean, flushSmallRgb: Boolean): String =
+    if (colorManaged) {
+        nativeGlassAtlasColorFunctions(managed = true) + """
+uniform shader content;
+uniform float2 nativeMipOutputSize;
+half4 main(float2 p) {
+    if (p.x < 0.0 || p.y < 0.0 || p.x >= nativeMipOutputSize.x || p.y >= nativeMipOutputSize.y)
+        return half4(0.0);
+    float2 lo = float2(0.5);
+    float2 hi = max(nativeMipOutputSize - float2(0.5), lo);
+    const float a = 0.6309772;
+    half4 value = half4(0.0);
+    for (int tap = 0; tap < 8; ++tap) {
+        float2 d;
+        half w;
+        if (tap < 4) {
+            d = float2((tap == 0 || tap == 2) ? -a : a, tap < 2 ? -a : a);
+            w = half(0.19366455);
+        } else {
+            d = tap == 4 ? float2(-2.0, 0.0)
+              : (tap == 5 ? float2(0.0, -2.0)
+              : (tap == 6 ? float2(0.0, 2.0) : float2(2.0, 0.0)));
+            w = half(0.05633544921875);
+        }
+        value += half4(nativeAtlasDecode(float4(content.eval(clamp(p + d, lo, hi))))) * w;
+    }
+""" + (if (flushSmallRgb) NativeMipHalfKernelFlush else "") + """
+    return half4(nativeAtlasEncode(float4(value)));
+}
+"""
+    } else """
+uniform shader content;
+uniform float2 nativeMipOutputSize;
+half4 main(float2 p) {
+    if (p.x < 0.0 || p.y < 0.0 || p.x >= nativeMipOutputSize.x || p.y >= nativeMipOutputSize.y)
+        return half4(0.0);
+    float2 lo = float2(0.5);
+    float2 hi = max(nativeMipOutputSize - float2(0.5), lo);
+    const float a = 0.6309772;
+    half4 diag = content.eval(clamp(p + float2(-a, -a), lo, hi))
+               + content.eval(clamp(p + float2( a, -a), lo, hi))
+               + content.eval(clamp(p + float2(-a,  a), lo, hi))
+               + content.eval(clamp(p + float2( a,  a), lo, hi));
+    half4 outer = content.eval(clamp(p + float2(-2.0,  0.0), lo, hi))
+                + content.eval(clamp(p + float2( 0.0, -2.0), lo, hi))
+                + content.eval(clamp(p + float2( 0.0,  2.0), lo, hi))
+                + content.eval(clamp(p + float2( 2.0,  0.0), lo, hi));
+    half4 value = diag * half(0.19366455) + outer * half(0.05633544921875);
+""" + (if (flushSmallRgb) NativeMipHalfKernelFlush else "") + """
+    return value;
+}
+"""
+
 private fun nativeMipTextureDownsampleMain(outputGridOffsets: Boolean): String = """
 uniform float2 nativeMipOutputSize;
 uniform float2 nativeMipCenterScale;
@@ -1066,40 +1858,95 @@ private const val NativeAtlasTexelFunctions = """float4 nativeAtlasTexel(float2 
 }
 """
 
-private const val NativeAtlasManualBilinear = """float4 nativeAtlasBilinear(float2 coordinate, int level) {
-    float4 rect = nativeAtlasRect(level);
-    float2 pixel = clamp(coordinate / nativeAtlasBaseSize * rect.zw - .5, float2(0.0), rect.zw - 1.0);
+private const val NativeAtlasManualCoordinates = """    float2 pixel = clamp(coordinate / nativeAtlasBaseSize * rect.zw - .5, float2(0.0), rect.zw - 1.0);
     float2 index = floor(pixel);
     float2 fraction = pixel - index;
+"""
+
+private const val NativeAtlasBilinearCoordinates = """float4 nativeAtlasBilinear(float2 coordinate, int level) {
+    float4 rect = nativeAtlasRect(level);
+""" + NativeAtlasManualCoordinates
+
+private const val NativeAtlasManualCorners = """
     float4 upper = mix(nativeAtlasTexel(index, rect), nativeAtlasTexel(index + float2(1.0, 0.0), rect), fraction.x);
     float4 lower = mix(nativeAtlasTexel(index + float2(0.0, 1.0), rect), nativeAtlasTexel(index + 1.0, rect), fraction.x);
     return mix(upper, lower, fraction.y);
 }
 """
 
-private const val NativeAtlasHardwareLinearBilinear = """float4 nativeAtlasBilinear(float2 coordinate, int level) {
-    float4 rect = nativeAtlasRect(level);
-    float2 pixel = clamp(coordinate / nativeAtlasBaseSize * rect.zw - .5, float2(0.0), rect.zw - 1.0);
-    return float4(content.eval(rect.xy + pixel + .5));
+// The managed control scene and foreground share one texel decode site during compilation.
+internal const val NativeControlBilinearCorners = """
+    float4 left = float4(0.0), upper = float4(0.0), lower = float4(0.0);
+    for (int corner = 0; corner < 4; ++corner) {
+        bool right = corner == 1 || corner == 3;
+        float2 offset = float2(right ? 1.0 : 0.0, corner >= 2 ? 1.0 : 0.0);
+        float4 value = nativeAtlasTexel(index + offset, rect);
+        if (!right) left = value;
+        else if (corner == 1) upper = mix(left, value, fraction.x);
+        else lower = mix(left, value, fraction.x);
+    }
+    return mix(upper, lower, fraction.y);
 }
 """
 
-private const val NativeAtlasSamplingLodFunctions = """float4 nativeAtlasSample(float2 coordinate, float lod) {
+private const val NativeAtlasManualBilinear = NativeAtlasBilinearCoordinates + NativeAtlasManualCorners
+
+internal const val NativeStoredPairBilinear = """float4 nativeStoredPairBilinear(float2 coordinate, float4 rect) {
+""" + NativeAtlasManualCoordinates + NativeAtlasManualCorners
+
+internal const val NativeStoredPairHardwareLinear = """float4 nativeStoredPairBilinear(float2 coordinate, float4 rect) {
+    float2 pixel = clamp(coordinate / nativeAtlasBaseSize * rect.zw - .5, float2(0.0), rect.zw - 1.0);
+    return nativeAtlasDecode(float4(content.eval(rect.xy + pixel + .5)));
+}
+"""
+
+internal val nativeRegularHardwareSdrSampling: String get() = NativeAtlasRegularSamplingFunctions[1][0].value
+internal val nativeRegularHardwareManagedSampling: String get() = NativeAtlasRegularSamplingFunctions[1][1].value
+
+private const val NativeAtlasControlBilinear = NativeAtlasBilinearCoordinates + NativeControlBilinearCorners
+
+private const val NativeAtlasHardwareLinearBilinear = """float4 nativeAtlasBilinear(float2 coordinate, int level) {
+    float4 rect = nativeAtlasRect(level);
+    float2 pixel = clamp(coordinate / nativeAtlasBaseSize * rect.zw - .5, float2(0.0), rect.zw - 1.0);
+    return nativeAtlasDecode(float4(content.eval(rect.xy + pixel + .5)));
+}
+"""
+
+private const val NativeAtlasHardwareLinearLodFunctions = """float4 nativeAtlasSample(float2 coordinate, float lod) {
     float bounded = clamp(lod, 0.0, nativeAtlasLastLevel);
     int lower = int(floor(bounded));
     int upper = int(min(float(lower + 1), nativeAtlasLastLevel));
     return mix(nativeAtlasBilinear(coordinate, lower), nativeAtlasBilinear(coordinate, upper), fract(bounded));
 }
-float nativeGlassLod(float radius) {
+"""
+
+private const val NativeAtlasManualLodFunctions = """float4 nativeAtlasSample(float2 coordinate, float lod) {
+    float bounded = clamp(lod, 0.0, nativeAtlasLastLevel);
+    int lower = int(floor(bounded));
+    float weight = fract(bounded);
+    float4 first = float4(0.0);
+    // Share the color-managed four-texel decode between levels. An integral LOD
+    // uses only its lower level, including the last level of a clamped request.
+    for (int level = 0; level < 2; ++level) {
+        float4 value = nativeAtlasBilinear(coordinate, lower + level);
+        if (level == 1) return mix(first, value, weight);
+        first = value;
+        if (weight == 0.0) break;
+    }
+    return first;
+}
+"""
+
+private const val NativeAtlasLodFromRadius = """float nativeGlassLod(float radius) {
     float packedRadius = max(radius, 0.0) * 1.6;
     return max(log2(packedRadius < 2.0 ? 1.0 + packedRadius * .5 : packedRadius), 0.0);
 }
 """
 
 private const val NativeAtlasSamplingBody =
-    NativeAtlasTexelFunctions + NativeAtlasManualBilinear + NativeAtlasSamplingLodFunctions
+    NativeAtlasTexelFunctions + NativeAtlasManualBilinear + NativeAtlasManualLodFunctions + NativeAtlasLodFromRadius
 private const val NativeAtlasHardwareLinearSamplingBody =
-    NativeAtlasTexelFunctions + NativeAtlasHardwareLinearBilinear + NativeAtlasSamplingLodFunctions
+    NativeAtlasTexelFunctions + NativeAtlasHardwareLinearBilinear + NativeAtlasManualLodFunctions + NativeAtlasLodFromRadius
 
 private const val NativeAtlasSamplingFunctions =
     NativeAtlasSamplingUniforms + NativeAtlasRectLookup + NativeAtlasSamplingBody
@@ -1129,6 +1976,7 @@ private val NativeAtlasRegularSamplingFunctions: Array<Array<Lazy<String>>> by l
     val lookup = """
 float4 nativeAtlasRect(int level) {
     if (level == 0) return nativeAtlasRects[0];
+    if (level == 1 && nativeAtlasLastLevel < 0.0) return nativeAtlasRects[1];
     if (level < 0 || float(level) > nativeAtlasLastLevel) return float4(0.0);
     float scale = exp2(-float(level));
     // For integer extents and level >= 1, the half-texel guard preserves the exact floor
@@ -1146,7 +1994,7 @@ float4 nativeAtlasRect(int level) {
 
 /** Build only the selected immutable source; shader instances remain owned by their consumer. */
 private fun nativeAtlasSamplingVariants(lookup: String): Array<Array<Lazy<String>>> =
-    Array(2) { sampling ->
+    Array(3) { sampling ->
         Array(3) { color ->
             lazy {
                 val colors = when (color) {
@@ -1154,7 +2002,12 @@ private fun nativeAtlasSamplingVariants(lookup: String): Array<Array<Lazy<String
                     1 -> NativeAtlasManagedColorFunctions
                     else -> NativeAtlasNativeGammaColorFunctions
                 }
-                val body = if (sampling == 0) NativeAtlasSamplingBody else NativeAtlasHardwareLinearSamplingBody
+                val body = when (sampling) {
+                    0 -> NativeAtlasSamplingBody
+                    1 -> NativeAtlasHardwareLinearSamplingBody
+                    else -> NativeAtlasTexelFunctions + NativeAtlasControlBilinear +
+                        NativeAtlasManualLodFunctions + NativeAtlasLodFromRadius
+                }
                 colors + NativeAtlasSamplingUniforms + lookup + body
             }
         }

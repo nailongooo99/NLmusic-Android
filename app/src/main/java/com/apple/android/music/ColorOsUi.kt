@@ -91,12 +91,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import io.github.suqi8.coui.kmp.basic.FloatingNavigationBarDefaults
 import io.github.suqi8.coui.kmp.basic.FloatingNavigationBar
 import io.github.suqi8.coui.kmp.basic.MarqueeText
-import io.github.suqi8.coui.kmp.blur.TopAppBarGlowDefaults
-import io.github.suqi8.coui.kmp.blur.BlurColors
-import io.github.suqi8.coui.kmp.blur.progressiveTextureBlur
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.onSizeChanged
 import io.github.suqi8.coui.kmp.effect.LocalCOUIMaterialEffectEnabled
 import io.github.neoruaa.glasmio.core.GlassColors
@@ -137,8 +131,10 @@ import io.github.suqi8.coui.kmp.blur.couiMaterialBlur
 import io.github.suqi8.coui.kmp.blur.couiViewBlur
 import io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
+import io.github.suqi8.coui.kmp.blur.TopAppBarGlow
 import io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop
 import io.github.suqi8.coui.kmp.effect.LocalMaterialBackdrop
+import io.github.suqi8.coui.kmp.effect.LocalPanelMaterialBlur
 import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
 import io.github.suqi8.coui.kmp.effect.MaterialBackdropSpec
 import io.github.suqi8.coui.kmp.effect.MaterialBackdropProvider
@@ -217,15 +213,20 @@ internal fun ColorOsFluidTheme(preferences: Preferences, blurEnabled: Boolean, c
         ) {
             // Material3 Text is used by shared business screens; bridge only its text and
             // color locals, not its widgets or design. No Glasmio theme or font is installed.
-            val base = if (colors.isDark) darkColorScheme() else lightColorScheme()
-            MaterialTheme(colorScheme = base.copy(
-                primary = colors.primary, onPrimary = colors.onPrimary,
-                secondary = colors.labelSecondary, onSecondary = colors.onPrimary,
-                background = colors.backgroundWithCard, onBackground = colors.labelPrimary,
-                surface = colors.card, onSurface = colors.labelPrimary,
-                surfaceVariant = colors.cardBackground, onSurfaceVariant = colors.labelSecondary,
-                outline = colors.divider, error = colors.error,
-            )) {
+            val onPrimary = colors.onPrimary
+            val error = colors.error
+            val bridgeScheme = remember(glassColors, onPrimary, error) {
+                val base = if (glassColors.isDark) darkColorScheme() else lightColorScheme()
+                base.copy(
+                    primary = glassColors.accent, onPrimary = onPrimary,
+                    secondary = glassColors.secondaryContent, onSecondary = onPrimary,
+                    background = glassColors.groupedBackground, onBackground = glassColors.content,
+                    surface = glassColors.container, onSurface = glassColors.content,
+                    surfaceVariant = glassColors.elevatedBackground, onSurfaceVariant = glassColors.secondaryContent,
+                    outline = glassColors.separator, error = error,
+                )
+            }
+            MaterialTheme(colorScheme = bridgeScheme) {
                 CompositionLocalProvider(LocalContentColor provides colors.labelPrimary) {
                     ProvideTextStyle(COUITheme.textStyles.bodyXL, content = content)
                 }
@@ -446,6 +447,7 @@ internal fun ColorOsPinnedPage(
             // may sample it; recording a segment that samples itself creates a layer cycle.
             LocalMaterialBackdrop provides null,
             LocalPopupMaterialBlur provides popupBlur,
+            LocalPanelMaterialBlur provides popupBlur,
         ) {
             Box(
                 Modifier.fillMaxSize()
@@ -808,6 +810,7 @@ internal fun ColorOsSearchHost(
     }
     androidx.activity.compose.BackHandler(enabled = active && !imeVisible, onBack = dismissSearch)
     val viewBackdrop = rememberColorOsViewBackdrop(backdrop)
+    val popupBlur = rememberColorOsPopupBlur(backdrop)
     // COUI ToolbarSearch.kt supplies the horizontal circle-to-capsule spring,
     // metaball/cancel animation, and non-material fallback. The bottom-entry
     // variant only adds a measured vertical translation using COUI's same spring.
@@ -846,7 +849,11 @@ internal fun ColorOsSearchHost(
                         expanded = active,
                         outsideEndAction = { CancelButton(onClick = dismissSearch, text = cancelLabel) },
                     ) {
-                        CompositionLocalProvider(LocalMaterialBackdrop provides null) {
+                        CompositionLocalProvider(
+                            LocalMaterialBackdrop provides null,
+                            LocalPopupMaterialBlur provides popupBlur,
+                            LocalPanelMaterialBlur provides popupBlur,
+                        ) {
                             Box(Modifier.fillMaxSize()
                                 .then(if (viewBackdrop != null && backdrop != null) Modifier.couiRecordedContent(backdrop) else Modifier)
                                 .background(COUITheme.colorScheme.backgroundWithCard)) {
@@ -981,34 +988,20 @@ internal fun ColorOsStatusBanner(
     }
 }
 
-// COUI LayerBackdrop draws the visible content and records it for consumers.
-// Put a retained display list between those passes, as in Glasmio's reusable capture.
+// COUI 2.3 records default content once and reuses it for screen and capture.
+// Do not add a second full-page display layer.
 private fun Modifier.couiRecordedContent(backdrop: LayerBackdrop): Modifier =
-    layerBackdrop(backdrop).graphicsLayer()
+    layerBackdrop(backdrop)
 
-/** COUI TopAppBarGlow.kt: 30 raw px, cubic ramp, neutral colour controls and native alpha stops. */
+/** Use the COUI 2.3 draw-time scroll-offset overload; only the blur visibility boundary recomposes. */
 @Composable
 private fun BoxScope.ColorOsNeutralTopGlow(backdrop: LayerBackdrop, scroll: ScrollBehavior, surface: Color, dark: Boolean) {
-    val density = LocalDensity.current
-    val thresholdPx = with(density) { TopAppBarGlowDefaults.AlphaScrollThreshold.toPx() }
-    val readAlpha = remember(scroll, thresholdPx) {
-        {
-            val heightOffset = scroll.state.displayedHeightOffset
-            val offset = if (heightOffset != 0f) -heightOffset else -scroll.state.contentOffset
-            (offset / thresholdPx).coerceIn(0f, 1f)
-        }
-    }
-    val visible by remember(readAlpha) { derivedStateOf { readAlpha() > 0f } }
-    if (!visible) return
-    val gradient = remember(surface, dark) {
-        if (dark) Brush.verticalGradient(0f to surface.copy(alpha = .4f), 1f to surface.copy(alpha = 0f))
-        else Brush.verticalGradient(0f to surface, .6f to surface.copy(alpha = .7f), 1f to surface.copy(alpha = 0f))
-    }
-    Box(Modifier.matchParentSize().graphicsLayer { alpha = readAlpha() }
-        .appFrameRate(LocalAppFrameRate.current)
-        .progressiveTextureBlur(backdrop, RectangleShape,
-            blurRadius = TopAppBarGlowDefaults.BlurRadiusPx / density.density,
-            gradient = TopAppBarGlowDefaults.Gradient, noiseCoefficient = 0f,
-            colors = BlurColors(brightness = 0f, contrast = 1f, saturation = 1f))
-        .drawBehind { drawRect(gradient) })
+    TopAppBarGlow(
+        backdrop = backdrop,
+        scrollOffsetPx = { scroll.state.glowScrollOffsetPx },
+        isDark = dark,
+        baseColor = surface,
+        modifier = Modifier.appFrameRate(LocalAppFrameRate.current),
+        enabled = true,
+    )
 }

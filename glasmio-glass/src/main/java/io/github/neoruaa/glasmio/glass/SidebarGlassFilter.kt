@@ -4,12 +4,21 @@ import android.graphics.RenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import io.github.neoruaa.glasmio.core.DefaultGlassDiffusion
+import io.github.neoruaa.glasmio.core.normalizeGlassDiffusion
 import io.github.neoruaa.glasmio.glass.render.Backdrop
+import io.github.neoruaa.glasmio.core.DefaultGlassDiffusion
+import io.github.neoruaa.glasmio.core.normalizeGlassDiffusion
 import io.github.neoruaa.glasmio.glass.render.BackdropEffectScope
+import io.github.neoruaa.glasmio.core.DefaultGlassDiffusion
+import io.github.neoruaa.glasmio.core.normalizeGlassDiffusion
 import io.github.neoruaa.glasmio.glass.render.BackdropEffectScopeImpl
 import io.github.neoruaa.glasmio.glass.render.asAndroidRuntimeShader
 import io.github.neoruaa.glasmio.glass.render.backdrops.applySidebarBackgroundExtension
 import io.github.neoruaa.glasmio.glass.render.cachedResource
+import io.github.neoruaa.glasmio.glass.render.effects.blur
+import io.github.neoruaa.glasmio.glass.render.effects.vibrancy
+import io.github.neoruaa.glasmio.glass.render.isRuntimeShaderSupported
 import kotlin.math.ceil
 import kotlin.math.min
 import kotlin.math.pow
@@ -19,7 +28,17 @@ import kotlin.math.pow
  * Background extension precedes the material; the mip/face path preserves native gamma-space
  * color processing without transporting numeric gamma colors through HWUI textures.
  */
-fun BackdropEffectScope.sidebarGlass(backdrop: Backdrop, isDark: Boolean) {
+fun BackdropEffectScope.sidebarGlass(
+    backdrop: Backdrop,
+    isDark: Boolean,
+    glassDiffusion: Float = DefaultGlassDiffusion,
+) {
+    val diffusion = normalizeGlassDiffusion(glassDiffusion)
+    if (!isRuntimeShaderSupported()) {
+        vibrancy()
+        blur(16.dp.toPx())
+        return
+    }
     val storage = this as? BackdropEffectScopeImpl ?: return
     // Spec.Blur evaluates the largest-area minimum distance; regular sidebars are rectangles.
     // Its 64...160 -> 0...4 recipe scale is doubled by the Spec-to-CA parameter conversion.
@@ -39,16 +58,19 @@ fun BackdropEffectScope.sidebarGlass(backdrop: Backdrop, isDark: Boolean) {
         maximumLod, NativeGlassMipKernel.Compute13Tap,
         colorManaged = storage.colorManagedNativeGlass, nativeGammaStorage = false,
         allowHardwareLinearSampling = storage.supportsNativeGlassHardwareLinearSampling)
-    val program = atlas.samplingFunctions + SidebarFaceShader
-    val shader = obtainRuntimeShader("Glasmio.Sidebar.Face.${atlas.samplingLayoutKey}.${atlas.colorManaged}", program)
-        .asAndroidRuntimeShader()
+    val key = "Glasmio.Sidebar.Face.${atlas.samplingLayoutKey}.${atlas.colorManaged}"
+    val program = storage.cachedResource("$key.source") { atlas.samplingFunctions + SidebarFaceShader }
+    val shader = obtainRuntimeShader(key, program).asAndroidRuntimeShader()
     atlas.configure(shader)
+    val fillWeights = sidebarGlassDiffusionWeights(isDark, diffusion)
+    val black = sidebarGlassDiffusionBlack(isDark, diffusion)
+    val faceFill = sidebarGlassDiffusionFaceFill(isDark, diffusion)
     shader.setFloatUniform("sidebarRadii", radius, fillRadius)
-    shader.setFloatUniform("sidebarFillWeights", if (isDark) .9f else 0f, if (isDark) 0f else .9f, .5f)
+    shader.setFloatUniform("sidebarFillWeights", fillWeights.darken, fillWeights.lighten, fillWeights.normal)
     // SidebarRecipe.FaceEffect, active regular-contrast branch and ordinary background content.
     shader.setFloatUniform("sidebarFace", if (isDark) .6f else 1.2f,
-        if (isDark) .1f else .4f, if (isDark) .5f else 1.03f, if (isDark) 1f else .85f)
-    shader.setFloatUniform("sidebarWhiteFill", if (isDark) 0f else .2f)
+        black, if (isDark) .5f else 1.03f, if (isDark) 1f else .85f)
+    shader.setFloatUniform("sidebarFaceFill", faceFill.red, faceFill.green, faceFill.blue, faceFill.alpha)
     storage.materializeNativeGlassAtlas(atlas)
     storage.materializedInputEffects = preceding + storage.materializedInputEffects
     renderEffect = RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
@@ -58,7 +80,7 @@ private const val SidebarFaceShader = """
 uniform float2 sidebarRadii;
 uniform float3 sidebarFillWeights;
 uniform float4 sidebarFace;
-uniform float sidebarWhiteFill;
+uniform float4 sidebarFaceFill;
 half4 main(float2 coordinate) {
     if (coordinate.x < 0.0 || coordinate.y < 0.0 || coordinate.x >= nativeAtlasBaseSize.x
         || coordinate.y >= nativeAtlasBaseSize.y) return half4(0.0);
@@ -78,7 +100,7 @@ half4 main(float2 coordinate) {
     luma = dot(color, float3(.2126, .7152, .0722));
     color = (luma * (sidebarFace.z - sidebarFace.y) + sidebarFace.y)
         + (color - luma) * sidebarFace.x;
-    color = mix(color, float3(1.0), sidebarWhiteFill);
+    color = mix(color, sidebarFaceFill.rgb, sidebarFaceFill.a);
     return half4(nativeAtlasEncode(float4(color, 1.0)));
 }
 """

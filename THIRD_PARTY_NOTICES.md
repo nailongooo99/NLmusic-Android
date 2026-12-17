@@ -11,7 +11,7 @@ Glasmio was extracted from the reusable UI implementation in [MeiloX](https://gi
 | [AndroidX](https://android.googlesource.com/platform/frameworks/support), Google and contributors | Compose, Material, lifecycle, activity, vector fallback icons | Apache-2.0 |
 | [Reorderable](https://github.com/Calvin-LL/Reorderable), Calvin Liang and contributors | Drag reordering | Apache-2.0 |
 | [Miuix](https://github.com/compose-miuix-ui/miuix), Miuix contributors | Display-cutout safe-area repair, overscroll, and the Sample's Navigation3 transitions | Apache-2.0 |
-| [COUI](https://github.com/suqi8/coui), compose-coui-ui contributors | Optional ColorOS-style Android UI components (`coui-ui`, `coui-preference`, `coui-icons`, `coui-blur` 2.1.0) | Apache-2.0 |
+| [COUI](https://github.com/suqi8/coui), compose-coui-ui contributors | Optional ColorOS-style Android UI components (`coui-ui`, `coui-preference`, `coui-icons`, `coui-blur` 2.3.0) | Apache-2.0 |
 
 The Apache-2.0 license text is included in [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt). Dependencies also retain the notices in their own distributions.
 
@@ -98,3 +98,7 @@ The supplied GPL-3.0 license is retained in `licenses/CurrentMusicX-GPL-3.0.txt`
 ## CurrentMusicX 1.3.8-ci.364 (Bilibili / adaptive audio)
 
 本次依据用户提供的授权参考包移植 Bilibili 接口与音频 DSP、动态 EQ、虚拟低频、节拍识别和马达驱动。上游为 GPL-3.0，副本位于 `licenses/CurrentMusicX-GPL-3.0.txt`。上游 BiliWbi 注明其算法参考 Bilight (MIT)。发布前应确认授权范围及 GPL 衍生作品的整体分发义务；不能仅凭本次移植推定另有专有授权。原项目的 LICENSE 未擅自更改。
+
+## Glasmio 0.1.7 / SFCompose 0.1.2
+
+See [upstream third-party notices](docs/Glasmio-0.1.7-THIRD_PARTY_NOTICES.md) for Apache-2.0 dependencies, SFCompose geometry from Apple CoreGlyphs, and individual Tapback/listening-mode artwork terms. The supplied reference source is authorized by the user; the original asset terms remain applicable. Sample/demo assets and Apple fonts are not newly bundled in NLmusic.

@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -69,7 +68,11 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.zIndex
@@ -79,6 +82,7 @@ import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCombinedBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.core.LocalGlassAppearance
 import io.github.neoruaa.glasmio.core.LocalGlassColors
+import io.github.neoruaa.glasmio.core.LocalGlassDimensions
 import io.github.neoruaa.glasmio.glass.GlassSurfaceStyle
 import io.github.neoruaa.glasmio.glass.BottomNavigationContact
 import io.github.neoruaa.glasmio.glass.LocalBottomControlContact
@@ -87,14 +91,15 @@ import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
 import io.github.neoruaa.glasmio.glass.trackBackdropPosition
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.icons.SfSymbol
-import io.github.neoruaa.glasmio.ui.LocalNavigationTabDisplayMode
-import io.github.neoruaa.glasmio.ui.NavigationTabDisplayMode
-import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.ui.CompactBottomControlIconSize
 import io.github.neoruaa.glasmio.ui.CompactBottomControlSize
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 import io.github.neoruaa.glasmio.ui.GlasmioNavigationBar
+import io.github.neoruaa.glasmio.ui.GlasmioNavigationBarStyle
 import io.github.neoruaa.glasmio.ui.GlasmioTabItem
+import io.github.neoruaa.glasmio.ui.GlasmioBadgedBox
+import io.github.neoruaa.glasmio.ui.GlasmioBarButtonItemBadge
+import io.github.neoruaa.glasmio.ui.glasmioBadgeSemantics
 import io.github.neoruaa.glasmio.ui.GlasmioSearchToolbar
 import io.github.neoruaa.glasmio.ui.NavigationBarSurfaceHeight
 import kotlin.math.roundToInt
@@ -108,6 +113,7 @@ import kotlin.math.roundToInt
  * dispatcher handles Back; [handleBack] opts into dismissal only while the IME is absent.
  * Leaving an active search clears its input and restores the window's soft-input policy.
  * [sourceBoundsInWindow] optionally supplies the measured collapsed endpoint in window pixels.
+ * [glassFusion] lets the bottom search field and its close button share a contact surface.
  */
 @Composable
 fun GlasmioFloatingSearch(
@@ -122,16 +128,18 @@ fun GlasmioFloatingSearch(
     autoFocus: Boolean = true,
     backdrop: Backdrop = LocalGlassBackdrop.current,
     extraBottomSpacing: Dp = 0.dp,
-    resultsBottomSpacing: Dp = 56.dp,
+    resultsBottomSpacing: Dp = LocalGlassDimensions.current.iconButtonSize + 8.dp,
     handleBack: Boolean = false,
     transition: GlasmioSearchTransition? = null,
     sourceBoundsInWindow: Rect? = null,
     results: @Composable BoxScope.(PaddingValues) -> Unit = {},
+    glassFusion: Boolean = true,
     showEmptyResults: Boolean = false,
     preferTopAlignment: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val density = LocalDensity.current
+    val searchHeight = LocalGlassDimensions.current.iconButtonSize
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val view = LocalView.current
@@ -176,10 +184,9 @@ fun GlasmioFloatingSearch(
     val topTabs = LocalGlasmioNavigationLayout.current == GlasmioNavigationLayout.TopTabs
     val topAligned = topTabs || preferTopAlignment
     val topInsets = WindowInsets.systemBars.only(WindowInsetsSides.Top)
-    val bottomControlInsets = remember(navigationInsets, extraBottomSpacing) {
-        navigationInsets.only(WindowInsetsSides.Bottom)
-            .union(WindowInsets(bottom = 20.dp))
-            .add(WindowInsets(bottom = extraBottomSpacing))
+    val baseBottomInsets = WindowInsets.glasmioBottomControlInsets
+    val bottomControlInsets = remember(baseBottomInsets, extraBottomSpacing) {
+        baseBottomInsets.add(WindowInsets(bottom = extraBottomSpacing))
     }
     val searchBottomInsets = remember(imeInsets, bottomControlInsets, extraBottomSpacing) {
         bottomControlInsets.union(
@@ -187,27 +194,22 @@ fun GlasmioFloatingSearch(
         ).only(WindowInsetsSides.Bottom)
     }
     val horizontalInsets = glasmioPageHorizontalInsets()
-    val toolbarPadding = remember(searchBottomInsets, topInsets, density, topAligned, preferTopAlignment, horizontalInsets) {
+    val toolbarPadding = remember(searchBottomInsets, topInsets, density, topTabs, preferTopAlignment, horizontalInsets) {
         if (preferTopAlignment) topInsets.add(horizontalInsets)
-            .add(WindowInsets(left = 8.dp, right = 8.dp,
-                top = GlasmioAdaptiveNavigationDefaults.SearchTopPadding))
-            .asPaddingValues(density)
-        else if (topAligned) topInsets
+            .add(WindowInsets(left = 8.dp, right = 8.dp, top = GlasmioAdaptiveNavigationDefaults.SearchTopPadding)).asPaddingValues(density)
+        else if (topTabs) topInsets
             .add(WindowInsets(top = GlasmioAdaptiveNavigationDefaults.SearchTopPadding))
             .asPaddingValues(density)
         else searchBottomInsets.asPaddingValues(density)
     }
     val resultsHeaderInset = if (topTabs) topInsets.asPaddingValues(density).calculateTopPadding() +
         GlasmioAdaptiveNavigationDefaults.TopBarHeight else 0.dp
-    val resultsPadding = remember(topInsets, searchBottomInsets, resultsBottomSpacing, navigationInsets, imeInsets, horizontalInsets, density, topTabs, preferTopAlignment, extraBottomSpacing) {
+    val resultsPadding = remember(topInsets, searchBottomInsets, resultsBottomSpacing, navigationInsets, imeInsets, horizontalInsets, density, topTabs, searchHeight, preferTopAlignment, extraBottomSpacing) {
         if (preferTopAlignment && !topTabs) topInsets.add(horizontalInsets)
             .add(navigationInsets.union(imeInsets).only(WindowInsetsSides.Bottom))
-            .add(WindowInsets(left = 16.dp, right = 16.dp,
-                top = GlasmioAdaptiveNavigationDefaults.SearchTopPadding + 60.dp,
-                bottom = resultsBottomSpacing + extraBottomSpacing))
-            .asPaddingValues(density)
+            .add(WindowInsets(left = 16.dp, right = 16.dp, top = GlasmioAdaptiveNavigationDefaults.SearchTopPadding + searchHeight + 8.dp, bottom = resultsBottomSpacing + extraBottomSpacing)).asPaddingValues(density)
         else if (topTabs) horizontalInsets.add(navigationInsets.union(imeInsets).only(WindowInsetsSides.Bottom))
-            .add(WindowInsets(top = GlasmioAdaptiveNavigationDefaults.SearchTopPadding + 56.dp - GlasmioAdaptiveNavigationDefaults.TopBarHeight))
+            .add(WindowInsets(top = GlasmioAdaptiveNavigationDefaults.SearchTopPadding + searchHeight + 8.dp - GlasmioAdaptiveNavigationDefaults.TopBarHeight))
             .asPaddingValues(density)
         else topInsets.add(searchBottomInsets).add(horizontalInsets)
             .add(WindowInsets(bottom = resultsBottomSpacing))
@@ -275,6 +277,7 @@ fun GlasmioFloatingSearch(
             autoFocus = active && autoFocus,
             sourceBoundsInWindow = openingSourceBounds,
             topAligned = topAligned,
+            glassFusion = glassFusion && !topAligned,
         )
     }
 }
@@ -298,32 +301,41 @@ private fun BoxScope.SearchBarLayer(
     autoFocus: Boolean,
     sourceBoundsInWindow: Rect?,
     topAligned: Boolean,
+    glassFusion: Boolean,
 ) {
-    val value = progress.value
-    if (!active && value <= 0f) return
+    val isCollapsed by remember(progress) { derivedStateOf { progress.value <= 0f } }
+    if (!active && isCollapsed) {
+        return
+    }
     val direction = LocalLayoutDirection.current
+    val controlHeight = LocalGlassDimensions.current.iconButtonSize
     var toolbarOriginInWindow by remember { mutableStateOf<Offset?>(null) }
     val source = sourceBoundsInWindow?.takeIf {
         it.width > 0f && it.height > 0f &&
             it.left.isFinite() && it.top.isFinite() && it.right.isFinite() && it.bottom.isFinite()
     }
-    Box(Modifier.align(if (topAligned) Alignment.TopCenter else Alignment.BottomCenter).fillMaxWidth()
-        .glasmioAdaptiveContent().padding(toolbarPadding)) {
+    Box(
+        modifier = Modifier
+            .align(if (topAligned) Alignment.TopCenter else Alignment.BottomCenter)
+            .fillMaxWidth()
+            .padding(glasmioHorizontalContentPadding(PaddingValues(horizontal = 8.dp)))
+            .padding(toolbarPadding),
+    ) {
         Box(
-            Modifier.align(Alignment.BottomEnd)
-                .padding(horizontal = 8.dp)
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
                 .onGloballyPositioned { toolbarOriginInWindow = it.positionInWindow() }
-                .graphicsLayer { alpha = value.coerceIn(0f, 1f) }
+                .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
                 .layout { measurable, constraints ->
-                    val collapsed = 48.dp.roundToPx()
+                    val targetHeight = controlHeight.roundToPx()
                     val maxWidth = constraints.maxWidth
-                    val startWidth = source?.width ?: collapsed.toFloat()
-                    val startHeight = source?.height ?: collapsed.toFloat()
-                    val fraction = value.coerceIn(0f, 1f)
+                    val startWidth = source?.width ?: targetHeight.toFloat()
+                    val startHeight = source?.height ?: targetHeight.toFloat()
+                    val fraction = progress.value.coerceIn(0f, 1f)
                     val width = (startWidth + (maxWidth - startWidth) * fraction)
                         .roundToInt().coerceIn(1, maxWidth.coerceAtLeast(1))
-                    val height = (startHeight + (collapsed - startHeight) * fraction).roundToInt().coerceAtLeast(1)
-                    val envelopeHeight = maxOf(collapsed, startHeight.roundToInt())
+                    val height = (startHeight + (targetHeight - startHeight) * fraction).roundToInt().coerceAtLeast(1)
+                    val envelopeHeight = maxOf(targetHeight, startHeight.roundToInt())
                     val origin = toolbarOriginInWindow
                     val startX = if (source != null && origin != null) source.left - origin.x
                     else if (direction == LayoutDirection.Ltr) maxWidth - startWidth else 0f
@@ -344,8 +356,9 @@ private fun BoxScope.SearchBarLayer(
                     cancelLabel = cancelLabel,
                     placeholder = placeholder,
                     autoFocus = autoFocus,
-                    morphProgress = value,
+                    morphProgress = progress.value,
                     modifier = Modifier.fillMaxSize(),
+                    glassFusion = glassFusion,
                 )
             }
         }
@@ -370,21 +383,63 @@ fun <T> GlasmioNavigationBarWithTrailingItem(
     compactSize: Dp = CompactBottomControlSize,
     backdrop: Backdrop = LocalGlassBackdrop.current,
     onItemBoundsChanged: ((T, Rect) -> Unit)? = null,
+) = GlasmioNavigationBarWithTrailingItem(
+    items, trailingItem, selectedKey, onSelected, onReselect = null, onExpand, compactProgress,
+    modifier, detachTrailingItem, compactSize, backdrop, onItemBoundsChanged,
+)
+
+/** [onReselect] observes a tap on the already selected navigation tab. */
+@Composable
+fun <T> GlasmioNavigationBarWithTrailingItem(
+    items: List<GlasmioTabItem<T>>,
+    trailingItem: GlasmioTabItem<T>,
+    selectedKey: T,
+    onSelected: (T) -> Unit,
+    onReselect: ((T) -> Unit)?,
+    onExpand: () -> Unit,
+    compactProgress: State<Float>,
+    modifier: Modifier = Modifier,
+    detachTrailingItem: Boolean = true,
+    compactSize: Dp = CompactBottomControlSize,
+    backdrop: Backdrop = LocalGlassBackdrop.current,
+    onItemBoundsChanged: ((T, Rect) -> Unit)? = null,
+) = GlasmioNavigationBarWithTrailingItem(
+    items, trailingItem, selectedKey, onSelected, onExpand, compactProgress, GlasmioNavigationBarStyle.Portrait,
+    onReselect, modifier, detachTrailingItem, compactSize, backdrop, onItemBoundsChanged,
+)
+
+/** The horizontal layout centers joined items and places detached controls at the host's start and end. */
+@Composable
+fun <T> GlasmioNavigationBarWithTrailingItem(
+    items: List<GlasmioTabItem<T>>,
+    trailingItem: GlasmioTabItem<T>,
+    selectedKey: T,
+    onSelected: (T) -> Unit,
+    onExpand: () -> Unit,
+    compactProgress: State<Float>,
+    style: GlasmioNavigationBarStyle,
+    onReselect: ((T) -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    detachTrailingItem: Boolean = true,
+    compactSize: Dp = CompactBottomControlSize,
+    backdrop: Backdrop = LocalGlassBackdrop.current,
+    onItemBoundsChanged: ((T, Rect) -> Unit)? = null,
 ) {
     require(items.isNotEmpty()) { "At least one main navigation item is required." }
     require(items.none { it.key == trailingItem.key }) { "The trailing item key must be unique." }
     val mainItems = remember(items, trailingItem, detachTrailingItem) {
         if (detachTrailingItem) items else items + trailingItem
     }
+    val isHorizontal = style == GlasmioNavigationBarStyle.Horizontal
+    val surfaceHeight = style.surfaceHeight
     val auxiliaryActive = remember(compactProgress, detachTrailingItem) {
         derivedStateOf { detachTrailingItem || compactProgress.value > 0f }
     }
     val auxiliaryContactActive = remember(auxiliaryActive) { { auxiliaryActive.value } }
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
-    val labelDisplayMode = LocalNavigationTabDisplayMode.current
     var hostOrigin by remember { mutableStateOf(Offset.Zero) }
-    var sourceIconBounds by remember { mutableStateOf<Rect?>(null) }
-    val sourceIconCenter = rememberUpdatedState(sourceIconBounds?.center?.minus(hostOrigin))
+    var sourceIconBounds by remember(style, isLtr) { mutableStateOf<Rect?>(null) }
+    val sourceIconCenter = remember(style, isLtr) { derivedStateOf { sourceIconBounds?.center?.minus(hostOrigin) } }
     BottomNavigationContact(
         backdrop = backdrop,
         modifier = modifier,
@@ -399,8 +454,10 @@ fun <T> GlasmioNavigationBarWithTrailingItem(
                     items = mainItems,
                     selectedKey = selectedKey,
                     onSelected = onSelected,
+                    onReselect = onReselect,
                     onExpand = onExpand,
                     compactProgress = compactProgress,
+                    style = style,
                     compactSize = compactSize,
                     backdrop = backdrop,
                     modifier = Modifier.zIndex(1f),
@@ -415,64 +472,77 @@ fun <T> GlasmioNavigationBarWithTrailingItem(
                     },
                 )
                 CompositionLocalProvider(LocalBottomControlContactMemberActive provides auxiliaryContactActive) {
+                    val iconMovement = Modifier.graphicsLayer {
+                        if (!detachTrailingItem) {
+                            translationY = ((sourceIconCenter.value?.y ?: size.height / 2f) -
+                                surfaceHeight.toPx() / 2f) * (1f - compactProgress.value)
+                        }
+                    }
                     FloatingNavigationControl(
                         compactProgress = compactProgress,
                         onClick = { onSelected(trailingItem.key) },
                         backdrop = backdrop,
                         compactSize = compactSize,
+                        surfaceHeight = surfaceHeight,
                         modifier = Modifier.zIndex(2f).graphicsLayer {
                             alpha = if (detachTrailingItem) 1f else compactProgress.value.coerceIn(0f, 1f)
                         },
                         itemSelected = trailingItem.key == selectedKey,
-                        surfaceFill = if (LocalGlassColors.current.isDark) Color(0xFF39393D) else Color.White,
                         itemActive = auxiliaryActive.value,
                         itemContentDescription = trailingItem.contentDescription,
+                        itemBadge = trailingItem.badge,
                         onBoundsChanged = { bounds -> onItemBoundsChanged?.invoke(trailingItem.key, bounds) },
-                    ) { progress ->
-                        if (labelDisplayMode == NavigationTabDisplayMode.TEXT_ONLY) {
-                            Text(trailingItem.label, style = IosTypography.caption1,
-                                color = LocalGlassColors.current.let {
-                                    if (trailingItem.key == selectedKey) it.accent else it.content
-                                }, maxLines = 1)
-                        } else SfIcon(
-                            trailingItem.symbol,
-                            contentDescription = trailingItem.contentDescription,
-                            tint = LocalGlassColors.current.let { if (trailingItem.key == selectedKey) it.accent else it.content },
-                            size = CompactBottomControlIconSize,
-                            fontSize = 18.sp,
-                            weight = FontWeight.Medium,
-                            fontFeatureSettings = "'ss16' 1",
-                            fitGlyphToBounds = false,
-                            modifier = Modifier.graphicsLayer {
-                                if (!detachTrailingItem) {
-                                    translationY = ((sourceIconCenter.value?.y ?: size.height / 2f) -
-                                        NavigationBarSurfaceHeight.toPx() / 2f) * (1f - progress)
-                                }
-                            },
-                        )
+                    ) {
+                        GlasmioBadgedBox(
+                            trailingItem.badge,
+                            modifier = if (trailingItem.badge != null) iconMovement else Modifier,
+                            announceBadge = false,
+                        ) {
+                            SfIcon(
+                                trailingItem.symbol,
+                                contentDescription = trailingItem.contentDescription,
+                                tint = LocalGlassColors.current.let { if (trailingItem.key == selectedKey) it.accent else it.content },
+                                size = style.iconSize,
+                                fontSize = if (isHorizontal) TextUnit.Unspecified else 16.sp,
+                                weight = if (isHorizontal) null else FontWeight.Medium,
+                                fontFeatureSettings = "'ss16' 1",
+                                fitGlyphToBounds = isHorizontal,
+                                modifier = if (trailingItem.badge == null) iconMovement else Modifier,
+                            )
+                        }
                     }
                 }
             },
         ) { measurables, constraints ->
             val width = constraints.maxWidth
-            val height = NavigationBarSurfaceHeight.roundToPx()
+            val height = surfaceHeight.roundToPx()
             val auxiliaryWidth = height
             val gap = 8.dp.roundToPx()
-            val mainWidth = if (detachTrailingItem) (width - auxiliaryWidth - gap).coerceAtLeast(1) else width
-            val main = measurables[0].measure(Constraints.fixed(mainWidth, height))
+            val availableMainWidth = if (detachTrailingItem) (width - auxiliaryWidth - gap).coerceAtLeast(1) else width
+            val mainConstraints = if (isHorizontal) {
+                Constraints(maxWidth = availableMainWidth, minHeight = height, maxHeight = height)
+            } else Constraints.fixed(availableMainWidth, height)
+            val main = measurables[0].measure(mainConstraints)
             val auxiliary = measurables[1].measure(Constraints.fixed(auxiliaryWidth, height))
-            val progress = compactProgress.value.coerceIn(0f, 1f)
-            val expandedCenter = sourceIconCenter.value?.x ?: if (isLtr) {
-                width * (mainItems.lastIndex + .5f) / mainItems.size
-            } else width * .5f / mainItems.size
-            val sourceX = expandedCenter - auxiliaryWidth / 2f
-            val targetX = if (isLtr) width - auxiliaryWidth.toFloat() else 0f
-            val auxiliaryX = if (detachTrailingItem) targetX else sourceX + (targetX - sourceX) * progress
             layout(width, height) {
-                main.place(if (isLtr) 0 else width - mainWidth, 0)
+                val progress = if (detachTrailingItem) 0f else compactProgress.value.coerceIn(0f, 1f)
+                val leadingX = if (isLtr) 0 else width - main.width
+                val joinedX = (width - main.width) / 2
+                val mainX = if (isHorizontal && !detachTrailingItem) {
+                    (joinedX + (leadingX - joinedX) * progress).roundToInt()
+                } else leadingX
+                main.place(mainX, 0)
                 // An alpha-zero selectable would still intercept input. Keep the node
                 // alive, but do not place the merged expanded dummy in the hit tree.
-                if (detachTrailingItem || progress > 0f) auxiliary.place(auxiliaryX.roundToInt(), 0)
+                val targetX = if (isLtr) width - auxiliaryWidth else 0
+                if (detachTrailingItem) {
+                    auxiliary.place(targetX, 0)
+                } else if (progress > 0f) {
+                    val iconFraction = (if (isLtr) mainItems.lastIndex + .5f else .5f) / mainItems.size
+                    val center = sourceIconCenter.value?.x ?: joinedX + main.width * iconFraction
+                    val sourceX = center - auxiliaryWidth / 2f
+                    auxiliary.place((sourceX + (targetX - sourceX) * progress).roundToInt(), 0)
+                }
             }
         }
     }
@@ -487,13 +557,13 @@ fun GlasmioFloatingSearchButton(
     modifier: Modifier = Modifier,
     backdrop: Backdrop = LocalGlassBackdrop.current,
 ) {
-    FloatingNavigationControl(compactProgress, onClick, modifier, backdrop) { _ ->
+    FloatingNavigationControl(compactProgress, onClick, modifier, backdrop) {
         SfIcon(
             SfSymbol.Search,
             contentDescription = contentDescription,
             tint = LocalGlassColors.current.content,
             size = CompactBottomControlIconSize,
-            fontSize = 18.sp,
+            fontSize = 16.sp,
             weight = FontWeight.Medium,
             fontFeatureSettings = "'ss16' 1",
             fitGlyphToBounds = false,
@@ -508,17 +578,19 @@ private fun FloatingNavigationControl(
     modifier: Modifier = Modifier,
     backdrop: Backdrop,
     compactSize: Dp = CompactBottomControlSize,
+    surfaceHeight: Dp = NavigationBarSurfaceHeight,
     itemSelected: Boolean? = null,
-    surfaceFill: Color? = null,
     itemActive: Boolean = true,
     itemContentDescription: String? = null,
+    itemBadge: GlasmioBarButtonItemBadge? = null,
     onBoundsChanged: ((Rect) -> Unit)? = null,
-    content: @Composable (Float) -> Unit,
+    content: @Composable () -> Unit,
 ) {
     val contact = LocalBottomControlContact.current
     Box(
-        modifier.size(NavigationBarSurfaceHeight)
+        modifier.size(surfaceHeight)
             .then(contact?.takeIf { it.capturesLensSource.value }?.neighborRecordingModifier ?: Modifier)
+            .glasmioBadgeSemantics(itemBadge.takeIf { itemActive })
             .then(if (!itemActive) Modifier.clearAndSetSemantics {} else if (itemSelected != null) Modifier.clearAndSetSemantics {
                 role = Role.Tab
                 selected = itemSelected
@@ -527,25 +599,28 @@ private fun FloatingNavigationControl(
             } else Modifier),
         contentAlignment = Alignment.Center,
     ) {
-        val progress = compactProgress.value
-        val controlSize = NavigationBarSurfaceHeight -
-            (NavigationBarSurfaceHeight - compactSize) * progress
         GlasmioIconButton(
             onClick = onClick,
             enabled = itemActive,
             backdrop = backdrop,
             style = GlassSurfaceStyle.Navigation,
-            navigationSurfaceColor = surfaceFill,
-            navigationSurfaceAlphaMultiplier = if (surfaceFill != null) 1.85f else 1.25f,
             nativeNavigationFlex = true,
-            modifier = Modifier.size(controlSize)
+            modifier = Modifier.layout { measurable, constraints ->
+                val side = surfaceHeight - (surfaceHeight - compactSize) * compactProgress.value
+                val pixels = if (side.isSpecified) side.roundToPx().coerceAtLeast(0) else Constraints.Infinity
+                val childConstraints = if (pixels == Constraints.Infinity) constraints else Constraints.fixed(
+                    constraints.constrainWidth(pixels), constraints.constrainHeight(pixels),
+                )
+                val child = measurable.measure(childConstraints)
+                layout(child.width, child.height) { child.placeRelative(0, 0) }
+            }
                 .onGloballyPositioned { coordinates ->
                     if (itemActive) onBoundsChanged?.invoke(coordinates.boundsInWindow())
                 },
             morphProgress = compactProgress,
-            morphCaptureWidth = NavigationBarSurfaceHeight,
+            morphCaptureWidth = surfaceHeight,
         ) {
-            content(progress)
+            content()
         }
     }
 }

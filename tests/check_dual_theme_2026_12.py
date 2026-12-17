@@ -1,0 +1,46 @@
+"""Offline source-contract checks; compilation and device tests remain separate."""
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+read = lambda path: (root / path).read_text(encoding="utf-8")
+app = read("app/build.gradle.kts")
+props = read("gradle.properties")
+ui = read("app/src/main/java/com/apple/android/music/ColorOsUi.kt")
+widgets = read("app/src/main/java/com/apple/android/music/ColorOsWidgets.kt")
+main = read("app/src/main/java/com/apple/android/music/MainActivity.kt")
+flow = read(".github/workflows/build.yml")
+checks = {
+    "application identity, Android 13 and R8 Full": all(s in app for s in (
+        'applicationId = "com.apple.android.music"', "minSdk = 33",
+        "isMinifyEnabled = true", "isShrinkResources = true")) and
+        "android.enableR8.fullMode=true" in props,
+    "Glasmio 0.1.7 sources and SFCompose static catalog": "VERSION_NAME=0.1.7" in props
+        and "sfComposeVersion = \"0.1.2\"" in read("glasmio-icons/build.gradle.kts")
+        and (root / "scripts/package_sfcompose.py").is_file()
+        and bool(list((root / "glasmio-glass/src/test").rglob("GlassDiffusionTest.kt"))),
+    "COUI 2.3.0 and a single pinned MaterialKolor 6.1.0 engine": all(
+        f'io.github.suqi8.coui.kmp:coui-{name}-android:2.3.0' in app
+        for name in ("ui", "preference", "icons", "blur"))
+        and "material-color-utilities-jvm:6.1.0" in app
+        and "com/materialkolor/dynamiccolor/DynamicScheme.class" in app
+        and "coui.all { it.version == \"2.3.0\" }" in app,
+    "COUI records once and uses native draw-time glow": "layerBackdrop(backdrop)" in ui
+        and "layerBackdrop(backdrop).graphicsLayer()" not in ui
+        and "scrollOffsetPx = { scroll.state.glowScrollOffsetPx }" in ui
+        and "captureBackdrop && LocalCouiBlurEnabled.current && isRuntimeShaderSupported()" in ui,
+    "popup and panel backdrop routed together": ui.count("LocalPanelMaterialBlur provides popupBlur") >= 2,
+    "new diffusion mapping retains user-controlled effects": all(s in main for s in (
+        "glassDiffusion =", "glassClarityLevel", "glassChromaticAberration", "refractionMultiplier", "dispersionMultiplier")),
+    "shared slider sanitizes invalid ranges and retains cancellation": all(s in widgets for s in (
+        "valueRange.start.isFinite()", "valueRange.endInclusive.isFinite()", "safeValue",
+        "enabled && validRange", "onValueChangeCancelled = onValueChangeCancelled")),
+    "automated debug and device smoke compilation gate": "tests/check_dual_theme_2026_12.py" in flow
+        and ":app:assembleDebugAndroidTest" in flow
+        and (root / "app/src/androidTest/java/com/apple/android/music/DualThemeSmokeTest.kt").is_file(),
+    "fixed README prompt": all(s in read("README.md") for s in (
+        "请严格按照我的要求进行生成/修复", "Glasmio-main.zip", "coui-coui17.zip", "R8 Full")),
+}
+for name, passed in checks.items():
+    print(("PASS " if passed else "FAIL ") + name)
+assert all(checks.values()), "Dual-theme migration contracts failed"
+print(f"{len(checks)} migration source contracts passed (not an Android build or FPS measurement)")

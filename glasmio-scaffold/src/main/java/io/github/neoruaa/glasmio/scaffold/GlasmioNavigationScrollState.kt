@@ -1,8 +1,10 @@
 package io.github.neoruaa.glasmio.scaffold
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -11,6 +13,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -27,6 +30,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.floor
+import kotlinx.coroutines.launch
 
 /**
  * UIKit's scroll-away driver and its two independent presentation clocks. The driver supplies a
@@ -70,7 +74,16 @@ class GlasmioNavigationScrollState internal constructor(initialCompact: Boolean)
     val nestedScrollConnection: NestedScrollConnection = object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
             if (!enabled || available.y == 0f) return Offset.Zero
-            if (source == NestedScrollSource.UserInput && !isTracking) beginDrag()
+            if (source == NestedScrollSource.UserInput && !isTracking) {
+                beginDrag()
+                if (available.y < 0f && atEnd() && (!atStart() || isCompact)) {
+                    // Observe a fresh pull before the page's bounce takes the edge distance.
+                    // An unscrollable page can still reveal a compact bar inherited from another page.
+                    setEndpoint(compact = !isCompact)
+                    phase = Inactive
+                    return Offset.Zero
+                }
+            }
             if (!accepts(source)) return Offset.Zero
             // This exact offset is available while item zero is visible. Record a strict crossing
             // before a page's bounce effect can consume the unconsumed edge distance.
@@ -217,6 +230,16 @@ fun rememberGlasmioNavigationScrollState(
     listState: LazyListState,
     enabled: Boolean = true,
     scrollableRangePx: (() -> Float)? = null,
+): GlasmioNavigationScrollState = rememberGlasmioNavigationScrollState(
+    scrollState = listState, enabled = enabled, scrollableRangePx = scrollableRangePx,
+)
+
+/** Bind the bottom bar to the current page's vertical scroll container. */
+@Composable
+fun rememberGlasmioNavigationScrollState(
+    scrollState: ScrollableState?,
+    enabled: Boolean = true,
+    scrollableRangePx: (() -> Float)? = null,
 ): GlasmioNavigationScrollState {
     val state = rememberSaveable(saver = GlasmioNavigationScrollState.Saver) {
         GlasmioNavigationScrollState(initialCompact = false)
@@ -224,22 +247,24 @@ fun rememberGlasmioNavigationScrollState(
     val activeDistancePx = with(LocalDensity.current) { 64.dp.toPx() }
     SideEffect {
         state.bind(
-            enabled = enabled,
+            enabled = enabled && scrollState != null,
             activeDistancePx = activeDistancePx,
             scrollableRangePx = scrollableRangePx ?: {
-                listState.scrollIndicatorState?.let { (it.contentSize - it.viewportSize).coerceAtLeast(0).toFloat() } ?: 0f
+                scrollState?.scrollIndicatorState?.let { (it.contentSize - it.viewportSize).coerceAtLeast(0).toFloat() } ?: 0f
             },
             distanceToStartPx = {
-                if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat()
-                else Float.POSITIVE_INFINITY
+                if (scrollState is LazyListState) {
+                    if (scrollState.firstVisibleItemIndex == 0) scrollState.firstVisibleItemScrollOffset.toFloat()
+                    else Float.POSITIVE_INFINITY
+                } else scrollState?.scrollIndicatorState?.scrollOffset?.toFloat() ?: Float.POSITIVE_INFINITY
             },
-            atStart = { !listState.canScrollBackward },
-            atEnd = { !listState.canScrollForward },
+            atStart = { scrollState?.canScrollBackward != true },
+            atEnd = { scrollState?.canScrollForward != true },
         )
     }
-    LaunchedEffect(state, listState, enabled) {
+    LaunchedEffect(state, scrollState, enabled) {
         state.finishGesture()
-        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+        snapshotFlow { scrollState?.isScrollInProgress == true }.collect { scrolling ->
             if (!scrolling) state.finishGesture()
         }
     }
@@ -248,14 +273,23 @@ fun rememberGlasmioNavigationScrollState(
         animationSpec = nativeNavigationSpring(response = .3f),
         label = "GlasmioNavigationCompact",
     )
-    val interior = state.progress > 0f && state.progress < 1f
-    state.scrollHintProgress = animateFloatAsState(
-        targetValue = if (interior) state.progress else 0f,
-        animationSpec = nativeNavigationSpring(
-            response = if (!interior) .3f else if (state.isTracking) .1f else .5f,
-        ),
-        label = "GlasmioNavigationScrollHint",
-    )
+    // Read the continuous target outside composition. Let Animatable interrupt its previous
+    // animation so it can carry velocity across successive scroll deltas.
+    val scrollHint = remember(state) { Animatable(0f) }
+    LaunchedEffect(scrollHint) {
+        snapshotFlow {
+            val progress = state.progress
+            if (progress > 0f && progress < 1f) progress else 0f
+        }.collect { target ->
+            val response = when {
+                target == 0f -> .3f
+                state.isTracking -> .1f
+                else -> .5f
+            }
+            launch { scrollHint.animateTo(target, nativeNavigationSpring(response)) }
+        }
+    }
+    state.scrollHintProgress = scrollHint.asState()
     return state
 }
 

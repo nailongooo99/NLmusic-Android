@@ -575,17 +575,19 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
             GlasmioTheme(
                 isDark = isDark,
                 colors = palette,
-                colorScheme = io.github.neoruaa.glasmio.core.glasmioColorScheme(isDark, palette.accent).copy(
-                    background = palette.groupedBackground, surface = palette.elevatedBackground,
-                    onBackground = palette.content, onSurface = palette.content),
+                colorScheme = remember(isDark, palette) {
+                    io.github.neoruaa.glasmio.core.glasmioColorScheme(isDark, palette.accent).copy(
+                        background = palette.groupedBackground, surface = palette.elevatedBackground,
+                        onBackground = palette.content, onSurface = palette.content)
+                },
                 appearance = GlassAppearance(
                     liquidGlassEnabled = liquidGlassEnabled,
                     reduceTransparency = !liquidGlassEnabled,
                     chromaticAberration = user.settings.glassChromaticAberration,
                     dispersionMultiplier = DebugRender.dispersionPercent / 100f,
                     refractionMultiplier = DebugRender.refractionPercent / 100f,
-                    // Level 0 is the upstream Glasmio look, with unchanged shader parameters.
-                    blurMultiplier = 1f + (DebugRender.glassClarity.takeIf { it >= 0 } ?: user.settings.glassClarityLevel).coerceIn(0, 4) * 0.35f,
+                    // Level 0 is upstream neutral diffusion; higher settings increase frosting.
+                    glassDiffusion = 0.5f + (DebugRender.glassClarity.takeIf { it >= 0 } ?: user.settings.glassClarityLevel).coerceIn(0, 4) * 0.125f,
                 ),
             ) {
                 val canvasColor = LocalGlassColors.current.groupedBackground

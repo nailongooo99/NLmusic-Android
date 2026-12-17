@@ -1,0 +1,65 @@
+# NLmusic 7.3.5 双主题更新交付与验收
+
+基线：用户上传的 NLmusic-7.3.5-source-fixed.zip；参考：用户上传的最新版 Glasmio-main.zip（0.1.7）、coui-coui17.zip（2.3.0）。本次不提升应用 versionName/versionCode，不修改应用包名、最低系统要求、音乐来源、网络、账号、播放、歌词、存储或签名策略。构建仍沿用原项目的 GitHub Actions。
+
+## 1. Glasmio：0.1.3 → 0.1.7
+
+对基线中 6 个 Glasmio 模块与新快照同名模块逐文件计算 SHA-256（包含模块构建文件，非最终改动清单）：
+
+| 模块 | 原文件数 | 新文件数 | 内容变更 | 新增 | 移除 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| core | 9 | 9 | 3 | 0 | 0 |
+| glass | 89 | 100 | 59 | 12 | 1 |
+| icons | 9 | 11 | 3 | 2 | 0 |
+| preference | 4 | 4 | 2 | 0 | 0 |
+| scaffold | 31 | 41 | 20 | 10 | 0 |
+| ui | 54 | 77 | 31 | 24 | 1 |
+| 合计 | 196 | 242 | 118 | 48 | 2 |
+
+76 个文件完全相同。逐项路径和新旧哈希见 [NLMUSIC_GLASMIO_017_DIFF.tsv](NLMUSIC_GLASMIO_017_DIFF.tsv)，版本间行为变更以随包的 [上游 CHANGELOG](Glasmio-0.1.7-CHANGELOG.md) 和 [MIGRATION](Glasmio-0.1.7-MIGRATION.md) 为准。比较范围是 NLmusic 实际内置的库，不包含旧参考包中不存在于 NLmusic 的示例应用、外部工具及图片。
+
+- 0.1.4：冷启动绘制、背景重复录制、界面更新开销、导航和安全区等改进；增加 popover、tooltip 等。
+- 0.1.5：可拖动滚动条、渐进模糊、跨窗口弹层、导航栈、手势与控制光效；使用 SFCompose 渲染图标。
+- 0.1.6：修正导航透镜轮廓和固定位置效果更新。
+- 0.1.7：接触融合、浮层背景以及动画状态读取改进；复用光学程序、mip 纹理及亮度采样，减少布局分配，调整菜单/搜索/弹窗/滑块/分段控件。
+- 以新版本六个模块源码为主体，保留 NLmusic 的应用集成桥接：色散/折射偏好、可见页面装饰动画限制、滑动取消回调、顶部搜索对齐和空结果、颜色弹窗布局、菜单高刷新修饰符及语义图标映射。新图标静态目录由上游 SFCompose 0.1.2 数据在构建时打包，保留全量目录以防动态图标遗漏，未引入示例 APK 或其字体。
+- 清晰度 0–4 的控制从旧 blur multiplier 改成新版 diffusion 0.5–1.0，保留默认清晰效果和逐级磨砂语义；光学效果的具体外观可能不同。系统、安全模式和滚动保护仍可暂停或关闭高级材质。主题切换时记忆 Material 色彩方案。
+- 透镜渲染沿用上游硬件支持检测以及默认几何复用，非默认折射系数才构造调整后的几何。新增控件并未擅自替换无关业务页面。
+
+## 2. COUI：2.1.0 → 2.3.0
+
+原工程仅使用 Maven 的 COUI 2.1.0 Android AAR（未内置旧 COUI 完整源码，用户也未提供旧 COUI ZIP）。因此不能逐行比较两份 COUI 完整树；依据旧工程依赖/调用、新版源码及其 [官方升级说明副本](COUI-2.3.0-UPGRADING.zh-CN.md) 分析 2.1→2.2→2.3。
+
+- 2.2：系统字体、ColorOS 深色风格、libhwui 风格的阴影及材质校准；滚动容器的交叉方向裁剪行为更新。
+- 2.3：Chip 恢复普通填充；增加 LocalPanelMaterialBlur；Backdrop 的画面与捕获共用一次录制并避免自采样；滚动中的光晕、滑块、滚动条减少每帧重组；预测性返回、鼠标滚动、焦点描边、弹窗重开及 insets 等修正。
+- 保持原本 Maven Android-only 依赖管理，四个 COUI 组件统一 2.3.0。将 MaterialKolor engine 统一 6.1.0，依据新源码迁移 DynamicScheme 类路径。CI 检查两个 Release classpath 里的版本、必需类以及重复类，避免 R8 隐藏二进制缺失问题。
+- 删除额外的全页 graphicsLayer，让捕获与页面共用录制；光晕改由绘制时读取 scrollOffsetPx；给已有安全采样的弹出层提供 Panel/Popup 模糊上下文。NLmusic 自定义确认框仍使用明确的不透明配色和原窗口布局，不强制模糊。
+- COUI 原默认关闭材质模糊设置保留；仅在安全条件满足时提供捕获和模糊。滑块处理非有限值及无效范围，避免错误状态传播。品牌专属全局字体/深色策略由参考库处理，NLmusic 没有加厂商白名单。
+- 未将最新版 COUI 源码重复内置成自建库；构建需 Maven Central 能解析上述版本。本地未验证 Maven 发布、R8 或 APK 成功。
+
+## 3. 测试记录及验证边界
+
+见 [NLMUSIC_DUAL_THEME_TEST_LOG.txt](NLMUSIC_DUAL_THEME_TEST_LOG.txt)。Build workflow 的 29 组脚本中，17 组成功（其中新增双主题源代码契约 9 项全通过），12 组因本地无 javac 而未运行到断言。附加历史静态脚本存在基线已有失败，未借本次 UI 变更修改无关业务。
+新版 COUI 的命名参数与当前调用已进行源码级比对，但不能代替 Kotlin 编译和运行。
+实际尝试 Gradle Debug、AndroidTest、单元测试、Lint 与 Release 任务时，Gradle Wrapper 下载失败（Network is unreachable）。本地无 Android SDK/NDK、JDK 编译器、Android 模拟器及真机；因此没有生成 APK，没有验证 R8 编译、UI 运行、掉帧数字或各品牌系统的真实兼容性。
+
+新增 DualThemeSmokeTest：Glasmio 与 COUI（关闭/开启受保护的模糊）的共享按钮点击和异常滑块范围；由 Android compatibility 工作流在 API 33–37 上运行。Build 工作流编译测试 APK，并覆盖各 Glasmio 模块的 JVM 单测以及既有独立消费者测试。所有这些 Android/Gradle 验收均必须在 GitHub Actions 进一步运行，本地未通过这些门槛。
+
+## 4. GitHub 小白操作指南
+
+1. 先备份自己的 Git 仓库，建议从现有代码建立独立分支（如 dual-theme-update）。解压本文件，将根目录内容覆盖到该分支的工作目录，保留自己原本的 .git 目录及仓库 Secrets；对于报告明确移除的文件，也应删除旧副本。最终变更清单见 NLMUSIC_DUAL_THEME_CHANGED_FILES.tsv。
+2. 在仓库目录执行：
+
+```bash
+git status
+git add -A
+git diff --cached --stat
+git commit -m "feat(ui): 同步 Glasmio 0.1.7 与 COUI 2.3.0 并优化主题渲染"
+git push -u origin dual-theme-update
+```
+
+3. GitHub → Actions → Build；等待全绿。下载 Debug 构建报告及 APK。若依赖下载、编译、单测或 Lint 失败，先查看第一条真正错误，不要跳过 R8 预检查，不要添加广泛的 -dontwarn 来掩盖问题。
+4. 手动运行 Android 13–17 compatibility smoke，等待各 API 的测试结果。请在实际手机验证 iOS 液态玻璃开关/清晰度/浅深色，高速滑动列表、搜索、键盘、菜单、颜色设置及切换主题；COUI 模糊启用/关闭、暗色与系统字体、滚动光晕、菜单、导航及确认框。覆盖 OPPO/OnePlus、vivo、Xiaomi、Samsung、Pixel 及至少一台中低端 Android 13；再测横屏、折叠屏、刷新率和省电模式。记录 Perfetto FrameTimeline / JankStats、冷启动和长时间滚动帧耗时，不以主观流畅度代替数据。
+5. 所有测试通过后，用原签名执行 Actions → Nailong Music Release 手动构建；原 release.yml 仍由 Build 验收约束，并使用原 ANDROID_KEYSTORE_* Secrets、ANDROID_SIGNING_CERT_SHA256 校验及 R8 Full。若要发正式 GitHub Release，再按既有流程创建未使用的 v 标签、确认应用 versionCode 适合覆盖安装。本轮保留 versionName=7.3.5、versionCode=8，不自动发版、不上传 Git、未替换签名或密钥。
+
+可阅读根目录 THIRD_PARTY_NOTICES.md 和随包授权声明，确认引用项目及所含第三方资产的分发授权范围。

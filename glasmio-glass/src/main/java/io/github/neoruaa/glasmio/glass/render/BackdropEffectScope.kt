@@ -10,6 +10,7 @@
 package io.github.neoruaa.glasmio.glass.render
 
 import io.github.neoruaa.glasmio.glass.NativeGlassMipAtlas
+import io.github.neoruaa.glasmio.glass.NativeGlassTwoRateOpticalStage
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.view.View
@@ -41,8 +42,12 @@ interface BackdropEffectScope : Density, RuntimeShaderCache {
 internal abstract class BackdropEffectScopeImpl : BackdropEffectScope, RuntimeShaderCache {
 
     /** Only a library-owned draw node can opt into fully configured consumer snapshots. */
+    internal open val supportsRetainedOpticalStage: Boolean get() = false
+    // Keep this getter unmangled for renderer subclasses in consuming modules.
+    open val supportsTwoRateNativeOpticalStage: Boolean get() = false
     internal open val supportsNativeControlLensConsumerSharing: Boolean get() = false
     internal open val supportsNativeControlLensPlaneStages: Boolean get() = false
+    internal open val outputInset: Int get() = 0
     // Keep this getter unmangled for renderer subclasses in consuming modules.
     open val supportsNativeGlassHardwareLinearSampling: Boolean get() = false
 
@@ -57,6 +62,7 @@ internal abstract class BackdropEffectScopeImpl : BackdropEffectScope, RuntimeSh
     internal var effectTextureSize: IntSize? = null
     internal var materializedInputEffects: List<RenderEffect> = emptyList()
     internal var materializedMipAtlas: NativeGlassMipAtlas? = null
+    internal var materializedOpticalStage: NativeGlassTwoRateOpticalStage? = null
     internal var colorManagedNativeGlass: Boolean = false
     internal var nativeGlassHardwareRendering: Boolean = false
     internal var nativeGlassHeadroom: Float = 1f
@@ -78,11 +84,16 @@ internal abstract class BackdropEffectScopeImpl : BackdropEffectScope, RuntimeSh
     }
 
     private val runtimeShaderCache = RuntimeShaderCacheImpl()
+    internal val runtimeShaderRevision: Int get() = runtimeShaderCache.revision
     private val resources = mutableMapOf<String, Any>()
 
     @Suppress("UNCHECKED_CAST")
     internal fun <T : Any> cachedResource(key: String, create: () -> T): T =
         resources.getOrPut(key, create) as T
+
+    internal fun removeCachedResource(key: String) {
+        resources.remove(key)
+    }
 
     override fun obtainRuntimeShader(key: String, string: String): RuntimeShader {
         return runtimeShaderCache.obtainRuntimeShader(key, string)
@@ -125,6 +136,7 @@ internal abstract class BackdropEffectScopeImpl : BackdropEffectScope, RuntimeSh
         effectTextureSize = null
         materializedInputEffects = emptyList()
         materializedMipAtlas = null
+        materializedOpticalStage = null
         materialOutputSize = null
         materialOutputOrigin = Offset.Zero
         nativeMaterialCompleted = false
@@ -145,6 +157,7 @@ internal abstract class BackdropEffectScopeImpl : BackdropEffectScope, RuntimeSh
         effectTextureSize = null
         materializedInputEffects = emptyList()
         materializedMipAtlas = null
+        materializedOpticalStage = null
         materialOutputSize = null
         materialOutputOrigin = Offset.Zero
         nativeMaterialCompleted = false

@@ -1,0 +1,98 @@
+NLmusic 双主题更新 — 本地测试记录
+0 = successful; 127 = tool absent.
+  0 node tests/check_user_api_bridge.js
+  0 node tests/check_lx_bridge_refresh.js
+  0 node tests/check_targeted_reliability.js
+  0 python3 -S tests/check_lx_playback_pipeline.py
+  0 python3 -S tests/check_targeted_update.py
+  0 python3 -S tests/check_runtime_diagnostics.py
+  0 python3 -S tests/check_source_refactor.py
+  0 python3 -S tests/check_release31_requested.py
+  0 python3 -S tests/check_actions14_candidate.py
+  0 node tests/check_song_recognition_wasm.js
+  0 python3 -S tests/check_actions15_candidate.py
+  0 python3 -S tests/check_bili_adaptive_integration.py
+  0 bash tests/check_release39_policies.sh
+  0 python3 -S tests/check_release37_requested_changes.py
+127 bash tests/check_actions16_policies.sh
+127 bash tests/check_actions17_policies.sh
+  0 python3 -S tests/check_actions17_candidate.py
+127 bash tests/check_actions20_backup.sh
+127 bash tests/check_actions22_targeted.sh
+127 bash tests/check_actions24_targeted.sh
+127 bash tests/check_actions25_targeted.sh
+127 bash tests/check_immersive_player_unified.sh
+  0 python3 -S tests/check_github_release.py
+127 bash tests/check_nlmusic_playback_clock.sh
+127 bash tests/check_nlmusic_signer_policy.sh
+127 bash tests/check_nlmusic_soda_sdk.sh
+127 bash tests/check_release32_targeted.sh
+127 bash tests/check_release33_targeted.sh
+  0 python3 -S tests/check_dual_theme_2026_12.py
+
+New source contracts:
+PASS application identity, Android 13 and R8 Full
+PASS Glasmio 0.1.7 sources and SFCompose static catalog
+PASS COUI 2.3.0 and a single pinned MaterialKolor 6.1.0 engine
+PASS COUI records once and uses native draw-time glow
+PASS popup and panel backdrop routed together
+PASS new diffusion mapping retains user-controlled effects
+PASS shared slider sanitizes invalid ranges and retains cancellation
+PASS automated debug and device smoke compilation gate
+PASS fixed README prompt
+9 migration source contracts passed (not an Android build or FPS measurement)
+
+Shell scripts blocked by missing compiler:
+new_check_actions16_policies.sh.log: tests/check_actions16_policies.sh: line 7: javac: command not found
+new_check_actions17_policies.sh.log: tests/check_actions17_policies.sh: line 7: javac: command not found
+new_check_actions20_backup.sh.log: tests/check_actions20_backup.sh: line 7: javac: command not found
+new_check_actions22_targeted.sh.log: tests/check_actions22_targeted.sh: line 7: javac: command not found
+new_check_actions24_targeted.sh.log: tests/check_actions24_targeted.sh: line 6: javac: command not found
+new_check_actions25_targeted.sh.log: tests/check_actions25_targeted.sh: line 6: javac: command not found
+new_check_immersive_player_unified.sh.log: tests/check_immersive_player_unified.sh: line 6: javac: command not found
+new_check_nlmusic_playback_clock.sh.log: tests/check_nlmusic_playback_clock.sh: line 8: javac: command not found
+new_check_nlmusic_signer_policy.sh.log: tests/check_nlmusic_signer_policy.sh: line 6: javac: command not found
+new_check_nlmusic_soda_sdk.sh.log: tests/check_nlmusic_soda_sdk.sh: line 8: javac: command not found
+new_check_release32_targeted.sh.log: tests/check_release32_targeted.sh: line 6: javac: command not found
+new_check_release33_targeted.sh.log: tests/check_release33_targeted.sh: line 6: javac: command not found
+
+Gradle actual attempt: :app:assembleDebug :app:assembleDebugAndroidTest testDebugUnitTest :app:lintDebug :app:assembleRelease
+Downloading https://services.gradle.org/distributions/gradle-9.6.0-bin.zip
+
+Exception in thread "main" java.net.SocketException: Network is unreachable
+	at java.base/sun.nio.ch.Net.connect0(Native Method)
+	at java.base/sun.nio.ch.Net.connect(Net.java:601)
+	at java.base/sun.nio.ch.Net.connect(Net.java:590)
+	at java.base/sun.nio.ch.NioSocketImpl.connect(NioSocketImpl.java:583)
+	at java.base/java.net.Socket.connect(Socket.java:751)
+
+Additional legacy static checks (failures reproduced on baseline):
+--- baseline_check_32_library_high_refresh.py.log
+FAIL SAF folder picker, persisted read permission and IO-only traversal
+FAIL four bounded checks share in-flight audio results and preserve original source
+FAIL required copy, package and minSdk unchanged
+--- baseline_check_coloros_chrome_geometry.py.log
+--- baseline_check_coloros_style.py.log
+ValueError: substring not found
+--- baseline_check_dual_ui_search_and_service.py.log
+FAIL service measurement returns real elapsed ms, not a placeholder
+FAIL manual refresh and settings change are scoped to current measurement
+AssertionError: Dual UI/search/service source checks failed
+--- baseline_check_performance_refactor.py.log
+FAIL titles avoid GPU blur on compatibility material
+FAIL full-screen lyrics read the local engine clock only while visible and playing
+FAIL only active lyric rows read local clock and cache exact word timings
+FAIL settings choice rows use Glasmio cascading menus
+FAIL drag seeks only on commit, with cancellation clearing preview
+AssertionError: Performance source invariant failed
+--- baseline_check_startup_safety_source.py.log
+FAIL startup fallback disables the custom animation and glass
+FAIL startup helpers tolerate malformed update/announcement preferences
+FAIL previous player state is restored only after asynchronous data load
+AssertionError: One or more crash regression guards were removed
+
+Current high refresh legacy test:
+FAIL SAF folder picker, persisted read permission and IO-only traversal
+FAIL four bounded checks share in-flight audio results and preserve original source
+PASS COUI holds one reusable screen capture and defers glow alpha to its drawing layer
+FAIL required copy, package and minSdk unchanged

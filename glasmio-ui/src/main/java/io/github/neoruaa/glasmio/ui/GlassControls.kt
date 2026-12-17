@@ -1,15 +1,17 @@
 package io.github.neoruaa.glasmio.ui
 
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.draw.drawWithCache
 import io.github.neoruaa.glasmio.core.*
 import io.github.neoruaa.glasmio.glass.*
 import io.github.neoruaa.glasmio.icons.*
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -19,9 +21,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.LocalContentColor
@@ -29,8 +31,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,14 +47,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as colorLerp
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -63,7 +65,6 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
@@ -125,22 +126,16 @@ fun GlasmioSwitch(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    backdrop: Backdrop = LocalGlassBackdrop.current,
+    backdrop: Backdrop = emptyBackdrop(),
     onTintColor: Color = Color.Unspecified,
 ) {
     val colors = LocalGlassColors.current
     val appearance = LocalGlassAppearance.current
-    val light = !colors.isDark
+    val rowContentAlpha = LocalOptionRowContentAlpha.current
     val onColor = if (onTintColor == Color.Unspecified) {
         if (colors.isDark) Color(0xFF30D158) else Color(0xFF34C759)
     } else onTintColor
-    val track = (if (light) {
-        Color(0xFF787878).copy(alpha = 0.20f)
-    } else {
-        Color(0xFF787880).copy(alpha = 0.36f)
-    }).let {
-        if (appearance.reduceTransparency) it.compositeOver(colors.elevatedBackground) else it
-    }
+    val track = if (colors.isDark) Color(0xFF59595E) else Color(0xFFC5C5C7)
     val density = LocalDensity.current
     val ltr = LocalLayoutDirection.current == LayoutDirection.Ltr
     val travelPx = with(density) { 22.dp.toPx() }
@@ -150,7 +145,7 @@ fun GlasmioSwitch(
     val currentOnCheckedChange by rememberUpdatedState(onCheckedChange)
     var didDrag by remember { mutableStateOf(false) }
     var fraction by remember { mutableFloatStateOf(if (checked) 1f else 0f) }
-    val animation = remember(scope, enabled, travelPx, ltr) {
+    val animation = remember(scope, travelPx, ltr) {
         DampedDragAnimation(
             animationScope = scope,
             initialValue = fraction,
@@ -177,6 +172,7 @@ fun GlasmioSwitch(
                 updateValue(fraction)
             },
             consumeGestures = true,
+            horizontalDragOnly = true,
             onDragCancelled = {
                 didDrag = false
                 fraction = if (currentChecked) 1f else 0f
@@ -195,17 +191,28 @@ fun GlasmioSwitch(
         }
     }
 
+    val isLifted by remember(animation) { derivedStateOf { animation.pressProgress > 0.0001f } }
+    val lensOverlay = rememberSheetControlLensOverlay()
+    val lensSource = rememberControlLensSource(backdrop, active = appearance.usesRefraction)
     val trackBackdrop = rememberLayerBackdrop()
-    val thumbBackdrop = rememberCombinedBackdrop(backdrop, trackBackdrop)
+    val thumbBackdrop = rememberCombinedBackdrop(lensSource.backdrop, trackBackdrop)
+    val restingThumbModifier = remember(animation) {
+        Modifier.graphicsLayer {
+            // Velocity deformation is independent of the native lens's measured lift.
+            val velocity = animation.velocity / 50f
+            scaleX = 1f / (1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f))
+            scaleY = 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
+        }.background(Color.White, Capsule())
+    }
     val thumbGlassModifier = remember(thumbBackdrop, animation, appearance, colors.isDark, onColor) {
         Modifier.drawPlainBackdrop(
-            backdrop = if (appearance.usesBackdrop) thumbBackdrop else emptyBackdrop(),
+            backdrop = if (appearance.usesRefraction) thumbBackdrop else emptyBackdrop(),
             shape = { Capsule() },
             effects = {
-                if (appearance.usesBackdrop) {
+                if (appearance.usesRefraction) {
                     nativeControlLens(
                         style = NativeControlLensStyle.SwitchThumb,
-                        liftProgress = if (appearance.usesRefraction) animation.pressProgress else 0f,
+                        liftProgress = animation.pressProgress,
                         isDark = colors.isDark,
                         tint = onColor,
                     )
@@ -218,15 +225,17 @@ fun GlasmioSwitch(
                 scaleY = 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
             },
             onDrawSurface = {
-                if (appearance.reduceTransparency) drawRect(Color.White)
+                if (!appearance.usesRefraction) drawRect(Color.White)
             },
         )
     }
     Box(
-        modifier = modifier
+        modifier = Modifier.offset(x = if (LocalOptionTrailing.current) 2.dp else 0.dp).then(modifier)
             .swipeBackExcluded(enabled)
-            .alpha(if (enabled) 1f else 0.5f)
+            .alpha(if (enabled || rowContentAlpha < 1f) 1f else 0.5f)
             .size(width = 63.dp, height = 28.dp)
+            .then(lensSource.modifier)
+            .then(lensOverlay?.anchorModifier ?: Modifier)
             .semantics(mergeDescendants = true) {
                 role = Role.Switch
                 toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
@@ -241,32 +250,33 @@ fun GlasmioSwitch(
     ) {
         Box(
             Modifier
-                .then(if (appearance.usesBackdrop) Modifier.layerBackdrop(trackBackdrop, reuseContent = true) else Modifier)
-                .clip(Capsule())
-                .drawBehind { drawRect(colorLerp(track, onColor, animation.value)) }
+                .then(if (appearance.usesRefraction && isLifted) Modifier.layerBackdrop(trackBackdrop, reuseContent = true) else Modifier)
+                .drawWithCache {
+                    val outline = ConvexCapsule.createOutline(size, layoutDirection, this)
+                    onDrawBehind { drawOutline(outline, colorLerp(track, onColor, animation.value)) }
+                }
                 .size(width = 63.dp, height = 28.dp),
         )
-        Box(
-            Modifier
-                .graphicsLayer {
-                    val padding = 2.dp.toPx()
-                    translationX = if (ltr) lerp(padding, padding + travelPx, animation.value)
-                    else lerp(-padding, -(padding + travelPx), animation.value)
-                }
-                .size(width = 37.dp, height = 24.dp)
-                .nativeControlLensGeometry(
-                    NativeControlLensStyle.SwitchThumb,
-                    horizontalProgress = { if (appearance.usesRefraction) animation.pressProgress else 0f },
-                )
-                .then(thumbGlassModifier),
-        )
+        val thumb: @Composable BoxScope.() -> Unit = {
+            Box(
+                Modifier.align(Alignment.CenterStart)
+                    .graphicsLayer {
+                        val padding = 2.dp.toPx()
+                        translationX = if (ltr) lerp(padding, padding + travelPx, animation.value)
+                        else lerp(-padding, -(padding + travelPx), animation.value)
+                    }
+                    .size(width = 37.dp, height = 24.dp)
+                    .nativeControlLensGeometry(
+                        NativeControlLensStyle.SwitchThumb,
+                        horizontalProgress = { if (appearance.usesRefraction) animation.pressProgress else 0f },
+                    )
+                    .then(if (appearance.usesRefraction && isLifted) thumbGlassModifier else restingThumbModifier),
+            )
+        }
+        PlaceControlLens(lensOverlay.takeIf { appearance.usesRefraction }, active = { isLifted }, content = thumb)
     }
 }
 
-/**
- * iOS 27 liquid slider with immediate local drag feedback.
- * The caller owns [value]; use local preview state when persisting changes asynchronously.
- */
 @Composable
 fun GlasmioSlider(
     value: Float,
@@ -274,236 +284,13 @@ fun GlasmioSlider(
     modifier: Modifier = Modifier,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     enabled: Boolean = true,
-    backdrop: Backdrop = LocalGlassBackdrop.current,
+    backdrop: Backdrop = emptyBackdrop(),
     onValueChangeFinished: (() -> Unit)? = null,
-) = GlasmioSlider(value, onValueChange, modifier, valueRange, enabled, backdrop,
-    onValueChangeFinished, onValueChangeCancelled = null)
-
-@Composable
-fun GlasmioSlider(
-    value: Float,
-    onValueChange: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
-    enabled: Boolean = true,
-    backdrop: Backdrop = LocalGlassBackdrop.current,
-    onValueChangeFinished: (() -> Unit)? = null,
-    onValueChangeCancelled: (() -> Unit)?,
-) = GlasmioSlider(value, onValueChange, modifier, valueRange, enabled, backdrop,
-    onValueChangeFinished, onValueChangeCancelled, contrastInk = null)
-
-/** Explicit foreground contrast for artwork-backed playback controls. */
-@Composable
-fun GlasmioSlider(
-    value: Float,
-    onValueChange: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
-    enabled: Boolean = true,
-    backdrop: Backdrop = LocalGlassBackdrop.current,
-    onValueChangeFinished: (() -> Unit)? = null,
-    onValueChangeCancelled: (() -> Unit)?,
-    contrastInk: Color?,
-) {
-    require(value.isFinite()) { "Slider value must be finite." }
-    require(valueRange.start.isFinite() && valueRange.endInclusive.isFinite() &&
-        valueRange.start < valueRange.endInclusive &&
-        (valueRange.endInclusive - valueRange.start).isFinite()) {
-        "Slider range must have finite, increasing bounds and a finite span."
-    }
-    val colors = LocalGlassColors.current
-    val appearance = LocalGlassAppearance.current
-    val light = !colors.isDark
-    val accent = contrastInk ?: colors.accent
-    val track = if (contrastInk != null) Color(0xFF777781) else (if (light) {
-        Color(0xFF787878).copy(alpha = 0.20f)
-    } else {
-        Color(0xFF787880).copy(alpha = 0.36f)
-    }).let {
-        if (appearance.reduceTransparency) it.compositeOver(colors.elevatedBackground) else it
-    }
-    val trackBackdrop = rememberLayerBackdrop()
-    val currentEnabled by rememberUpdatedState(enabled)
-    val currentValue by rememberUpdatedState(value.coerceIn(valueRange))
-    val currentOnValueChange by rememberUpdatedState(onValueChange)
-    val currentOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
-    val currentOnValueChangeCancelled by rememberUpdatedState(onValueChangeCancelled)
-    var dragValue by remember(valueRange, enabled) {
-        mutableFloatStateOf(value.coerceIn(valueRange))
-    }
-    var dragging by remember(valueRange, enabled) { mutableStateOf(false) }
-    val displayedValue = if (dragging) dragValue else currentValue
-    val updateValue by rememberUpdatedState<(Float) -> Unit> { next ->
-        val target = next.coerceIn(valueRange)
-        val previous = if (dragging) dragValue else currentValue
-        if (dragging) dragValue = target
-        if (target != previous) currentOnValueChange(target)
-    }
-    val progress = {
-        (displayedValue - valueRange.start) / (valueRange.endInclusive - valueRange.start)
-    }
-
-    BoxWithConstraints(
-        modifier
-            .swipeBackExcluded(enabled)
-            .fillMaxWidth()
-            .height(40.dp)
-            .progressSemantics(displayedValue, valueRange)
-            .semantics {
-                if (!enabled) disabled()
-                setProgress { requested ->
-                    if (!enabled || !requested.isFinite()) {
-                        false
-                    } else {
-                        val target = requested.coerceIn(valueRange)
-                        if (target == displayedValue) {
-                            false
-                        } else {
-                            updateValue(target)
-                            currentOnValueChangeFinished?.invoke()
-                            true
-                        }
-                    }
-                }
-            },
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        val trackWidth = constraints.maxWidth
-        val thumbWidthPx = with(LocalDensity.current) { 37.dp.toPx() }
-        val ltr = LocalLayoutDirection.current == LayoutDirection.Ltr
-        val currentTrackWidth by rememberUpdatedState(trackWidth)
-        val currentThumbWidth by rememberUpdatedState(thumbWidthPx)
-        val currentLtr by rememberUpdatedState(ltr)
-        val scope = rememberCoroutineScope()
-        val animation = remember(scope, valueRange, enabled) {
-            DampedDragAnimation(
-                animationScope = scope,
-                initialValue = value.fastCoerceIn(valueRange.start, valueRange.endInclusive),
-                valueRange = valueRange,
-                visibilityThreshold = (valueRange.endInclusive - valueRange.start) / 1000f,
-                initialScale = 1f,
-                pressedScale = 1.5f,
-                onDragStarted = {},
-                onDragStopped = {},
-                onDrag = { _, _ -> },
-                lensStyle = NativeControlLensStyle.SliderThumb,
-            )
-        }
-        val updateFromPosition by rememberUpdatedState<(Float) -> Unit> { x ->
-            val fraction = ((x - currentThumbWidth / 2f) /
-                (currentTrackWidth - currentThumbWidth).coerceAtLeast(1f)).coerceIn(0f, 1f)
-            updateValue(
-                if (currentLtr) lerp(valueRange.start, valueRange.endInclusive, fraction)
-                else lerp(valueRange.endInclusive, valueRange.start, fraction),
-            )
-        }
-        val finishGesture by rememberUpdatedState<(Boolean) -> Unit> { cancelled ->
-            if (currentEnabled) {
-                if (cancelled && currentOnValueChangeCancelled != null) currentOnValueChangeCancelled?.invoke()
-                else currentOnValueChangeFinished?.invoke()
-            }
-            dragging = false
-            animation.release()
-        }
-        val thumbBackdrop = rememberCombinedBackdrop(backdrop, trackBackdrop)
-        val thumbGlassModifier = remember(thumbBackdrop, animation, appearance, colors.isDark, accent, contrastInk) {
-            Modifier.drawPlainBackdrop(
-                backdrop = if (appearance.usesBackdrop) thumbBackdrop else emptyBackdrop(),
-                shape = { Capsule() },
-                effects = {
-                    if (appearance.usesBackdrop) {
-                        nativeControlLens(
-                            style = NativeControlLensStyle.SliderThumb,
-                            liftProgress = if (appearance.usesRefraction) animation.pressProgress else 0f,
-                            isDark = colors.isDark,
-                            tint = accent,
-                        )
-                    }
-                },
-                onDrawSurface = {
-                    if (appearance.reduceTransparency) drawRect(contrastInk ?: Color.White)
-                    else if (contrastInk != null) drawRect(contrastInk.copy(alpha = .32f))
-                },
-            )
-        }
-        Box(
-            Modifier.then(if (appearance.usesBackdrop) Modifier.layerBackdrop(trackBackdrop, reuseContent = true) else Modifier)
-                .fillMaxWidth(),
-        ) {
-            Box(
-                Modifier
-                    .clip(Capsule())
-                    .background(track)
-                    .height(6.dp)
-                    .fillMaxWidth(),
-            )
-            Box(
-                Modifier
-                    .clip(Capsule())
-                    .background(accent)
-                    .height(6.dp)
-                    .layout { measurable, constraints ->
-                        val placeable = measurable.measure(constraints)
-                        val width = (constraints.maxWidth * progress()).fastRoundToInt()
-                        layout(width, placeable.height) { placeable.place(0, 0) }
-                    },
-            )
-        }
-        Box(
-            Modifier
-                .graphicsLayer {
-                    // Position follows the pointer directly; springs only deform the glass.
-                    translationX = (trackWidth - size.width).coerceAtLeast(0f) * progress() * if (ltr) 1f else -1f
-                    alpha = if (enabled) 1f else 0.45f
-                }
-                .size(width = 37.dp, height = 24.dp)
-                .nativeControlLensGeometry(
-                    NativeControlLensStyle.SliderThumb,
-                    horizontalProgress = { if (appearance.usesRefraction) animation.pressProgress else 0f },
-                )
-                .then(thumbGlassModifier),
-        )
-        // Use a stationary input surface. Measuring deltas in the translated thumb's
-        // coordinates subtracts its own movement and makes dragging feel damped.
-        Box(
-            Modifier.fillMaxSize()
-                .pointerInput(enabled, valueRange, animation) {
-                    if (!enabled) return@pointerInput
-                    detectTapGestures(
-                        onPress = {
-                            animation.press()
-                            tryAwaitRelease()
-                            if (!dragging) animation.release()
-                        },
-                        onTap = { position ->
-                            if (currentEnabled) {
-                                updateFromPosition(position.x)
-                                currentOnValueChangeFinished?.invoke()
-                            }
-                        },
-                    )
-                }
-                .pointerInput(enabled, valueRange, animation) {
-                    if (!enabled) return@pointerInput
-                    detectHorizontalDragGestures(
-                        onDragStart = { position ->
-                            if (currentEnabled) {
-                                dragValue = currentValue
-                                dragging = true
-                                animation.press()
-                                updateFromPosition(position.x)
-                            }
-                        },
-                        onDragEnd = { finishGesture(false) },
-                        onDragCancel = { finishGesture(true) },
-                        onHorizontalDrag = { change, _ ->
-                            if (currentEnabled) updateFromPosition(change.position.x)
-                        },
-                    )
-                },
-        )
-    }
-}
+) = GlasmioSlider(
+    value, onValueChange, modifier, valueRange, enabled, backdrop,
+    trackConfiguration = null,
+    onValueChangeFinished = onValueChangeFinished,
+)
 
 @Composable
 fun GlasmioCard(
@@ -514,22 +301,31 @@ fun GlasmioCard(
 ) {
     val colors = LocalGlassColors.current
     val merged = LocalMergedGlassCards.current
+    val sheetMaterial = if (merged) null else LocalIosSheetMaterialContext.current
     Box(
-        modifier = modifier
+        modifier = (if (sheetMaterial != null) modifier.sheetCardGroup() else modifier)
             .then(
                 if (merged) {
                     Modifier.drawBehind {
+                        val inset = 20.dp.toPx()
                         drawLine(
                             colors.separator,
-                            Offset(16.dp.toPx(), 0f),
-                            Offset(size.width - 16.dp.toPx(), 0f),
+                            Offset(inset, 0f),
+                            Offset(size.width - inset, 0f),
                             1.dp.toPx(),
                         )
                     }
                 } else {
-                    Modifier
-                        .clip(ContinuousRoundedRectangle(LocalGlassDimensions.current.regularCornerRadius))
-                        .background(colors.elevatedBackground)
+                    val shape = ContinuousRoundedRectangle(LocalGlassDimensions.current.regularCornerRadius)
+                    // A sheet cell samples the moving sheet, so a retained layer would re-render every frame.
+                    (if (sheetMaterial != null) Modifier.clip(shape) else Modifier.clipShapeInLayer(shape)).then(
+                        if (sheetMaterial != null) {
+                            Modifier.sheetCellBackground(sheetMaterial, LocalIosSheetBackdrop.current, shape)
+                        } else {
+                            Modifier.background(colors.elevatedBackground)
+                                .controlLensCardBackground(shape, colors.elevatedBackground)
+                        },
+                    )
                 },
             )
             .then(
@@ -556,7 +352,7 @@ fun GlasmioCard(
  *
  * A null or unmatched [selected] leaves every item unselected. With [deferSelection], a drag submits
  * [onSelected] and returns to the confirmed [selected] until the caller updates it. Custom content
- * is composed in the visible track, exported optical source, and fading resting-surface overlay.
+ * is composed in the visible track and in the indicator's optical source.
  */
 @Composable
 fun <T> GlasmioSegmentedControl(
@@ -564,7 +360,7 @@ fun <T> GlasmioSegmentedControl(
     selected: T?,
     onSelected: (T) -> Unit,
     modifier: Modifier = Modifier,
-    backdrop: Backdrop = LocalGlassBackdrop.current,
+    backdrop: Backdrop = emptyBackdrop(),
     positionAnimation: Animatable<Float, AnimationVector1D>? = null,
     height: Dp = 32.dp,
     enabled: Boolean = true,
@@ -585,7 +381,9 @@ fun <T> GlasmioSegmentedControl(
     val scope = rememberCoroutineScope()
     val tabsBackdrop = rememberLayerBackdrop()
     val trackBackdrop = rememberLayerBackdrop()
-    val indicatorBackdrop = rememberCombinedBackdrop(backdrop, trackBackdrop)
+    val lensSource = rememberControlLensSource(backdrop, active = appearance.usesRefraction)
+    val indicatorBackdrop = rememberCombinedBackdrop(lensSource.backdrop, trackBackdrop)
+    val lensOverlay = if (appearance.usesRefraction) rememberSheetControlLensOverlay() else null
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
     val trackColor = colors.segmentedControlBackground.let {
         if (appearance.reduceTransparency) it.compositeOver(colors.elevatedBackground) else it
@@ -597,168 +395,156 @@ fun <T> GlasmioSegmentedControl(
     val dragCoordinateSpace = remember { mutableStateOf<LayoutCoordinates?>(null) }
     BoxWithConstraints(
         modifier.swipeBackExcluded(enabled).height(height).selectableGroup().alpha(if (enabled) 1f else 0.45f)
-            .onGloballyPositioned { dragCoordinateSpace.value = it },
+            .then(lensSource.modifier)
+            .onGloballyPositioned { dragCoordinateSpace.value = it }
+            .then(lensOverlay?.anchorModifier ?: Modifier),
     ) {
         val density = LocalDensity.current
         val contentWidthPx = constraints.maxWidth.coerceAtLeast(items.size).toFloat()
         val tabWidthPx = contentWidthPx / items.size
-        val indicatorWidthPx = (tabWidthPx - with(density) { 4.dp.toPx() }).coerceAtLeast(1f)
-        val currentTabWidthPx by rememberUpdatedState(tabWidthPx)
-        val trackPaddingPx = with(density) { 2.dp.toPx() }
-        val animation = remember(scope, items.size, isLtr, positionAnimation) {
-            DampedDragAnimation(
+        val insetPx = with(density) { 2.dp.toPx() }
+        val indicatorWidthPx = (tabWidthPx - 2f * insetPx).coerceAtLeast(1f)
+        val indicatorHeightPx = with(density) { indicatorHeight.toPx() }
+        fun positionOf(index: Int): Float = index.coerceAtLeast(0) * tabWidthPx
+        fun logicalX(position: Offset): Float = if (isLtr) position.x else contentWidthPx - position.x
+        fun indexAt(x: Float): Int = (x / tabWidthPx).toInt().coerceIn(0, items.lastIndex)
+
+        val motion = remember(scope, tabWidthPx, indicatorWidthPx, indicatorHeightPx, density, items.size, isLtr, positionAnimation) {
+            var touchAnchor = 0f
+            NavigationTabMotion(
                 animationScope = scope,
-                initialValue = selectedIndex.coerceAtLeast(0).toFloat(),
-                valueRange = 0f..items.lastIndex.coerceAtLeast(1).toFloat(),
-                visibilityThreshold = 0.001f,
-                initialScale = 1f,
-                pressedScale = SegmentedIndicatorPressedScale,
+                isTopBar = false,
+                density = density.density,
+                initialCenterPx = positionAnimation?.value?.times(tabWidthPx) ?: positionOf(selectedIndex),
+                initialWidthPx = indicatorWidthPx,
+                heightPx = indicatorHeightPx,
                 dragCoordinateSpace = { dragCoordinateSpace.value },
-                sharedValueAnimation = positionAnimation,
-                horizontalDragOnly = true,
-                onDragStarted = {},
-                onDragStopped = {
-                    val target = targetValue.fastRoundToInt().fastCoerceIn(0, currentItems.lastIndex)
+                onDragStarted = { position ->
+                    val x = logicalX(position)
+                    touchAnchor = (x - centerPx - tabWidthPx / 2f).coerceIn(-indicatorWidthPx / 2f, indicatorWidthPx / 2f)
+                },
+                onDragStopped = { position, isTap ->
+                    val target = indexAt(logicalX(position))
+                    val restingIndex = if (currentDeferSelection || isTap) currentSelectedIndex else target
+                    moveTo(positionOf(if (restingIndex >= 0) restingIndex else target), indicatorWidthPx)
                     if (currentEnabled) currentOnSelected(currentItems[target].first)
-                    val restingIndex = if (currentEnabled && !currentDeferSelection) target else currentSelectedIndex
-                    if (restingIndex >= 0) animateToValue(restingIndex.toFloat())
                 },
                 onDragCancelled = {
-                    if (currentSelectedIndex >= 0) {
-                        animateToValue(currentSelectedIndex.toFloat(), animatePress = false)
-                    }
+                    moveTo(positionOf(currentSelectedIndex), indicatorWidthPx)
                 },
-                onDrag = { _, dragAmount ->
-                    if (!currentEnabled) return@DampedDragAnimation
-                    updateValue(
-                        (targetValue + dragAmount.x / currentTabWidthPx * if (isLtr) 1f else -1f)
-                            .fastCoerceIn(0f, currentItems.lastIndex.toFloat()),
-                    )
+                onDrag = { position, _ ->
+                    val center = (logicalX(position) - tabWidthPx / 2f - touchAnchor)
+                        .coerceIn(0f, positionOf(items.lastIndex))
+                    moveTo(center, indicatorWidthPx, tracking = true)
                 },
-                lensStyle = NativeControlLensStyle.SegmentedIndicator,
+                sharedPositionAnimation = positionAnimation,
+                positionStepPx = tabWidthPx,
             )
         }
-        LaunchedEffect(selectedIndex, enabled, animation) {
-            if (selectedIndex >= 0) animation.animateToValue(selectedIndex.toFloat(), animatePress = false)
+        var pressedIndex by remember(motion) { mutableIntStateOf(-1) }
+        LaunchedEffect(selectedIndex, enabled, motion) {
+            if (!enabled) motion.cancelPress()
+            if (selectedIndex >= 0 && !motion.isDragging) motion.moveTo(positionOf(selectedIndex), indicatorWidthPx)
         }
-        val onUserSelected: (T) -> Unit = remember(animation) {
+        val onUserSelected: (T) -> Unit = remember(motion) {
             { value ->
                 if (currentEnabled) {
-                    animation.press()
+                    motion.press()
                     currentOnSelected(value)
-                    animation.release()
+                    motion.release()
                 }
             }
         }
-        val indicatorGlassModifier = remember(indicatorBackdrop, tabsBackdrop, animation, appearance, isLight, indicatorColor) {
-            if (!appearance.usesBackdrop) Modifier else Modifier.drawPlainBackdrop(
-                backdrop = indicatorBackdrop,
-                shape = { Capsule() },
-                effects = {
-                    nativeControlLens(
-                        style = NativeControlLensStyle.SegmentedIndicator,
-                        liftProgress = if (appearance.usesRefraction) animation.pressProgress else 0f,
-                        isDark = !isLight,
-                        liftedContent = tabsBackdrop,
-                        restingColor = indicatorColor,
-                    )
-                },
-                layerBlock = {
-                    val velocity = animation.velocity / 10f
-                    scaleX = 1f / (1f - (velocity * .75f).fastCoerceIn(-.18f, .18f))
-                    scaleY = 1f - (velocity * .25f).fastCoerceIn(-.14f, .14f)
-                },
-            )
+        val isLifted by remember(motion) { derivedStateOf { motion.pressProgress > 0.0001f } }
+        val useGlass = appearance.usesRefraction && isLifted
+        val lensOpacity = remember(motion, lensOverlay) {
+            { if (lensOverlay != null) (motion.pressProgress / 0.15f).coerceIn(0f, 1f) else 1f }
         }
-
-        // 1. Record the actual track independently from both label planes.
+        val isHandingOff by remember(lensOpacity) { derivedStateOf { lensOpacity() < 1f } }
+        // Reintroduce the inline indicator before the Sheet overlay stops drawing its sampled labels.
+        val showRestingIndicator = !useGlass || isHandingOff
+        val indicatorFlex = Modifier.graphicsLayer {
+            if (useGlass) alpha = 1f - lensOpacity()
+            scaleX = motion.scaleX
+            scaleY = motion.scaleY
+            translationX = if (isLtr) motion.flexOffsetPx else -motion.flexOffsetPx
+        }
         Box(
             Modifier.fillMaxSize()
-                .then(if (appearance.usesBackdrop) Modifier.layerBackdrop(trackBackdrop, reuseContent = true) else Modifier)
-                .clip(Capsule())
-                .background(trackColor),
+                .then(if (useGlass) Modifier.layerBackdrop(trackBackdrop, reuseContent = true) else Modifier)
+                .background(trackColor, ConvexCapsule),
         )
-        Row(
-            Modifier
-                .fillMaxSize()
-                .clip(Capsule())
-                .drawBehind {
-                    if (appearance.reduceTransparency && selectedIndex >= 0) {
-                        val visualIndex = if (isLtr) animation.value else items.lastIndex - animation.value
-                        val pillHeight = indicatorHeight.toPx()
-                        drawRoundRect(
-                            color = indicatorColor,
-                            topLeft = Offset(trackPaddingPx + visualIndex * tabWidthPx, trackPaddingPx),
-                            size = Size(indicatorWidthPx, pillHeight),
-                            cornerRadius = CornerRadius(pillHeight / 2f),
-                        )
-                    }
-                }
-                .padding(vertical = 2.dp),
-        ) {
-            SegmentedTabContent(
-                items = items,
-                selectedIndex = selectedIndex,
-                onSelected = onUserSelected,
-                enabled = enabled,
-                itemContent = itemContent,
-            )
+        val indicatorPosition = Modifier
+            .graphicsLayer {
+                val center = tabWidthPx / 2f + motion.centerPx
+                val physicalCenter = if (isLtr) center else contentWidthPx - center
+                translationX = physicalCenter - size.width / 2f
+                translationY = insetPx
+            }
+            .height(indicatorHeight)
+            .layout { measurable, constraints ->
+                val width = indicatorWidthPx.fastRoundToInt()
+                val child = measurable.measure(Constraints.fixed(width, constraints.maxHeight))
+                layout(width, child.height) { child.place(0, 0) }
+            }
+        if (selectedIndex >= 0 && showRestingIndicator) {
+            Box(Modifier.align(AbsoluteAlignment.TopLeft).then(indicatorPosition).then(indicatorFlex)
+                .background(indicatorColor, Capsule()))
         }
-
-        // 2. Keep the original labels in a separate, unfiltered portal recording.
-        if (appearance.usesBackdrop) Row(
-            Modifier
-                .align(Alignment.Center)
-                .fillMaxWidth()
-                .height(height)
-                .clearAndSetSemantics { }
-                .alpha(0f)
-                .layerBackdrop(tabsBackdrop)
-                .padding(vertical = 2.dp),
-        ) {
-            SegmentedTabContent(
-                items = items,
-                selectedIndex = selectedIndex,
-                onSelected = onUserSelected,
-                enabled = false,
-                itemContent = itemContent,
-                interactive = false,
-            )
+        Row(Modifier.fillMaxSize().clip(ConvexCapsule).padding(vertical = 2.dp)) {
+            SegmentedTabContent(items, selectedIndex, onUserSelected, enabled, itemContent, pressedIndex = pressedIndex)
         }
-
-        // 3. The only drag surface. It sits over the selected cell, samples layer 2 and
-        // becomes larger only while pressed; unselected cells remain tappable through layer 2.
-        if (selectedIndex >= 0) Box(
-            Modifier
-                .align(AbsoluteAlignment.TopLeft)
-                .graphicsLayer {
-                    val visualIndex = if (isLtr) animation.value else items.lastIndex - animation.value
-                    translationX = 2.dp.toPx() + visualIndex * tabWidthPx
-                    translationY = 2.dp.toPx()
-                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
+        if (useGlass) {
+            Row(
+                Modifier.align(Alignment.Center).fillMaxWidth().height(height)
+                    .clearAndSetSemantics { }.alpha(0f).layerBackdrop(tabsBackdrop)
+                    .padding(vertical = 2.dp),
+            ) {
+                SegmentedTabContent(items, selectedIndex, onUserSelected, enabled = false, itemContent, interactive = false)
+            }
+        }
+        PlaceControlLens(lensOverlay, active = { useGlass }, visible = useGlass && selectedIndex >= 0) {
+            Box(Modifier.align(AbsoluteAlignment.TopLeft).then(indicatorPosition).clearAndSetSemantics { }) {
+                Box(
+                    Modifier.fillMaxSize()
+                        .nativeControlLensGeometry(NativeControlLensStyle.SegmentedIndicator, { motion.pressProgress })
+                        .drawPlainBackdrop(
+                            backdrop = indicatorBackdrop,
+                            shape = { Capsule() },
+                            effects = {
+                                nativeControlLens(
+                                    style = NativeControlLensStyle.SegmentedIndicator,
+                                    liftProgress = motion.pressProgress,
+                                    isDark = !isLight,
+                                    liftedContent = tabsBackdrop,
+                                    restingColor = indicatorColor,
+                                )
+                            },
+                            layerBlock = {
+                                alpha = lensOpacity()
+                                scaleX = motion.scaleX
+                                scaleY = motion.scaleY
+                                translationX = if (isLtr) motion.flexOffsetPx else -motion.flexOffsetPx
+                            },
+                        ),
+                )
+            }
+        }
+        if (enabled) {
+            // Input stays stationary while the selection previews, stretches and settles.
+            val canTrackFrom: (Offset) -> Boolean = remember(motion) {
+                { indexAt(logicalX(it)) == currentSelectedIndex }
+            }
+            val onPressChange: (Offset?) -> Unit = remember(motion) {
+                { position ->
+                    pressedIndex = position?.let { indexAt(logicalX(it)) }
+                        ?.takeUnless { it == currentSelectedIndex } ?: -1
                 }
-                .then(if (enabled) animation.modifier else Modifier)
-                .height(indicatorHeight)
-                .clearAndSetSemantics { }
-                .layout { measurable, constraints ->
-                    val width = indicatorWidthPx.fastRoundToInt()
-                    val placeable = measurable.measure(
-                        constraints.copy(minWidth = width, maxWidth = width),
-                    )
-                    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-                },
-        ) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .nativeControlLensGeometry(
-                        NativeControlLensStyle.SegmentedIndicator,
-                        horizontalProgress = {
-                            if (appearance.usesRefraction) animation.pressProgress else 0f
-                        },
-                    )
-                    .then(indicatorGlassModifier),
-            )
+            }
+            Box(Modifier.fillMaxSize().then(motion.gestureModifier(
+                canTrackFrom = canTrackFrom,
+                onPressChange = onPressChange,
+            )))
         }
     }
 }
@@ -771,15 +557,22 @@ private fun <T> androidx.compose.foundation.layout.RowScope.SegmentedTabContent(
     enabled: Boolean,
     itemContent: (@Composable BoxScope.(value: T, selected: Boolean) -> Unit)?,
     interactive: Boolean = true,
+    pressedIndex: Int = -1,
 ) {
     val colors = LocalGlassColors.current
     items.forEachIndexed { index, (key, label) ->
         val isSelected = index == selectedIndex
+        val pressed = index == pressedIndex
+        val contentColor by animateColorAsState(
+            targetValue = if (pressed) colors.secondaryContent else colors.content,
+            animationSpec = tween(if (pressed) 60 else 140),
+            label = "Segment press color",
+        )
         Box(
             Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .clip(Capsule())
+                .clip(ConvexCapsule)
                 .then(if (interactive) Modifier.selectable(
                     selected = isSelected,
                     enabled = enabled,
@@ -794,12 +587,12 @@ private fun <T> androidx.compose.foundation.layout.RowScope.SegmentedTabContent(
             if (itemContent == null) Text(
                 label,
                 style = IosTypography.caption.copy(fontSize = 13.sp, lineHeight = 15.513672.sp),
-                color = colors.content,
+                color = contentColor,
                 fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1,
             ) else CompositionLocalProvider(
-                LocalContentColor provides colors.content,
-                LocalGlassContentColor provides colors.content,
+                LocalContentColor provides contentColor,
+                LocalGlassContentColor provides contentColor,
             ) {
                 Box(Modifier.clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
                     itemContent(key, isSelected)
@@ -808,3 +601,6 @@ private fun <T> androidx.compose.foundation.layout.RowScope.SegmentedTabContent(
         }
     }
 }
+
+// A plain fill in this shape needs no clip mask; Capsule() alone is non-convex to Skia.
+internal val ConvexCapsule = SkiaConvexShape(Capsule())

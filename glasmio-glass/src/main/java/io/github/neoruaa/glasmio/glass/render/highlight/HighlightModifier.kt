@@ -2,7 +2,6 @@ package io.github.neoruaa.glasmio.glass.render.highlight
 
 import android.os.Build
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.nativePaint
 
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
@@ -21,6 +20,7 @@ import io.github.neoruaa.glasmio.glass.LiquidContactShape
 import io.github.neoruaa.glasmio.glass.render.RuntimeShader
 import io.github.neoruaa.glasmio.glass.render.RuntimeShaderCacheImpl
 import io.github.neoruaa.glasmio.glass.render.asComposeShader
+import io.github.neoruaa.glasmio.glass.render.isRuntimeShaderSupported
 import io.github.neoruaa.glasmio.glass.render.internal.ShapeProvider
 
 internal data class HighlightElement(
@@ -75,7 +75,7 @@ internal class HighlightNode(
         }
         if (geometry != nextGeometry || style != nextStyle || shape is LiquidContactShape) {
             shader = with(nextStyle) { createShader(shape, cache) }
-            paint.shader = shader?.asComposeShader()
+            paint.shader = if (isRuntimeShaderSupported()) shader?.asComposeShader() else null
             geometry = nextGeometry
             style = nextStyle
             lastWidth = Float.NaN
@@ -86,15 +86,16 @@ internal class HighlightNode(
             shader!!.setFloatUniform("height", width)
             lastWidth = width
         }
-        paint.nativePaint.xfermode = null
+        paint.asFrameworkPaint().xfermode = null
         paint.blendMode = nextStyle.blendMode
         if (matrix != null && Build.VERSION.SDK_INT >= 36) {
             if (!drawContext.canvas.nativeCanvas.isHardwareAccelerated) return
             val blender = nativeBlender ?: NativeVibrantColorMatrixBlender().also { nativeBlender = it }
             blender.prepare(matrix)
-            paint.nativePaint.xfermode = blender.shader
+            paint.asFrameworkPaint().xfermode = blender.shader
         }
-        paint.alpha = (effect.alpha * nextStyle.color.alpha).coerceIn(0f, 1f)
+        val fallbackAlpha = if (shader == null && nativeStyle) 0.28f else nextStyle.color.alpha
+        paint.alpha = (effect.alpha * fallbackAlpha).coerceIn(0f, 1f)
         val canvas = drawContext.canvas
         canvas.save()
         try {
@@ -102,7 +103,7 @@ internal class HighlightNode(
             canvas.clipPath(path)
             if (shader == null) {
                 paint.color = nextStyle.color.copy(alpha = 1f)
-                paint.alpha = (effect.alpha * nextStyle.color.alpha).coerceIn(0f, 1f)
+                paint.alpha = (effect.alpha * fallbackAlpha).coerceIn(0f, 1f)
                 paint.style = PaintingStyle.Stroke
                 paint.strokeWidth = width * 2f
                 canvas.drawPath(path, paint)

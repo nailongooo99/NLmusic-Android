@@ -1,10 +1,12 @@
 package io.github.neoruaa.glasmio.ui
 
 import androidx.compose.runtime.MonotonicFrameClock
+import androidx.compose.ui.unit.Density
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -12,6 +14,20 @@ import org.junit.Test
 
 class SheetMotionTest {
     private val anchors = GlasmioSheetAnchors(hidden = 800f, large = 60f, medium = 400f)
+
+    @Test fun sheetCardArrangementOnlySpacesAdjacentGroups() {
+        val arrangement = SheetCardGroupArrangement
+        val density = Density(1.25f)
+        with(arrangement) {
+            val single = IntArray(1)
+            density.arrange(60, intArrayOf(60), single)
+            assertArrayEquals(intArrayOf(0), single)
+
+            val groups = IntArray(3)
+            density.arrange(230, intArrayOf(60, 80, 40), groups)
+            assertArrayEquals(intArrayOf(0, 85, 190), groups)
+        }
+    }
 
     @Test fun projectionUsesNativeMinimumSpeedAndPointUnits() {
         assertEquals(420f, IosSheetMotion.projectedOffset(420f, 249f), 0f)
@@ -158,6 +174,102 @@ class SheetMotionTest {
         assertTrue(hidden.visibleTop > layout.containerHeight)
     }
 
+    @Test fun mediumOvershootResizesTheViewportUntilADragTakesOver() = runBlocking(SheetFrameClock()) {
+        val layout = IosSheetLayout(375f, 800f, fullTop = 60f, safeBottom = 0f, density = 1f)
+        val medium = requireNotNull(anchors.medium)
+        val state = GlasmioSheetState(skipPartiallyExpanded = false, initialValue = GlasmioSheetValue.Large)
+        state.updateAnchors(anchors)
+        state.show()
+        val settling = launch(start = CoroutineStart.UNDISPATCHED) {
+            state.animateTo(GlasmioSheetValue.Medium, initialVelocity = 2000f)
+        }
+        while (settling.isActive && state.offset <= medium) yield()
+        assertTrue(state.offset > medium && state.settlingToMedium)
+        val frame = layout.frame(state.offset, medium, settlingToMedium = state.settlingToMedium)
+        assertEquals(layout.containerHeight - frame.bottomInset, frame.visibleTop + frame.visibleHeight, .001f)
+        assertTrue(frame.naturalHeight < layout.containerHeight - medium)
+        state.beginDrag()
+        settling.join()
+        assertFalse(state.settlingToMedium)
+    }
+
+    @Test fun tabletPageWidthAndBottomEdgeAgreeWithNativeLandscapeFrames() {
+        val layout = IosSheetLayout.page(
+            width = 2316f, height = 1512f, safeTop = 20f, safeLeft = 0f, safeBottom = 40f,
+            safeRight = 0f, keyboardBottom = 0f, density = 2f,
+            hasMultipleDetents = true, edgeAttachedInCompactHeight = false,
+        )
+        val anchors = layout.anchors(skipPartiallyExpanded = false)
+        val mediumTop = requireNotNull(anchors.medium)
+        val medium = layout.frame(mediumTop, mediumTop)
+        val large = layout.frame(anchors.large, mediumTop)
+        assertEquals(IosSheetPlacement.Floating, layout.placement)
+        assertEquals(111f, medium.visibleLeft / 2f, 0f)
+        assertEquals(936f, medium.visibleWidth / 2f, 0f)
+        assertEquals(354f, medium.visibleTop / 2f, 0f)
+        assertEquals(54f, large.visibleTop / 2f, 0f)
+        assertEquals(736f, (medium.visibleTop + medium.visibleHeight) / 2f, 0f)
+        assertEquals(736f, (large.visibleTop + large.visibleHeight) / 2f, 0f)
+        val overdrag = layout.frame(large.visibleTop - 15f, mediumTop)
+        assertEquals(large.visibleTop - 15f, overdrag.visibleTop, 0f)
+        assertEquals(large.visibleHeight, overdrag.visibleHeight, 0f)
+    }
+
+    @Test fun widthCanKeepAPortraitSheetAttachedAndShortWindowsRemoveMedium() {
+        fun layout(width: Float, height: Float, side: Float = 0f, edgeAttached: Boolean = false) =
+            IosSheetLayout.page(
+                width = width, height = height, safeTop = 0f, safeLeft = side, safeBottom = 20f,
+                safeRight = side, keyboardBottom = 0f, density = 1f,
+                hasMultipleDetents = true, edgeAttachedInCompactHeight = edgeAttached,
+            )
+        val narrow = layout(756f, 1158f)
+        assertEquals(IosSheetPlacement.Bottom, narrow.placement)
+        assertTrue(narrow.anchors(skipPartiallyExpanded = false).medium != null)
+        val phone = layout(844f, 390f, 47f)
+        assertEquals(IosSheetPlacement.FullScreen, phone.placement)
+        assertEquals(null, phone.anchors(skipPartiallyExpanded = false).medium)
+        assertEquals(844f, phone.naturalWidth, 0f)
+        val attached = layout(844f, 390f, 47f, edgeAttached = true)
+        assertEquals(IosSheetPlacement.CompactEdge, attached.placement)
+        assertEquals(750f, attached.naturalWidth, 0f)
+        assertEquals(47f, attached.naturalLeft, 0f)
+    }
+
+    @Test fun expandableSheetKeepsBothDetentsAnchoredWhenKeyboardInsetsChange() {
+        for (width in listOf(400f, 960f)) {
+            fun layout(keyboardBottom: Float) = IosSheetLayout.page(
+                width = width, height = 820f, safeTop = 48f, safeLeft = 0f, safeBottom = 24f,
+                safeRight = 0f, keyboardBottom = keyboardBottom, density = 1f,
+                hasMultipleDetents = true, edgeAttachedInCompactHeight = false,
+            )
+            val keyboardHidden = layout(0f)
+            val keyboardShown = layout(320f)
+            assertEquals(keyboardHidden, keyboardShown)
+            assertEquals(keyboardHidden.anchors(false), keyboardShown.anchors(false))
+        }
+    }
+
+    @Test fun fittedTabletSheetStaysCenteredWithAsymmetricInsetsAndLiftsAboveKeyboard() {
+        val density = 2.625f
+        val windowWidth = 2520f
+        val cutoutInset = 105f
+        val keyboardBottom = 520f
+        for ((safeLeft, safeRight) in listOf(0f to cutoutInset, cutoutInset to 0f)) {
+            val layout = IosSheetLayout.page(
+                width = windowWidth, height = 1680f, safeTop = 63f, safeLeft = safeLeft, safeBottom = 42f,
+                safeRight = safeRight, keyboardBottom = keyboardBottom, density = density,
+                hasMultipleDetents = false, edgeAttachedInCompactHeight = false,
+            )
+            val anchors = layout.anchors(skipPartiallyExpanded = true, fitContentHeight = 360f)
+            val sheet = layout.frame(anchors.large, anchors.large, fullHeightDetentAvailable = false)
+            assertEquals(IosSheetPlacement.Floating, layout.placement)
+            assertEquals(windowWidth / 2f, sheet.visibleLeft + sheet.visibleWidth / 2f, 0f)
+            assertEquals(cutoutInset + 25f * density, sheet.visibleLeft, 0f)
+            assertEquals(360f, sheet.visibleHeight, 0f)
+            assertEquals(1680f - keyboardBottom, sheet.visibleTop + sheet.visibleHeight, 0f)
+        }
+    }
+
     @Test fun fittedShortPanelKeepsItsFloatingFrameAndCompactHeightDropsMedium() {
         val layout = IosSheetLayout(1125f, 2436f, fullTop = 150f, safeBottom = 102f, density = 3f)
         val fitted = layout.anchors(skipPartiallyExpanded = true, fitContentHeight = 600f)
@@ -236,6 +348,30 @@ class SheetMotionTest {
         assertEquals(60f, state.offset, 0f)
     }
 
+    @Test fun reversingBelowMediumUsesTheSameResistanceAsAFittedSheet() = runBlocking(SheetFrameClock()) {
+        val state = GlasmioSheetState(skipPartiallyExpanded = false)
+        val medium = requireNotNull(anchors.medium)
+        val actionSheet = GlasmioSheetState()
+        state.updateAnchors(anchors, safeAreaTop = 50f)
+        actionSheet.updateAnchors(anchors.copy(large = medium, medium = null), safeAreaTop = 50f)
+        state.show()
+        actionSheet.show()
+
+        state.dragBy(70f)
+        state.dragBy(-130f, allowOverdrag = true, rubberBandAtRestingDetent = true)
+        actionSheet.dragBy(-60f)
+        assertEquals(actionSheet.offset, state.offset, 0f)
+        assertTrue(state.offset < medium)
+
+        state.endDrag(-1600f)
+        assertEquals(GlasmioSheetValue.Medium, state.currentValue)
+        assertEquals(medium, state.offset, 0f)
+        state.dragBy(-500f, allowOverdrag = false)
+        assertEquals(anchors.large, state.offset, 0f)
+        state.endDrag(0f)
+        assertEquals(GlasmioSheetValue.Large, state.currentValue)
+    }
+
     @Test fun releaseAtItsDestinationKeepsTheNativeOneMillisecondVelocityNudge() = runBlocking(SheetFrameClock()) {
         val state = GlasmioSheetState()
         state.updateAnchors(anchors, safeAreaTop = 50f)
@@ -246,6 +382,24 @@ class SheetMotionTest {
         release.join()
         assertEquals(60f, state.offset, 0f)
         assertEquals(GlasmioSheetValue.Large, state.currentValue)
+    }
+
+    @Test fun releaseStartsAtTheFirstSpringSampleForTheDisplay() = runBlocking(SheetFrameClock()) {
+        for (rate in listOf(60, 90, 120)) {
+            val state = GlasmioSheetState()
+            state.displayFrameNanos = 1_000_000_000L / rate
+            state.updateAnchors(anchors, safeAreaTop = 50f)
+            state.show()
+            state.beginDrag()
+            state.dragBy(120f)
+            val released = state.offset
+            val release = launch(start = CoroutineStart.UNDISPATCHED) { state.endDrag(-1200f) }
+            val spring = IosSheetMotion.springSpec(highSpeed = true)
+            assertEquals(spring.getValueFromNanos(state.displayFrameNanos, released, anchors.large, -1200f), state.offset, .01f)
+            assertEquals(spring.getVelocityFromNanos(state.displayFrameNanos, released, anchors.large, -1200f), state.velocity, .01f)
+            release.join()
+            assertEquals(GlasmioSheetValue.Large, state.currentValue)
+        }
     }
 
     @Test fun deniedDismissalRubberBandsThenReturnsToVisibleDetent() = runBlocking(SheetFrameClock()) {
@@ -260,6 +414,40 @@ class SheetMotionTest {
         state.hide()
         assertTrue(state.isVisible)
         assertEquals(GlasmioSheetValue.Medium, state.currentValue)
+    }
+
+    @Test fun keyboardDismissalRestoresOnlyItsOwnExpansion() = runBlocking(SheetFrameClock()) {
+        val state = GlasmioSheetState(skipPartiallyExpanded = false)
+        state.updateAnchors(anchors)
+        state.show()
+
+        state.expandForKeyboard()
+        assertEquals(GlasmioSheetValue.Large, state.currentValue)
+        assertEquals(GlasmioSheetValue.Medium, state.savedDetent)
+        state.beginDrag()
+        state.cancelDrag()
+        state.restoreAfterKeyboard()
+        assertEquals(GlasmioSheetValue.Medium, state.currentValue)
+
+        state.dragBy(-500f, allowOverdrag = false)
+        state.endDrag(0f)
+        state.expandForKeyboard()
+        state.restoreAfterKeyboard()
+        assertEquals(GlasmioSheetValue.Large, state.currentValue)
+        assertEquals(GlasmioSheetValue.Large, state.savedDetent)
+    }
+
+    @Test fun manualExpansionTakesOverAnInFlightKeyboardExpansion() = runBlocking(SheetFrameClock()) {
+        val state = GlasmioSheetState(skipPartiallyExpanded = false)
+        state.updateAnchors(anchors)
+        state.show()
+        val keyboardExpansion = launch(start = CoroutineStart.UNDISPATCHED) { state.expandForKeyboard() }
+        assertEquals(GlasmioSheetValue.Large, state.targetValue)
+
+        state.expand()
+        keyboardExpansion.join()
+        state.restoreAfterKeyboard()
+        assertEquals(GlasmioSheetValue.Large, state.currentValue)
     }
 
     @Test fun resizingReanchorsSettledAndAnimatingSheets() = runBlocking(SheetFrameClock()) {
@@ -281,6 +469,40 @@ class SheetMotionTest {
         assertEquals(GlasmioSheetValue.Large, state.currentValue)
         assertEquals(1f, state.progress, 0f)
         assertEquals(1f, state.presentationProgress, 0f)
+    }
+
+    @Test fun resizingRestoresTheRequestedMediumAfterItsTemporaryLargeFallback() = runBlocking(SheetFrameClock()) {
+        val confirmations = mutableListOf<GlasmioSheetValue>()
+        val state = GlasmioSheetState(skipPartiallyExpanded = false) {
+            confirmations.add(it)
+            true
+        }
+        val compact = GlasmioSheetAnchors(hidden = 400f, large = 40f)
+        state.updateAnchors(anchors)
+        val opening = launch(start = CoroutineStart.UNDISPATCHED) { state.show() }
+        state.updateAnchors(compact)
+        assertEquals(GlasmioSheetValue.Large, state.presentationDetent)
+        assertEquals(GlasmioSheetValue.Large, state.targetValue)
+        opening.join()
+        assertFalse(state.hasMediumDetent)
+        assertEquals(GlasmioSheetValue.Large, state.currentValue)
+        assertEquals(compact.large, state.offset, 0f)
+        assertEquals(listOf(GlasmioSheetValue.Medium), confirmations)
+
+        state.dragBy(16f)
+        state.cancelDrag()
+        state.updateAnchors(anchors)
+        assertTrue(state.hasMediumDetent)
+        assertEquals(GlasmioSheetValue.Medium, state.currentValue)
+        assertEquals(GlasmioSheetValue.Medium, state.targetValue)
+        assertEquals(requireNotNull(anchors.medium), state.offset, 0f)
+
+        state.updateAnchors(compact)
+        state.expand()
+        state.updateAnchors(anchors)
+        assertEquals(GlasmioSheetValue.Large, state.currentValue)
+        assertEquals(anchors.large, state.offset, 0f)
+        assertEquals(GlasmioSheetValue.Large, confirmations.last())
     }
 
     @Test fun resizingDuringOverdragKeepsTheNextFingerDeltaContinuous() = runBlocking(SheetFrameClock()) {

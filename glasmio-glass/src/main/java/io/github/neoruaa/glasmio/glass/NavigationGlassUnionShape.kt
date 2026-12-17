@@ -1,5 +1,6 @@
 package io.github.neoruaa.glasmio.glass
 
+import io.github.neoruaa.glasmio.glass.render.isRuntimeShaderSupported
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
@@ -42,10 +43,12 @@ class NavigationGlassUnionShape(
     private val packedBounds = FloatArray(16 * 4)
     private val packedRadii = FloatArray(16 * 2)
     private val opticalField = NativeGlassFilterField(NavigationGlassUnionFieldShader) { shader ->
-        shader.setFloatUniform("compoundElements", packedBounds)
-        shader.setFloatUniform("compoundRadii", packedRadii)
-        shader.setFloatUniform("compoundCount", elements.size.toFloat())
-        shader.setFloatUniform("compoundSmoothness", smoothness)
+        if (isRuntimeShaderSupported()) {
+            shader.setFloatUniform("compoundElements", packedBounds)
+            shader.setFloatUniform("compoundRadii", packedRadii)
+            shader.setFloatUniform("compoundCount", elements.size.toFloat())
+            shader.setFloatUniform("compoundSmoothness", smoothness)
+        }
     }
 
     init {
@@ -62,7 +65,29 @@ class NavigationGlassUnionShape(
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
         outline.createOutline(size, layoutDirection, density)
 
-    internal fun nativeField(): NativeGlassFilterField = opticalField
+    private var scaledFieldScale = 1f
+    private var scaledField: NativeGlassFilterField? = null
+
+    internal fun nativeField(samplingScale: Float = 1f): NativeGlassFilterField {
+        val s = samplingScale.coerceAtLeast(.0001f)
+        if (s == 1f) return opticalField
+        val existing = scaledField
+        if (existing != null && scaledFieldScale == s) return existing
+        val bounds = FloatArray(packedBounds.size) { packedBounds[it] * s }
+        val radii = FloatArray(packedRadii.size) { packedRadii[it] * s }
+        val scaledSmoothness = smoothness * s
+        return NativeGlassFilterField(NavigationGlassUnionFieldShader) { shader ->
+            if (isRuntimeShaderSupported()) {
+                shader.setFloatUniform("compoundElements", bounds)
+                shader.setFloatUniform("compoundRadii", radii)
+                shader.setFloatUniform("compoundCount", elements.size.toFloat())
+                shader.setFloatUniform("compoundSmoothness", scaledSmoothness)
+            }
+        }.also {
+            scaledFieldScale = s
+            scaledField = it
+        }
+    }
 
     /** CPU counterpart of the shader, including its unnormalized mixed normal. */
     internal fun field(x: Float, y: Float, output: FloatArray = FloatArray(3)): FloatArray {
@@ -97,12 +122,15 @@ uniform float compoundCount;
 uniform float compoundSmoothness;
 float3 navigationGlassShapeField(float2 point) {
     if (compoundCount < 0.5) return float3(100000.0, 0.0, -1.0);
-    float4 first = compoundElements[0];
-    float3 a = nativeGlassRoundedField(point - first.xy, first.zw, compoundRadii[0], 0.0);
-    for (int i = 1; i < 16; ++i) {
-        if (float(i) < compoundCount) {
-            float4 element = compoundElements[i];
-            float3 b = nativeGlassRoundedField(point - element.xy, element.zw, compoundRadii[i], 0.0);
+    float3 a = float3(100000.0, 0.0, -1.0);
+    // Single SDF call site with dynamic early exit keeps the driver from unrolling 16 supercircle copies.
+    for (int i = 0; i < 16; ++i) {
+        if (float(i) >= compoundCount) break;
+        float4 element = compoundElements[i];
+        float3 b = nativeGlassRoundedField(point - element.xy, element.zw, compoundRadii[i], 0.0);
+        if (i == 0) {
+            a = b;
+        } else {
             float radius = compoundSmoothness * clamp(0.5 - 0.5 * dot(a.yz, b.yz), 0.0, 1.0);
             float h = radius <= 0.000001 ? (a.x < b.x ? 1.0 : 0.0)
                 : clamp(0.5 + 0.5 * (b.x - a.x) / radius, 0.0, 1.0);

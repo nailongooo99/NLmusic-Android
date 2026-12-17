@@ -6,6 +6,7 @@ import android.graphics.Paint
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.RuntimeShader
+import io.github.neoruaa.glasmio.glass.render.isRuntimeShaderSupported
 import android.graphics.Shader
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
@@ -16,7 +17,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.nativePaint
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
@@ -79,7 +79,7 @@ internal class InnerShadowNode(
         val nextKey = Geometry(shape, size, layoutDirection, density, fontScale)
         val nativeDefault = effect.radius == InnerShadow.Default.radius && effect.offset == InnerShadow.Default.offset &&
             effect.color == InnerShadow.Default.color && effect.blendMode == InnerShadow.Default.blendMode
-        if (nativeDefault) {
+        if (isRuntimeShaderSupported() && nativeDefault) {
             if (nextKey != pathKey) {
                 updatePath()
                 pathKey = nextKey
@@ -138,11 +138,11 @@ internal class InnerShadowNode(
         }
         val nextTint = effect.color.copy(alpha = 1f).toArgb()
         if (tint != nextTint) {
-            compositingPaint.nativePaint.colorFilter = BlendModeColorFilter(nextTint, android.graphics.BlendMode.SRC_IN)
+            compositingPaint.asFrameworkPaint().colorFilter = BlendModeColorFilter(nextTint, android.graphics.BlendMode.SRC_IN)
             tint = nextTint
         }
         compositingPaint.blendMode = effect.blendMode
-        mask.setUseCompositingLayer(true, compositingPaint.nativePaint)
+        mask.setUseCompositingLayer(true, compositingPaint.asFrameworkPaint())
         mask.alpha = (effect.alpha * effect.color.alpha).coerceIn(0f, 1f)
         val save = canvas.save()
         try {

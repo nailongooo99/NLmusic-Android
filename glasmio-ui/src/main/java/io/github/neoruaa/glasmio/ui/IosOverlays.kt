@@ -22,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -29,9 +30,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.glass.render.Backdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCombinedBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import com.kyant.capsule.ContinuousRoundedRectangle
 import com.kyant.shapes.Capsule
@@ -68,22 +74,85 @@ fun GlasmioSheetSurface(
     glassFraction: Float = 1f,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    if (currentSheetLensHost() != null) {
+        GlasmioSheetSurface(
+            modifier = modifier,
+            backdrop = backdrop,
+            shapeProvider = { shape },
+            interactiveHighlight = interactiveHighlight,
+            applyDragScale = applyDragScale,
+            interactive = interactive,
+            glassFraction = glassFraction,
+            content = content,
+        )
+        return
+    }
+    val view = LocalView.current
+    val lensHost = remember(view) { ControlLensOverlayHost(view) }
+    Box(modifier, propagateMinConstraints = true) {
+        CompositionLocalProvider(LocalSheetLensHost provides lensHost) {
+            GlasmioSheetSurface(
+                backdrop = backdrop,
+                shapeProvider = { shape },
+                interactiveHighlight = interactiveHighlight,
+                applyDragScale = applyDragScale,
+                interactive = interactive,
+                glassFraction = glassFraction,
+                content = content,
+            )
+        }
+        with(lensHost) { Render() }
+    }
+}
+
+@Composable
+internal fun GlasmioSheetSurface(
+    modifier: Modifier = Modifier,
+    backdrop: Backdrop = LocalBlurBackdrop.current,
+    shapeProvider: () -> Shape,
+    interactiveHighlight: InteractiveHighlight? = null,
+    applyDragScale: Boolean = true,
+    interactive: Boolean = true,
+    glassFraction: Float = 1f,
+    glassFractionProvider: (() -> Float)? = null,
+    paintsTableBackground: Boolean = false,
+    content: @Composable BoxScope.() -> Unit,
+) {
     val materialContext = rememberGlassMaterialContext(inheritLuminance = false)
     val colors = materialContext.colors
     val appearance = LocalGlassAppearance.current
+    val opaqueSheet by remember(glassFractionProvider, glassFraction, appearance.usesBackdrop) {
+        derivedStateOf {
+            !appearance.usesBackdrop || (glassFractionProvider?.invoke() ?: glassFraction) <= 0.001f
+        }
+    }
     val inheritedMaterial = LocalIosSheetMaterialContext.current
         ?: IosSheetMaterialContext(
-            colors.isDark, if (glassFraction >= 0.5f) 1f else 0f,
+            colors.isDark,
+            (glassFractionProvider?.invoke() ?: glassFraction).coerceIn(0f, 1f),
             LocalGlasmioSheetGroupedListStyle.current,
         )
-    val resolvedMaterial = if (materialContext.adaptive) inheritedMaterial.copy(isDark = materialContext.isDark) else inheritedMaterial
-    val contentMaterial = if (appearance.usesBackdrop) resolvedMaterial else resolvedMaterial.opaque()
+    val resolvedDark = if (materialContext.adaptive) materialContext.isDark else inheritedMaterial.isDark
+    val contentMaterial = remember(inheritedMaterial, resolvedDark, appearance.usesBackdrop) {
+        val resolved = if (inheritedMaterial.isDark == resolvedDark) inheritedMaterial
+            else inheritedMaterial.copy(isDark = resolvedDark)
+        if (appearance.usesBackdrop) resolved else resolved.opaque()
+    }
     val semanticDefaults = defaultGlassColors(materialContext.isDark, colors.accent)
     val secondaryContent = if (colors.secondaryContent == semanticDefaults.secondaryContent)
         contentMaterial.secondaryLabelColor else colors.secondaryContent
     val materialBackdrop = rememberLayerBackdrop()
-    val glass = glassFraction.coerceIn(0f, 1f)
-    val systemBackground = if (materialContext.isDark) Color(0xFF1C1C1E) else Color.White
+    val staticGlass = glassFraction.coerceIn(0f, 1f)
+    val usesLightSurfaceFill = !materialContext.isDark && !paintsTableBackground
+    val systemBackground = when {
+        materialContext.isDark -> Color(0xFF1C1C1E)
+        usesLightSurfaceFill -> lightSheetTableFill(0f)
+        else -> Color.White
+    }
+    val solidBackdrop = rememberControlLensColorBackdrop(systemBackground)
+    val exportsMaterial = contentMaterial.hasVibrancy && !opaqueSheet
+    // Provide a Sheet-colored sample beyond the material's rounded outline as lenses lift past it.
+    val lensBackdrop = if (exportsMaterial) rememberCombinedBackdrop(solidBackdrop, materialBackdrop) else solidBackdrop
     val innerShadows = rememberNavigationInnerShadows(true)
     val animationScope = rememberCoroutineScope()
     val activeInteractiveHighlight = interactiveHighlight ?: remember(animationScope) {
@@ -105,34 +174,51 @@ fun GlasmioSheetSurface(
     // Modal sheet surfaces render in a separate dialog window; the shared backdrop
     // lives in the app window, so sample it with window-space coordinates. The library's
     // localPositionOf mapping cannot cross compose owners and silently sampled nothing.
+    val sheetRaster = if (appearance.usesBackdrop && backdrop is LayerBackdrop) rememberGraphicsLayer() else null
     val backdropRenderer = if (appearance.usesBackdrop) {
-        rememberCrossWindowBackdrop(backdrop)
+        if (backdrop is LayerBackdrop && sheetRaster != null) {
+            remember(backdrop, sheetRaster) { CrossWindowBackdrop(backdrop, sheetRaster, renderScale = 0.5f) }
+        } else {
+            rememberCrossWindowBackdrop(backdrop)
+        }
     } else {
         emptyBackdrop()
+    }
+    val liveOverlayColor: (() -> Color)? = remember(glassFractionProvider, appearance.usesBackdrop, systemBackground, usesLightSurfaceFill) {
+        if (appearance.usesBackdrop && glassFractionProvider != null) {
+            {
+                val g = glassFractionProvider().coerceIn(0f, 1f)
+                if (usesLightSurfaceFill) lightSheetTableFill(g) else systemBackground.copy(alpha = 1f - g)
+            }
+        } else null
     }
     Box(
         modifier
             .fillMaxWidth()
+            .clearLensBackground()
                 .navigationGlassBackground(
                     backdrop = backdropRenderer,
-                    shape = { shape },
-                    containerColor = if (appearance.reduceTransparency) systemBackground else colors.container,
+                    shape = shapeProvider,
+                    containerColor = if (appearance.reduceTransparency || opaqueSheet) systemBackground else colors.container,
+                    containerAlphaMultiplier = if (opaqueSheet) 1f else 1.25f,
                     navigationMaterial = true,
                     innerShadows = innerShadows,
                     isDark = colors.isDark,
                     materialContext = materialContext,
                     appearance = appearance,
                     material = NavigationGlassMaterial.RegularLarge,
-                    exportedBackdrop = materialBackdrop,
+                    sampleBackdrop = !opaqueSheet,
+                    exportedBackdrop = if (exportsMaterial) materialBackdrop else null,
                     pressProgressState = pressProgress,
-                    highlightAlphaMultiplier = glass,
-                    innerShadowAlpha = glass,
-                    materialPaintAlpha = glass,
-                    backgroundOverlay = {
-                        if (appearance.usesBackdrop && glass < 1f) {
-                            drawRect(systemBackground.copy(alpha = 1f - glass))
-                        }
-                    },
+                    highlightAlphaMultiplier = if (opaqueSheet) 0f else staticGlass,
+                    innerShadowAlpha = if (opaqueSheet) 0f else staticGlass,
+                    materialPaintAlpha = if (opaqueSheet) 0f else staticGlass,
+                    overlayColor = if (appearance.usesBackdrop && !opaqueSheet && glassFractionProvider == null) {
+                        if (usesLightSurfaceFill) lightSheetTableFill(staticGlass)
+                        else systemBackground.copy(alpha = 1f - staticGlass)
+                    } else Color.Transparent,
+                    glassFractionProvider = if (!opaqueSheet) glassFractionProvider else null,
+                    overlayColorProvider = if (!opaqueSheet) liveOverlayColor else null,
                     layerBlock = sheetLayerBlock,
                 )
                 .then(if (interactive) activeInteractiveHighlight.modifier else Modifier)
@@ -143,6 +229,10 @@ fun GlasmioSheetSurface(
                         LocalGroupedListBackgroundAlpha provides SheetGroupedListBackgroundAlpha,
                         LocalIosSheetMaterialContext provides contentMaterial,
                         LocalIosSheetBackdrop provides materialBackdrop,
+                        LocalControlLensBackdrop provides lensBackdrop,
+                        LocalBottomControlContact provides null,
+                        LocalIosToolbarActionGroup provides null,
+                        LocalToolbarActionSeparation provides null,
                         LocalGlassColors provides colors.copy(
                             groupedBackground = contentMaterial.tableColor,
                             elevatedBackground = contentMaterial.cellColor,

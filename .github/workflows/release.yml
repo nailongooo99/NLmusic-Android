@@ -1,0 +1,94 @@
+name: Nailong Music Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nailong-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    uses: ./.github/workflows/build.yml
+
+  apk:
+    needs: verify
+    runs-on: ubuntu-latest
+    # Allow the cold native build, lint and R8 Full optimization to finish.
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 15859902
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          # 不缓存使用私钥与密码的发行构建。
+          cache-disabled: true
+      - name: Install pinned Android SDK and native toolchain
+        run: sdkmanager 'platforms;android-37.1' 'build-tools;36.0.0' 'ndk;30.0.16248370' 'cmake;3.22.1'
+      - name: Verify MaterialKolor Release binary classpath
+        run: bash ./gradlew :app:verifyMaterialKolorReleaseClasspath --console=plain --no-configuration-cache
+      - name: Build and verify signed R8 Full Release APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_SIGNING_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+          # Optional operator-issued credential explicitly authorized for APK distribution.
+          # Never use a private service secret; BuildConfig is extractable from an APK.
+          NLMUSIC_SODAM_PUBLIC_CLIENT_TOKEN: ${{ secrets.NLMUSIC_SODAM_PUBLIC_CLIENT_TOKEN }}
+        run: bash scripts/build_signed_release.sh
+      - name: Upload verified APK and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: nailong-music-signed-release
+          path: build/github-release/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Archive R8 mapping privately
+        if: ${{ github.event.repository.private == true }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: nailong-music-r8-mapping
+          path: app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    # 分支手动运行仅上传 Artifact；推送版本标签后才发行。
+    if: ${{ github.ref_type == 'tag' }}
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: nailong-music-signed-release
+          path: release
+      - name: Publish GitHub Release for the existing tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        working-directory: release
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" "NailongMusic-${GITHUB_REF_NAME}.apk" SHA256SUMS.txt \
+            --verify-tag --generate-notes --title "NLmusic $GITHUB_REF_NAME"

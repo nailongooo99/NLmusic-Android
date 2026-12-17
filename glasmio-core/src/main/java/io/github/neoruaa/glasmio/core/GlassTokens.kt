@@ -1,5 +1,7 @@
 package io.github.neoruaa.glasmio.core
 
+import android.os.Build
+import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Composable
@@ -12,32 +14,46 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontFamily
 
+@ChecksSdkIntAtLeast(api = Build.VERSION_CODES.TIRAMISU)
+fun supportsLiquidGlassShaders(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
+const val DefaultGlassDiffusion: Float = 0.5f
+
+fun normalizeGlassDiffusion(value: Float): Float =
+    value.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: DefaultGlassDiffusion
+
 @Immutable
 data class GlassAppearance(
     val liquidGlassEnabled: Boolean = true,
     val reduceTransparency: Boolean = false,
     /** Resolve an individual glass surface from its sampled backdrop, with hysteresis. */
     val adaptiveColorScheme: Boolean = false,
-    /** App-controlled frosting intensity; 1f preserves the untouched upstream material. */
+    /** Normalized Clear-to-Tinted diffusion amount in 0f..1f (0.5f = native default). */
+    val glassDiffusion: Float = DefaultGlassDiffusion,
+    // NLmusic retains its existing material/debug preferences; upstream defaults remain unchanged.
     val blurMultiplier: Float = 1f,
     val chromaticAberration: Boolean = true,
     val dispersionMultiplier: Float = 1f,
     val refractionMultiplier: Float = 1f,
 ) {
     val usesRefraction: Boolean
-        get() = liquidGlassEnabled && !reduceTransparency
+        get() = liquidGlassEnabled && !reduceTransparency && supportsLiquidGlassShaders()
 
     val usesBackdrop: Boolean
         get() = !reduceTransparency
+
+    val resolvedGlassDiffusion: Float
+        get() = normalizeGlassDiffusion(glassDiffusion)
 }
 
 val LocalGlassAppearance = staticCompositionLocalOf { GlassAppearance() }
 
-/** Visual-only motion policy; app page lifecycle may suspend marquees without removing content. */
+/** Host page visibility gates decorative motion, not user interaction. */
 val LocalGlasmioMotionAllowed = compositionLocalOf { true }
 
 /** Shared outer edge for top-toolbar buttons and aligned page content. */
 val IosPageHorizontalPadding = 16.dp
+val IosCardGroupSpacing = 20.dp
 
 @Immutable
 data class GlassColors(
@@ -142,7 +158,7 @@ val LocalGlassColors = compositionLocalOf {
         container = Color.White,
         prominentContainer = Color(0xFFFF3B30).copy(alpha = 0.82f),
         subtleStroke = Color.White.copy(alpha = 0.55f),
-        groupedBackground = Color(0xFFF2F2F7),
+        groupedBackground = Color(0xFFF2F2F6),
         elevatedBackground = Color.White,
         separator = Color(0xFFE6E6E6),
         tertiaryContent = Color(0x4D3C3C43),
@@ -184,7 +200,7 @@ fun defaultGlassColors(
         } else {
             Color.White.copy(alpha = 0.64f)
         },
-        groupedBackground = if (isDark) Color.Black else Color(0xFFF2F2F7),
+        groupedBackground = if (isDark) Color.Black else Color(0xFFF2F2F6),
         elevatedBackground = if (isDark) Color(0xFF1C1C1E) else Color.White,
         separator = if (isDark) Color(0x2BFFFFFF) else Color(0xFFE6E6E6),
         tertiaryContent = if (isDark) Color(0x4DEBEBF5) else Color(0x4D3C3C43),

@@ -3,14 +3,9 @@ package io.github.neoruaa.glasmio.preference
 import io.github.neoruaa.glasmio.ui.*
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectable
@@ -22,15 +17,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.icons.SfIcon
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import kotlin.enums.enumEntries
+
 @Composable
 fun GlasmioPreferenceEntry(
     modifier: Modifier = Modifier,
@@ -45,60 +42,37 @@ fun GlasmioPreferenceEntry(
 ) {
     val colors = LocalGlassColors.current
     val minimumHeight = if (description != null || content != null) 68.dp else 52.dp
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    GlasmioOptionRow(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(
-                enabled = isEnabled && onClick != null,
-                onClick = onClick ?: {}
-            )
-            .padding(horizontal = 16.dp)
-    ) {
-        if (icon != null) {
-            Box(
-                modifier = Modifier.alpha(if (isEnabled) 1f else 0.5f).padding(horizontal = 4.dp)
-            ) {
-                icon()
+            .then(if (onClick == null) Modifier else Modifier.clickable(enabled = isEnabled, onClick = onClick)),
+        bodySizing = Modifier.heightIn(min = minimumHeight),
+        contentAlpha = if (isEnabled) 1f else 0.5f,
+        showTopSeparator = showTopSeparator,
+        icon = icon,
+        bodyVerticalPadding = 12.dp,
+        labels = {
+            ProvideTextStyle(IosTypography.body) {
+                title()
             }
 
-            Spacer(Modifier.width(12.dp))
-        }
-
-        Row(
-            modifier = Modifier.weight(1f)
-                .heightIn(min = minimumHeight)
-                .glasmioGroupedListSeparator(colors.separator, visible = showTopSeparator)
-                .alpha(if (isEnabled) 1f else 0.5f)
-                .padding(vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                verticalArrangement = Arrangement.Center,
-                modifier = Modifier.weight(1f),
-            ) {
-                ProvideTextStyle(IosTypography.body) {
-                    title()
-                }
-
-                if (description != null) {
-                    Text(
-                        text = description,
-                        style = IosTypography.subheadline,
-                        color = colors.secondaryContent
-                    )
-                }
-
-                content?.invoke()
+            if (description != null) {
+                Text(
+                    text = description,
+                    style = IosTypography.subheadline,
+                    color = colors.secondaryContent,
+                )
             }
 
+            content?.invoke()
+        },
+        trailing = {
             if (trailingContent != null) {
                 Spacer(Modifier.width(12.dp))
-
                 trailingContent()
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -173,7 +147,7 @@ inline fun <reified T : Enum<T>> GlasmioEnumListPreference(
         title = title,
         icon = icon,
         selectedValue = selectedValue,
-        values = enumValues<T>().toList(),
+        values = enumEntries<T>(),
         valueText = valueText,
         onValueSelected = onValueSelected,
         isEnabled = isEnabled,
@@ -181,6 +155,27 @@ inline fun <reified T : Enum<T>> GlasmioEnumListPreference(
     )
 }
 
+@Composable
+@Deprecated("Use the switch preference overload with row interaction options.", level = DeprecationLevel.HIDDEN)
+fun GlasmioSwitchPreference(
+    modifier: Modifier = Modifier,
+    title: @Composable () -> Unit,
+    description: String? = null,
+    icon: (@Composable () -> Unit)? = null,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    isEnabled: Boolean = true,
+    showTopSeparator: Boolean = true,
+) = GlasmioSwitchPreference(
+    modifier, title, description, icon, checked, onCheckedChange, isEnabled, showTopSeparator,
+    rowClickable = false,
+)
+
+/**
+ * By default, the trailing switch handles interaction on its own.
+ * Set [rowClickable] to enable whole-row toggling with the standard press feedback.
+ * [switchContentDescription] labels the switch for accessibility.
+ */
 @Composable
 fun GlasmioSwitchPreference(
     modifier: Modifier = Modifier,
@@ -191,6 +186,8 @@ fun GlasmioSwitchPreference(
     onCheckedChange: (Boolean) -> Unit,
     isEnabled: Boolean = true,
     showTopSeparator: Boolean = true,
+    rowClickable: Boolean = false,
+    switchContentDescription: String? = null,
 ) {
     GlasmioPreferenceEntry(
         modifier = modifier,
@@ -202,9 +199,11 @@ fun GlasmioSwitchPreference(
                 checked = checked,
                 onCheckedChange = onCheckedChange,
                 enabled = isEnabled,
+                modifier = if (switchContentDescription == null) Modifier
+                else Modifier.semantics { contentDescription = switchContentDescription },
             )
         },
-        onClick = { onCheckedChange(!checked) },
+        onClick = if (rowClickable) ({ onCheckedChange(!checked) }) else null,
         isEnabled = isEnabled,
         showTopSeparator = showTopSeparator,
     )
@@ -255,5 +254,5 @@ fun GlasmioPreferenceGroupTitle(
     title: String,
     modifier: Modifier = Modifier,
 ) {
-    GlasmioSectionTitle(title, modifier)
+    GlasmioCardTitle(title, modifier)
 }

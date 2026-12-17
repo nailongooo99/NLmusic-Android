@@ -1,9 +1,5 @@
 package io.github.neoruaa.glasmio.ui
 
-import io.github.neoruaa.glasmio.core.*
-import io.github.neoruaa.glasmio.glass.*
-import io.github.neoruaa.glasmio.icons.*
-
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -23,15 +19,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,8 +43,18 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import io.github.neoruaa.glasmio.glass.render.Backdrop
 import com.kyant.shapes.Capsule
+import io.github.neoruaa.glasmio.core.IosTypography
+import io.github.neoruaa.glasmio.core.LocalGlassColors
+import io.github.neoruaa.glasmio.core.LocalGlassDimensions
+import io.github.neoruaa.glasmio.core.segmentedControlBackground
+import io.github.neoruaa.glasmio.glass.GlassSurface
+import io.github.neoruaa.glasmio.glass.GlassSurfaceStyle
+import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
+import io.github.neoruaa.glasmio.glass.render.Backdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.icons.SfIcon
 
 private const val GlassSearchTransitionMillis = 300
 
@@ -69,22 +76,29 @@ fun GlasmioSearchBar(
     onSearch: (String) -> Unit = {},
     backdrop: Backdrop = LocalGlassBackdrop.current,
     style: GlassSurfaceStyle = GlassSurfaceStyle.Navigation,
-    controlHeight: Dp = LocalGlassDimensions.current.controlHeight,
-    searchIconSize: Dp = 22.dp,
+    controlHeight: Dp = LocalGlassDimensions.current.iconButtonSize,
+    searchIconSize: Dp = 16.dp,
     focusRequester: FocusRequester = remember { FocusRequester() },
     enabled: Boolean = true,
 ) {
     val colors = LocalGlassColors.current
     val focusManager = LocalFocusManager.current
+    val isActive = active && enabled
     var hasFocus by remember { mutableStateOf(false) }
     val transitionProgress by animateFloatAsState(
-        targetValue = if (active && enabled) 1f else 0f,
-        animationSpec = tween(GlassSearchTransitionMillis, easing = FastOutSlowInEasing),
+        targetValue = if (isActive) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = GlassSearchTransitionMillis,
+            easing = FastOutSlowInEasing,
+        ),
         label = "glassSearchMaterial",
     )
+    val showGlass by remember { derivedStateOf { transitionProgress > 0f } }
 
     Row(
-        modifier = modifier.height(controlHeight).graphicsLayer { alpha = if (enabled) 1f else 0.45f },
+        modifier = modifier
+            .height(controlHeight)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.45f },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -100,25 +114,34 @@ fun GlasmioSearchBar(
                     focusRequester.requestFocus()
                 },
         ) {
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .graphicsLayer { alpha = 1f - transitionProgress }
-                    .background(colors.segmentedControlBackground, Capsule()),
-            )
-            if (transitionProgress > 0f) {
-                GlassSurface(
-                    modifier = Modifier
+            val fieldBackdrop = rememberLayerBackdrop()
+            Box(Modifier.matchParentSize().then(
+                if (hasFocus) Modifier.layerBackdrop(fieldBackdrop, reuseContent = true) else Modifier,
+            )) {
+                Box(
+                    Modifier
                         .matchParentSize()
-                        .graphicsLayer { alpha = transitionProgress },
-                    backdrop = backdrop,
-                    shape = Capsule(),
-                    style = style,
-                ) {}
+                        .graphicsLayer { alpha = 1f - transitionProgress }
+                        .background(colors.segmentedControlBackground, Capsule()),
+                )
+                if (showGlass) {
+                    GlassSurface(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer { alpha = transitionProgress },
+                        backdrop = backdrop,
+                        shape = Capsule(),
+                        style = style,
+                    ) {}
+                }
             }
+
             Row(
                 Modifier
                     .fillMaxSize()
+                    .controlLensBackground(Capsule()) { coordinates ->
+                        with(fieldBackdrop) { drawBackdrop(this@controlLensBackground, coordinates) }
+                    }
                     .padding(start = 11.dp, end = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -128,7 +151,7 @@ fun GlasmioSearchBar(
                     size = searchIconSize,
                     tint = colors.content,
                     weight = FontWeight.Medium,
-                    modifier = Modifier.width(26.dp)
+                    modifier = Modifier.width(searchIconSize + 4.dp),
                 )
                 Spacer(Modifier.width(4.dp))
                 GlasmioEditableTextField(
@@ -140,7 +163,9 @@ fun GlasmioSearchBar(
                         .focusRequester(focusRequester)
                         .onFocusChanged { state ->
                             hasFocus = state.isFocused
-                            if (enabled && state.isFocused && !active) onActiveChange(true)
+                            if (enabled && state.isFocused && !active) {
+                                onActiveChange(true)
+                            }
                         },
                     singleLine = true,
                     textStyle = IosTypography.body.copy(
@@ -149,11 +174,15 @@ fun GlasmioSearchBar(
                     ),
                     cursorBrush = SolidColor(colors.accent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { if (enabled) onSearch(query.text) }),
+                    keyboardActions = KeyboardActions(onSearch = {
+                        if (enabled) {
+                            onSearch(query.text)
+                        }
+                    }),
                     decorationBox = { innerTextField ->
                         Box(contentAlignment = Alignment.CenterStart) {
                             if (query.text.isEmpty()) {
-                                androidx.compose.material3.Text(
+                                Text(
                                     text = placeholder,
                                     style = IosTypography.body,
                                     color = colors.tertiaryContent,
@@ -168,7 +197,7 @@ fun GlasmioSearchBar(
         }
 
         AnimatedVisibility(
-            visible = active && enabled,
+            visible = isActive,
             enter = expandHorizontally(
                 animationSpec = tween(GlassSearchTransitionMillis, easing = FastOutSlowInEasing),
                 expandFrom = Alignment.End,
@@ -188,7 +217,7 @@ fun GlasmioSearchBar(
                 Spacer(Modifier.width(12.dp))
                 GlasmioIconButton(
                     onClick = onClose,
-                    modifier = Modifier.size(controlHeight),
+                    size = controlHeight,
                     backdrop = backdrop,
                     style = style,
                 ) {
@@ -205,8 +234,14 @@ fun GlasmioSearchBar(
     }
 
     LaunchedEffect(active, enabled) {
-        if (active && enabled) focusRequester.requestFocus()
-        else if (hasFocus) focusManager.clearFocus()
+        if (isActive) {
+            focusRequester.requestFocus()
+        } else if (hasFocus) {
+            focusManager.clearFocus()
+        }
     }
-    BackHandler(enabled = active && enabled, onBack = onClose)
+    BackHandler(
+        enabled = isActive,
+        onBack = onClose,
+    )
 }

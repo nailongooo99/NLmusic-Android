@@ -392,6 +392,7 @@ internal fun AppAlertDialog(
         customContent = body,
         onDismissRequest = if (properties.dismissOnBackPress || properties.dismissOnClickOutside) onDismissRequest else null,
         materialStroke = false,
+        materialBlur = false,
         renderInRootScaffold = true,
     ) {
         if (!sideActions && tapButtons.isNotEmpty()) {
@@ -859,12 +860,18 @@ internal fun AppSlider(
     onValueChangeFinished: (() -> Unit)? = null,
     onValueChangeCancelled: (() -> Unit)? = null,
 ) {
+    val validRange = valueRange.start.isFinite() && valueRange.endInclusive.isFinite() &&
+        (valueRange.endInclusive - valueRange.start).let { it.isFinite() && it > 0f }
+    val safeRange = if (validRange) valueRange else 0f..1f
+    val safeValue = if (value.isFinite()) value.coerceIn(safeRange) else safeRange.start
+    val interactive = enabled && validRange
     if (!LocalColorOsFluidStyle.current) {
-        GlasmioSlider(value, onValueChange, modifier, valueRange, enabled, backdrop,
-            onValueChangeFinished, onValueChangeCancelled)
+        GlasmioSlider(safeValue, onValueChange, modifier, safeRange, interactive, backdrop,
+            trackConfiguration = null, onValueChangeFinished = onValueChangeFinished,
+            onValueChangeCancelled = onValueChangeCancelled)
     } else {
-        COUISlider(value = value, onValueChange = onValueChange, modifier = modifier,
-            valueRange = valueRange, enabled = enabled, onValueChangeFinished = onValueChangeFinished,
+        COUISlider(value = safeValue, onValueChange = onValueChange, modifier = modifier,
+            valueRange = safeRange, enabled = interactive, onValueChangeFinished = onValueChangeFinished,
             height = 4.dp, material = LocalCouiBlurEnabled.current)
     }
 }

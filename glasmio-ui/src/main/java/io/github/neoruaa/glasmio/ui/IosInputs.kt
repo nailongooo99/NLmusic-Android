@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,8 +40,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.kyant.shapes.Capsule
 import kotlinx.coroutines.flow.first
 
 
@@ -94,8 +95,8 @@ fun GlasmioTextField(
         modifier
             .fillMaxWidth()
             .height(52.dp)
-            .glasmioGroupedListSeparator(colors.separator, horizontalInset = 16.dp)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 20.dp)
+            .glasmioGroupedListSeparator(colors.separator),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         GlasmioEditableTextField(
@@ -110,8 +111,16 @@ fun GlasmioTextField(
             keyboardOptions = keyboardOptions,
             keyboardActions = keyboardActions,
             decorationBox = { inner ->
-                if (value.text.isEmpty()) Text(placeholder, style = fieldTextStyle, color = colors.tertiaryContent)
-                inner()
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (value.text.isEmpty()) Text(
+                        placeholder,
+                        style = fieldTextStyle,
+                        color = colors.tertiaryContent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    inner()
+                }
             },
         )
         trailing?.let { trailingContent ->
@@ -139,10 +148,10 @@ fun GlasmioStepper(
     val colors = LocalGlassColors.current
     val fill = if (colors.isDark) Color.White.copy(alpha = 0.12f) else Color(0x14747480)
     Row(
-        modifier
+        Modifier.offset(x = if (LocalOptionTrailing.current) 2.dp else 0.dp).then(modifier)
             .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
             .height(32.dp)
-            .clip(Capsule())
+            .clip(ConvexCapsule)
             .background(fill)
             .drawWithContent {
                 drawContent()
@@ -162,7 +171,9 @@ fun GlasmioStepper(
                 .clickable(enabled = enabled && value > range.first, role = Role.Button) { onValueChange(value - 1) },
             contentAlignment = Alignment.Center,
         ) {
-            SfIcon("minus", null, size = 17.dp, tint = colors.content)
+            CompositionLocalProvider(LocalOptionTrailingIconInset provides 0.dp) {
+                SfIcon("minus", null, size = 17.dp, tint = colors.content)
+            }
         }
         Box(
             Modifier.size(width = 46.dp, height = 32.dp)
@@ -170,7 +181,9 @@ fun GlasmioStepper(
                 .clickable(enabled = enabled && value < range.last, role = Role.Button) { onValueChange(value + 1) },
             contentAlignment = Alignment.Center,
         ) {
-            SfIcon("plus", null, size = 17.dp, tint = colors.content)
+            CompositionLocalProvider(LocalOptionTrailingIconInset provides 0.dp) {
+                SfIcon("plus", null, size = 17.dp, tint = colors.content)
+            }
         }
     }
 }

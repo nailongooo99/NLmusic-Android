@@ -12,13 +12,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
@@ -156,7 +155,7 @@ fun GlasmioButton(
     }
     CompositionLocalProvider(LocalGlassColors provides buttonColors) {
         GlassSurface(
-            modifier = modifier.heightIn(min = height),
+            modifier = modifier.height(height),
             backdrop = backdrop,
             style = style,
             navigationSurfaceColor = navigationSurfaceColor.takeIf { enabled },
@@ -170,12 +169,12 @@ fun GlasmioButton(
             detailAction = enabled && detailAction,
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                modifier = Modifier.padding(horizontal = horizontalPadding),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ProvideTextStyle((explicitTextStyle ?: LocalTextStyle.current).copy(
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)) { content() }
+                if (explicitTextStyle != null) ProvideTextStyle(explicitTextStyle) { content() }
+                else content()
             }
         }
     }
@@ -199,7 +198,7 @@ fun GlasmioIconButton(
     onLongClick: (() -> Unit)? = null,
     detailAction: Boolean = false,
     size: Dp? = null,
-    shape: androidx.compose.ui.graphics.Shape = CircleShape,
+    shape: Shape = CircleShape,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val colors = LocalGlassColors.current
