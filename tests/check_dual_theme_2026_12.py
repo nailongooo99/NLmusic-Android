@@ -1,5 +1,6 @@
 """Offline source-contract checks; compilation and device tests remain separate."""
 from pathlib import Path
+import re
 
 root = Path(__file__).resolve().parents[1]
 read = lambda path: (root / path).read_text(encoding="utf-8")
@@ -16,6 +17,27 @@ opaque_guard = "if (!appearance.chromaticAberration && !appearance.usesBackdrop)
 # not merely that the preference or condition is mentioned somewhere.
 morph_flat = morph.partition(opaque_guard)[2].partition("val customOptics")[0]
 surface_flat = surface.partition(opaque_guard)[2].partition("val recipe = NavigationMaterialRecipe.resolve")[0]
+# AndroidX Compose 1.13 promotes these legacy platform Paint/Canvas APIs to errors.
+# Direct android.graphics.Paint/Canvas aliases remain legal; reject only old Compose APIs.
+android_sources = [
+    path for module in [root / "app", *root.glob("glasmio-*")]
+    for path in (module / "src").rglob("*")
+    if path.is_file() and path.suffix in (".kt", ".java")
+]
+obsolete_graphics = re.compile(
+    r"\basFrameworkPaint\s*\(|\bandroidx\.compose\.ui\.graphics\.(?:NativeCanvas|NativePaint)\b"
+)
+obsolete_graphics_files = [
+    str(path.relative_to(root)) for path in android_sources
+    if obsolete_graphics.search(path.read_text(encoding="utf-8"))
+]
+paint_sources = [
+    read(glass + name) for name in (
+        "NavigationDropShadow.kt",
+        "render/highlight/HighlightModifier.kt",
+        "render/shadow/InnerShadowModifier.kt",
+    )
+]
 checks = {
     "application identity, Android 13 and R8 Full": all(s in app for s in (
         'applicationId = "com.apple.android.music"', "minSdk = 33",
@@ -57,6 +79,11 @@ checks = {
         and "highlight = null, shadow = null" in surface_flat
         and "drawRect(containerColor.copy(alpha = 1f))" in surface_flat
         and "return navigationLensSourceDropShadow" in surface_flat),
+    "Compose 1.13 Android graphics APIs (no obsolete Paint/Canvas calls): " + str(obsolete_graphics_files):
+        bool(android_sources) and not obsolete_graphics_files and all(
+            "import androidx.compose.ui.graphics.nativePaint" in source
+            and source.count(".nativePaint") >= 3  # import plus the two migrated accesses
+            for source in paint_sources),
     "shared slider sanitizes invalid ranges and retains cancellation": all(s in widgets for s in (
         "valueRange.start.isFinite()", "valueRange.endInclusive.isFinite()", "safeValue",
         "enabled && validRange", "onValueChangeCancelled = onValueChangeCancelled")),

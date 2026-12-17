@@ -2,7 +2,21 @@
 
 基线：用户上传的 NLmusic-7.3.5-source-fixed.zip；参考：用户上传的最新版 Glasmio-main.zip（0.1.7）、coui-coui17.zip（2.3.0）。本次不提升应用 versionName/versionCode，不修改应用包名、最低系统要求、音乐来源、网络、账号、播放、歌词、存储或签名策略。构建仍沿用原项目的 GitHub Actions。
 
-## Actions #47 MaterialKolor 发布坐标修复（最新补丁）
+## Actions #48 Compose 1.13 原生 Paint API 迁移（最新补丁）
+
+用户上传的日志确认构建已进入 Debug 编译阶段，COUI/MaterialKolor 的 Release classpath 预检以及之前源码回归检查已通过；本次失败是 `glasmio-glass:compileDebugKotlin` 的 6 个 `DEPRECATION_ERROR`。AndroidX Compose 1.13 将旧的 `Paint.asFrameworkPaint()` 及 Compose NativePaint/NativeCanvas 类型别名提升为编译错误。上游推介的 Android 扩展属性是 `androidx.compose.ui.graphics.nativePaint`，直接返回 AndroidPaint 的现有原生 Paint 引用；无需创建 Paint、Bitmap 或额外渲染层。
+
+- NavigationDropShadow.kt：两处 RenderNode 合成绘制 Paint 访问。
+- render/highlight/HighlightModifier.kt：两处 Paint xfermode 访问。
+- render/shadow/InnerShadowModifier.kt：两处原生 colorFilter/RenderNode 合成 Paint 访问。
+
+六处均迁移为 `.nativePaint` 并导入对应扩展属性。原图层、混合方式、模糊、阴影参数、高亮着色器及现有 Paint 对象完全保留。全项目扫描 app 与六个 Glasmio 模块的 558 个 Kotlin/Java 源文件，无其他旧 API 调用或旧 Compose NativePaint/NativeCanvas 类型别名引用；新增源代码回归检查。Android 原生 android.graphics.Paint/Canvas 的本地别名是合法使用，未擅自修改。
+
+官方依据：[AndroidX 上游变更说明](https://android.googlesource.com/superprojects/androidx/+/d72e9e5a338fd154b4c4fdac6e1c94fd81a95e12)、[Paint API 原生扩展属性](https://developer.android.com/reference/kotlin/androidx/compose/ui/graphics/Paint)。未降低 Compose BOM，未使用 DEPRECATION_ERROR 压制，未更改 Gradle 依赖、COUI、R8、签名、业务代码或 Actions 工作流。
+
+本地测试记录见最新测试日志；Android 编译、R8 及真机性能仍须实际 CI/设备验证。
+
+## Actions #47 MaterialKolor 发布坐标修复（上一补丁）
 
 日志显示全部 COUI 组件已经解析到 2.3.0，但 MaterialKolor 解析图中只出现了 `material-color-utilities-jvm:6.1.0`，旧工程写的 `material-kolor-android:6.1.0` 没有成功解析。MaterialKolor 6.x 将旧单体拆分为 core 和各 UI 工具包适配器。Maven Central 已确认新版 [material-kolor-core-android:6.1.0](https://central.sonatype.com/artifact/com.materialkolor/material-kolor-core-android) 和 [material-color-utilities-jvm:6.1.0](https://central.sonatype.com/artifact/com.materialkolor/material-color-utilities-jvm)。根据 COUI 上传源码的依赖说明，保留同一 6.1.0 JVM 色彩引擎，并改为 Android Core 组件供既有歌词场景的 KTX 扩展使用。[上游扩展函数 API](https://docs.materialkolor.com/material-kolor-core/com.materialkolor.ktx/index.html) 确认了 blend、darken、lighten、toColor、toHct。
 

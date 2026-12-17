@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.nativePaint
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.invalidateDraw
@@ -132,7 +133,7 @@ class NavigationDropShadowRenderer(
         if (activeAlpha <= 0f) return
         val shadow = prepareShadowNode()
         if (shadow !== mask || !maskCompositingConfigured) {
-            shadow.setUseCompositingLayer(true, compositingPaint.asFrameworkPaint())
+            shadow.setUseCompositingLayer(true, compositingPaint.nativePaint)
             if (shadow === mask) maskCompositingConfigured = true
         }
         shadow.alpha = activeAlpha * alpha.coerceIn(0f, 1f)
@@ -164,7 +165,7 @@ class NavigationDropShadowRenderer(
         if (activeAlpha <= 0f) return
         val shadow = prepareShadowNode()
         if (shadow !== mask || !maskCompositingConfigured) {
-            shadow.setUseCompositingLayer(true, compositingPaint.asFrameworkPaint())
+            shadow.setUseCompositingLayer(true, compositingPaint.nativePaint)
             if (shadow === mask) maskCompositingConfigured = true
         }
         shadow.alpha = activeAlpha

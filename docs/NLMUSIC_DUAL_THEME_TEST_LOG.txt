@@ -1,3 +1,67 @@
+NLmusic UI 双主题 Actions #48 Compose Paint API 修复验证
+
+用户提供的 Actions #48 日志：之前的依赖/ABI 预检已通过；Debug 构建进入 glasmio-glass:compileDebugKotlin 后失败。
+根因：AndroidX Compose 1.13 对旧 Paint.asFrameworkPaint() 提升为 DEPRECATION_ERROR。
+依据 AndroidX 上游源代码及 API 说明，六次调用全部迁移为 Android Paint.nativePaint 属性。保留所修改三处文件其余渲染处理。
+全项目 558 个 Kotlin/Java 文件扫描无此旧调用及已弃用 Compose NativePaint/NativeCanvas 类型别名。没有修改 Compose BOM、依赖、应用业务、签名、R8、Actions 工作流。
+
+重跑 Build 工作流进入 Gradle 之前全部 29 组检查（JDK 21 编译器模块 + 工作区临时目录），29/29 通过。
+  0 node tests/check_user_api_bridge.js
+  0 node tests/check_lx_bridge_refresh.js
+  0 node tests/check_targeted_reliability.js
+  0 python3 -S tests/check_lx_playback_pipeline.py
+  0 python3 -S tests/check_targeted_update.py
+  0 python3 -S tests/check_runtime_diagnostics.py
+  0 python3 -S tests/check_source_refactor.py
+  0 python3 -S tests/check_release31_requested.py
+  0 python3 -S tests/check_actions14_candidate.py
+  0 node tests/check_song_recognition_wasm.js
+  0 python3 -S tests/check_actions15_candidate.py
+  0 python3 -S tests/check_bili_adaptive_integration.py
+  0 bash tests/check_release39_policies.sh
+  0 python3 -S tests/check_release37_requested_changes.py
+  0 bash tests/check_actions16_policies.sh
+  0 bash tests/check_actions17_policies.sh
+  0 python3 -S tests/check_actions17_candidate.py
+  0 bash tests/check_actions20_backup.sh
+  0 bash tests/check_actions22_targeted.sh
+  0 bash tests/check_actions24_targeted.sh
+  0 bash tests/check_actions25_targeted.sh
+  0 bash tests/check_immersive_player_unified.sh
+  0 python3 -S tests/check_github_release.py
+  0 bash tests/check_nlmusic_playback_clock.sh
+  0 bash tests/check_nlmusic_signer_policy.sh
+  0 bash tests/check_nlmusic_soda_sdk.sh
+  0 bash tests/check_release32_targeted.sh
+  0 bash tests/check_release33_targeted.sh
+  0 python3 -S tests/check_dual_theme_2026_12.py
+
+新双主题静态回归：
+PASS application identity, Android 13 and R8 Full
+PASS Glasmio 0.1.7 sources and SFCompose static catalog
+PASS COUI 2.3.0 and a single pinned MaterialKolor 6.1.0 engine
+PASS MaterialKolor preflight rejects unresolved and duplicate or missing binaries, tests KTX
+PASS COUI records once and uses native draw-time glow
+PASS popup and panel backdrop routed together
+PASS new diffusion mapping retains user-controlled effects
+PASS optics disabled: native sampling bypassed in both morph and lens
+PASS Compose 1.13 Android graphics APIs (no obsolete Paint/Canvas calls): []
+PASS shared slider sanitizes invalid ranges and retains cancellation
+PASS automated debug and device smoke compilation gate
+PASS fixed README prompt
+12 migration source contracts passed (not an Android build or FPS measurement)
+
+实际尝试：bash ./gradlew :glasmio-glass:compileDebugKotlin :app:assembleDebug :app:assembleDebugAndroidTest testDebugUnitTest :app:lintDebug --console=plain
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/041a0923e6d3/work/tmp
+Downloading https://services.gradle.org/distributions/gradle-9.6.0-bin.zip
+
+Exception in thread "main" java.net.SocketException: Network is unreachable
+	at java.base/sun.nio.ch.Net.connect0(Native Method)
+	at java.base/sun.nio.ch.Net.connect(Net.java:601)
+本地网络阻断 Gradle Wrapper 下载，修复后的 Kotlin/Android 编译、R8、Lint、设备测试仍需 GitHub Actions/真机验证。
+
+--- 上次交付历史测试记录 ---
+
 NLmusic UI 双主题 Actions #47 MaterialKolor 修复验证
 
 用户提供 CI 日志：COUI releaseCompileClasspath 正确解析至 2.3.0。
