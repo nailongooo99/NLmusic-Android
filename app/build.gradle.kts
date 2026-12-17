@@ -2,6 +2,7 @@ import java.io.File
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
 import org.gradle.api.artifacts.type.ArtifactTypeDefinition
 
 plugins {
@@ -144,11 +145,10 @@ dependencies {
     implementation("io.github.suqi8.coui.kmp:coui-blur-android:2.3.0")
     // Android-native tag writer, aligned with CurrentMusicX (LGPL-3.0 option).
     implementation("net.jthink:jaudiotagger:3.0.1")
-    // COUI 17 expects the 6.x DynamicScheme ABI. Keep the Compose extensions
-    // from the explicit Android artifact; use ONE shared pure JVM color engine.
-    // Do not allow the multiplatform metadata or Android engine to re-enter
-    // the dependency graph through COUI or MaterialKolor's transitive dependencies.
-    implementation("com.materialkolor:material-kolor-android:6.1.0") {
+    // MaterialKolor 6.x split the old monolithic material-kolor artifact.
+    // NLmusic only uses its Compose color/ HCT extensions, now in core-android.
+    // Both COUI 17 and the lyric palette must use ONE shared 6.x JVM color engine.
+    implementation("com.materialkolor:material-kolor-core-android:6.1.0") {
         version { strictly("6.1.0") }
     }
     implementation("com.materialkolor:material-color-utilities-jvm:6.1.0") {
@@ -174,9 +174,9 @@ configurations.configureEach {
         substitute(module("com.materialkolor:material-color-utilities-android"))
             .using(module("com.materialkolor:material-color-utilities-jvm:6.1.0"))
             .because("Avoid the Android engine AAR; use the pure JVM engine")
-        substitute(module("com.materialkolor:material-kolor"))
-            .using(module("com.materialkolor:material-kolor-android:6.1.0"))
-            .because("Use the explicit Android Compose extensions")
+        substitute(module("com.materialkolor:material-kolor-core"))
+            .using(module("com.materialkolor:material-kolor-core-android:6.1.0"))
+            .because("MaterialKolor 6.x Compose extensions are published in the core module")
     }
 }
 
@@ -240,12 +240,22 @@ val materialKolorPreflight = tasks.register("verifyMaterialKolorReleaseClasspath
             "com/materialkolor/scheme/SchemeVibrant.class",
         )
         val expectedModules = setOf(
-            "material-kolor-android",
+            "material-kolor-core-android",
             "material-color-utilities-jvm",
         )
         for (configurationName in listOf("releaseCompileClasspath", "releaseRuntimeClasspath")) {
             val configuration = configurations.getByName(configurationName)
-            val coui = configuration.incoming.resolutionResult.allComponents
+            val graph = configuration.incoming.resolutionResult
+            // ResolutionResult.allComponents contains only successfully selected modules.
+            // Report actual dependency failures before checking the expected module set.
+            val unresolved = graph.allDependencies.filterIsInstance<UnresolvedDependencyResult>()
+            check(unresolved.isEmpty()) {
+                "[$configurationName] Unresolved dependencies:\n" +
+                    unresolved.joinToString("\n") { dependency ->
+                        "${dependency.attempted.displayName}: ${dependency.failure.message}"
+                    }
+            }
+            val coui = graph.allComponents
                 .mapNotNull { it.id as? ModuleComponentIdentifier }
                 .filter { it.group == "io.github.suqi8.coui.kmp" }
             val expectedCoui = setOf("coui-ui-android", "coui-preference-android", "coui-icons-android", "coui-blur-android")
@@ -254,7 +264,7 @@ val materialKolorPreflight = tasks.register("verifyMaterialKolorReleaseClasspath
                 "[COUI] Unexpected resolved modules in $configurationName: $coui"
             }
             println("[COUI] $configurationName resolved: $coui")
-            val selected = configuration.incoming.resolutionResult.allComponents
+            val selected = graph.allComponents
                 .mapNotNull { it.id as? ModuleComponentIdentifier }
                 .filter { it.group == "com.materialkolor" }
             println("[MaterialKolor] $configurationName resolved: " +
@@ -288,9 +298,12 @@ val materialKolorPreflight = tasks.register("verifyMaterialKolorReleaseClasspath
                 }
                 val missing = required.filter { owners[it].isNullOrEmpty() }
                 val duplicates = owners.filterValues { it.size > 1 }
-                check(missing.isEmpty() && duplicates.isEmpty()) {
+                // The engine alone cannot satisfy lyric color extension imports.
+                // Check the core module actually contains the KTX package on both classpaths.
+                val hasColorExtensions = owners.keys.any { it.startsWith("com/materialkolor/ktx/") }
+                check(missing.isEmpty() && duplicates.isEmpty() && hasColorExtensions) {
                     "[MaterialKolor] $configurationName / $stage ABI verification failed. " +
-                        "Missing: $missing; duplicates: $duplicates"
+                        "Missing: $missing; duplicates: $duplicates; KTX extensions present: $hasColorExtensions"
                 }
                 required.forEach { println("[MaterialKolor] verified $it -> ${owners.getValue(it).single()}") }
             }

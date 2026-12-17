@@ -2,7 +2,15 @@
 
 基线：用户上传的 NLmusic-7.3.5-source-fixed.zip；参考：用户上传的最新版 Glasmio-main.zip（0.1.7）、coui-coui17.zip（2.3.0）。本次不提升应用 versionName/versionCode，不修改应用包名、最低系统要求、音乐来源、网络、账号、播放、歌词、存储或签名策略。构建仍沿用原项目的 GitHub Actions。
 
-## Actions #46 光学开关回归修复（本次补丁）
+## Actions #47 MaterialKolor 发布坐标修复（最新补丁）
+
+日志显示全部 COUI 组件已经解析到 2.3.0，但 MaterialKolor 解析图中只出现了 `material-color-utilities-jvm:6.1.0`，旧工程写的 `material-kolor-android:6.1.0` 没有成功解析。MaterialKolor 6.x 将旧单体拆分为 core 和各 UI 工具包适配器。Maven Central 已确认新版 [material-kolor-core-android:6.1.0](https://central.sonatype.com/artifact/com.materialkolor/material-kolor-core-android) 和 [material-color-utilities-jvm:6.1.0](https://central.sonatype.com/artifact/com.materialkolor/material-color-utilities-jvm)。根据 COUI 上传源码的依赖说明，保留同一 6.1.0 JVM 色彩引擎，并改为 Android Core 组件供既有歌词场景的 KTX 扩展使用。[上游扩展函数 API](https://docs.materialkolor.com/material-kolor-core/com.materialkolor.ktx/index.html) 确认了 blend、darken、lighten、toColor、toHct。
+
+修复范围：app/build.gradle.kts 的显式依赖、别名替换和 ABI 检查；MaterialKolorAbiTest 增加已有五种 KTX 扩展与 HCT 引擎的联合测试；双主题静态检查增加新依赖及验证路径约束。依然检查 Release 编译/运行两个 classpath，原始 archive 与 AGP 变换 class JAR 两阶段的引擎类、KTX 包和重复类；任何未解析依赖直接打印坐标和失败原因。没有删除校验任务，不降级 COUI、不跳过 R8、不改变歌词配色调用或其他生产源码、不修改 Actions 工作流。
+
+最新本地回归结果和 Gradle 验证限制见测试日志；实际 Release 二进制检查、Android APK 编译、R8 及 Android 单测仍需 GitHub Actions 执行。
+
+## Actions #46 光学开关回归修复（上一补丁）
 
 实际 Actions 日志中的失败项是 `check_actions24_targeted.py` 的 `optics switch controls effective enablement`。Glasmio 0.1.7 升级时遗漏了 NLmusic 原先在 `GlassSurface.kt`（导航透镜）和 `GlassMorphRenderer.kt`（形变渲染）里的不透明快速分支。已恢复这两条逻辑，关闭色散/光学效果并且无背景采样时，不再执行相应的玻璃光学渲染路径。旧 Actions24 断言保持原样，另在双主题源代码测试增加提前返回路径的回归约束。Glasmio/COUI 版本、应用业务代码、Gradle 与 Actions 配置没有因本补丁变化。
 

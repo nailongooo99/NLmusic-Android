@@ -1,5 +1,12 @@
 package com.apple.android.music
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import com.materialkolor.ktx.blend
+import com.materialkolor.ktx.darken
+import com.materialkolor.ktx.lighten
+import com.materialkolor.ktx.toColor
+import com.materialkolor.ktx.toHct
 import com.materialkolor.dynamiccolor.ColorSpec
 import com.materialkolor.hct.Hct
 import com.materialkolor.dynamiccolor.DynamicScheme
@@ -17,6 +24,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MaterialKolorAbiTest {
+    @Test
+    fun coreColorExtensionsWorkWithTheSameEngineAsCoui() {
+        // These are the five extensions already used by LyricVisualizer/RushPalette.
+        val seed = Color(0xFF6750A4)
+        val target = Color(0xFF256B58)
+        val hct = seed.toHct()
+        assertTrue(hct.tone in 0.0..100.0)
+        assertEquals(seed.toArgb(), hct.toColor().toArgb())
+        val paletteColor = Hct.from(hct.hue, hct.chroma, hct.tone).toColor()
+        val colors = listOf(paletteColor, seed.blend(target, 0.25f),
+            seed.darken(1.5f), seed.lighten(1.5f))
+        assertTrue(colors.all { (it.toArgb() ushr 24) == 255 })
+    }
+
     @Test
     fun couiColorEngineSupportsEveryPaletteInBothAppearanceModes() {
         val seed = Hct.fromInt(0xFF6750A4.toInt())

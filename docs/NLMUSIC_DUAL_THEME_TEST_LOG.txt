@@ -1,3 +1,67 @@
+NLmusic UI 双主题 Actions #47 MaterialKolor 修复验证
+
+用户提供 CI 日志：COUI releaseCompileClasspath 正确解析至 2.3.0。
+MaterialKolor 只解析到 material-color-utilities-jvm:6.1.0；旧的 material-kolor-android:6.1.0 未选中，严格校验失败。
+已在 Maven Central 确认 6.1.0 的新版 Android core AAR 与 JVM 引擎坐标（两个实际 POM 都公开）；核对上游 6.x 拆分说明和 KTX 函数 API。
+修复 app/build.gradle.kts：core-android 与 engine-jvm 均 pin 6.1.0；两种引擎别名统一 JVM；不解析依赖直接提示失败；新增 KTX 类检查，保留原有 Release 两个 classpath/两阶段类、重复类及 R8 强制依赖门槛。
+MaterialKolorAbiTest 新增联合 HCT/KTX 执行用例（需要 Gradle 单测，未在本地运行）。无生产 Kotlin/Java 文件、Glasmio 模块、Actions 工作流、R8/签名配置或业务逻辑变更。
+
+Build 工作流 Gradle 以前全部 29 组检查使用 JDK 21 模块 javac 转发入口和工作区临时目录重新执行：29/29 通过。
+  0 node tests/check_user_api_bridge.js
+  0 node tests/check_lx_bridge_refresh.js
+  0 node tests/check_targeted_reliability.js
+  0 python3 -S tests/check_lx_playback_pipeline.py
+  0 python3 -S tests/check_targeted_update.py
+  0 python3 -S tests/check_runtime_diagnostics.py
+  0 python3 -S tests/check_source_refactor.py
+  0 python3 -S tests/check_release31_requested.py
+  0 python3 -S tests/check_actions14_candidate.py
+  0 node tests/check_song_recognition_wasm.js
+  0 python3 -S tests/check_actions15_candidate.py
+  0 python3 -S tests/check_bili_adaptive_integration.py
+  0 bash tests/check_release39_policies.sh
+  0 python3 -S tests/check_release37_requested_changes.py
+  0 bash tests/check_actions16_policies.sh
+  0 bash tests/check_actions17_policies.sh
+  0 python3 -S tests/check_actions17_candidate.py
+  0 bash tests/check_actions20_backup.sh
+  0 bash tests/check_actions22_targeted.sh
+  0 bash tests/check_actions24_targeted.sh
+  0 bash tests/check_actions25_targeted.sh
+  0 bash tests/check_immersive_player_unified.sh
+  0 python3 -S tests/check_github_release.py
+  0 bash tests/check_nlmusic_playback_clock.sh
+  0 bash tests/check_nlmusic_signer_policy.sh
+  0 bash tests/check_nlmusic_soda_sdk.sh
+  0 bash tests/check_release32_targeted.sh
+  0 bash tests/check_release33_targeted.sh
+  0 python3 -S tests/check_dual_theme_2026_12.py
+
+新双主题静态回归：
+PASS application identity, Android 13 and R8 Full
+PASS Glasmio 0.1.7 sources and SFCompose static catalog
+PASS COUI 2.3.0 and a single pinned MaterialKolor 6.1.0 engine
+PASS MaterialKolor preflight rejects unresolved and duplicate or missing binaries, tests KTX
+PASS COUI records once and uses native draw-time glow
+PASS popup and panel backdrop routed together
+PASS new diffusion mapping retains user-controlled effects
+PASS optics disabled: native sampling bypassed in both morph and lens
+PASS shared slider sanitizes invalid ranges and retains cancellation
+PASS automated debug and device smoke compilation gate
+PASS fixed README prompt
+11 migration source contracts passed (not an Android build or FPS measurement)
+
+实际尝试原任务：bash ./gradlew :app:verifyMaterialKolorReleaseClasspath --console=plain --no-configuration-cache
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/041a0923e6d3/work/tmp
+Downloading https://services.gradle.org/distributions/gradle-9.6.0-bin.zip
+
+Exception in thread "main" java.net.SocketException: Network is unreachable
+	at java.base/sun.nio.ch.Net.connect0(Native Method)
+	at java.base/sun.nio.ch.Net.connect(Net.java:601)
+本地网络阻止 Gradle Wrapper 下载，所以尚未执行修复后的 Gradle 依赖图/实际 AAR 与 JAR 校验、新 Kotlin 单元测试、APK 编译/R8/真机。需在用户 GitHub Actions 环境执行。
+
+--- 上次交付历史测试记录 ---
+
 NLmusic UI 双主题 Actions #46 修复验证
 
 实际故障：tests/check_actions24_targeted.py 的 optics switch controls effective enablement。

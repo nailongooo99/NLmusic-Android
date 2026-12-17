@@ -29,8 +29,19 @@ checks = {
         f'io.github.suqi8.coui.kmp:coui-{name}-android:2.3.0' in app
         for name in ("ui", "preference", "icons", "blur"))
         and "material-color-utilities-jvm:6.1.0" in app
+        and "material-kolor-core-android:6.1.0" in app
+        and "com.materialkolor:material-kolor-android:6.1.0" not in app
+        and '"material-kolor-core-android",' in app
         and "com/materialkolor/dynamiccolor/DynamicScheme.class" in app
         and "coui.all { it.version == \"2.3.0\" }" in app,
+    "MaterialKolor preflight rejects unresolved and duplicate or missing binaries, tests KTX": all(
+        item in app for item in (
+            "filterIsInstance<UnresolvedDependencyResult>()", "check(unresolved.isEmpty())",
+            'for (configurationName in listOf("releaseCompileClasspath", "releaseRuntimeClasspath"))',
+            'for (transformed in listOf(false, true))', "missing.isEmpty() && duplicates.isEmpty() && hasColorExtensions",
+            'it.startsWith("com/materialkolor/ktx/")', "dependsOn(materialKolorPreflight)"))
+        and all(item in read("app/src/test/java/com/apple/android/music/MaterialKolorAbiTest.kt")
+                for item in ("seed.toHct()", "hct.toColor()", "seed.blend(", "seed.darken(", "seed.lighten(")),
     "COUI records once and uses native draw-time glow": "layerBackdrop(backdrop)" in ui
         and "layerBackdrop(backdrop).graphicsLayer()" not in ui
         and "scrollOffsetPx = { scroll.state.glowScrollOffsetPx }" in ui
