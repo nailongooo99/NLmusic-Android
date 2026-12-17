@@ -9,6 +9,13 @@ ui = read("app/src/main/java/com/apple/android/music/ColorOsUi.kt")
 widgets = read("app/src/main/java/com/apple/android/music/ColorOsWidgets.kt")
 main = read("app/src/main/java/com/apple/android/music/MainActivity.kt")
 flow = read(".github/workflows/build.yml")
+glass = "glasmio-glass/src/main/java/io/github/neoruaa/glasmio/glass/"
+morph, surface = read(glass + "GlassMorphRenderer.kt"), read(glass + "GlassSurface.kt")
+opaque_guard = "if (!appearance.chromaticAberration && !appearance.usesBackdrop) {"
+# Verify the compatibility escape paths execute before native material setup,
+# not merely that the preference or condition is mentioned somewhere.
+morph_flat = morph.partition(opaque_guard)[2].partition("val customOptics")[0]
+surface_flat = surface.partition(opaque_guard)[2].partition("val recipe = NavigationMaterialRecipe.resolve")[0]
 checks = {
     "application identity, Android 13 and R8 Full": all(s in app for s in (
         'applicationId = "com.apple.android.music"', "minSdk = 33",
@@ -31,6 +38,14 @@ checks = {
     "popup and panel backdrop routed together": ui.count("LocalPanelMaterialBlur provides popupBlur") >= 2,
     "new diffusion mapping retains user-controlled effects": all(s in main for s in (
         "glassDiffusion =", "glassClarityLevel", "glassChromaticAberration", "refractionMultiplier", "dispersionMultiplier")),
+    "optics disabled: native sampling bypassed in both morph and lens": (
+        "user.settings.glassChromaticAberration &&" in main
+        and opaque_guard in morph and opaque_guard in surface
+        and "return@with" in morph_flat and "drawRect(tint.copy(alpha = 1f)" in morph_flat
+        and "backdrop = emptyBackdrop()" in surface_flat and "effects = {}" in surface_flat
+        and "highlight = null, shadow = null" in surface_flat
+        and "drawRect(containerColor.copy(alpha = 1f))" in surface_flat
+        and "return navigationLensSourceDropShadow" in surface_flat),
     "shared slider sanitizes invalid ranges and retains cancellation": all(s in widgets for s in (
         "valueRange.start.isFinite()", "valueRange.endInclusive.isFinite()", "safeValue",
         "enabled && validRange", "onValueChangeCancelled = onValueChangeCancelled")),

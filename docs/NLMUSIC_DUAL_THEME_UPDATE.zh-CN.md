@@ -2,6 +2,12 @@
 
 基线：用户上传的 NLmusic-7.3.5-source-fixed.zip；参考：用户上传的最新版 Glasmio-main.zip（0.1.7）、coui-coui17.zip（2.3.0）。本次不提升应用 versionName/versionCode，不修改应用包名、最低系统要求、音乐来源、网络、账号、播放、歌词、存储或签名策略。构建仍沿用原项目的 GitHub Actions。
 
+## Actions #46 光学开关回归修复（本次补丁）
+
+实际 Actions 日志中的失败项是 `check_actions24_targeted.py` 的 `optics switch controls effective enablement`。Glasmio 0.1.7 升级时遗漏了 NLmusic 原先在 `GlassSurface.kt`（导航透镜）和 `GlassMorphRenderer.kt`（形变渲染）里的不透明快速分支。已恢复这两条逻辑，关闭色散/光学效果并且无背景采样时，不再执行相应的玻璃光学渲染路径。旧 Actions24 断言保持原样，另在双主题源代码测试增加提前返回路径的回归约束。Glasmio/COUI 版本、应用业务代码、Gradle 与 Actions 配置没有因本补丁变化。
+
+通过 JDK 21 编译器模块重新执行 Build 工作流进入 Gradle 之前的全部 29 组本地检查，最终 29/29 通过；Actions24 的 12 个 JVM 断言及 17 个源码断言均通过，新双主题测试 10 项通过。其余 Android 构建与设备测试仍须由 Actions/真机验证。下方初次交付的历史记录保留，最新结果见测试日志顶部。
+
 ## 1. Glasmio：0.1.3 → 0.1.7
 
 对基线中 6 个 Glasmio 模块与新快照同名模块逐文件计算 SHA-256（包含模块构建文件，非最终改动清单）：

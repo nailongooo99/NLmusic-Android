@@ -572,6 +572,14 @@ internal fun Modifier.navigationLensSourceBackground(
     opticalCenter: (() -> Offset)?,
     sampledPressHighlight: ((Size) -> SampledPressHighlight?)?,
 ): Modifier {
+    // NLmusic: disabling optics selects the same opaque, non-sampling lens as before.
+    if (!appearance.chromaticAberration && !appearance.usesBackdrop) {
+        return navigationLensSourceDropShadow(shape).drawBackdrop(
+            backdrop = emptyBackdrop(), shape = shape, effects = {},
+            highlight = null, shadow = null,
+            onDrawSurface = { drawRect(containerColor.copy(alpha = 1f)) },
+        )
+    }
     val recipe = NavigationMaterialRecipe.resolve(isDark, null, glassDiffusion = appearance.resolvedGlassDiffusion)
     val sampledPressRenderer = if (isRuntimeShaderSupported() && Build.VERSION.SDK_INT < 36 && sampledPressHighlight != null) PressHighlightRenderer() else null
     return navigationLensSourceDropShadow(shape).drawBackdrop(

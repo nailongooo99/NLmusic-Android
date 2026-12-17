@@ -384,6 +384,24 @@ class GlassMorphRenderer(
         anchorBackdrop: Backdrop? = null,
     ) = with(scope) {
         if (bounds.isEmpty || viewport.isEmpty) return@with
+        // The app's optics switch selects opaque native material. Do not prepare
+        // refraction atlases, edge-light shaders or backdrop recordings in this branch.
+        if (!appearance.chromaticAberration && !appearance.usesBackdrop) {
+            val flatPath = outlinePath ?: reusableOutlinePath.apply {
+                rewind()
+                when (val outline = shape.createOutline(bounds.size, layoutDirection, this@with)) {
+                    is Outline.Rectangle -> addRect(outline.rect)
+                    is Outline.Rounded -> addRoundRect(outline.roundRect)
+                    is Outline.Generic -> addPath(outline.path)
+                }
+                translate(bounds.topLeft)
+            }
+            if (dropShadowAlpha > 0f) drawDropShadow(this, shape, bounds, dropShadowAlpha)
+            clipGlassShape(bounds, radius, shape, flatPath) {
+                drawRect(tint.copy(alpha = 1f), topLeft = bounds.topLeft, size = bounds.size)
+            }
+            return@with
+        }
         val customOptics = refractionHeight.value.isFinite() || refractionAmount.value.isFinite()
         val nativeBackgroundFilter = isRuntimeShaderSupported() && navigationMaterial && appearance.usesBackdrop
         val usesNativeMaterial = navigationMaterial || materialEffect != null
