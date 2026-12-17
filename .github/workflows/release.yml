@@ -40,10 +40,15 @@ jobs:
           cache-disabled: true
       - name: Install pinned Android SDK and native toolchain
         run: sdkmanager 'platforms;android-37.1' 'build-tools;36.0.0' 'ndk;30.0.16248370' 'cmake;3.22.1'
+      - name: Record initial Release runner resources
+        run: |
+          python3 -u scripts/release_resource_monitor.py --phase preflight --once --output build/release-diagnostics/resources.jsonl || echo "::warning::Runner resource snapshot unavailable"
       - name: Verify MaterialKolor Release binary classpath
-        run: bash ./gradlew :app:verifyMaterialKolorReleaseClasspath --console=plain --no-configuration-cache
+        # Do not leave a reusable 4 GiB Gradle daemon beside the independent signed build.
+        run: bash ./gradlew :app:verifyMaterialKolorReleaseClasspath --console=plain --no-daemon --no-configuration-cache
       - name: Build and verify signed R8 Full Release APK
         env:
+          NLMUSIC_RELEASE_DIAGNOSTICS: "1"
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -60,6 +65,14 @@ jobs:
           path: build/github-release/
           if-no-files-found: error
           retention-days: 30
+      - name: Upload Release resource diagnostics
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: nlmusic-release-resource-diagnostics
+          path: build/release-diagnostics/resources.jsonl
+          if-no-files-found: warn
+          retention-days: 7
       - name: Archive R8 mapping privately
         if: ${{ github.event.repository.private == true }}
         uses: actions/upload-artifact@v4

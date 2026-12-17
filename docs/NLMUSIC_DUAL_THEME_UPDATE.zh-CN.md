@@ -2,7 +2,20 @@
 
 基线：用户上传的 NLmusic-7.3.5-source-fixed.zip；参考：用户上传的最新版 Glasmio-main.zip（0.1.7）、coui-coui17.zip（2.3.0）。本次不提升应用 versionName/versionCode，不修改应用包名、最低系统要求、音乐来源、网络、账号、播放、歌词、存储或签名策略。构建仍沿用原项目的 GitHub Actions。
 
-## Actions #50 AndroidTest Compose API 导入修复（最新补丁）
+## Release #48 自动取消：发行资源诊断与构建隔离（最新补丁）
+
+用户提供的完整日志（1123 行）表明 Release 应用及六个 Glasmio 模块的 Kotlin/Java 编译已推进，Release 单测任务未报告失败，COUI/MaterialKolor compile/runtime 原始包与 AGP JAR 检查通过。签名构建步骤共 15m28s，最后在 lintAnalyzeRelease/minifyReleaseWithR8 阶段收到 The operation was canceled；未记录 OOM、缺失类、Gradle daemon 消失、超时或正式构建成功。用户确认未手动取消。原任务已配置 180 分钟及 cancel-in-progress: false；调用的 Build 工作流与 Release 的并发组名称不同。现无证据证明自动取消的根因。
+
+此次只修改发行流程与其离线验收：
+- Release ABI 预检增加 --no-daemon，避免在签名独立 Gradle JVM 启动时额外保留可复用 Gradle daemon。签名构建增加 --max-workers=2，以降低 Gradle 并发任务的资源竞争（不是 R8 内部线程上限，资源充分时可能延长构建时间）。保留 180 分钟、全部测试/Lint/ABI/R8/签名验证、禁用签名构建缓存、证书及 mapping 校验；并发组与版本不变。
+- 新增标准库 Python 资源监测：预检前一次快照，签名构建每 30 秒及正常信号退出时尽力记录 UTC、耗时、CPU load、内存/交换空间、磁盘剩余、Java 总 RSS、可读取的 cgroup v2 内存事件。只记录固定字段，不读取进程命令行、环境变量、Gradle 原始日志或密钥文件；签名构建的监测进程使用清空的环境（只保留 PATH）。监测不改变构建的退出结果。
+- GitHub Actions 尽力上传资源报告 Artifact nlmusic-release-resource-diagnostics（7 天），即使失败/取消也尝试。Runner 被强制终止或网络断开时，上传和最后快照仍无法保证；可查构建日志中的 [Release resources]。
+- 增加真实监测程序快照、循环、信号退出、测试秘密不泄露的测试，以及签名构建模拟成功/失败启用监测两例；原 17 个发行校验用例全部保留，扩展至 19 个。验证诊断 artifact 仅包含 resources.jsonl。所有 29 组离线 CI 检查及 14 项双主题静态约束通过；本地真实 Gradle 下载失败，未验证新配置的实际耗时或自动取消是否消失。
+- 提交新源码后需针对新 commit 手动 Run workflow，而不是重跑旧 #48 commit。如果再次失败，请提供 Summary 的取消说明及 Artifacts 中的 nlmusic-release-resource-diagnostics.zip（若未成功上传，请提供包含 [Release resources] 的日志）。无需提交任何 Secrets、原始密钥或签名材料。
+
+应用、Glasmio/COUI 版本、Android13 最低要求、依赖、README 固定提示、Gradle R8 Full 和签名策略均与 Actions #50 交付一致。
+
+## Actions #50 AndroidTest Compose API 导入修复（上一补丁）
 
 用户提供的日志表明上一轮导航栏兼容修复后的应用已经完成 Debug Kotlin 编译并进入 APK 打包阶段。此轮唯一报告的 Kotlin 编译错误是 app:compileDebugAndroidTestKotlin 中 DualThemeSmokeTest.kt 第 19 行的 UNRESOLVED_IMPORT：`androidx.compose.ui.test.assertExists`。该无效导入是首次加入主题 UI 测试时引入的问题。
 

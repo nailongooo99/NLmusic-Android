@@ -1,3 +1,93 @@
+NLmusic Release #48 自动取消诊断补丁验证
+
+用户提供的日志确认签名构建在 R8/lint 阶段遭取消，未报告编译错误；用户确认没有手动取消。无法确定根因。
+Release 预检 --no-daemon，签名构建 --max-workers=2；R8 Full、签名与全部原有验收任务保留。增加预检快照、30 秒资源监测、尽力退出清理及仅资源 JSONL 的诊断 artifact。监测不收集环境、命令行或秘密。实际强制取消可能无法上传。
+Release YAML 使用本地 PyYAML 成功解析；Bash 语法检查通过。
+29/29 原 CI Gradle 前检查通过：
+  0 node tests/check_user_api_bridge.js
+  0 node tests/check_lx_bridge_refresh.js
+  0 node tests/check_targeted_reliability.js
+  0 python3 -S tests/check_lx_playback_pipeline.py
+  0 python3 -S tests/check_targeted_update.py
+  0 python3 -S tests/check_runtime_diagnostics.py
+  0 python3 -S tests/check_source_refactor.py
+  0 python3 -S tests/check_release31_requested.py
+  0 python3 -S tests/check_actions14_candidate.py
+  0 node tests/check_song_recognition_wasm.js
+  0 python3 -S tests/check_actions15_candidate.py
+  0 python3 -S tests/check_bili_adaptive_integration.py
+  0 bash tests/check_release39_policies.sh
+  0 python3 -S tests/check_release37_requested_changes.py
+  0 bash tests/check_actions16_policies.sh
+  0 bash tests/check_actions17_policies.sh
+  0 python3 -S tests/check_actions17_candidate.py
+  0 bash tests/check_actions20_backup.sh
+  0 bash tests/check_actions22_targeted.sh
+  0 bash tests/check_actions24_targeted.sh
+  0 bash tests/check_actions25_targeted.sh
+  0 bash tests/check_immersive_player_unified.sh
+  0 python3 -S tests/check_github_release.py
+  0 bash tests/check_nlmusic_playback_clock.sh
+  0 bash tests/check_nlmusic_signer_policy.sh
+  0 bash tests/check_nlmusic_soda_sdk.sh
+  0 bash tests/check_release32_targeted.sh
+  0 bash tests/check_release33_targeted.sh
+  0 python3 -S tests/check_dual_theme_2026_12.py
+
+发行流程与监测测试：
+PASS resource monitor snapshot/periodic/termination and secret exclusion
+PASS valid_tag
+PASS valid_manual_branch
+PASS diagnostics_success
+PASS diagnostics_gradle_failed
+PASS colon_uppercase_fingerprint
+PASS missing_secret
+PASS malformed_base64
+PASS missing_fingerprint
+PASS malformed_fingerprint
+PASS wrong_original_certificate
+PASS wrong_keystore_password
+PASS wrong_alias
+PASS gradle_failed
+PASS missing_r8_mapping
+PASS wrong_application_id
+PASS wrong_tag
+PASS apk_verification_failure
+PASS wrong_apk_certificate
+PASS extra_apk_signer
+19 offline release orchestration cases passed (mocked Gradle/apksigner).
+
+双主题静态检查：
+PASS application identity, Android 13 and R8 Full
+PASS Glasmio 0.1.7 sources and SFCompose static catalog
+PASS COUI 2.3.0 and a single pinned MaterialKolor 6.1.0 engine
+PASS MaterialKolor preflight rejects unresolved and duplicate or missing binaries, tests KTX
+PASS COUI records once and uses native draw-time glow
+PASS popup and panel backdrop routed together
+PASS new diffusion mapping retains user-controlled effects
+PASS optics disabled: native sampling bypassed in both morph and lens
+PASS Compose 1.13 Android graphics APIs (no obsolete Paint/Canvas calls): []
+PASS legacy three-mode navigation contract is defined and consumed by the actual renderer
+PASS Compose test node assertions use member methods without invalid imports: []
+PASS shared slider sanitizes invalid ranges and retains cancellation
+PASS automated debug and device smoke compilation gate
+PASS fixed README prompt
+14 migration source contracts passed (not an Android build or FPS measurement)
+
+实际尝试：bash ./gradlew :app:verifyMaterialKolorReleaseClasspath :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease --console=plain --no-daemon --no-build-cache --no-configuration-cache --max-workers=2
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/041a0923e6d3/work/tmp
+Downloading https://services.gradle.org/distributions/gradle-9.6.0-bin.zip
+
+Exception in thread "main" java.net.SocketException: Network is unreachable
+	at java.base/sun.nio.ch.Net.connect0(Native Method)
+	at java.base/sun.nio.ch.Net.connect(Net.java:601)
+	at java.base/sun.nio.ch.Net.connect(Net.java:590)
+	at java.base/sun.nio.ch.NioSocketImpl.connect(NioSocketImpl.java:583)
+	at java.base/java.net.Socket.connect(Socket.java:751)
+本地退出码 1；Gradle 9.6.0 下载失败（网络不可达），无法保证 CI 自动取消已经解决或缩短构建时间，仍需运行新 commit 验证。
+
+--- 上次交付历史测试记录 ---
+
 NLmusic UI 双主题 Actions #50 AndroidTest Compose 断言导入修复验证
 
 用户提供的 #50 日志：Debug 应用 Kotlin 编译完成、进入 :app:packageDebug；唯一报告的 Kotlin 错误出现在 :app:compileDebugAndroidTestKotlin 中 DualThemeSmokeTest.kt 第 19 行，UNRESOLVED_IMPORT assertExists。
