@@ -2,7 +2,18 @@
 
 基线：用户上传的 NLmusic-7.3.5-source-fixed.zip；参考：用户上传的最新版 Glasmio-main.zip（0.1.7）、coui-coui17.zip（2.3.0）。本次不提升应用 versionName/versionCode，不修改应用包名、最低系统要求、音乐来源、网络、账号、播放、歌词、存储或签名策略。构建仍沿用原项目的 GitHub Actions。
 
-## Actions #48 Compose 1.13 原生 Paint API 迁移（最新补丁）
+## Actions #49 应用导航栏显示模式接口恢复（最新补丁）
+
+用户上传的日志表明 6 个 Glasmio 模块已成功执行 Debug Kotlin 编译（包含上轮 Paint API 修复），应用 `app:compileDebugKotlin` 失败。共 18 条错误：`LocalNavigationTabDisplayMode` 4 条、`NavigationTabDisplayMode` 8 条，以及因 CompositionLocalProvider 参数无法解析产生的 6 条 Composable 上下文级联报错。两个符号是原 NLmusic 0.1.3 内置 Glasmio 的自定义兼容层，不是 Glasmio 0.1.7 上游提供的 API；这是初次升级遗留的兼容遗漏。
+
+- 在 GlassBottomBar.kt 恢复原公开枚举 `ICON_AND_TEXT / ICON_ONLY / TEXT_ONLY`、默认 `ICON_AND_TEXT` 的 CompositionLocal，保持 MainActivity 现有四个调用原样。
+- 在新共享导航内容渲染实现里真正应用枚举：默认图文仍走新版上游绘制路径，仅图标不组合文字且去掉多余顶部留白，仅文本不组合图标并恢复原文字尺寸和选中强调。文本模式在紧凑形变时保留身份文字，采用新版选中/替代内容 alpha 交接，避免叠字。横向新布局按实际可见内容测量宽度，默认测量公式不变。
+- GlasmioFloatingSearch.kt 恢复组合式尾部导航项目的文本模式及锚点更新，原 NLmusic Melox 独立搜索按钮（始终使用搜索图标）保持不变。横屏原强制图标模式、COUI 导航、现存偏好键与迁移、播放页及其他业务逻辑未改动。
+- 新增导航显示模式静态约束，新增 DualThemeSmokeTest 的三模式切换 Android UI 用例。29 组 Gradle 前检查在本地全通过，新增双主题源代码检查合计 13 项全通过。Android UI 用例编译/运行和修复后的应用 Kotlin 编译仍交由 CI；本地 Gradle Wrapper 下载仍因网络不可达失败。
+
+本次没有更改 Glasmio 0.1.7、COUI 2.3.0、依赖版本、Compose BOM、Gradle/Actions 工作流或 R8 Full/签名配置。仅两处生产库文件及相关测试和文档变化。
+
+## Actions #48 Compose 1.13 原生 Paint API 迁移（上一补丁）
 
 用户上传的日志确认构建已进入 Debug 编译阶段，COUI/MaterialKolor 的 Release classpath 预检以及之前源码回归检查已通过；本次失败是 `glasmio-glass:compileDebugKotlin` 的 6 个 `DEPRECATION_ERROR`。AndroidX Compose 1.13 将旧的 `Paint.asFrameworkPaint()` 及 Compose NativePaint/NativeCanvas 类型别名提升为编译错误。上游推介的 Android 扩展属性是 `androidx.compose.ui.graphics.nativePaint`，直接返回 AndroidPaint 的现有原生 Paint 引用；无需创建 Paint、Bitmap 或额外渲染层。
 

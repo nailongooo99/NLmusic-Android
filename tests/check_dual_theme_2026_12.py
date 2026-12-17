@@ -38,6 +38,10 @@ paint_sources = [
         "render/shadow/InnerShadowModifier.kt",
     )
 ]
+bottom_bar = read("glasmio-ui/src/main/java/io/github/neoruaa/glasmio/ui/GlassBottomBar.kt")
+tab_renderer = bottom_bar.partition("private fun <T> NavigationTabContent(")[2].partition("private fun Modifier.navigationTabIconPadding")[0]
+trailing_bar = read("glasmio-scaffold/src/main/java/io/github/neoruaa/glasmio/scaffold/GlasmioFloatingSearch.kt")
+smoke = read("app/src/androidTest/java/com/apple/android/music/DualThemeSmokeTest.kt")
 checks = {
     "application identity, Android 13 and R8 Full": all(s in app for s in (
         'applicationId = "com.apple.android.music"', "minSdk = 33",
@@ -84,6 +88,24 @@ checks = {
             "import androidx.compose.ui.graphics.nativePaint" in source
             and source.count(".nativePaint") >= 3  # import plus the two migrated accesses
             for source in paint_sources),
+    "legacy three-mode navigation contract is defined and consumed by the actual renderer": (
+        "enum class NavigationTabDisplayMode { ICON_AND_TEXT, ICON_ONLY, TEXT_ONLY }" in bottom_bar
+        and "val LocalNavigationTabDisplayMode = staticCompositionLocalOf { NavigationTabDisplayMode.ICON_AND_TEXT }" in bottom_bar
+        and all(item in tab_renderer for item in (
+            "val displayMode = LocalNavigationTabDisplayMode.current",
+            "if (displayMode != NavigationTabDisplayMode.TEXT_ONLY) GlasmioBadgedBox(",
+            "if (displayMode != NavigationTabDisplayMode.ICON_ONLY) Text(",
+            "val textAlpha = if (textOnly) iconAlpha else labelAlpha",
+            "if (textOnly && selected) colors.accent else colors.content",
+            "if (textOnly) IosTypography.subheadline.copy(fontSize = 13.sp)"))
+        and "val labelDisplayMode = LocalNavigationTabDisplayMode.current" in trailing_bar
+        and "if (labelDisplayMode == NavigationTabDisplayMode.TEXT_ONLY)" in trailing_bar
+        and main.count("LocalNavigationTabDisplayMode provides") == 4
+        and main.count('"仅图标" -> NavigationTabDisplayMode.ICON_ONLY') == 2
+        and main.count('"仅文本" -> NavigationTabDisplayMode.TEXT_ONLY') == 2
+        and main.count("LocalNavigationTabDisplayMode provides NavigationTabDisplayMode.ICON_ONLY") == 2
+        and "iosNavigationDisplayModesKeepTheOriginalPreferenceBehavior" in smoke
+        and "assertDoesNotExist()" in smoke),
     "shared slider sanitizes invalid ranges and retains cancellation": all(s in widgets for s in (
         "valueRange.start.isFinite()", "valueRange.endInclusive.isFinite()", "safeValue",
         "enabled && validRange", "onValueChangeCancelled = onValueChangeCancelled")),

@@ -105,6 +105,10 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sign
 
+/** Host presentation choice; shape, gestures and hit targets remain Glasmio-owned. */
+enum class NavigationTabDisplayMode { ICON_AND_TEXT, ICON_ONLY, TEXT_ONLY }
+val LocalNavigationTabDisplayMode = staticCompositionLocalOf { NavigationTabDisplayMode.ICON_AND_TEXT }
+
 @androidx.compose.runtime.Immutable
 data class GlasmioTabItem<T>(
     val key: T,
@@ -173,12 +177,20 @@ private val NavigationItemIconClearance = 4.dp
 private fun <T> horizontalTabWidths(items: List<GlasmioTabItem<T>>): List<Dp> {
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
-    val labelStyle = IosTypography.footnote.copy(fontWeight = HorizontalNavigationLabelWeight)
-    return remember(items, density, measurer, labelStyle) {
+    val displayMode = LocalNavigationTabDisplayMode.current
+    val labelStyle = if (displayMode == NavigationTabDisplayMode.TEXT_ONLY)
+        IosTypography.subheadline.copy(fontSize = 13.sp, fontWeight = HorizontalNavigationLabelWeight)
+    else IosTypography.footnote.copy(fontWeight = HorizontalNavigationLabelWeight)
+    return remember(items, density, measurer, labelStyle, displayMode) {
         items.map { item ->
-            val labelWidth = measurer.measure(item.label, style = labelStyle, softWrap = false, maxLines = 1).size.width
-            with(density) { labelWidth.toDp() } + MenuItemIconSize +
-                HorizontalNavigationLabelGap + HorizontalNavigationStartPadding + HorizontalNavigationEndPadding
+            val labelWidth = if (displayMode == NavigationTabDisplayMode.ICON_ONLY) 0.dp else {
+                val pixels = measurer.measure(item.label, style = labelStyle, softWrap = false, maxLines = 1).size.width
+                with(density) { pixels.toDp() }
+            }
+            val iconWidth = if (displayMode == NavigationTabDisplayMode.TEXT_ONLY) 0.dp else MenuItemIconSize
+            val gap = if (displayMode == NavigationTabDisplayMode.ICON_AND_TEXT) HorizontalNavigationLabelGap else 0.dp
+            val width = labelWidth + iconWidth + gap + HorizontalNavigationStartPadding + HorizontalNavigationEndPadding
+            if (displayMode == NavigationTabDisplayMode.ICON_AND_TEXT) width else width.coerceAtLeast(44.dp)
         }
     }
 }
@@ -1434,15 +1446,17 @@ private fun <T> NavigationTabContent(
     style: GlasmioNavigationBarStyle,
 ) {
     val colors = LocalGlassColors.current
+    val displayMode = LocalNavigationTabDisplayMode.current
+    val textOnly = displayMode == NavigationTabDisplayMode.TEXT_ONLY
     val isHorizontal = style == GlasmioNavigationBarStyle.Horizontal
     val badge = item.badge
     val iconFade = if (iconAlpha != null) Modifier.graphicsLayer { alpha = iconAlpha() } else Modifier
     val iconPadding = when {
-        isHorizontal -> Modifier
+        isHorizontal || displayMode == NavigationTabDisplayMode.ICON_ONLY -> Modifier
         labelAlpha != null -> Modifier.navigationTabIconPadding(labelAlpha)
         else -> Modifier.padding(top = 3.dp)
     }
-    GlasmioBadgedBox(
+    if (displayMode != NavigationTabDisplayMode.TEXT_ONLY) GlasmioBadgedBox(
         badge,
         // The portrait inset belongs to the icon and its badge so both clear the rail's clip.
         modifier = if (badge != null) iconFade.then(iconPadding) else Modifier,
@@ -1479,10 +1493,14 @@ private fun <T> NavigationTabContent(
                 ),
         )
     }
-    Text(
+    // In text-only mode the label is the compact identity, not a collapsing caption.
+    // Its alpha follows the same optional selected/fallback handoff as the icon.
+    val textAlpha = if (textOnly) iconAlpha else labelAlpha
+    if (displayMode != NavigationTabDisplayMode.ICON_ONLY) Text(
         text = item.label,
-        color = colors.content,
-        style = if (isHorizontal) IosTypography.footnote else NavigationLabelStyle,
+        color = if (textOnly && selected) colors.accent else colors.content,
+        style = if (textOnly) IosTypography.subheadline.copy(fontSize = 13.sp)
+            else if (isHorizontal) IosTypography.footnote else NavigationLabelStyle,
         fontWeight = when {
             isHorizontal -> HorizontalNavigationLabelWeight
             selectedContentSource -> FontWeight.SemiBold
@@ -1493,7 +1511,8 @@ private fun <T> NavigationTabContent(
         modifier = Modifier
             .widthIn(max = labelMaxWidth)
             .then(
-                if (isHorizontal) {
+                if (textOnly) Modifier
+                else if (isHorizontal) {
                     val collapse = if (labelAlpha != null) Modifier.collapseHorizontally(labelAlpha) else Modifier
                     collapse.padding(start = HorizontalNavigationLabelGap)
                 } else if (labelAlpha != null) {
@@ -1502,12 +1521,18 @@ private fun <T> NavigationTabContent(
                     Modifier
                 },
             )
-            .then(if (isHorizontal) Modifier else Modifier.padding(top = 1.dp, bottom = 4.dp))
+            .then(if (textOnly || isHorizontal) Modifier else Modifier.padding(top = 1.dp, bottom = 4.dp))
             .then(
-                if (labelAlpha != null || (selected && selectedColorFilter != null) || rasterizeBeforeScale) {
+                // Retain the trailing item morph anchor even without a rendered glyph.
+                if (textOnly && onIconBoundsChanged != null) Modifier.onGloballyPositioned {
+                    onIconBoundsChanged(it.boundsInWindow())
+                } else Modifier,
+            )
+            .then(
+                if (textAlpha != null || (selected && selectedColorFilter != null) || rasterizeBeforeScale) {
                     Modifier.graphicsLayer {
-                        if (labelAlpha != null) {
-                            alpha = labelAlpha().coerceIn(0f, 1f)
+                        if (textAlpha != null) {
+                            alpha = textAlpha().coerceIn(0f, 1f)
                         }
                         if (selected) {
                             selectedColorFilter?.let { colorFilter = it.value }

@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -60,6 +61,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
@@ -80,6 +82,7 @@ import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCombinedBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassAppearance
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.core.LocalGlassDimensions
@@ -96,6 +99,8 @@ import io.github.neoruaa.glasmio.ui.CompactBottomControlSize
 import io.github.neoruaa.glasmio.ui.GlasmioIconButton
 import io.github.neoruaa.glasmio.ui.GlasmioNavigationBar
 import io.github.neoruaa.glasmio.ui.GlasmioNavigationBarStyle
+import io.github.neoruaa.glasmio.ui.LocalNavigationTabDisplayMode
+import io.github.neoruaa.glasmio.ui.NavigationTabDisplayMode
 import io.github.neoruaa.glasmio.ui.GlasmioTabItem
 import io.github.neoruaa.glasmio.ui.GlasmioBadgedBox
 import io.github.neoruaa.glasmio.ui.GlasmioBarButtonItemBadge
@@ -437,9 +442,10 @@ fun <T> GlasmioNavigationBarWithTrailingItem(
     }
     val auxiliaryContactActive = remember(auxiliaryActive) { { auxiliaryActive.value } }
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
+    val labelDisplayMode = LocalNavigationTabDisplayMode.current
     var hostOrigin by remember { mutableStateOf(Offset.Zero) }
-    var sourceIconBounds by remember(style, isLtr) { mutableStateOf<Rect?>(null) }
-    val sourceIconCenter = remember(style, isLtr) { derivedStateOf { sourceIconBounds?.center?.minus(hostOrigin) } }
+    var sourceIconBounds by remember(style, isLtr, labelDisplayMode) { mutableStateOf<Rect?>(null) }
+    val sourceIconCenter = remember(style, isLtr, labelDisplayMode) { derivedStateOf { sourceIconBounds?.center?.minus(hostOrigin) } }
     BottomNavigationContact(
         backdrop = backdrop,
         modifier = modifier,
@@ -498,7 +504,18 @@ fun <T> GlasmioNavigationBarWithTrailingItem(
                             modifier = if (trailingItem.badge != null) iconMovement else Modifier,
                             announceBadge = false,
                         ) {
-                            SfIcon(
+                            if (labelDisplayMode == NavigationTabDisplayMode.TEXT_ONLY) {
+                                Text(
+                                    trailingItem.label,
+                                    style = IosTypography.caption1,
+                                    color = LocalGlassColors.current.let {
+                                        if (trailingItem.key == selectedKey) it.accent else it.content
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = if (trailingItem.badge == null) iconMovement else Modifier,
+                                )
+                            } else SfIcon(
                                 trailingItem.symbol,
                                 contentDescription = trailingItem.contentDescription,
                                 tint = LocalGlassColors.current.let { if (trailingItem.key == selectedKey) it.accent else it.content },

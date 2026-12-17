@@ -1,3 +1,69 @@
+NLmusic UI 双主题 Actions #49 导航显示模式兼容修复验证
+
+用户提供的 Actions #49 日志：全部 Glasmio 模块成功编译，app:compileDebugKotlin 失败。
+18 条编译错误：LocalNavigationTabDisplayMode 4 条、NavigationTabDisplayMode 8 条、后续 Composable 上下文报错 6 条。
+根因：升级 Glasmio 0.1.7 漏保留 NLmusic 0.1.3 自定义的底栏显示模式兼容 API 与渲染分支。
+修复：恢复 enum / staticCompositionLocalOf，在新版 NavigationTabContent 中实际控制图文显隐、文字样式、形变时 alpha，横向新布局依据模式测量；合并式尾部导航恢复 text-only 和锚点；原 MainActivity 四处调用与 Melox 独立搜索图标保持原样。增加静态断言与三模式切换 Android UI 测试。
+未修改 Gradle、两套参考版本、Actions、R8、签名或无关业务。
+
+Build 工作流 Gradle 以前全部 29 组检查使用 JDK 21 编译器模块转发和工作区临时目录重跑：29/29 成功。
+  0 node tests/check_user_api_bridge.js
+  0 node tests/check_lx_bridge_refresh.js
+  0 node tests/check_targeted_reliability.js
+  0 python3 -S tests/check_lx_playback_pipeline.py
+  0 python3 -S tests/check_targeted_update.py
+  0 python3 -S tests/check_runtime_diagnostics.py
+  0 python3 -S tests/check_source_refactor.py
+  0 python3 -S tests/check_release31_requested.py
+  0 python3 -S tests/check_actions14_candidate.py
+  0 node tests/check_song_recognition_wasm.js
+  0 python3 -S tests/check_actions15_candidate.py
+  0 python3 -S tests/check_bili_adaptive_integration.py
+  0 bash tests/check_release39_policies.sh
+  0 python3 -S tests/check_release37_requested_changes.py
+  0 bash tests/check_actions16_policies.sh
+  0 bash tests/check_actions17_policies.sh
+  0 python3 -S tests/check_actions17_candidate.py
+  0 bash tests/check_actions20_backup.sh
+  0 bash tests/check_actions22_targeted.sh
+  0 bash tests/check_actions24_targeted.sh
+  0 bash tests/check_actions25_targeted.sh
+  0 bash tests/check_immersive_player_unified.sh
+  0 python3 -S tests/check_github_release.py
+  0 bash tests/check_nlmusic_playback_clock.sh
+  0 bash tests/check_nlmusic_signer_policy.sh
+  0 bash tests/check_nlmusic_soda_sdk.sh
+  0 bash tests/check_release32_targeted.sh
+  0 bash tests/check_release33_targeted.sh
+  0 python3 -S tests/check_dual_theme_2026_12.py
+
+新增双主题静态约束：
+PASS application identity, Android 13 and R8 Full
+PASS Glasmio 0.1.7 sources and SFCompose static catalog
+PASS COUI 2.3.0 and a single pinned MaterialKolor 6.1.0 engine
+PASS MaterialKolor preflight rejects unresolved and duplicate or missing binaries, tests KTX
+PASS COUI records once and uses native draw-time glow
+PASS popup and panel backdrop routed together
+PASS new diffusion mapping retains user-controlled effects
+PASS optics disabled: native sampling bypassed in both morph and lens
+PASS Compose 1.13 Android graphics APIs (no obsolete Paint/Canvas calls): []
+PASS legacy three-mode navigation contract is defined and consumed by the actual renderer
+PASS shared slider sanitizes invalid ranges and retains cancellation
+PASS automated debug and device smoke compilation gate
+PASS fixed README prompt
+13 migration source contracts passed (not an Android build or FPS measurement)
+
+实际尝试：bash ./gradlew :app:compileDebugKotlin :app:assembleDebug :app:assembleDebugAndroidTest testDebugUnitTest :app:lintDebug --console=plain
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/041a0923e6d3/work/tmp
+Downloading https://services.gradle.org/distributions/gradle-9.6.0-bin.zip
+
+Exception in thread "main" java.net.SocketException: Network is unreachable
+	at java.base/sun.nio.ch.Net.connect0(Native Method)
+	at java.base/sun.nio.ch.Net.connect(Net.java:601)
+受本地网络限制未能下载 Gradle Wrapper，故实际 Kotlin/Android 编译、R8、Lint、三模式 Android UI 用例及真机性能均待 GitHub Actions/设备验证。
+
+--- 上次交付历史测试记录 ---
+
 NLmusic UI 双主题 Actions #48 Compose Paint API 修复验证
 
 用户提供的 Actions #48 日志：之前的依赖/ABI 预检已通过；Debug 构建进入 glasmio-glass:compileDebugKotlin 后失败。
