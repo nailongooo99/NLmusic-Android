@@ -1,3 +1,72 @@
+NLmusic UI 双主题 Actions #50 AndroidTest Compose 断言导入修复验证
+
+用户提供的 #50 日志：Debug 应用 Kotlin 编译完成、进入 :app:packageDebug；唯一报告的 Kotlin 错误出现在 :app:compileDebugAndroidTestKotlin 中 DualThemeSmokeTest.kt 第 19 行，UNRESOLVED_IMPORT assertExists。
+根因：assertExists() 和 assertDoesNotExist() 都是 SemanticsNodeInteraction 成员方法，非 androidx.compose.ui.test 包级扩展。
+修复：仅删除该 AndroidTest 文件中的错误 import 行，全部 8 处 assertExists()、2 处 assertDoesNotExist()、其他测试调用及交互逻辑完全保留。扫描 app 和六个 Glasmio 模块的 558 个 Kotlin/Java 文件，未发现其他同类错误导入。新增静态防回归检查。
+对比 #49 ZIP，生产源码、README、依赖、Gradle、Actions、R8 Full、版本号、包名、最低 SDK、签名均未修改。
+
+Build 工作流 Gradle 以前 29 组检查在本地使用 JDK 21 编译器模块转发和工作区临时目录重跑，29/29 成功：
+  0 node tests/check_user_api_bridge.js
+  0 node tests/check_lx_bridge_refresh.js
+  0 node tests/check_targeted_reliability.js
+  0 python3 -S tests/check_lx_playback_pipeline.py
+  0 python3 -S tests/check_targeted_update.py
+  0 python3 -S tests/check_runtime_diagnostics.py
+  0 python3 -S tests/check_source_refactor.py
+  0 python3 -S tests/check_release31_requested.py
+  0 python3 -S tests/check_actions14_candidate.py
+  0 node tests/check_song_recognition_wasm.js
+  0 python3 -S tests/check_actions15_candidate.py
+  0 python3 -S tests/check_bili_adaptive_integration.py
+  0 bash tests/check_release39_policies.sh
+  0 python3 -S tests/check_release37_requested_changes.py
+  0 bash tests/check_actions16_policies.sh
+  0 bash tests/check_actions17_policies.sh
+  0 python3 -S tests/check_actions17_candidate.py
+  0 bash tests/check_actions20_backup.sh
+  0 bash tests/check_actions22_targeted.sh
+  0 bash tests/check_actions24_targeted.sh
+  0 bash tests/check_actions25_targeted.sh
+  0 bash tests/check_immersive_player_unified.sh
+  0 python3 -S tests/check_github_release.py
+  0 bash tests/check_nlmusic_playback_clock.sh
+  0 bash tests/check_nlmusic_signer_policy.sh
+  0 bash tests/check_nlmusic_soda_sdk.sh
+  0 bash tests/check_release32_targeted.sh
+  0 bash tests/check_release33_targeted.sh
+  0 python3 -S tests/check_dual_theme_2026_12.py
+
+新增双主题静态约束：
+PASS application identity, Android 13 and R8 Full
+PASS Glasmio 0.1.7 sources and SFCompose static catalog
+PASS COUI 2.3.0 and a single pinned MaterialKolor 6.1.0 engine
+PASS MaterialKolor preflight rejects unresolved and duplicate or missing binaries, tests KTX
+PASS COUI records once and uses native draw-time glow
+PASS popup and panel backdrop routed together
+PASS new diffusion mapping retains user-controlled effects
+PASS optics disabled: native sampling bypassed in both morph and lens
+PASS Compose 1.13 Android graphics APIs (no obsolete Paint/Canvas calls): []
+PASS legacy three-mode navigation contract is defined and consumed by the actual renderer
+PASS Compose test node assertions use member methods without invalid imports: []
+PASS shared slider sanitizes invalid ranges and retains cancellation
+PASS automated debug and device smoke compilation gate
+PASS fixed README prompt
+14 migration source contracts passed (not an Android build or FPS measurement)
+
+实际尝试：bash ./gradlew :app:compileDebugAndroidTestKotlin :app:assembleDebug :app:assembleDebugAndroidTest testDebugUnitTest :app:lintDebug --console=plain
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/041a0923e6d3/work/tmp
+Downloading https://services.gradle.org/distributions/gradle-9.6.0-bin.zip
+
+Exception in thread "main" java.net.SocketException: Network is unreachable
+	at java.base/sun.nio.ch.Net.connect0(Native Method)
+	at java.base/sun.nio.ch.Net.connect(Net.java:601)
+	at java.base/sun.nio.ch.Net.connect(Net.java:590)
+	at java.base/sun.nio.ch.NioSocketImpl.connect(NioSocketImpl.java:583)
+	at java.base/java.net.Socket.connect(Socket.java:751)
+Gradle 退出码为 1，原因是本地网络无法下载 Gradle 9.6.0；因此未在本地完成修复后 AndroidTest Kotlin 编译、设备测试、Lint、完整 Release 和 R8，以及真机性能验收。
+
+--- 上次交付历史测试记录 ---
+
 NLmusic UI 双主题 Actions #49 导航显示模式兼容修复验证
 
 用户提供的 Actions #49 日志：全部 Glasmio 模块成功编译，app:compileDebugKotlin 失败。

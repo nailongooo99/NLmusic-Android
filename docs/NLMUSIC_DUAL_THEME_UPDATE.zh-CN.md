@@ -2,7 +2,15 @@
 
 基线：用户上传的 NLmusic-7.3.5-source-fixed.zip；参考：用户上传的最新版 Glasmio-main.zip（0.1.7）、coui-coui17.zip（2.3.0）。本次不提升应用 versionName/versionCode，不修改应用包名、最低系统要求、音乐来源、网络、账号、播放、歌词、存储或签名策略。构建仍沿用原项目的 GitHub Actions。
 
-## Actions #49 应用导航栏显示模式接口恢复（最新补丁）
+## Actions #50 AndroidTest Compose API 导入修复（最新补丁）
+
+用户提供的日志表明上一轮导航栏兼容修复后的应用已经完成 Debug Kotlin 编译并进入 APK 打包阶段。此轮唯一报告的 Kotlin 编译错误是 app:compileDebugAndroidTestKotlin 中 DualThemeSmokeTest.kt 第 19 行的 UNRESOLVED_IMPORT：`androidx.compose.ui.test.assertExists`。该无效导入是首次加入主题 UI 测试时引入的问题。
+
+依据 [Android 官方 SemanticsNodeInteraction API](https://developer.android.com/reference/kotlin/androidx/compose/ui/test/SemanticsNodeInteraction)，assertExists() 与 assertDoesNotExist() 均为类的成员方法，不是包级扩展函数。删除错误导入，保留测试中的 8 处 assertExists()、2 处 assertDoesNotExist() 以及其他所有断言、交互和主题测试逻辑。对比上一交付 ZIP，AndroidTest 文件仅删除一行；扫描 app 与六个 Glasmio 模块的 558 个 Kotlin/Java 文件，无其他两种成员方法的无效导入。双主题源码契约检查新增相应禁止错误导入的规则，仍保留已有导航模式、ABI 和光学保护检查。
+
+生产源码、README 固定提示词、Glasmio/COUI 版本、Gradle、Actions、应用包名/版本、Android 13 最低要求、签名策略与 R8 Full 配置均与 #49 修复包逐字节一致。没有省略 AndroidTest 编译或其他验收门槛。最新回归测试及实际 Gradle 尝试记录见测试日志顶部；完整 Debug、Lint、Release 和设备验证仍需 CI 完成。
+
+## Actions #49 应用导航栏显示模式接口恢复（上一补丁）
 
 用户上传的日志表明 6 个 Glasmio 模块已成功执行 Debug Kotlin 编译（包含上轮 Paint API 修复），应用 `app:compileDebugKotlin` 失败。共 18 条错误：`LocalNavigationTabDisplayMode` 4 条、`NavigationTabDisplayMode` 8 条，以及因 CompositionLocalProvider 参数无法解析产生的 6 条 Composable 上下文级联报错。两个符号是原 NLmusic 0.1.3 内置 Glasmio 的自定义兼容层，不是 Glasmio 0.1.7 上游提供的 API；这是初次升级遗留的兼容遗漏。
 

@@ -31,6 +31,16 @@ obsolete_graphics_files = [
     str(path.relative_to(root)) for path in android_sources
     if obsolete_graphics.search(path.read_text(encoding="utf-8"))
 ]
+# assertExists/assertDoesNotExist are SemanticsNodeInteraction member methods,
+# not top-level extensions, so importing either from ui.test breaks AndroidTest compilation.
+invalid_test_member_import = re.compile(
+    r"^\s*import\s+androidx\.compose\.ui\.test\.(?:assertExists|assertDoesNotExist)\b",
+    re.MULTILINE,
+)
+invalid_test_import_files = [
+    str(path.relative_to(root)) for path in android_sources
+    if path.suffix == ".kt" and invalid_test_member_import.search(path.read_text(encoding="utf-8"))
+]
 paint_sources = [
     read(glass + name) for name in (
         "NavigationDropShadow.kt",
@@ -106,6 +116,10 @@ checks = {
         and main.count("LocalNavigationTabDisplayMode provides NavigationTabDisplayMode.ICON_ONLY") == 2
         and "iosNavigationDisplayModesKeepTheOriginalPreferenceBehavior" in smoke
         and "assertDoesNotExist()" in smoke),
+    "Compose test node assertions use member methods without invalid imports: " + str(invalid_test_import_files):
+        not invalid_test_import_files
+        and smoke.count(".assertExists()") >= 8
+        and smoke.count(".assertDoesNotExist()") >= 2,
     "shared slider sanitizes invalid ranges and retains cancellation": all(s in widgets for s in (
         "valueRange.start.isFinite()", "valueRange.endInclusive.isFinite()", "safeValue",
         "enabled && validRange", "onValueChangeCancelled = onValueChangeCancelled")),
