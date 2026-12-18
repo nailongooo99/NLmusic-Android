@@ -6,11 +6,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.ui.graphics.Color
 import io.github.neoruaa.glasmio.core.GlassAppearance
@@ -18,8 +16,7 @@ import io.github.neoruaa.glasmio.core.GlassColors
 import io.github.neoruaa.glasmio.core.LocalGlassAppearance
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.core.LocalGlassContentColor
-import io.github.neoruaa.glasmio.glass.DarkGlassForegroundPalette
-import io.github.neoruaa.glasmio.glass.LightGlassForegroundPalette
+import io.github.neoruaa.glasmio.core.defaultGlassColors
 import io.github.neoruaa.glasmio.glass.adaptiveGlassContentColors
 
 internal val LocalBackdropLuminance = staticCompositionLocalOf<BackdropLuminance?> { null }
@@ -66,12 +63,12 @@ class GlassMaterialContext internal constructor(
             else -> color
         }
         if (!adaptive) return source
-        val light = LightGlassForegroundPalette
-        val dark = DarkGlassForegroundPalette
+        val environment = defaultGlassColors(environmentDark, environmentColors.accent)
+        val opposite = defaultGlassColors(!environmentDark, environmentColors.accent)
         return when (source) {
-            environmentColors.content, light.content, dark.content -> colors.content
-            environmentColors.secondaryContent, light.secondaryContent, dark.secondaryContent -> colors.secondaryContent
-            environmentColors.tertiaryContent, light.tertiaryContent, dark.tertiaryContent -> colors.tertiaryContent
+            environmentColors.content, environment.content, opposite.content -> colors.content
+            environmentColors.secondaryContent, environment.secondaryContent, opposite.secondaryContent -> colors.secondaryContent
+            environmentColors.tertiaryContent, environment.tertiaryContent, opposite.tertiaryContent -> colors.tertiaryContent
             else -> source
         }
     }
@@ -153,31 +150,19 @@ internal class GlassLuminanceHysteresis(initialEnvironmentDark: Boolean) {
         environmentDark: Boolean,
         enabled: Boolean = true,
         range: ClosedFloatingPointRange<Float>? = null,
-    ): Boolean = update(
-        if (enabled) adaptiveGlassDarkTarget(luminance, adaptiveGlassLuminanceRange(environmentDark, range))
-        else environmentDark,
-    )
-
-    fun update(targetDark: Boolean?): Boolean {
-        if (targetDark != null) resolvedDark = targetDark
+    ): Boolean {
+        if (!enabled) {
+            resolvedDark = environmentDark
+            return environmentDark
+        }
+        if (luminance == null || !luminance.isFinite()) return resolvedDark
+        val custom = validAdaptiveLuminanceRange(range)
+        val lower = custom?.start ?: if (environmentDark) .6f else .2f
+        val upper = custom?.endInclusive ?: if (environmentDark) .9f else .5f
+        if (luminance < lower) resolvedDark = true
+        else if (luminance > upper) resolvedDark = false
         return resolvedDark
     }
-}
-
-private fun adaptiveGlassLuminanceRange(
-    environmentDark: Boolean,
-    range: ClosedFloatingPointRange<Float>?,
-): ClosedFloatingPointRange<Float> =
-    validAdaptiveLuminanceRange(range) ?: if (environmentDark) 0.6f..0.9f else 0.2f..0.5f
-
-private fun adaptiveGlassDarkTarget(
-    luminance: Float?,
-    range: ClosedFloatingPointRange<Float>,
-): Boolean? = when {
-    luminance == null || !luminance.isFinite() -> null
-    luminance < range.start -> true
-    luminance > range.endInclusive -> false
-    else -> null
 }
 
 @Composable
@@ -188,10 +173,5 @@ internal fun rememberAdaptiveGlassDark(
     range: ClosedFloatingPointRange<Float>? = null,
 ): Boolean {
     val hysteresis = remember { GlassLuminanceHysteresis(environmentDark) }
-    if (!enabled) return hysteresis.update(environmentDark)
-    val targetDark by remember(luminance, environmentDark, range) {
-        val thresholds = adaptiveGlassLuminanceRange(environmentDark, range)
-        derivedStateOf(structuralEqualityPolicy()) { adaptiveGlassDarkTarget(luminance.value, thresholds) }
-    }
-    return hysteresis.update(targetDark)
+    return hysteresis.resolve(luminance.value, environmentDark, enabled, range)
 }

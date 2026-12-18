@@ -33,9 +33,10 @@ internal class RuntimeShaderCacheImpl(
         val previous = runtimeShaders[key]
         if (previous != null && previous.source == string) return previous.shader
         val shared = pool()
-        previous?.let { shared?.release(it.source, it.shader) }
+        // Do not return a still-owned builder to the pool if the new program fails to compile.
         val shader = shared?.acquire(string) ?: compile(string)
         runtimeShaders[key] = Entry(string, shader)
+        previous?.let { shared?.release(it.source, it.shader) }
         revision++
         return shader
     }

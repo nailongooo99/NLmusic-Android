@@ -61,20 +61,24 @@ suspend fun PointerInputScope.inspectDragGestures(
             return@awaitEachGesture
         }
         if (consumeGestures) down.consume()
-        onDrag(down, Offset.Zero)
-        val upEvent =
-            drag(
+        var ended = false
+        try {
+            onDrag(down, Offset.Zero)
+            val upEvent = drag(
                 pointerId = down.id,
                 onDrag = {
                     onDrag(it, it.positionChange())
                     if (consumeGestures) it.consume()
-                }
+                },
             )
-        if (upEvent == null) {
-            onDragCancel()
-        } else {
-            if (consumeGestures) upEvent.consume()
-            onDragEnd(upEvent)
+            if (upEvent != null) {
+                if (consumeGestures) upEvent.consume()
+                ended = true
+                onDragEnd(upEvent)
+            }
+        } finally {
+            // Pointer input disposal (tab/style switch) is also a cancellation.
+            if (!ended) onDragCancel()
         }
     }
 }

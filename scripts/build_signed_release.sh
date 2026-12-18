@@ -31,16 +31,7 @@ fi
 
 # 密钥库只在 Runner 临时目录存在。无论成功或失败，都执行清理。
 signing_dir="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/nailong-signing.XXXXXXXX")"
-monitor_pid=""
-cleanup() {
-    # Signing material is removed first, including on signal/error exits.
-    rm -rf -- "$signing_dir"
-    if [[ -n "$monitor_pid" ]]; then
-        kill -TERM "$monitor_pid" 2>/dev/null || true
-        wait "$monitor_pid" || true
-    fi
-}
-trap cleanup EXIT
+trap 'rm -rf -- "$signing_dir"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 export ANDROID_KEYSTORE_FILE="$signing_dir/release.keystore"
@@ -61,16 +52,8 @@ fi
 
 # 禁止缓存签名配置；清除旧 APK/mapping，确保本次产物来自真实构建。
 rm -rf app/build/outputs/apk/release app/build/outputs/mapping/release
-# Opt-in CI diagnostics: the monitor receives no signing environment, never reads
-# process arguments or Gradle logs, and is stopped by the existing exit trap.
-if [[ "${NLMUSIC_RELEASE_DIAGNOSTICS:-0}" == 1 ]]; then
-    env -i PATH="$PATH" python3 -u scripts/release_resource_monitor.py \
-        --phase signed-build --output build/release-diagnostics/resources.jsonl &
-    monitor_pid=$!
-fi
-# Bound simultaneous Gradle tasks during signed Release; keep all verification tasks.
 bash ./gradlew :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease \
-    --console=plain --no-daemon --no-build-cache --no-configuration-cache --max-workers=2
+    --console=plain --no-daemon --no-build-cache --no-configuration-cache
 
 # 构建后立即删除密钥及其密码；接下来的验签不需要私钥。
 rm -rf -- "$signing_dir"

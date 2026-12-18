@@ -15,7 +15,7 @@ checks = {
     "outer button and segment borders removed": "modifier.border(1.dp, borderColor" not in widgets and ".border(1.dp, COUITheme.colorScheme.divider, RoundedCornerShape(24.dp))" not in segment,
     "COUI compatibility fallback disables squircle shaders": "LocalSquircleEnabled provides !MusicRuntime.startupCompatibilityFallback" in ui,
     "captured page and search results cannot sample their own layer": ui.count("LocalMaterialBackdrop provides null") >= 2 and ui.count("if (viewBackdrop != null && backdrop != null) Modifier.couiRecordedContent(backdrop)") == 2
-        and "layerBackdrop(backdrop)" in ui and "layerBackdrop(backdrop).graphicsLayer()" not in ui,
+        and "layerBackdrop(backdrop).graphicsLayer()" in ui,
     "segment controls use safe indices, stable option sets and native nonshader springs": all(x in segment for x in ("if (items.isEmpty()) return", ".coerceAtLeast(0)", "key(items.map { it.first })", "materialEffect = false", "responsiveWidthEnabled = false")),
     "mini player samples the navigation source with the same blur and 28dp radius": all(x in mini for x in ("FloatingNavigationBarDefaults.Height / 2", "FloatingNavigationBarDefaults.backdropSpec", "FloatingNavigationBarDefaults.color()", "rememberColorOsViewBackdrop(colorOsBackdrop)", ".clip(navShape)")),
     "COUI playback glyphs do not use message forward or back": all(x in icons for x in ('"forward.fill" -> ColorOsPlaybackIcons.next', '"backward.fill" -> ColorOsPlaybackIcons.previous', '"repeat.1" -> ColorOsPlaybackIcons.repeatOne', '"list.number"')),

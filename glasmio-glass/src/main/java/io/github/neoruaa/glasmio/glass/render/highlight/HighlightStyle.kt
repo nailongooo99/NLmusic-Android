@@ -1,7 +1,5 @@
 package io.github.neoruaa.glasmio.glass.render.highlight
 
-import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.graphics.BlendMode
@@ -11,7 +9,6 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import io.github.neoruaa.glasmio.glass.render.RuntimeShader
 import io.github.neoruaa.glasmio.glass.render.RuntimeShaderCache
 import io.github.neoruaa.glasmio.glass.render.asAndroidRuntimeShader
-import io.github.neoruaa.glasmio.glass.render.isRuntimeShaderSupported
 import io.github.neoruaa.glasmio.glass.render.optics.GlassSdfShader
 import io.github.neoruaa.glasmio.glass.render.optics.glassCornerRadii
 import kotlin.math.PI
@@ -42,20 +39,16 @@ interface HighlightStyle {
         val falloff: Float = 1f,
         val clear: Boolean = false,
     ) : HighlightStyle {
-        override fun DrawScope.createShader(shape: Shape, runtimeShaderCache: RuntimeShaderCache): RuntimeShader? =
-            if (isRuntimeShaderSupported()) {
-                nativeHighlightShader(shape, runtimeShaderCache, color, angle, falloff, clear, nativeVibrantMatrix() != null)
-            } else null
+        override fun DrawScope.createShader(shape: Shape, runtimeShaderCache: RuntimeShaderCache): RuntimeShader =
+            nativeHighlightShader(shape, runtimeShaderCache, color, angle, falloff, clear, nativeVibrantMatrix() != null)
     }
 
     @Immutable
     data class Ambient(val intensity: Float = 0.38f) : HighlightStyle {
         override val color: Color get() = Color.White.copy(alpha = intensity.coerceIn(0f, 1f))
         override val blendMode: BlendMode get() = BlendMode.SrcOver
-        override fun DrawScope.createShader(shape: Shape, runtimeShaderCache: RuntimeShaderCache): RuntimeShader? =
-            if (isRuntimeShaderSupported()) {
-                nativeHighlightShader(shape, runtimeShaderCache, Color.White, 0f, 1f, false, true)
-            } else null
+        override fun DrawScope.createShader(shape: Shape, runtimeShaderCache: RuntimeShaderCache): RuntimeShader =
+            nativeHighlightShader(shape, runtimeShaderCache, Color.White, 0f, 1f, false, true)
     }
 
     companion object {
@@ -65,7 +58,6 @@ interface HighlightStyle {
     }
 }
 
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
 private fun DrawScope.nativeHighlightShader(
     shape: Shape,
     cache: RuntimeShaderCache,
@@ -75,14 +67,11 @@ private fun DrawScope.nativeHighlightShader(
     clear: Boolean,
     nativeMask: Boolean,
 ): RuntimeShader {
-    val contact = shape as? LiquidContactShape
-    val field = contact?.let { navigationContainerGlassField(it) }
+    val field = (shape as? LiquidContactShape)?.let { navigationContainerGlassField(it) }
     val main = if (nativeMask) "nativeCasdfHighlightMask" else "nativeCasdfHighlight"
     val geometry = field?.shaderFunctions ?: GlassSdfShader
     val sample = if (field == null) "float3 field = glassField(p, 0.0);" else "float3 field = navigationGlassField(p);"
-    val strength = if (contact?.nativeUnion != null) "navigationGlassHighlightStrength(field.yz)" else "1.0"
-    val source = geometry + NativeCasdfHighlightFunctions +
-        "\nhalf4 main(float2 p) { $sample return $main(field.x, field.yz, $strength); }\n"
+    val source = geometry + NativeCasdfHighlightFunctions + "\nhalf4 main(float2 p) { $sample return $main(field.x, field.yz); }\n"
     return cache.obtainRuntimeShader("Glasmio.NativeKeyFillHighlight.${field != null}.$nativeMask", source).apply {
     if (field == null) {
         setFloatUniform("size", size.width, size.height)
@@ -100,12 +89,12 @@ private fun DrawScope.nativeHighlightShader(
 // Public amount .5 is packed as bias=(1/amount)-2, not an opacity multiplier.
 internal const val NativeCasdfHighlightMaskFunctions = """
 float nativeCasdfHighlightCoverage(float signedDistance, float2 gradient,
-    float height, float angle, float curvature, float normalStrength) {
+    float height, float angle, float curvature) {
     float depth = -signedDistance;
-    if (depth < -5.0 || normalStrength <= 0.0) return 0.0;
+    if (depth < -5.0) return 0.0;
     float2 normal = normalize(gradient);
     float aa = max(abs(normal.x) + abs(normal.y), 0.0001);
-    float alignment = dot(normal, float2(sin(angle), -cos(angle))) * normalStrength;
+    float alignment = dot(normal, float2(sin(angle), -cos(angle)));
     float direct = nativeHighlightStrip(depth, height, curvature, aa);
     float diffuse = nativeHighlightStrip(depth, height * 8.0, 1.0, aa);
     float spread = cos(1.3962634015954636);
@@ -117,10 +106,6 @@ float nativeCasdfHighlightCoverage(float signedDistance, float2 gradient,
     return key + fill + nativeHighlightBias(diffuseKey, 11.333333333333334)
         + nativeHighlightBias(diffuseFill, 11.333333333333334);
 }
-float nativeCasdfHighlightCoverage(float signedDistance, float2 gradient,
-    float height, float angle, float curvature) {
-    return nativeCasdfHighlightCoverage(signedDistance, gradient, height, angle, curvature, 1.0);
-}
 """
 
 internal const val NativeCasdfHighlightFunctions = NativeGlassEdgeFunctions + NativeCasdfHighlightMaskFunctions + """
@@ -129,12 +114,12 @@ uniform float angle;
 uniform float curvature;
 uniform float height;
 uniform float colorGain;
-half4 nativeCasdfHighlightMask(float signedDistance, float2 gradient, float normalStrength) {
-    return color * half(nativeCasdfHighlightCoverage(signedDistance, gradient, height, angle, curvature, normalStrength));
+half4 nativeCasdfHighlightMask(float signedDistance, float2 gradient) {
+    return color * half(nativeCasdfHighlightCoverage(signedDistance, gradient, height, angle, curvature));
 }
 // Explicit custom highlight colors retain their existing gain; native white masks use vibrancy.
-half4 nativeCasdfHighlight(float signedDistance, float2 gradient, float normalStrength) {
-    half4 result = nativeCasdfHighlightMask(signedDistance, gradient, normalStrength);
+half4 nativeCasdfHighlight(float signedDistance, float2 gradient) {
+    half4 result = nativeCasdfHighlightMask(signedDistance, gradient);
     return half4(result.rgb * half(colorGain), result.a);
 }
 """

@@ -67,8 +67,8 @@ checks = {
         and main.index("MusicApi.cacheImportedTracks(verified, result)") < main.index("user.saveImportedPlaylist(verified)")
         and "recentSongs.put(collection.id, stored)" in store and "recentSongs.evictAll()" in store,
     "COUI holds one reusable screen capture and defers glow alpha to its drawing layer":
-        all(x in (root / "app/src/main/java/com/apple/android/music/ColorOsUi.kt").read_text() for x in ("layerBackdrop(backdrop)",
-            "scrollOffsetPx = { scroll.state.glowScrollOffsetPx }", "val collapsed by remember(scroll.state)")),
+        all(x in (root / "app/src/main/java/com/apple/android/music/ColorOsUi.kt").read_text() for x in ("layerBackdrop(backdrop).graphicsLayer()",
+            "graphicsLayer { alpha = readAlpha() }", "val collapsed by remember(scroll.state)")),
     "required copy, package and minSdk unchanged":
         "请在下方粘贴歌单链接，并确保歌来来源于已选择的平台一致" in main
         and 'applicationId = "com.apple.android.music"' in (root / "app/build.gradle.kts").read_text()

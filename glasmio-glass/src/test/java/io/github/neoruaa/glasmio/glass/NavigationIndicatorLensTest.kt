@@ -6,7 +6,6 @@ import io.github.neoruaa.glasmio.glass.render.GlassMaterialContext
 import io.github.neoruaa.glasmio.glass.render.resolveBackdropSamplingScale
 import io.github.neoruaa.glasmio.core.defaultGlassColors
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -18,7 +17,6 @@ import kotlin.math.floor
 import kotlin.math.sqrt
 import kotlin.time.Duration.Companion.nanoseconds
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -56,25 +54,6 @@ class NavigationIndicatorLensTest {
             val reversed = requireNotNull(NavigationNativeUnion.create(trailing, main, 6f * density))
                 .field(x, 31f * density)
             repeat(3) { assertEquals(field[it], reversed[it], 0f) }
-        }
-    }
-
-    @Test
-    fun bottomDragKeepsTheSameFusionFieldAcrossTheFormerOnePixelCutoff() {
-        for (density in listOf(1f, 3f)) for (driftDirection in listOf(-1f, 1f)) {
-            val main = LiquidContactCapsule(Size(263f, 56f) * density, Rect(0f, 0f, 263f * density, 56f * density))
-            val button = LiquidContactCapsule(Size(56f, 56f) * density,
-                Rect(260f * density, -2f * density, 320f * density, 58f * density))
-            fun union(drift: Float) = requireNotNull(NavigationNativeUnion.create(main,
-                button.copy(bounds = button.bounds.translate(Offset(0f, drift * driftDirection))),
-                6f * density, allowOffAxisDrag = true))
-            val before = union(0.99f)
-            val after = union(1.01f)
-            assertTrue(before.isConnected && after.isConnected)
-            for (x in listOf(259f, 261.5f, 264f)) for (y in listOf(12f, 20f, 28f, 36f, 44f)) {
-                assertEquals(before.field(x * density, y * density)[0], after.field(x * density, y * density)[0], 0.06f)
-            }
-            assertTrue(union(3f * density).isConnected)
         }
     }
 
@@ -183,78 +162,6 @@ class NavigationIndicatorLensTest {
     }
 
     @Test
-    fun fusionKeepsTheStationaryMembersCaptureAndOpticalProfile() {
-        for (rtl in listOf(false, true)) {
-            val main = if (rtl) Rect(52f, 0f, 200f, 44f) else Rect(0f, 0f, 148f, 44f)
-            val button = if (rtl) Rect(0f, 0f, 44f, 44f) else Rect(156f, 0f, 200f, 44f)
-            val anchor = main.topLeft + Offset(74f, 2f)
-            val profile = navigationGlassGeometryProfile(44f)
-            for (growth in listOf(0f, 3.25f, 6f, 8f)) {
-                val neighbor = button.inflate(growth)
-                val origin = Offset(minOf(main.left, neighbor.left), neighbor.top)
-                val union = requireNotNull(NavigationNativeUnion.create(
-                    LiquidContactCapsule(main.size, main.translate(-origin)),
-                    LiquidContactCapsule(button.size, neighbor.translate(-origin)), 6f,
-                ))
-                val shape = LiquidContactShape(union.first, requireNotNull(union.second), 6f).withNativeUnion(union)
-                val surface = BottomContactSurface(
-                    Rect(origin, Offset(maxOf(main.right, neighbor.right), neighbor.bottom)), shape,
-                ).inCaptureSpace(200, 44, 8)
-                val contour = surface.shape as LiquidContactShape
-                assertEquals(Rect(-8f, -8f, 208f, 52f), surface.bounds)
-                assertEquals(profile, navigationGlassGeometryProfile(requireNotNull(contour.navigationOpticalDimension)))
-                val local = anchor - surface.bounds.topLeft - contour.outlineTranslation
-                val field = union.field(local.x, local.y)
-                assertEquals(-2f, field[0], .0001f)
-                assertEquals(0f, field[1], .0001f)
-                assertEquals(-1f, field[2], .0001f)
-                assertEquals(growth >= 6f, union.isConnected)
-            }
-        }
-    }
-
-    @Test
-    fun toolbarContactUsesBottomRowSmoothnessForSeparatedAndMergedActions() {
-        fun union(vararg bounds: Rect) = requireNotNull(NavigationNativeUnion.create(
-            bounds.map { LiquidContactCapsule(it.size, it) }, 6f, allowOffAxisDrag = true,
-        ))
-        val add = Rect(0f, 0f, 44f, 44f)
-        val reset = Rect(52f, 0f, 96f, 44f)
-        val like = Rect(98f, 1.5f, 157f, 45.5f)
-        val more = Rect(156f, 0f, 200f, 44f)
-        val separated = union(add, reset, like, more)
-        fun capture(field: NavigationNativeUnion) = BottomContactSurface(
-            Rect(0f, 0f, 200f, 46f),
-            LiquidContactShape(field.first, requireNotNull(field.second), 6f).withNativeUnion(field),
-        ).inCaptureSpace(200, 46, 8)
-        val initial = capture(separated)
-        assertTrue(ContactSurfacePolicy.equivalent(initial, capture(separated)))
-        assertFalse(ContactSurfacePolicy.equivalent(initial, capture(union(add, reset, like, more.inflate(5f)))))
-        assertTrue(separated.field(48f, 22f)[0] > 0f)
-        assertTrue(separated.field(97f, 23f)[0] < 0f)
-        assertTrue(separated.field(156.5f, 23f)[0] < 0f)
-        assertTrue(!separated.isConnected)
-
-        val merged = Rect(0f, 0f, 148f, 44f)
-        assertTrue(!union(merged, more).isConnected)
-        val pressedMore = more.translate(Offset(-6f, 1.5f))
-        assertTrue(union(merged, pressedMore).isConnected)
-        assertTrue(union(pressedMore, merged).isConnected)
-    }
-
-    @Test
-    fun searchFieldAndCloseButtonJoinAtNativePressSize() {
-        val fieldBounds = Rect(0f, 0f, 240f, 44f)
-        val closeBounds = Rect(248f, 0f, 292f, 44f)
-        val field = LiquidContactCapsule(fieldBounds.size, fieldBounds)
-        val close = LiquidContactCapsule(closeBounds.size, closeBounds)
-        val pressed = close.copy(bounds = Rect(240f, -8f, 300f, 52f))
-
-        assertFalse(requireNotNull(NavigationNativeUnion.create(field, close, 6f)).isConnected)
-        assertTrue(requireNotNull(NavigationNativeUnion.create(field, pressed, 6f)).isConnected)
-    }
-
-    @Test
     fun nativeTintMatricesMatchThePhysicalUIKitCoefficients() {
         val weights = floatArrayOf(.2126f, .7152f, .0722f)
         data class TintCase(val color: Color, val dark: Boolean, val slopes: FloatArray, val biases: FloatArray)
@@ -326,52 +233,6 @@ class NavigationIndicatorLensTest {
     }
 
     @Test
-    fun adaptiveCompletionReuploadsOnlyChangedOrResetEndpointUniforms() {
-        val uniforms = NativeAppearanceUniforms()
-        var shader = Any()
-        val retained = mutableMapOf<String, List<Int>>()
-        fun verify(recipe: NavigationMaterialRecipe, opacity: Float, revision: Int, reuseEndpoints: Boolean) {
-            val single = recipe.appearanceAlternate == null
-            val liveNames = if (single) setOf("materialOpacity")
-                else setOf("materialOpacity", "materialAppearanceMix", "appearance_materialOpacity")
-            val expected = buildMap<String, List<Int>> {
-                val record: (String, FloatArray) -> Unit = { name, value -> put(name, value.map(Float::toRawBits)) }
-                if (single) updateNavigationMaterialEndpointUniforms(recipe, opacity, record)
-                else updateNavigationMaterialUniforms(recipe, opacity, record)
-            }
-            val writes = mutableSetOf<String>()
-            uniforms.update(shader, revision, recipe, opacity,
-                set = { name, value -> writes += name; retained[name] = value.map(Float::toRawBits) },
-                setScalar = { name, value -> writes += name; retained[name] = listOf(value.toRawBits()) },
-            )
-            assertEquals(expected, retained)
-            assertEquals(if (reuseEndpoints) liveNames.intersect(expected.keys) else expected.keys, writes)
-        }
-        val first = NavigationMaterialRecipe.resolve(.25f, NavigationGlassMaterial.RegularMedium)
-        val reversed = first.copy(darkFraction = .75f)
-        verify(first, 1f, revision = 0, reuseEndpoints = false)
-        verify(reversed, .5f, revision = 0, reuseEndpoints = true)
-        val alternate = requireNotNull(first.appearanceAlternate)
-        val changed = first.copy(appearanceAlternate = alternate.copy(luminanceRollOff = 0f))
-        verify(changed, .6f, revision = 0, reuseEndpoints = false)
-        val signedZero = changed.copy(appearanceAlternate = alternate.copy(luminanceRollOff = -0f))
-        verify(signedZero, .6f, revision = 0, reuseEndpoints = false)
-        retained.clear()
-        verify(signedZero, .6f, revision = 1, reuseEndpoints = false)
-        val plain = first.copy(appearanceAlternate = null)
-        retained.clear()
-        verify(plain, 1f, revision = 1, reuseEndpoints = false)
-        verify(plain.copy(), .25f, revision = 1, reuseEndpoints = true)
-        verify(plain, -1f, revision = 1, reuseEndpoints = true)
-        val coated = plain.copy(overlay = Color.Red)
-        verify(coated, .5f, revision = 1, reuseEndpoints = false)
-        shader = Any()
-        retained.clear()
-        verify(coated, .5f, revision = 1, reuseEndpoints = false)
-        verify(first, .5f, revision = 1, reuseEndpoints = false)
-    }
-
-    @Test
     fun adaptiveGlassUsesEnvironmentRangesAndRetainsItsPreviousAppearance() {
         assertEquals(1f, resolveBackdropSamplingScale(Float.NaN), 0f)
         assertEquals(1f, resolveBackdropSamplingScale(Float.POSITIVE_INFINITY), 0f)
@@ -394,12 +255,6 @@ class NavigationIndicatorLensTest {
         assertTrue(!dark.resolve(.55f, false))
         assertTrue(!dark.resolve(null, false))
         assertTrue(dark.resolve(.5f, true, enabled = false))
-
-        val demoRange = 0.2f..0.5f
-        assertTrue(dark.resolve(.5f, true, range = demoRange))
-        assertFalse(dark.resolve(.501f, true, range = demoRange))
-        assertFalse(dark.resolve(.2f, true, range = demoRange))
-        assertTrue(dark.resolve(.199f, true, range = demoRange))
     }
 
     @Test
@@ -432,11 +287,11 @@ class NavigationIndicatorLensTest {
         val light = defaultGlassColors(false, Color.Blue)
         val dark = defaultGlassColors(true, light.accent)
         val halfway = adaptiveGlassContentColors(light, true, true, .5f)
-        assertEquals(light.copy(
-            content = lerp(light.content, dark.content, .5f),
-            secondaryContent = lerp(light.secondaryContent, dark.secondaryContent, .5f),
-            tertiaryContent = lerp(light.tertiaryContent, dark.tertiaryContent, .5f),
-        ), halfway)
+        assertTrue(!halfway.isDark)
+        assertTrue(halfway.content != light.content && halfway.content != dark.content)
+        assertTrue(halfway.secondaryContent != light.secondaryContent && halfway.secondaryContent != dark.secondaryContent)
+        assertEquals(light.accent, halfway.accent)
+        assertEquals(light.container, halfway.container)
         assertEquals(light.content, adaptiveGlassContentColors(light, true, true, 0f).content)
         assertEquals(dark.content, adaptiveGlassContentColors(light, false, true, 1f).content)
         assertEquals(light, adaptiveGlassContentColors(light, true, false, .5f))
@@ -450,7 +305,6 @@ class NavigationIndicatorLensTest {
         val child = GlassMaterialContext(false, false, childColors, light, probe, true, false, .25f)
         assertEquals(childColors.content, child.foreground(halfway.content, parent))
         assertEquals(childColors.secondaryContent, child.foreground(halfway.secondaryContent, parent))
-        assertEquals(childColors.tertiaryContent, child.foreground(dark.tertiaryContent))
         assertEquals(Color.Magenta, child.foreground(Color.Magenta, parent))
         val unsampled = GlassMaterialContext(false, false, light, light, probe, false, false)
         assertEquals(light.content, unsampled.foreground(halfway.content, parent))

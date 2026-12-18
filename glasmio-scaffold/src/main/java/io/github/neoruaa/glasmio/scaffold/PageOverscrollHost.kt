@@ -1,17 +1,9 @@
 package io.github.neoruaa.glasmio.scaffold
 
-import androidx.compose.animation.core.DecayAnimation
-import androidx.compose.animation.core.DecayAnimationSpec
-import androidx.compose.animation.core.VectorConverter
-import androidx.compose.animation.core.getVelocityFromNanos
-import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.OverscrollEffect
 import androidx.compose.foundation.OverscrollFactory
-import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.ScrollScope
-import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.Box
@@ -22,18 +14,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Velocity
-import kotlin.math.abs
-import kotlinx.coroutines.CancellationException
+import top.yukonga.miuix.kmp.utils.MiuixOverscrollFactory
 
 val LocalPageOverscrollFactory = staticCompositionLocalOf<OverscrollFactory?> { null }
 
@@ -44,8 +31,7 @@ fun GlasmioOverscrollHost(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val page = remember { PageOverscrollScope() }
-    val decay = rememberSplineBasedDecay<Float>()
-    val factory = remember(page, decay) { PageOverscrollFactory(page, decay) }
+    val factory = remember(page) { PageOverscrollFactory(page) }
     val stationaryScroll = rememberScrollableState { 0f }
     CompositionLocalProvider(
         LocalPageOverscrollFactory provides factory,
@@ -53,43 +39,16 @@ fun GlasmioOverscrollHost(
     ) {
         Box(
             modifier.fillMaxSize()
-                .pointerInput(page) {
-                    // Compose also sends wheel stops to custom fling behaviors. Wheel
-                    // deltas already have their own smoothing and need no extra decay.
-                    awaitPointerEventScope {
-                        while (true) {
-                            when (awaitPointerEvent(PointerEventPass.Initial).type) {
-                                PointerEventType.Scroll -> page.isWheelScroll = true
-                                PointerEventType.Press -> page.isWheelScroll = false
-                            }
-                        }
-                    }
-                }
                 .overscroll(page.effect)
                 .nestedScroll(page.connection)
-                .scrollable(stationaryScroll, Orientation.Vertical, flingBehavior = StationaryFling),
+                .scrollable(stationaryScroll, Orientation.Vertical),
             content = content,
         )
     }
 }
 
-/**
- * The page's touch fling for a custom list or grid inside [GlasmioOverscrollHost].
- * The first display frame already advances along the Android spline.
- */
-@Composable
-fun rememberGlasmioFlingBehavior(): FlingBehavior =
-    LocalPageOverscrollFactory.current as? PageOverscrollFactory ?: ScrollableDefaults.flingBehavior()
-
-// This host only routes drags for short pages. Running another decay here would
-// hold a child at its edge for two frames before returning the same velocity.
-private object StationaryFling : FlingBehavior {
-    override suspend fun ScrollScope.performFling(initialVelocity: Float): Float = initialVelocity
-}
-
 private class PageOverscrollScope {
-    val effect = GlasmioOverscrollEffect()
-    var isWheelScroll = false
+    val effect = MiuixOverscrollFactory.createOverscrollEffect()
     var nativeScrollDepth = 0
     var nativeFlingDepth = 0
     private var hasFallbackDrag = false
@@ -115,7 +74,7 @@ private class PageOverscrollScope {
                 }
                 return Velocity.Zero
             }
-            if (!hasFallbackDrag && (isWheelScroll || available.y == 0f)) return Velocity.Zero
+            if (!hasFallbackDrag && available.y == 0f) return Velocity.Zero
             val velocity = Velocity(0f, available.y)
             effect.applyToFling(velocity) { Velocity.Zero }
             hasFallbackDrag = false
@@ -124,48 +83,9 @@ private class PageOverscrollScope {
     }
 }
 
-private data class PageOverscrollFactory(
-    private val page: PageOverscrollScope,
-    private val decay: DecayAnimationSpec<Float>,
-) : OverscrollFactory, FlingBehavior {
+private data class PageOverscrollFactory(private val page: PageOverscrollScope) : OverscrollFactory {
     override fun createOverscrollEffect(): OverscrollEffect =
-        TrackedPageOverscrollEffect(page, GlasmioOverscrollEffect())
-
-    override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
-        if (page.isWheelScroll) return 0f
-        val period = (page.effect.framePeriodSeconds * 1_000_000_000.0).toLong()
-        return performPageFling(decay, initialVelocity, period)
-    }
-}
-
-// Advance only the page's decay. A custom snap or a parent's settle keeps its own frame clock.
-internal suspend fun ScrollScope.performPageFling(
-    decay: DecayAnimationSpec<Float>,
-    initialVelocity: Float,
-    framePeriodNanos: Long,
-): Float {
-    if (abs(initialVelocity) <= 1f) return initialVelocity
-    val animation = DecayAnimation(decay, Float.VectorConverter, 0f, initialVelocity)
-    var firstFrame = Long.MIN_VALUE
-    var position = 0f
-    var velocity = initialVelocity
-    try {
-        do {
-            val finished = withFrameNanos { now ->
-                if (firstFrame == Long.MIN_VALUE) firstFrame = now
-                val playTime = now - firstFrame + framePeriodNanos
-                val next = animation.getValueFromNanos(playTime)
-                val delta = next - position
-                position = next
-                velocity = animation.getVelocityFromNanos(playTime)
-                val consumed = scrollBy(delta)
-                abs(delta - consumed) > .5f || animation.isFinishedFromNanos(playTime)
-            }
-        } while (!finished)
-    } catch (_: CancellationException) {
-        // Match Compose's velocity handoff when a scrollable detaches mid-fling.
-    }
-    return velocity
+        TrackedPageOverscrollEffect(page, MiuixOverscrollFactory.createOverscrollEffect())
 }
 
 /** Track only the original effect's dispatch; its drawing node and physics stay intact. */

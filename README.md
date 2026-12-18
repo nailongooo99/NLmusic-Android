@@ -1,6 +1,6 @@
-# NLmusic 7.3.5 — 双主题参考源码更新
+# 固定必看提示词
 
-本软件所有代码由 ChatGPT 辅助生成。本轮以用户上传的 7.3.5 完整源码为基线，使用 Glasmio 0.1.7 本地源码与 COUI 2.3.0 Android 组件，并保留原包名、Android 13 起、版本号和 R8 Full 发行配置。详细变更、验证边界和真机验收请参阅 [双主题更新报告](docs/NLMUSIC_DUAL_THEME_UPDATE.zh-CN.md)。
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip、COUI-Kit-main.zip文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
 
 # NLmusic 7.3.5 · 源码候选
 

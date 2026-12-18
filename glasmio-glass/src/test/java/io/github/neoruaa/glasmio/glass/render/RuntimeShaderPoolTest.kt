@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RuntimeShaderPoolTest {
@@ -127,5 +128,20 @@ class RuntimeShaderPoolTest {
         val third = cache()
         assertNotSame(shader, third.obtainRuntimeShader("key", source))
         assertEquals(2, compiled)
+    }
+    @Test
+    fun rejectedReplacementDoesNotReleaseTheLiveBuilder() {
+        val pool = RuntimeShaderPool()
+        val cache = RuntimeShaderCacheImpl(pool = { pool }, compile = {
+            if (it == "invalid") throw IllegalArgumentException("invalid program")
+            FakeShader(it)
+        })
+        val shader = cache.obtainRuntimeShader("key", source)
+        val result = runCatching { cache.obtainRuntimeShader("key", "invalid") }
+        assertTrue(result.isFailure)
+        assertEquals(0, pool.idleCount)
+        assertSame(shader, cache.obtainRuntimeShader("key", source))
+        cache.clear()
+        assertEquals(1, pool.idleCount)
     }
 }

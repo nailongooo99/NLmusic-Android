@@ -12,12 +12,9 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
-import time
-import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/build_signed_release.sh"
-MONITOR = ROOT / "scripts/release_resource_monitor.py"
 GRADLE_STUB = """#!/usr/bin/env bash
 set -eu
 test "$ANDROID_REQUIRE_RELEASE_SIGNING" = true
@@ -26,16 +23,8 @@ test -n "$ANDROID_KEYSTORE_PASSWORD"
 test -n "$ANDROID_KEY_ALIAS"
 test -n "$ANDROID_KEY_PASSWORD"
 test -z "${ANDROID_KEYSTORE_BASE64:-}"
-test "$*" = ":app:testReleaseUnitTest :app:lintRelease :app:assembleRelease --console=plain --no-daemon --no-build-cache --no-configuration-cache --max-workers=2"
+test "$*" = ":app:testReleaseUnitTest :app:lintRelease :app:assembleRelease --console=plain --no-daemon --no-build-cache --no-configuration-cache"
 touch gradle-ran
-if [[ "${NLMUSIC_RELEASE_DIAGNOSTICS:-0}" == 1 ]]; then
-  # Allow the real resource monitor to initialize before the instant mock finishes.
-  for attempt in {1..50}; do
-    [[ -s build/release-diagnostics/resources.jsonl ]] && break
-    sleep 0.1
-  done
-  test -s build/release-diagnostics/resources.jsonl
-fi
 if [[ "${TEST_GRADLE_FAIL:-0}" == 1 ]]; then exit 4; fi
 mkdir -p app/build/outputs/apk/release app/build/outputs/mapping/release
 printf 'mock-apk' > app/build/outputs/apk/release/app-release.apk
@@ -59,48 +48,10 @@ if [[ "${TEST_EXTRA_SIGNER:-0}" == 1 ]]; then
 fi
 """
 
-def test_resource_monitor(temp):
-    output = temp / "resources.jsonl"
-    env = dict(os.environ, DIAGNOSTIC_TEST_SECRET="do-not-emit-test-secret")
-    argv = [sys.executable, str(MONITOR), "--output", str(output), "--phase", "preflight"]
-    subprocess.run(argv + ["--once"], env=env, check=True, capture_output=True, text=True)
-    with subprocess.Popen(argv + ["--interval", "1"], env=env, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, text=True) as monitor:
-        try:
-            deadline = time.monotonic() + 10
-            while time.monotonic() < deadline:
-                rows = [json.loads(line) for line in output.read_text().splitlines() if line.strip()]
-                if any(row["state"] == "periodic" for row in rows):
-                    break
-                time.sleep(0.1)
-            else:
-                raise AssertionError("monitor never emitted periodic data")
-        finally:
-            monitor.terminate()
-            stdout, stderr = monitor.communicate(timeout=10)
-    rows = [json.loads(line) for line in output.read_text().splitlines()]
-    assert monitor.returncode == 0, stderr
-    assert [row["state"] for row in rows][0] == "snapshot"
-    assert rows[-1]["state"] == "stop"
-    assert "do-not-emit-test-secret" not in output.read_text() + stdout + stderr
-    assert all({"utc", "elapsed_seconds", "memory_kib", "workspace_free_bytes", "java_rss_kib", "cgroup_v2"} <= row.keys() for row in rows)
-    print("PASS resource monitor snapshot/periodic/termination and secret exclusion")
-
-
 def run_tests():
     subprocess.run(["bash", "-n", str(SCRIPT)], check=True)
-    workflow = (ROOT / ".github/workflows/release.yml").read_text()
-    assert "cancel-in-progress: false" in workflow and "timeout-minutes: 180" in workflow
-    assert ":app:verifyMaterialKolorReleaseClasspath --console=plain --no-daemon --no-configuration-cache" in workflow
-    assert 'NLMUSIC_RELEASE_DIAGNOSTICS: "1"' in workflow
-    diagnostics_upload = workflow.split("- name: Upload Release resource diagnostics", 1)[1].split("- name: Archive R8 mapping privately", 1)[0]
-    assert "if: ${{ always() }}" in diagnostics_upload
-    assert "path: build/release-diagnostics/resources.jsonl" in diagnostics_upload
-    assert "if-no-files-found: warn" in diagnostics_upload
-    assert "android.enableR8.fullMode=true" in (ROOT / "gradle.properties").read_text()
     with tempfile.TemporaryDirectory(prefix="nailong-release-test-") as tmp:
         temp = Path(tmp)
-        test_resource_monitor(temp)
         # This key is disposable, not a user's signing key. It is never
         # copied into the project or artifacts.
         store = temp / "test-only.jks"
@@ -120,8 +71,6 @@ def run_tests():
         tests = [
             ("valid_tag", {}, True, True),
             ("valid_manual_branch", {"GITHUB_REF_TYPE": "branch", "GITHUB_REF_NAME": "main"}, True, True),
-            ("diagnostics_success", {"NLMUSIC_RELEASE_DIAGNOSTICS": "1"}, True, True),
-            ("diagnostics_gradle_failed", {"NLMUSIC_RELEASE_DIAGNOSTICS": "1", "TEST_GRADLE_FAIL": "1"}, False, True),
             ("colon_uppercase_fingerprint", {"ANDROID_SIGNING_CERT_SHA256": ":".join(digest[i:i+2].upper() for i in range(0,64,2))}, True, True),
             ("missing_secret", {"ANDROID_KEYSTORE_BASE64": ""}, False, False),
             ("malformed_base64", {"ANDROID_KEYSTORE_BASE64": "not valid base64!"}, False, False),
@@ -142,7 +91,6 @@ def run_tests():
             project = temp / name
             (project / "scripts").mkdir(parents=True)
             shutil.copyfile(SCRIPT, project / "scripts/build_signed_release.sh")
-            shutil.copyfile(MONITOR, project / "scripts/release_resource_monitor.py")
             (project / "gradlew").write_text(GRADLE_STUB)
             signer = project / "sdk/build-tools/36.0.0/apksigner"
             signer.parent.mkdir(parents=True)
@@ -175,11 +123,6 @@ def run_tests():
             assert not list(runner.iterdir()), f"Temporary key remains: {name}"
             assert encoded not in run.stdout + run.stderr, f"Base64 exposed: {name}"
             assert password not in run.stdout + run.stderr, f"Password exposed: {name}"
-            if overrides.get("NLMUSIC_RELEASE_DIAGNOSTICS") == "1":
-                diagnostic = project / "build/release-diagnostics/resources.jsonl"
-                rows = [json.loads(line) for line in diagnostic.read_text().splitlines()]
-                assert rows[0]["state"] == "start" and rows[-1]["state"] == "stop", name
-                assert encoded not in diagnostic.read_text() and password not in diagnostic.read_text(), name
             if success:
                 assert {p.name for p in stale.iterdir()} == {"NailongMusic-v3.4.apk", "SHA256SUMS.txt"}
                 apk = stale / "NailongMusic-v3.4.apk"

@@ -3,14 +3,11 @@ package io.github.neoruaa.glasmio.scaffold
 import io.github.neoruaa.glasmio.core.*
 import io.github.neoruaa.glasmio.glass.*
 import io.github.neoruaa.glasmio.ui.*
+import io.github.neoruaa.glasmio.icons.*
 
-import android.graphics.RenderEffect as AndroidRenderEffect
-import android.graphics.Shader
-import android.os.Build
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -24,8 +21,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyListScope
@@ -46,9 +44,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -102,7 +100,6 @@ fun rememberGlasmioHeaderScrollEdge(
     distance: Dp = GlasmioHeaderCollapseDefaults.EnterBreakpoint,
 ): Float = rememberGlasmioHeaderScrollEdgeState(state, distance).value
 
-/** Read scroll-edge progress in draw/graphicsLayer scope to keep the list out of recomposition. */
 @Composable
 fun rememberGlasmioHeaderScrollEdgeState(
     state: LazyListState,
@@ -119,18 +116,12 @@ fun rememberGlasmioHeaderScrollEdgeState(
 fun rememberGlasmioHeaderScrollEdge(
     state: LazyGridState,
     distance: Dp = GlasmioHeaderCollapseDefaults.EnterBreakpoint,
-): Float = rememberGlasmioHeaderScrollEdgeState(state, distance).value
-
-/** Grid counterpart of [rememberGlasmioHeaderScrollEdgeState]. */
-@Composable
-fun rememberGlasmioHeaderScrollEdgeState(
-    state: LazyGridState,
-    distance: Dp = GlasmioHeaderCollapseDefaults.EnterBreakpoint,
-): State<Float> {
+): Float {
     val distancePx = with(LocalDensity.current) { distance.toPx().coerceAtLeast(1f) }
-    return remember(state, distancePx) {
+    val progress by remember(state, distancePx) {
         derivedStateOf { scrollEdge(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset, distancePx) }
     }
+    return progress
 }
 
 internal fun scrollEdge(firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int, distancePx: Float): Float =
@@ -149,7 +140,6 @@ fun rememberGlasmioHeaderCollapse(
     animationSpec: AnimationSpec<Float> = GlasmioHeaderCollapseDefaults.Spring,
 ): Float = rememberGlasmioHeaderCollapseState(state, enterBreakpoint, exitBreakpoint, animationSpec).value
 
-/** Read the animated progress in the title or its graphics layer to keep the list independent. */
 @Composable
 fun rememberGlasmioHeaderCollapseState(
     state: LazyListState,
@@ -199,10 +189,9 @@ private fun rememberBreakpointCollapse(
     }
     LaunchedEffect(stateKey, enterPx, exitPx) {
         snapshotFlow {
-            // Every item past the first is collapsed, regardless of its scroll offset.
-            if (firstVisibleItemIndex() > 0) null else firstVisibleItemScrollOffset()
-        }.collect { firstItemOffset ->
-            collapsed = firstItemOffset == null || nextCollapsed(collapsed, 0, firstItemOffset, enterPx, exitPx)
+            nextCollapsed(collapsed, firstVisibleItemIndex(), firstVisibleItemScrollOffset(), enterPx, exitPx)
+        }.collect { next ->
+            if (next != collapsed) collapsed = next
         }
     }
     return animateFloatAsState(
@@ -231,7 +220,7 @@ fun rememberGlasmioGridCollapseProgress(
  * Fixed iOS navigation bar over a progressively blurred scroll source.
  *
  * The scrolling layer exports its rendered result to a dedicated backdrop. The toolbar is kept
- * outside that layer. The scroll bar follows the list between the toolbar and bottom inset.
+ * outside that layer, so the backdrop graph cannot recursively sample the toolbar itself.
  */
 @Composable
 fun GlasmioPinnedListPage(
@@ -256,99 +245,48 @@ fun GlasmioPinnedListPage(
     backgroundBrush: Brush? = null,
     bottomPaddingValues: PaddingValues? = null,
     content: LazyListScope.() -> Unit,
-) = GlasmioPinnedListPage(
-    title = title,
-    bottomPadding = bottomPadding,
-    horizontalContentPadding = horizontalContentPadding,
-    modifier = modifier,
-    subtitle = subtitle,
-    listState = listState,
-    showsLargeTitle = showsLargeTitle,
-    collapseEnterBreakpoint = collapseEnterBreakpoint,
-    collapseExitBreakpoint = collapseExitBreakpoint,
-    collapseAnimationSpec = collapseAnimationSpec,
-    largeTitleHorizontalPadding = largeTitleHorizontalPadding,
-    verticalArrangement = verticalArrangement,
-    onNavigateBack = onNavigateBack,
-    navigateBackContentDescription = navigateBackContentDescription,
-    actions = actions,
-    actionsStyle = actionsStyle,
-    actionsSeparationProgress = actionsSeparationProgress,
-    backgroundColor = backgroundColor,
-    backgroundBrush = backgroundBrush,
-    bottomPaddingValues = bottomPaddingValues,
-    showScrollBar = true,
-    content = content,
-)
-
-/** Set [showScrollBar] to false to hide the draggable indicator while keeping list scrolling and title collapse. */
-@Composable
-fun GlasmioPinnedListPage(
-    title: String,
-    bottomPadding: Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
-    horizontalContentPadding: Dp = IosPageHorizontalPadding,
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-    listState: LazyListState = rememberLazyListState(),
-    showsLargeTitle: Boolean = true,
-    collapseEnterBreakpoint: Dp = GlasmioHeaderCollapseDefaults.EnterBreakpoint,
-    collapseExitBreakpoint: Dp = GlasmioHeaderCollapseDefaults.ExitBreakpoint,
-    collapseAnimationSpec: AnimationSpec<Float> = GlasmioHeaderCollapseDefaults.Spring,
-    largeTitleHorizontalPadding: Dp = 4.dp,
-    verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(10.dp),
-    onNavigateBack: (() -> Unit)? = null,
-    navigateBackContentDescription: String = "Back",
-    actions: @Composable RowScope.() -> Unit = {},
-    actionsStyle: GlasmioToolbarActionStyle = GlasmioToolbarActionStyle.Merged,
-    actionsSeparationProgress: Float? = null,
-    backgroundColor: Color? = null,
-    backgroundBrush: Brush? = null,
-    bottomPaddingValues: PaddingValues? = null,
-    showScrollBar: Boolean,
-    content: LazyListScope.() -> Unit,
 ) {
     // The title collapses on a breakpoint, while the material keeps fading with the scroll offset.
-    val animatedCollapseState = rememberGlasmioHeaderCollapseState(
+    val animatedCollapse = rememberGlasmioHeaderCollapse(
         state = listState,
         enterBreakpoint = collapseEnterBreakpoint,
         exitBreakpoint = collapseExitBreakpoint,
         animationSpec = collapseAnimationSpec,
     )
-    val collapseProvider = remember(showsLargeTitle, animatedCollapseState) {
-        if (showsLargeTitle) ({ animatedCollapseState.value }) else ({ 1f })
-    }
-    val scrollEdgeState = rememberGlasmioHeaderScrollEdgeState(listState, collapseEnterBreakpoint)
-    val scrollEdgeProvider = remember(scrollEdgeState) { { scrollEdgeState.value } }
+    val collapseProgress = if (showsLargeTitle) animatedCollapse else 1f
+    val allowAnimatedBlurShader = LocalGlassAppearance.current.usesRefraction
+    val scrollEdgeProgress = rememberGlasmioHeaderScrollEdge(listState, collapseEnterBreakpoint)
     GlasmioPinnedPage(
         title = title,
-        scrollBarState = listState,
         subtitle = subtitle,
         bottomPadding = bottomPadding,
-        bottomPaddingValues = bottomPaddingValues,
         modifier = modifier,
         onNavigateBack = onNavigateBack,
         navigateBackContentDescription = navigateBackContentDescription,
         actions = actions,
         actionsStyle = actionsStyle,
         actionsSeparationProgress = actionsSeparationProgress,
-        collapseProgressProvider = collapseProvider,
-        topBarBlurProgressProvider = scrollEdgeProvider,
+        collapseProgress = collapseProgress,
+        topBarBlurProgress = scrollEdgeProgress,
         backgroundColor = backgroundColor,
         backgroundBrush = backgroundBrush,
-        showScrollBar = showScrollBar,
     ) { contentPadding ->
-        val listContentPadding = remember(contentPadding, horizontalContentPadding) {
+        val listContentPadding = remember(contentPadding, horizontalContentPadding, bottomPaddingValues) {
+            // Keep animated bottom insets in LazyColumn measurement, not page composition.
             object : PaddingValues by contentPadding {
                 override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp = horizontalContentPadding
 
                 override fun calculateRightPadding(layoutDirection: LayoutDirection): Dp = horizontalContentPadding
+
+                override fun calculateBottomPadding(): Dp =
+                    contentPadding.calculateBottomPadding() +
+                        (bottomPaddingValues?.calculateBottomPadding() ?: 0.dp)
             }
         }
         // A different scroll state owns a different measurement node and item provider.
         key(listState) {
             LazyColumn(
                 state = listState,
-                flingBehavior = rememberGlasmioFlingBehavior(),
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = listContentPadding,
                 verticalArrangement = verticalArrangement,
@@ -359,19 +297,17 @@ fun GlasmioPinnedListPage(
                             Modifier
                                 .fillMaxWidth()
                                 .graphicsLayer {
-                                    val collapse = animatedCollapseState.value.coerceIn(0f, 1f)
-                                    alpha = 1f - collapse
-                                    val scale = 1f - 0.04f * collapse
+                                    alpha = 1f - collapseProgress
+                                    val scale = 1f - 0.04f * collapseProgress
                                     scaleX = scale
                                     scaleY = scale
                                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                        val blurPx = 6.dp.toPx() * collapse
-                                        clip = blurPx >= 0.5f
-                                        renderEffect = if (blurPx >= 0.5f) {
-                                            createAnimatedBlurComposeRenderEffect(blurPx, Shader.TileMode.CLAMP, size)
-                                        } else null
-                                    }
+                                    val blurPx = 6.dp.toPx() * collapseProgress
+                                    clip = blurPx >= .5f
+                                    renderEffect = if (clip) createAnimatedBlurComposeRenderEffect(
+                                        blurPx, android.graphics.Shader.TileMode.CLAMP, size,
+                                        allowShader = allowAnimatedBlurShader,
+                                    ) else null
                                 }
                                 .offset(y = (-10).dp)
                                 .padding(horizontal = largeTitleHorizontalPadding, vertical = 6.dp),
@@ -417,137 +353,37 @@ fun GlasmioPinnedPage(
     actionsStyle: GlasmioToolbarActionStyle = GlasmioToolbarActionStyle.Merged,
     actionsSeparationProgress: Float? = null,
     collapseProgress: Float = 1f,
-    collapseProgressProvider: (() -> Float)? = null,
     backgroundColor: Color? = null,
     topBarBlurProgress: Float = 0f,
-    topBarBlurProgressProvider: (() -> Float)? = null,
     backgroundBrush: Brush? = null,
     background: (@Composable BoxScope.() -> Unit)? = null,
-    content: @Composable BoxScope.(PaddingValues) -> Unit,
-) = GlasmioPinnedPage(
-    title = title,
-    scrollBarState = null,
-    bottomPadding = bottomPadding,
-    modifier = modifier,
-    subtitle = subtitle,
-    onNavigateBack = onNavigateBack,
-    navigateBackContentDescription = navigateBackContentDescription,
-    actions = actions,
-    actionsStyle = actionsStyle,
-    actionsSeparationProgress = actionsSeparationProgress,
-    collapseProgress = collapseProgress,
-    collapseProgressProvider = collapseProgressProvider,
-    backgroundColor = backgroundColor,
-    topBarBlurProgress = topBarBlurProgress,
-    topBarBlurProgressProvider = topBarBlurProgressProvider,
-    backgroundBrush = backgroundBrush,
-    background = background,
-    content = content,
-)
-
-/** A pinned page with a scroll bar bound to the supplied body and its current bottom inset. */
-@Composable
-fun GlasmioPinnedPage(
-    title: String,
-    scrollBarState: ScrollableState?,
-    bottomPadding: Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-    onNavigateBack: (() -> Unit)? = null,
-    navigateBackContentDescription: String = "Back",
-    actions: @Composable RowScope.() -> Unit = {},
-    actionsStyle: GlasmioToolbarActionStyle = GlasmioToolbarActionStyle.Merged,
-    actionsSeparationProgress: Float? = null,
-    collapseProgress: Float = 1f,
     collapseProgressProvider: (() -> Float)? = null,
-    backgroundColor: Color? = null,
-    topBarBlurProgress: Float = 0f,
     topBarBlurProgressProvider: (() -> Float)? = null,
-    backgroundBrush: Brush? = null,
-    background: (@Composable BoxScope.() -> Unit)? = null,
-    bottomPaddingValues: PaddingValues? = null,
-    reverseScrolling: Boolean = false,
-    content: @Composable BoxScope.(PaddingValues) -> Unit,
-) = GlasmioPinnedPage(
-    title = title,
-    scrollBarState = scrollBarState,
-    bottomPadding = bottomPadding,
-    modifier = modifier,
-    subtitle = subtitle,
-    onNavigateBack = onNavigateBack,
-    navigateBackContentDescription = navigateBackContentDescription,
-    actions = actions,
-    actionsStyle = actionsStyle,
-    actionsSeparationProgress = actionsSeparationProgress,
-    collapseProgress = collapseProgress,
-    collapseProgressProvider = collapseProgressProvider,
-    backgroundColor = backgroundColor,
-    topBarBlurProgress = topBarBlurProgress,
-    topBarBlurProgressProvider = topBarBlurProgressProvider,
-    backgroundBrush = backgroundBrush,
-    background = background,
-    bottomPaddingValues = bottomPaddingValues,
-    reverseScrolling = reverseScrolling,
-    showScrollBar = true,
-    content = content,
-)
-
-/** Set [showScrollBar] to false to hide the indicator for [scrollBarState], including a nested list using the same state. */
-@Composable
-fun GlasmioPinnedPage(
-    title: String,
-    scrollBarState: ScrollableState?,
-    bottomPadding: Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-    onNavigateBack: (() -> Unit)? = null,
-    navigateBackContentDescription: String = "Back",
-    actions: @Composable RowScope.() -> Unit = {},
-    actionsStyle: GlasmioToolbarActionStyle = GlasmioToolbarActionStyle.Merged,
-    actionsSeparationProgress: Float? = null,
-    collapseProgress: Float = 1f,
-    collapseProgressProvider: (() -> Float)? = null,
-    backgroundColor: Color? = null,
-    topBarBlurProgress: Float = 0f,
-    topBarBlurProgressProvider: (() -> Float)? = null,
-    backgroundBrush: Brush? = null,
-    background: (@Composable BoxScope.() -> Unit)? = null,
-    bottomPaddingValues: PaddingValues? = null,
-    reverseScrolling: Boolean = false,
-    showScrollBar: Boolean,
     content: @Composable BoxScope.(PaddingValues) -> Unit,
 ) {
     val pageBackdrop = rememberLayerBackdrop()
     val colors = LocalGlassColors.current
     val pageBackground = backgroundColor ?: colors.groupedBackground
-    val headerInsets = WindowInsets.glasmioPageHeaderInsets
-    val toolbarHeight = headerInsets.asPaddingValues().calculateTopPadding() + 62.dp
-    val contentPadding = remember(toolbarHeight, bottomPadding, bottomPaddingValues) {
-        val fixed = PaddingValues(
-            start = IosPageHorizontalPadding, top = toolbarHeight + 10.dp,
-            end = IosPageHorizontalPadding, bottom = bottomPadding + 24.dp,
-        )
-        if (bottomPaddingValues == null) fixed else object : PaddingValues by fixed {
-            // Read the same animated inset in both list and scroll bar measurement.
-            override fun calculateBottomPadding(): Dp =
-                fixed.calculateBottomPadding() + bottomPaddingValues.calculateBottomPadding()
-        }
-    }
-    val resolvedEdgeProvider = topBarBlurProgressProvider ?: { topBarBlurProgress }
+    val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val toolbarHeight = statusBarHeight + 62.dp
+    val contentPadding = PaddingValues(
+        start = IosPageHorizontalPadding,
+        top = toolbarHeight + 10.dp,
+        end = IosPageHorizontalPadding,
+        bottom = bottomPadding + 24.dp,
+    )
 
     CompositionLocalProvider(LocalContentColor provides colors.content) {
         Box(modifier.fillMaxSize()) {
             GlasmioPageBody(
                 contentPadding = contentPadding,
-                scrollBarState = scrollBarState,
-                reverseScrolling = reverseScrolling,
-                topBarBlurProgress = resolvedEdgeProvider,
                 modifier = Modifier.fillMaxSize(),
                 backgroundColor = pageBackground,
                 backgroundBrush = backgroundBrush,
                 background = background,
+                topBarBlurProgress = topBarBlurProgress,
+                topBarBlurProgressProvider = topBarBlurProgressProvider,
                 backdrop = pageBackdrop,
-                showScrollBar = showScrollBar,
                 content = content,
             )
             CompositionLocalProvider(LocalGlassBackdrop provides pageBackdrop) {
@@ -555,13 +391,17 @@ fun GlasmioPinnedPage(
                     title = title,
                     subtitle = subtitle,
                     modifier = Modifier.fillMaxWidth()
-                        .windowInsetsPadding(headerInsets).align(Alignment.TopCenter),
+                        .statusBarsPadding().align(Alignment.TopCenter),
                     collapseProgress = collapseProgress,
                     collapseProgressProvider = collapseProgressProvider,
                     navigation = onNavigateBack?.let { navigateBack ->
                         {
                             GlasmioIconButton(navigateBack) {
-                                GlasmioBackIcon(navigateBackContentDescription)
+                                SfIcon(
+                                    SfSymbol.ChevronBack,
+                                    navigateBackContentDescription,
+                                    mirrored = true,
+                                )
                             }
                         }
                     },

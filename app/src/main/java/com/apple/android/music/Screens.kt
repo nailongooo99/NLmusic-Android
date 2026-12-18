@@ -2986,6 +2986,16 @@ internal fun ColorOsMiniPlayer(
 private fun ColorOsMiniProgress(player: AudioPlayer, compact: Boolean) {
     if (!compact) {
         val duration = player.duration.coerceAtLeast(0)
+        if (LocalCouiKitControls.current) {
+            com.itos.coui.progressbar.ProgressBar(
+                modifier = Modifier.fillMaxWidth().height(16.dp),
+                progress = if (duration > 0) (player.position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
+                playing = player.playing, onSeek = null, enabled = true,
+                showConicLight = false, expandBackgroundOnPress = false,
+                color = COUITheme.colorScheme.primary,
+            )
+            return
+        }
         IntentSlider(
             value = if (duration > 0) (player.position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
             onValueChange = {}, modifier = Modifier.fillMaxWidth().height(16.dp), enabled = false,

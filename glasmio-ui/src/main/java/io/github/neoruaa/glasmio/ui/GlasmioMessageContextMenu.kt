@@ -137,9 +137,6 @@ fun GlasmioMessageContextMenu(
             placeMessageContext(captured.bounds, viewport, retainedActions, retainedReactions.isNotEmpty(), tailOnRight, px, pickerScale)
         }
         val popupBackdrop = rememberCrossWindowBackdrop(backdrop)
-        val menuBackdropHost = rememberMenuBackdropHost {
-            expanded && !progress.isRunning && progress.value == 1f
-        }
         var popupOrigin by remember { mutableStateOf<Offset?>(null) }
         val positionProvider = remember { object : PopupPositionProvider {
             override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize) = IntOffset.Zero
@@ -200,11 +197,7 @@ fun GlasmioMessageContextMenu(
                             scaleX = 0.2f + 0.8f * progress.value
                             scaleY = scaleX
                         }) {
-                        CompositionLocalProvider(
-                            LocalMenuItemColumns provides remember(retainedActions) { menuItemColumns(retainedActions) },
-                            LocalIosPopupMenuInteractive provides expanded,
-                            LocalMenuBackdropHost provides menuBackdropHost,
-                        ) {
+                        CompositionLocalProvider(LocalIosPopupMenuInteractive provides expanded) {
                             GlasmioContextMenu(
                                 visible = true,
                                 modifier = Modifier.offset(margin, margin),
@@ -222,7 +215,6 @@ fun GlasmioMessageContextMenu(
                                             subtitle = action.subtitle,
                                             systemName = action.systemName,
                                             icon = action.icon,
-                                            checked = action.checked,
                                             destructive = action.destructive,
                                             enabled = action.enabled,
                                             backdrop = childBackdrop,
@@ -265,7 +257,7 @@ internal fun placeMessageContext(source: Rect, viewport: Rect, actions: List<Gla
     val pickerReserve = if (showReactions) pickerHeight + 5f * density else 0f
     val menuGap = 8f * density
     val requestedMenuHeight = menuContentHeight(
-        actions.map { menuItemHeight(DefaultMenuItemHeight, it.title, it.subtitle) },
+        actions.map { menuItemHeight(44.dp, it.title, it.subtitle) },
         actions.count { it.separatorBefore },
     ).value * density
     val available = (height - pickerReserve - menuGap).coerceAtLeast(1f)

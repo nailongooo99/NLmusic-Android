@@ -23,6 +23,7 @@ import kotlin.math.sqrt
 // required blur halo padding, otherwise Skia expands intermediate textures to the full window.
 private const val AnimatedBlurMaxSinglePassSigma = 16f
 private const val AnimatedBlurDecalExtent = 1_000_000f
+private val animatedBlurFailed = ThreadLocal<Boolean>()
 
 internal const val AnimatedGaussianBlurShader = """
 uniform shader content;
@@ -98,10 +99,11 @@ fun createAnimatedBlurRenderEffect(
     radiusPx: Float,
     tileMode: Shader.TileMode = Shader.TileMode.DECAL,
     bounds: Size = Size.Unspecified,
+    allowShader: Boolean = true,
 ): AndroidRenderEffect? {
     if (!radiusPx.isFinite() || radiusPx <= 0.01f) return null
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
-    if (!isRuntimeShaderSupported()) {
+    if (!allowShader || !isRuntimeShaderSupported() || animatedBlurFailed.get() == true) {
         return AndroidRenderEffect.createBlurEffect(radiusPx, radiusPx, tileMode)
     }
     val clamp = tileMode == Shader.TileMode.CLAMP &&
@@ -111,14 +113,19 @@ fun createAnimatedBlurRenderEffect(
     val minY = if (clamp) 0.5f else -AnimatedBlurDecalExtent
     val maxX = if (clamp) (bounds.width - 0.5f).coerceAtLeast(0.5f) else AnimatedBlurDecalExtent
     val maxY = if (clamp) (bounds.height - 0.5f).coerceAtLeast(0.5f) else AnimatedBlurDecalExtent
-    return if (radiusPx <= AnimatedBlurMaxSinglePassSigma) {
-        AnimatedBlurShaders.singlePass(radiusPx, minX, minY, maxX, maxY, input = null)
-    } else {
-        // Two chained passes of sigma/sqrt(2) match sigma up to ~22.6px using the same pipeline;
-        // cap at 2 passes so extreme fade-out tails (alpha ~ 0) never stack >2 separable passes.
-        val passSigma = (radiusPx / sqrt(2f)).coerceAtMost(AnimatedBlurMaxSinglePassSigma)
-        val first = AnimatedBlurShaders.singlePass(passSigma, minX, minY, maxX, maxY, input = null)
-        AnimatedBlurShaders.singlePass(passSigma, minX, minY, maxX, maxY, input = first)
+    return try {
+        if (radiusPx <= AnimatedBlurMaxSinglePassSigma) {
+            AnimatedBlurShaders.singlePass(radiusPx, minX, minY, maxX, maxY, input = null)
+        } else {
+            // Two chained passes of sigma/sqrt(2) match sigma up to ~22.6px using the same pipeline.
+            val passSigma = (radiusPx / sqrt(2f)).coerceAtMost(AnimatedBlurMaxSinglePassSigma)
+            val first = AnimatedBlurShaders.singlePass(passSigma, minX, minY, maxX, maxY, input = null)
+            AnimatedBlurShaders.singlePass(passSigma, minX, minY, maxX, maxY, input = first)
+        }
+    } catch (_: RuntimeException) {
+        // Some vendor drivers reject otherwise valid AGSL. Do not retry every animation frame.
+        animatedBlurFailed.set(true)
+        AndroidRenderEffect.createBlurEffect(radiusPx, radiusPx, tileMode)
     }
 }
 
@@ -127,4 +134,5 @@ fun createAnimatedBlurComposeRenderEffect(
     radiusPx: Float,
     tileMode: Shader.TileMode = Shader.TileMode.DECAL,
     bounds: Size = Size.Unspecified,
-): RenderEffect? = createAnimatedBlurRenderEffect(radiusPx, tileMode, bounds)?.asComposeRenderEffect()
+    allowShader: Boolean = true,
+): RenderEffect? = createAnimatedBlurRenderEffect(radiusPx, tileMode, bounds, allowShader)?.asComposeRenderEffect()

@@ -1,6 +1,5 @@
 package io.github.neoruaa.glasmio.glass
 
-import io.github.neoruaa.glasmio.glass.render.isRuntimeShaderSupported
 import io.github.neoruaa.glasmio.core.*
 import io.github.neoruaa.glasmio.icons.*
 
@@ -10,7 +9,6 @@ import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.RuntimeShader
 import android.graphics.Shader
-import androidx.annotation.RestrictTo
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -54,17 +52,6 @@ internal fun navigationNativeShadowProfile(minimumDimension: Float, material: Na
     return NativeNavigationShadowProfile(4f + 20f * t, .04f + .56f * t)
 }
 
-/** Window padding for an adaptive Regular shadow around a body measured in physical pixels. */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-fun navigationRegularGlassShadowPadding(minimumBodySize: Int, density: Float): Int {
-    val radius = navigationNativeShadowProfile(minimumBodySize / density, material = null).radius
-    return ceil(navigationShadowSupport(radius, density)).toInt()
-}
-
-// The native key/fill offset and one device pixel for antialiasing.
-internal fun navigationShadowSupport(radius: Float, density: Float): Float =
-    if (radius > 0f) radius * density * 2f + 8f * density + 1f else 0f
-
 /** Exterior-only shadow with a retained GPU mask and native material profile support. */
 class NavigationDropShadowRenderer(
     private val renderScale: Float = 1f,
@@ -88,13 +75,9 @@ class NavigationDropShadowRenderer(
     private var blurResultDirty = true
     private var transformNode: RenderNode? = null
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = shadowColor.copy(alpha = 1f).toArgb() }
-    private val compositingPaint = ComposePaint().apply {
-        blendMode = shadowBlendMode
-        filterQuality = androidx.compose.ui.graphics.FilterQuality.Low
-    }
+    private val compositingPaint = ComposePaint().apply { blendMode = shadowBlendMode }
     private val nativeShaders = mutableMapOf<String?, RuntimeShader>()
-    private val useNativeShader = useNativeProfile && isRuntimeShaderSupported()
-    private val nativePaint = if (useNativeShader) Paint() else null
+    private val nativePaint = if (useNativeProfile) Paint(Paint.ANTI_ALIAS_FLAG) else null
     private var outlinePath = android.graphics.Path()
     private var key: GeometryKey? = null
     private var blurDensity = Float.NaN
@@ -105,8 +88,7 @@ class NavigationDropShadowRenderer(
     private var horizontalOffset = 0f
     private var maskWidth = 0
     private var maskHeight = 0
-    private var maskClipBounds = android.graphics.Rect()
-    private var maskCompositingConfigured = false
+    private val maskClipBounds = android.graphics.Rect()
     private var transformWidth = 0
     private var transformHeight = 0
 
@@ -115,7 +97,7 @@ class NavigationDropShadowRenderer(
         shape: Shape,
         bounds: Rect = Rect(Offset.Zero, scope.size),
         alpha: Float = 1f,
-    ) = draw(scope, shape, bounds, alpha, null, null)
+    ) = draw(scope, shape, bounds, alpha, null)
 
     internal fun draw(
         scope: DrawScope,
@@ -123,25 +105,18 @@ class NavigationDropShadowRenderer(
         bounds: Rect,
         alpha: Float,
         field: NativeGlassFilterField?,
-        profileOverride: NativeNavigationShadowProfile? = null,
-        uniformCornerRadius: Float = Float.NaN,
-        cutout: Path? = null,
     ) {
         val canvas = scope.drawContext.canvas.nativeCanvas
         if (!canvas.isHardwareAccelerated || bounds.isEmpty || alpha <= 0f) return
-        prepare(scope, shape, bounds.size, field, profileOverride, uniformCornerRadius, useShapeCutout = cutout == null)
+        prepare(scope, shape, bounds.size, field)
         if (activeAlpha <= 0f) return
         val shadow = prepareShadowNode()
-        if (shadow !== mask || !maskCompositingConfigured) {
-            shadow.setUseCompositingLayer(true, compositingPaint.nativePaint)
-            if (shadow === mask) maskCompositingConfigured = true
-        }
+        shadow.setUseCompositingLayer(true, compositingPaint.nativePaint)
         shadow.alpha = activeAlpha * alpha.coerceIn(0f, 1f)
         val save = canvas.save()
         try {
-            if (cutout != null) canvas.clipOutPath(cutout.asAndroidPath())
             canvas.translate(bounds.left, bounds.top)
-            drawMask(canvas, shadow, useShapeCutout = cutout == null)
+            drawMask(canvas, shadow)
         } finally {
             canvas.restoreToCount(save)
         }
@@ -164,10 +139,7 @@ class NavigationDropShadowRenderer(
         prepare(scope, shape, scope.size)
         if (activeAlpha <= 0f) return
         val shadow = prepareShadowNode()
-        if (shadow !== mask || !maskCompositingConfigured) {
-            shadow.setUseCompositingLayer(true, compositingPaint.nativePaint)
-            if (shadow === mask) maskCompositingConfigured = true
-        }
+        shadow.setUseCompositingLayer(true, compositingPaint.nativePaint)
         shadow.alpha = activeAlpha
         val node = transformNode ?: RenderNode("Navigation drop shadow transform").also {
             it.setClipToBounds(false)
@@ -209,81 +181,45 @@ class NavigationDropShadowRenderer(
         }
     }
 
-    private fun prepare(
-        scope: DrawScope,
-        shape: Shape,
-        size: Size,
-        fieldOverride: NativeGlassFilterField? = null,
-        profileOverride: NativeNavigationShadowProfile? = null,
-        uniformCornerRadius: Float = Float.NaN,
-        useShapeCutout: Boolean = true,
-    ) {
+    private fun prepare(scope: DrawScope, shape: Shape, size: Size, fieldOverride: NativeGlassFilterField? = null) {
         val nextKey = GeometryKey(shape, size, scope.layoutDirection, scope.density, scope.fontScale,
-            fieldOverride?.shaderFunctions, profileOverride, (shape as? LiquidContactShape)?.nativeUnion,
-            if (uniformCornerRadius.isFinite()) uniformCornerRadius.toRawBits() else 0, useShapeCutout)
+            fieldOverride?.shaderFunctions)
         if (nextKey == key && mask.hasDisplayList()) return
-        if (!useNativeShader) {
-            val outline = shape.createOutline(size, scope.layoutDirection, scope)
-            outlinePath = Path().apply {
-                when (outline) {
-                    is Outline.Rectangle -> addRect(outline.rect)
-                    is Outline.Rounded -> addRoundRect(outline.roundRect)
-                    is Outline.Generic -> addPath(outline.path)
-                }
-            }.asAndroidPath()
-        }
-        val bodyExtent = (shape as? NavigationGlassOutlineShape)?.bodyDimension(size, scope)
-            ?: (shape.navigationOpticalDimension ?: size.minDimension) / scope.density
-        val profile = profileOverride ?: if (useNativeShader) navigationNativeShadowProfile(bodyExtent, nativeMaterial) else null
+        val outline = shape.createOutline(size, scope.layoutDirection, scope)
+        outlinePath = Path().apply {
+            when (outline) {
+                is Outline.Rectangle -> addRect(outline.rect)
+                is Outline.Rounded -> addRoundRect(outline.roundRect)
+                is Outline.Generic -> addPath(outline.path)
+            }
+        }.asAndroidPath()
+        val profile = if (useNativeProfile) navigationNativeShadowProfile(size.minDimension / scope.density, nativeMaterial) else null
         val radiusPoints = profile?.radius ?: shadowRadius.value
         activeAlpha = if (profile != null) profile.opacity * 0.3f else shadowAlpha
         if (blurDensity != scope.density || activeRadius != radiusPoints) {
             // SDF profiles retain native inverse-radius packing; ordinary CALayer sigma is opt-in.
-            val sigma = (radiusPoints * if (useNativeShader || gaussianRadiusIsSigma) 1f else 0.5f).coerceAtLeast(0f) * scope.density
+            val sigma = (radiusPoints * if (useNativeProfile || gaussianRadiusIsSigma) 1f else 0.5f).coerceAtLeast(0f) * scope.density
             val radius = ((sigma * renderScale - 0.5f) / 0.57735f).coerceAtLeast(0.001f)
-            mask.setRenderEffect(if (useNativeShader) null else RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP))
+            mask.setRenderEffect(if (useNativeProfile) null else RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP))
             verticalOffset = shadowOffsetY.value * scope.density
             horizontalOffset = shadowOffsetX.value * scope.density
-            padding = if (nativePaint != null) {
-                ceil(maxOf(2f * sigma + abs(horizontalOffset) + abs(verticalOffset) + 1f, 2f))
-            } else {
-                ceil(3f * sigma + maxOf(abs(horizontalOffset), abs(verticalOffset)))
-            }
+            padding = ceil(3f * sigma + maxOf(abs(horizontalOffset), abs(verticalOffset)))
             blurDensity = scope.density
             activeRadius = radiusPoints
         }
-        if (nativePaint != null && isRuntimeShaderSupported()) {
-            val field = fieldOverride ?: when (shape) {
-                is LiquidContactShape -> navigationContainerGlassField(shape, minimumBand = padding)
-                is ToolbarActionShape -> if (shape.isSingleMergedCapsule(size)) null
-                    else navigationToolbarGlassField(shape, minimumBand = padding)
-                is NavigationGlassUnionShape -> shape.nativeField()
-                is NavigationGlassOutlineShape -> shape.nativeField(size, scope.layoutDirection, scope, padding)
-                else -> null
-            }
+        if (nativePaint != null) {
+            val field = fieldOverride ?: (shape as? LiquidContactShape)?.let { navigationContainerGlassField(it, minimumBand = padding) }
             val shader = nativeShaders.getOrPut(field?.shaderFunctions) {
-                val source = field?.shaderFunctions?.let { functions ->
-                    val distanceExpr = when {
-                        functions.contains("navigationGlassShadowDistance(") -> "navigationGlassShadowDistance(p)"
-                        functions.contains("navigationGlassShapeField(") -> "navigationGlassShapeField(p).x"
-                        else -> "navigationGlassField(p).x"
-                    }
-                    functions + "\nfloat nativeShadowDistance(float2 p) { return $distanceExpr; }\n"
-                } ?: (GlassSdfShader + "\nfloat nativeShadowDistance(float2 p) { return glassDistance(p); }\n")
+                val source = field?.shaderFunctions?.let { it + "\nfloat nativeShadowDistance(float2 p) { return navigationGlassField(p).x; }\n" }
+                    ?: (GlassSdfShader + "\nfloat nativeShadowDistance(float2 p) { return glassDistance(p); }\n")
                 RuntimeShader(source + NativeGlassEdgeFunctions + NativeExteriorShadowMain)
             }
             if (field == null) {
                 shader.setFloatUniform("size", size.width, size.height)
-                if (uniformCornerRadius.isFinite()) {
-                    shader.setFloatUniform("cornerRadii", uniformCornerRadius, uniformCornerRadius,
-                        uniformCornerRadius, uniformCornerRadius)
-                } else {
-                    shader.setFloatUniform("cornerRadii", glassCornerRadii(shape, size, scope.layoutDirection, scope))
-                }
+                shader.setFloatUniform("cornerRadii", glassCornerRadii(shape, size, scope.layoutDirection, scope))
             } else field.configure(shader)
             shader.setFloatUniform("shadowOffset", horizontalOffset, verticalOffset)
             shader.setFloatUniform("shadowInvRadius", if (radiusPoints > 0f) 1f / (radiusPoints * scope.density) else 0f)
-            shader.setFloatUniform("shadowCutScale", if (useShapeCutout) renderScale else 0f)
             nativePaint.shader = shader
         }
         val requiredWidth = ceil((size.width + padding * 2f) * renderScale).toInt()
@@ -301,13 +237,7 @@ class NavigationDropShadowRenderer(
             recording.scale(renderScale, renderScale)
             recording.translate(padding, padding)
             if (nativePaint != null) {
-                recording.drawRect(
-                    -padding,
-                    -padding,
-                    -padding + requiredWidth / renderScale,
-                    -padding + requiredHeight / renderScale,
-                    nativePaint,
-                )
+                recording.drawRect(-padding, -padding, size.width + padding, size.height + padding, nativePaint)
             } else recording.drawPath(outlinePath, fill)
         } finally {
             mask.endRecording()
@@ -317,7 +247,7 @@ class NavigationDropShadowRenderer(
     }
 
     private fun prepareShadowNode(): RenderNode {
-        if (!cacheBlurResult || useNativeShader) return mask
+        if (!cacheBlurResult) return mask
         // Cache opaque filtered coverage so live opacity keeps the original post-blur
         // quantization. The native-resolution body cut stays in the outer draw pass.
         mask.alpha = 1f
@@ -338,12 +268,13 @@ class NavigationDropShadowRenderer(
         return node
     }
 
-    private fun drawMask(canvas: Canvas, shadow: RenderNode, useShapeCutout: Boolean = true) {
+    private fun drawMask(canvas: Canvas, shadow: RenderNode) {
         val save = canvas.save()
         try {
-            // Non-native fallback masks clip out the body at native resolution after blur;
-            // native SDF masks perform the exact subpixel interior cut inside NativeExteriorShadowMain.
-            if (!useNativeShader && useShapeCutout) canvas.clipOutPath(outlinePath)
+            // Cut at native resolution after the offset and Gaussian blur. Removing
+            // the source interior before filtering would leak shadow back inside
+            // translucent glass; scaling this cut would soften the real outline.
+            canvas.clipOutPath(outlinePath)
             // The native SDF already includes the physical offset in shadowOffset.
             canvas.translate(
                 (if (useNativeProfile) 0f else horizontalOffset) - padding,
@@ -368,7 +299,6 @@ class NavigationDropShadowRenderer(
         maskWidth = 0
         maskHeight = 0
         maskClipBounds.setEmpty()
-        maskCompositingConfigured = false
         nativeShaders.clear()
         nativePaint?.shader = null
         transformWidth = 0
@@ -382,10 +312,6 @@ class NavigationDropShadowRenderer(
         val density: Float,
         val fontScale: Float,
         val fieldFunctions: String?,
-        val profileOverride: NativeNavigationShadowProfile?,
-        val union: NavigationNativeUnion?,
-        val uniformCornerRadiusBits: Int = 0,
-        val useShapeCutout: Boolean,
     )
 
 }
@@ -393,24 +319,10 @@ class NavigationDropShadowRenderer(
 private const val NativeExteriorShadowMain = """
 uniform float2 shadowOffset;
 uniform float shadowInvRadius;
-uniform float shadowCutScale;
 half4 main(float2 p) {
-    float body = 0.0;
-    float d = 0.0;
-    // Single nativeShadowDistance call site avoids duplicating morph/union SDF trees twice.
-    for (int pass = 0; pass < 2; ++pass) {
-        if (pass == 0 && shadowCutScale <= 0.0) continue;
-        float dist = nativeShadowDistance(pass == 0 ? p : p - shadowOffset);
-        if (pass == 0) {
-            body = dist;
-            if (body * shadowCutScale + 0.5 <= 0.0) return half4(0.0);
-        } else {
-            d = dist;
-        }
-    }
-    float cut = shadowCutScale > 0.0 ? clamp(body * shadowCutScale + 0.5, 0.0, 1.0) : 1.0;
+    float d = nativeShadowDistance(p - shadowOffset);
     float coverage = shadowInvRadius > 0.0 ? nativeGaussianTail(d * shadowInvRadius) : 0.0;
-    return half4(0.0, 0.0, 0.0, coverage * cut);
+    return half4(0.0, 0.0, 0.0, coverage);
 }
 """
 
@@ -424,8 +336,7 @@ fun Modifier.navigationGlassDropShadow(
     shadowAlpha: Float = 0.04f,
     useNativeProfile: Boolean = false,
     nativeMaterial: NavigationGlassMaterial? = null,
-    renderScale: Float = 1f,
-): Modifier = then(NavigationGlassDropShadowElement(shape, layerBlock, cacheBlurResult, shadowRadius, shadowOffsetY, shadowAlpha, useNativeProfile, nativeMaterial, renderScale))
+): Modifier = then(NavigationGlassDropShadowElement(shape, layerBlock, cacheBlurResult, shadowRadius, shadowOffsetY, shadowAlpha, useNativeProfile, nativeMaterial))
 
 private data class NavigationGlassDropShadowElement(
     val shape: () -> Shape,
@@ -436,14 +347,13 @@ private data class NavigationGlassDropShadowElement(
     val shadowAlpha: Float,
     val useNativeProfile: Boolean,
     val nativeMaterial: NavigationGlassMaterial?,
-    val renderScale: Float,
 ) : ModifierNodeElement<NavigationGlassDropShadowNode>() {
-    override fun create() = NavigationGlassDropShadowNode(shape, layerBlock, cacheBlurResult, shadowRadius, shadowOffsetY, shadowAlpha, useNativeProfile, nativeMaterial, renderScale)
+    override fun create() = NavigationGlassDropShadowNode(shape, layerBlock, cacheBlurResult, shadowRadius, shadowOffsetY, shadowAlpha, useNativeProfile, nativeMaterial)
 
     override fun update(node: NavigationGlassDropShadowNode) {
         node.shape = shape
         node.layerBlock = layerBlock
-        node.updateConfiguration(cacheBlurResult, shadowRadius, shadowOffsetY, shadowAlpha, useNativeProfile, nativeMaterial, renderScale)
+        node.updateConfiguration(cacheBlurResult, shadowRadius, shadowOffsetY, shadowAlpha, useNativeProfile, nativeMaterial)
         node.invalidateDraw()
     }
 
@@ -452,7 +362,6 @@ private data class NavigationGlassDropShadowElement(
         properties["shape"] = shape
         properties["layerBlock"] = layerBlock
         properties["cacheBlurResult"] = cacheBlurResult
-        properties["renderScale"] = renderScale
     }
 }
 
@@ -465,22 +374,12 @@ private class NavigationGlassDropShadowNode(
     private var shadowAlpha: Float,
     private var useNativeProfile: Boolean,
     private var nativeMaterial: NavigationGlassMaterial?,
-    private var renderScale: Float,
 ) : DrawModifierNode, Modifier.Node() {
-    private var renderer = NavigationDropShadowRenderer(
-        renderScale = renderScale,
-        cacheBlurResult = cacheBlurResult,
-        shadowRadius = shadowRadius,
-        shadowOffsetY = shadowOffsetY,
-        shadowAlpha = shadowAlpha,
-        useNativeProfile = useNativeProfile,
-        nativeMaterial = nativeMaterial,
-    )
+    private var renderer = NavigationDropShadowRenderer(cacheBlurResult = cacheBlurResult, shadowRadius = shadowRadius, shadowOffsetY = shadowOffsetY, shadowAlpha = shadowAlpha, useNativeProfile = useNativeProfile, nativeMaterial = nativeMaterial)
     private val layerScope = GraphicsLayerBlockScope()
 
-    fun updateConfiguration(enabled: Boolean, radius: Dp, offsetY: Dp, alpha: Float, native: Boolean, material: NavigationGlassMaterial?, scale: Float) {
-        if (cacheBlurResult == enabled && shadowRadius == radius && shadowOffsetY == offsetY &&
-            shadowAlpha == alpha && useNativeProfile == native && nativeMaterial == material && renderScale == scale) return
+    fun updateConfiguration(enabled: Boolean, radius: Dp, offsetY: Dp, alpha: Float, native: Boolean, material: NavigationGlassMaterial?) {
+        if (cacheBlurResult == enabled && shadowRadius == radius && shadowOffsetY == offsetY && shadowAlpha == alpha && useNativeProfile == native && nativeMaterial == material) return
         renderer.release()
         cacheBlurResult = enabled
         shadowRadius = radius
@@ -488,16 +387,7 @@ private class NavigationGlassDropShadowNode(
         shadowAlpha = alpha
         useNativeProfile = native
         nativeMaterial = material
-        renderScale = scale
-        renderer = NavigationDropShadowRenderer(
-            renderScale = scale,
-            cacheBlurResult = enabled,
-            shadowRadius = radius,
-            shadowOffsetY = offsetY,
-            shadowAlpha = alpha,
-            useNativeProfile = native,
-            nativeMaterial = material,
-        )
+        renderer = NavigationDropShadowRenderer(cacheBlurResult = enabled, shadowRadius = radius, shadowOffsetY = offsetY, shadowAlpha = alpha, useNativeProfile = native, nativeMaterial = material)
     }
 
     override fun ContentDrawScope.draw() {

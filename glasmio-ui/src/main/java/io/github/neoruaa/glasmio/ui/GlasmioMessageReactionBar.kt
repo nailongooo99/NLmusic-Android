@@ -101,6 +101,7 @@ internal fun GlasmioMessageReactionBar(
     onMoreReactions: (() -> Unit)? = null,
 ) {
     val colors = LocalGlassColors.current
+    val allowAnimatedBlurShader = io.github.neoruaa.glasmio.core.LocalGlassAppearance.current.usesRefraction
     val density = LocalDensity.current
     val tailOnRight = outgoing == (LocalLayoutDirection.current == LayoutDirection.Ltr)
     val bridgeBuilder = remember { ReactionBridgeBuilder() }
@@ -150,7 +151,7 @@ internal fun GlasmioMessageReactionBar(
                             val blurPx = (3f * (1f - p)).dp.toPx()
                             clip = blurPx > 0.01f
                             renderEffect = if (blurPx > 0.01f) {
-                                createAnimatedBlurComposeRenderEffect(blurPx, android.graphics.Shader.TileMode.DECAL)
+                                createAnimatedBlurComposeRenderEffect(blurPx, android.graphics.Shader.TileMode.DECAL, allowShader = allowAnimatedBlurShader)
                             } else null
                         }
                         .horizontalScroll(rememberScrollState()).padding(horizontal = (10.12f * scale).dp),
@@ -194,7 +195,7 @@ internal fun GlasmioMessageReactionBar(
                             val blurPx = (3f * (1f - progress[MessageContextMotion.Channel.EmojiBlur.ordinal]).coerceIn(0f, 1f)).dp.toPx()
                             clip = blurPx > 0.01f
                             renderEffect = if (blurPx > 0.01f) {
-                                createAnimatedBlurComposeRenderEffect(blurPx, android.graphics.Shader.TileMode.DECAL)
+                                createAnimatedBlurComposeRenderEffect(blurPx, android.graphics.Shader.TileMode.DECAL, allowShader = allowAnimatedBlurShader)
                             } else null
                         }
                         .then(if (onMoreReactions != null) Modifier.clickable(enabled = expanded, role = Role.Button, onClickLabel = "More reactions", onClick = onMoreReactions).semantics { contentDescription = "More reactions" } else Modifier),

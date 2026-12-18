@@ -36,6 +36,7 @@ allprojects {
 }
 
 subprojects {
+    if (!name.startsWith("glasmio-")) return@subprojects
     plugins.withId("com.android.library") {
         apply(plugin = "maven-publish")
         apply(plugin = "signing")

@@ -4,7 +4,6 @@ import android.graphics.RenderEffect
 import android.graphics.Shader
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
@@ -15,8 +14,6 @@ import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.graphicsLayer
@@ -37,7 +34,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
-import io.github.neoruaa.glasmio.glass.render.backdrops.conditionalLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.core.*
@@ -88,8 +84,7 @@ data class GlasmioHeaderGroup(
 ) {
     init { require(actions.map { it.key }.distinct().size == actions.size) { "Duplicate header action keys" } }
 }
-@ExposedCopyVisibility
-data class GlasmioHeaderAction private constructor(
+data class GlasmioHeaderAction(
     val key: Any,
     val visualKey: Any,
     val contentDescription: String,
@@ -98,50 +93,8 @@ data class GlasmioHeaderAction private constructor(
     val menuAnchor: GlasmioMenuAnchorState? = null,
     /** Optional symbol fallback for consumers that represent this action without its content. */
     val overflowSystemName: String? = null,
-    /** Separate hold action. Menu anchors default to [onClick] for holds. */
-    val onLongClick: (() -> Unit)? = null,
     val content: @Composable () -> Unit,
-    val badge: GlasmioBarButtonItemBadge?,
-) {
-    constructor(
-        key: Any,
-        visualKey: Any,
-        contentDescription: String,
-        onClick: () -> Unit,
-        enabled: Boolean = true,
-        menuAnchor: GlasmioMenuAnchorState? = null,
-        overflowSystemName: String? = null,
-        onLongClick: (() -> Unit)? = null,
-        content: @Composable () -> Unit,
-    ) : this(key, visualKey, contentDescription, onClick, enabled, menuAnchor, overflowSystemName, onLongClick, content, null)
-
-    constructor(
-        key: Any,
-        visualKey: Any,
-        contentDescription: String,
-        onClick: () -> Unit,
-        enabled: Boolean = true,
-        menuAnchor: GlasmioMenuAnchorState? = null,
-        overflowSystemName: String? = null,
-        onLongClick: (() -> Unit)? = null,
-        badge: GlasmioBarButtonItemBadge?,
-        content: @Composable () -> Unit,
-    ) : this(key, visualKey, contentDescription, onClick, enabled, menuAnchor, overflowSystemName, onLongClick, content, badge)
-
-    // Preserve the published member order and default-argument copy entry point.
-    fun copy(
-        key: Any = this.key,
-        visualKey: Any = this.visualKey,
-        contentDescription: String = this.contentDescription,
-        onClick: () -> Unit = this.onClick,
-        enabled: Boolean = this.enabled,
-        menuAnchor: GlasmioMenuAnchorState? = this.menuAnchor,
-        overflowSystemName: String? = this.overflowSystemName,
-        onLongClick: (() -> Unit)? = this.onLongClick,
-        content: @Composable () -> Unit = this.content,
-    ): GlasmioHeaderAction =
-        GlasmioHeaderAction(key, visualKey, contentDescription, onClick, enabled, menuAnchor, overflowSystemName, onLongClick, content, badge)
-}
+)
 
 private class HeaderOverflowState {
     val anchor = GlasmioMenuAnchorState()
@@ -182,7 +135,7 @@ private fun overflowItems(
                 systemName = action.overflowSystemName,
                 icon = {
                     CompositionLocalProvider(LocalSfToolbarSymbols provides true) {
-                        GlasmioBadgedBox(action.badge, content = action.content)
+                        action.content()
                     }
                 },
                 enabled = action.enabled,
@@ -195,8 +148,8 @@ private fun overflowItems(
 
 private data class HeaderEndpointKey(val group: Any, val actions: List<LayerKey>)
 private fun endpointKeys(groups: List<GlasmioHeaderGroup>): List<HeaderEndpointKey> =
-    groups.mapNotNull { group ->
-        if (group.actions.isEmpty()) null else HeaderEndpointKey(group.key, group.actions.map { LayerKey(it.key, it.visualKey) })
+    groups.filter { it.actions.isNotEmpty() }.map { group ->
+        HeaderEndpointKey(group.key, group.actions.map { LayerKey(it.key, it.visualKey) })
     }
 
 private data class PageTitleSpec(
@@ -255,11 +208,6 @@ private class PageTitleRegistry {
 
 private val LocalPageTitles = staticCompositionLocalOf<PageTitleRegistry?> { null }
 
-@Composable
-private fun navigationHeaderHorizontalMargin(): Dp =
-    if (usesHorizontalNavigationBar()) GlasmioAdaptiveNavigationDefaults.HorizontalLayoutSideMargin
-    else IosPageHorizontalPadding
-
 /**
  * Place after a page's body inside its navigation entry. The title follows that page's transform,
  * while its space is reserved from that entry's measured button endpoints, not the shared morph.
@@ -299,11 +247,9 @@ fun GlasmioPageTitle(entryKey: Any, modifier: Modifier = Modifier) {
         }
     }
     val colors = spec.colors ?: LocalGlassColors.current
-    val horizontalMargin = navigationHeaderHorizontalMargin()
     CompositionLocalProvider(LocalGlassColors provides colors, LocalContentColor provides colors.content) {
         BoxWithConstraints(modifier.fillMaxWidth().glasmioAdaptiveContent()
-            .windowInsetsPadding(WindowInsets.glasmioPageHeaderInsets)
-            .height(GlasmioToolbarDefaults.Height).padding(horizontal = horizontalMargin)) {
+            .statusBarsPadding().height(GlasmioToolbarDefaults.Height).padding(horizontal = IosPageHorizontalPadding)) {
             val availableWidthPx = with(density) { maxWidth.toPx() }
             val safeStartPx = with(density) { (leading.toDp() + if (leading > 0) 8.dp else 0.dp).toPx() }
             val safeEndPx = with(density) { (trailing.toDp() + if (trailing > 0) 8.dp else 0.dp).toPx() }
@@ -368,41 +314,6 @@ fun GlasmioNavigationScaffold(
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val backdrop = contentBackdrop
-    val titles = remember { PageTitleRegistry() }
-    val headerTop = WindowInsets.glasmioPageHeaderInsets.asPaddingValues().calculateTopPadding()
-    val padding = remember(headerTop) {
-        PaddingValues(start = IosPageHorizontalPadding, top = headerTop + 72.dp, end = IosPageHorizontalPadding)
-    }
-    CompositionLocalProvider(LocalPageTitles provides titles) {
-        Box(modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().layerBackdrop(backdrop, reuseContent = true).trackBackdropPosition(backdrop)
-                .background(LocalGlassColors.current.groupedBackground)) { content(padding) }
-            GlasmioNavigationHeaderOverlay(
-                motion = motion,
-                header = header,
-                backdrop = backdrop,
-                titles = titles,
-                headerTop = headerTop,
-                topBar = topBar,
-                topBarPreferredWidth = topBarPreferredWidth,
-                bottomBar = bottomBar,
-            )
-        }
-    }
-}
-
-/** Isolates header spec and transition frame reads so page content never recomposes on header updates. */
-@Composable
-private fun BoxScope.GlasmioNavigationHeaderOverlay(
-    motion: GlasmioHeaderMotion,
-    header: @Composable (entryKey: Any) -> GlasmioHeaderSpec,
-    backdrop: LayerBackdrop,
-    titles: PageTitleRegistry,
-    headerTop: Dp,
-    topBar: (@Composable (availableWidth: Dp) -> Unit)?,
-    topBarPreferredWidth: Dp?,
-    bottomBar: @Composable BoxScope.() -> Unit,
-) {
     val rawFrame = motion.frame
     val frameSource = remember { mutableStateOf(rawFrame, referentialEqualityPolicy()) }
     frameSource.value = rawFrame
@@ -414,6 +325,7 @@ private fun BoxScope.GlasmioNavigationHeaderOverlay(
     }
     val source = key(frame.fromEntryKey) { header(frame.fromEntryKey) }
     val target = key(frame.toEntryKey) { header(frame.toEntryKey) }
+    val titles = remember { PageTitleRegistry() }
     var forceTopBarOverflow by remember { mutableStateOf(false) }
     // A reset must not erase a fresh fold requested by this layout's SideEffect.
     val overflowWasForced = forceTopBarOverflow
@@ -427,9 +339,15 @@ private fun BoxScope.GlasmioNavigationHeaderOverlay(
     }
     titles.hasTopTabs = topBar != null && !(adaptive?.usesTabMorph == true && adaptive.motion.expanded)
     SideEffect { titles.update(frame, source, target) }
-    GlasmioBackdropProvider(backdrop) {
-        val owner = if (frame.phase == GlasmioNavigationPhase.Tracking || frame.phase == GlasmioNavigationPhase.Canceling) source else target
-        CompositionLocalProvider(LocalGlassColors provides (owner.colors ?: LocalGlassColors.current)) {
+    val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val padding = PaddingValues(start = IosPageHorizontalPadding, top = status + 72.dp, end = IosPageHorizontalPadding)
+    CompositionLocalProvider(LocalPageTitles provides titles) {
+    Box(modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().layerBackdrop(backdrop, reuseContent = true).trackBackdropPosition(backdrop)
+            .background(LocalGlassColors.current.groupedBackground)) { content(padding) }
+        GlasmioBackdropProvider(backdrop) {
+            val owner = if (frame.phase == GlasmioNavigationPhase.Tracking || frame.phase == GlasmioNavigationPhase.Canceling) source else target
+            CompositionLocalProvider(LocalGlassColors provides (owner.colors ?: LocalGlassColors.current)) {
             GlasmioNavigationHeader(
                 source,
                 target,
@@ -437,18 +355,20 @@ private fun BoxScope.GlasmioNavigationHeaderOverlay(
                 titles,
                 topBar != null,
                 forceTopBarOverflow,
-                Modifier.fillMaxWidth().glasmioAdaptiveContent().padding(top = headerTop),
+                Modifier.fillMaxWidth().glasmioAdaptiveContent().padding(top = status),
             )
             if (topBar != null) {
                 GlasmioTopNavigationSlot(
-                    frame, source, target, titles, headerTop, topBar, topBarPreferredWidth,
+                    frame, source, target, titles, status, topBar, topBarPreferredWidth,
                     forceTopBarOverflow,
                     onOverflowNeeded = { if (!forceTopBarOverflow) forceTopBarOverflow = true },
                     onLayoutWidthChanged = { forceTopBarOverflow = false },
                 )
             }
+            }
+            bottomBar()
         }
-        bottomBar()
+    }
     }
 }
 
@@ -458,7 +378,7 @@ private fun GlasmioTopNavigationSlot(
     source: GlasmioHeaderSpec,
     target: GlasmioHeaderSpec,
     titles: PageTitleRegistry,
-    headerTop: Dp,
+    status: Dp,
     content: @Composable (Dp) -> Unit,
     preferredWidth: Dp?,
     forceOverflow: Boolean,
@@ -493,7 +413,7 @@ private fun GlasmioTopNavigationSlot(
             lastTrailingSide = trailingSide
         }
     }
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = headerTop).height(GlasmioToolbarDefaults.Height)
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = status).height(GlasmioToolbarDefaults.Height)
         .graphicsLayer { alpha = if (ready || lastLeadingSide > 0.dp || lastTrailingSide > 0.dp) 1f else 0f },
         contentAlignment = Alignment.TopStart,
     ) {
@@ -526,30 +446,24 @@ private fun GlasmioTopNavigationSlot(
         // side actions make that unsafe, clamp only the centered origin to the
         // remaining safe interval; do not center it inside the whole asymmetric
         // interval, which would push it much farther than the actions require.
-        val viewportWidthPx = with(density) { maxWidth.toPx() }
-        val centeredOriginPx = (viewportWidthPx - renderedWidthPx) / 2f
-        val maxOriginPx = (viewportWidthPx - endBound - renderedWidthPx).coerceAtLeast(startBound)
+        val centeredOriginPx = (with(density) { maxWidth.toPx() } - renderedWidthPx) / 2f
+        val maxOriginPx = (with(density) { maxWidth.toPx() } - endBound - renderedWidthPx).coerceAtLeast(startBound)
         val originPx = centeredOriginPx.coerceIn(startBound, maxOriginPx)
-        val presentedCenter = animateFloatAsState(
-            targetValue = originPx + renderedWidthPx / 2f,
+        val presentedOrigin = animateFloatAsState(
+            targetValue = originPx,
             animationSpec = GlasmioHeaderCollapseDefaults.Spring,
-            label = "TopTabsCenter",
+            label = "TopTabsOrigin",
         )
-        val presentedWidth by animateFloatAsState(
-            targetValue = renderedWidthPx,
-            animationSpec = GlasmioHeaderCollapseDefaults.Spring,
-            label = "TopTabsWidth",
-        )
-        val widthPx = presentedWidth.coerceIn(0f, viewportWidthPx)
-        val availableWidth = with(density) { widthPx.toDp() }
+        val availableWidth = with(density) { renderedWidthPx.toDp() }
         if (availableWidth >= 44.dp) {
             CompositionLocalProvider(LocalGlasmioTabBarPresentation provides
                 (adaptive?.tabPresentation ?: LocalGlasmioTabBarPresentation.current)) {
                 Box(
                     Modifier.fillMaxHeight()
                         .width(availableWidth)
-                        // Keep width changes centered on the presented position.
-                        .offset { IntOffset((presentedCenter.value - widthPx / 2f).roundToInt(), 0) },
+                        // Read the spring during placement so sliding the tabs does not
+                        // recompose the page or rebuild its glass/content layers.
+                        .offset { IntOffset(presentedOrigin.value.roundToInt(), 0) },
                     contentAlignment = Alignment.Center,
                 ) {
                     content(availableWidth)
@@ -572,127 +486,36 @@ fun GlasmioPageBody(
     backgroundColor: androidx.compose.ui.graphics.Color = LocalGlassColors.current.groupedBackground,
     backgroundBrush: androidx.compose.ui.graphics.Brush? = null,
     topBarBlurProgress: Float = 0f,
-    backdrop: LayerBackdrop? = null,
+    backdrop: LayerBackdrop = rememberLayerBackdrop(),
     background: (@Composable BoxScope.() -> Unit)? = null,
+    topBarBlurProgressProvider: (() -> Float)? = null,
     content: @Composable BoxScope.(PaddingValues) -> Unit,
 ) {
-    val currentProgress = rememberUpdatedState(topBarBlurProgress)
-    val progressProvider = remember { { currentProgress.value } }
-    GlasmioPageBody(
-        contentPadding = contentPadding,
-        topBarBlurProgress = progressProvider,
-        modifier = modifier,
-        backgroundColor = backgroundColor,
-        backgroundBrush = backgroundBrush,
-        backdrop = backdrop,
-        background = background,
-        content = content,
-    )
-}
-
-/** Draw-phase overload keeping continuous scroll-edge progress out of page recomposition. */
-@Composable
-fun GlasmioPageBody(
-    contentPadding: PaddingValues,
-    topBarBlurProgress: () -> Float,
-    modifier: Modifier = Modifier,
-    backgroundColor: androidx.compose.ui.graphics.Color = LocalGlassColors.current.groupedBackground,
-    backgroundBrush: androidx.compose.ui.graphics.Brush? = null,
-    backdrop: LayerBackdrop? = null,
-    background: (@Composable BoxScope.() -> Unit)? = null,
-    content: @Composable BoxScope.(PaddingValues) -> Unit,
-) = GlasmioPageBody(
-    contentPadding = contentPadding,
-    scrollBarState = null,
-    topBarBlurProgress = topBarBlurProgress,
-    modifier = modifier,
-    backgroundColor = backgroundColor,
-    backgroundBrush = backgroundBrush,
-    backdrop = backdrop,
-    background = background,
-    content = content,
-)
-
-/**
- * Bind [scrollBarState] to the body's actual vertical list, grid or scrollable column. The track
- * follows this page through navigation and uses the vertical [contentPadding] to clear its bars.
- * Pass [reverseScrolling] for a column using `verticalScroll(reverseScrolling = true)`.
- */
-@Composable
-fun GlasmioPageBody(
-    contentPadding: PaddingValues,
-    scrollBarState: ScrollableState?,
-    topBarBlurProgress: () -> Float = { 0f },
-    modifier: Modifier = Modifier,
-    backgroundColor: Color = LocalGlassColors.current.groupedBackground,
-    backgroundBrush: Brush? = null,
-    backdrop: LayerBackdrop? = null,
-    background: (@Composable BoxScope.() -> Unit)? = null,
-    reverseScrolling: Boolean = false,
-    content: @Composable BoxScope.(PaddingValues) -> Unit,
-) = GlasmioPageBody(
-    contentPadding = contentPadding,
-    scrollBarState = scrollBarState,
-    topBarBlurProgress = topBarBlurProgress,
-    modifier = modifier,
-    backgroundColor = backgroundColor,
-    backgroundBrush = backgroundBrush,
-    backdrop = backdrop,
-    background = background,
-    reverseScrolling = reverseScrolling,
-    showScrollBar = true,
-    content = content,
-)
-
-/** The page owns the indicator for [scrollBarState]. Set [showScrollBar] to false to hide it even in a nested [GlasmioListPage] using the same state. */
-@Composable
-fun GlasmioPageBody(
-    contentPadding: PaddingValues,
-    scrollBarState: ScrollableState?,
-    topBarBlurProgress: () -> Float = { 0f },
-    modifier: Modifier = Modifier,
-    backgroundColor: Color = LocalGlassColors.current.groupedBackground,
-    backgroundBrush: Brush? = null,
-    backdrop: LayerBackdrop? = null,
-    background: (@Composable BoxScope.() -> Unit)? = null,
-    reverseScrolling: Boolean = false,
-    showScrollBar: Boolean,
-    content: @Composable BoxScope.(PaddingValues) -> Unit,
-) {
-    val enclosingScrollBar = LocalPageScrollBarState.current
     val appearance = LocalGlassAppearance.current
-    val headerTop = WindowInsets.glasmioPageHeaderInsets.asPaddingValues().calculateTopPadding()
-    val headerHeight = headerTop + 62.dp
-    val blurActive by remember(topBarBlurProgress) {
-        derivedStateOf { topBarBlurProgress() > 0f }
-    }
-    val pageBackdrop = backdrop ?: rememberLayerBackdrop()
-    // Only the page-owned capture is private to the scroll-edge blur; cap its height to the blur band + support.
-    val captureEnabled = backdrop != null || (appearance.usesBackdrop && blurActive)
-    val maxCaptureHeight = if (backdrop == null) headerHeight + 34.dp + 32.dp else Dp.Unspecified
-    val solidFadeBackground = if (backgroundBrush == null && background == null && backgroundColor.alpha == 1f) {
-        backgroundColor
-    } else androidx.compose.ui.graphics.Color.Unspecified
+    val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val headerHeight = statusBarHeight + 62.dp
+    val readProgress = topBarBlurProgressProvider ?: { topBarBlurProgress }
+    val capture = appearance.usesBackdrop
+    // With the opaque material the header hides the content directly. There is no
+    // glass consumer, so recording the scroll view and masking a full-screen layer is redundant.
+    val useLegacyFade = topBarBlurProgressProvider == null
+    val blurredProgress = if (capture || useLegacyFade) readProgress().coerceIn(0f, 1f) else 0f
     Box(modifier.fillMaxSize()) {
         Box(
-            Modifier.fillMaxSize()
-                .conditionalLayerBackdrop(pageBackdrop, captureEnabled, maxCaptureHeight, reuseContent = backdrop == null)
-                .trackBackdropPosition(pageBackdrop),
+            Modifier.fillMaxSize().then(if (capture || useLegacyFade)
+                Modifier.glassBackdropSource(backdrop).trackBackdropPosition(backdrop)
+            else Modifier),
         ) {
             Box(
                 Modifier.matchParentSize()
                     .then(if (backgroundBrush != null) Modifier.background(backgroundBrush) else Modifier.background(backgroundColor)),
             ) { background?.invoke(this) }
-            Box(
-                Modifier.fillMaxSize()
-                    .scrollEdgeContentFade(topBarBlurProgress, headerHeight, headerTop = headerTop, solidBackgroundColor = solidFadeBackground),
-            ) {
+            Box(Modifier.fillMaxSize()
+                .scrollEdgeContentFade(blurredProgress, headerHeight, headerTop = statusBarHeight)) {
                 GlasmioOverscrollHost {
                     Box(Modifier.fillMaxSize()
-                        .windowInsetsPadding(glasmioPageHorizontalInsets(includeSidebar = true))) {
-                        CompositionLocalProvider(LocalPageScrollBarState provides (scrollBarState ?: enclosingScrollBar)) {
-                            content(contentPadding)
-                        }
+                        .windowInsetsPadding(glasmioPageHorizontalInsets().add(LocalGlasmioSidebarInsets.current))) {
+                        content(contentPadding)
                     }
                 }
             }
@@ -700,31 +523,27 @@ fun GlasmioPageBody(
         Box(
             Modifier.fillMaxWidth().glasmioAdaptiveContent().height(headerHeight + if (appearance.usesBackdrop) 34.dp else 0.dp)
                 .then(if (appearance.usesBackdrop) {
-                    Modifier.progressiveBlurBackdrop(pageBackdrop, active = blurActive, alpha = topBarBlurProgress)
+                    Modifier.progressiveBlurBackdrop(backdrop, blurredProgress)
                 } else {
-                    Modifier.graphicsLayer { alpha = topBarBlurProgress().coerceIn(0f, 1f) }.background(backgroundColor.copy(alpha = 1f))
+                    Modifier.graphicsLayer { alpha = readProgress().coerceIn(0f, 1f) }.background(backgroundColor.copy(alpha = 1f))
                 }),
         )
-        if (showScrollBar && scrollBarState != null && scrollBarState !== enclosingScrollBar) {
-            PageScrollBar(scrollBarState, contentPadding, reverseScrolling)
-        }
     }
 }
 
 private data class LayerKey(val action: Any, val visual: Any)
 private class HeaderLayer(var action: GlasmioHeaderAction, visible: Float) {
     var content = action.content
-    var badge by mutableStateOf(action.badge)
     val visibility = HeaderTrack(visible)
-    val x = HeaderTrack(0f, positionTolerance = .1f, velocityTolerance = 1f)
+    val x = HeaderTrack(0f)
     var width = 0
     var positioned = false
 }
 private class HeaderGroupPresentation {
-    val width = HeaderTrack(0f, positionTolerance = .1f, velocityTolerance = 1f)
+    val width = HeaderTrack(0f)
     val presence = HeaderTrack(0f)
     val pulse = HeaderPulse()
-    val kick = HeaderTrack(0f, positionTolerance = .1f, velocityTolerance = 1f)
+    val kick = HeaderTrack(0f)
     var kickRequested = false
     var returnIn = 0f
     val layers = linkedMapOf<LayerKey, HeaderLayer>()
@@ -733,7 +552,7 @@ private class HeaderGroupPresentation {
     var signature: List<LayerKey>? = null
     var lastTick = 0L
     var durationScale = 1f
-    fun tick(now: Long, reduced: Boolean): Boolean {
+    fun tick(now: Long, reduced: Boolean) {
         // The shared Compose frame clock is monotonic. Navigation playTimeNanos is a seek
         // coordinate (and may ease or reverse), so it must never be integrated as elapsed time.
         val dt = (if (lastTick == 0L) 0f else (now - lastTick) / 1e9f / durationScale.coerceAtLeast(.01f)).coerceIn(0f, 1f)
@@ -750,7 +569,7 @@ private class HeaderGroupPresentation {
             if (returnIn <= 0f) { kick.target = 0f; kick.spring = HeaderSprings.returning; kick.delay = 0f }
         }
         layers.values.forEach { it.visibility.advance(dt, reduced); it.x.advance(dt, reduced) }
-        return layers.entries.removeAll { it.value.visibility.target == 0f && it.value.visibility.settled }
+        layers.entries.removeAll { it.value.visibility.target == 0f && it.value.visibility.settled }
     }
     val settled get() = width.settled && presence.settled && pulse.settled && kick.settled && returnIn <= 0f && layers.values.all { it.visibility.settled && it.x.settled }
 }
@@ -780,36 +599,29 @@ private fun GlasmioNavigationHeader(
     val displayTargetTrailing = overflowSourceGroups(target.trailing, "trailing", trailingOverflow, overflowEnabled)
     val density = LocalDensity.current
     val searchGroups = (owner.leading + owner.trailing).filter { it.search != null }
-    val searchStates = searchGroups.mapNotNull { it.search }
     var searchOrigin by remember { mutableStateOf<Offset?>(null) }
-    val searchVisible by remember(searchStates) {
-        derivedStateOf { searchStates.any { it.configuration.value.active || it.progress.value > 0f } }
+    val searchVisible by remember(searchGroups.map { it.search }) {
+        derivedStateOf { searchGroups.any { it.search!!.configuration.value.active || it.search.progress.value > 0f } }
     }
-    val horizontalMargin = if (hasTopBar) IosPageHorizontalPadding else navigationHeaderHorizontalMargin()
-    val searchHeight = LocalGlassDimensions.current.iconButtonSize
     // Retained groups are disposed only after their own tracks settle, not when the body ends.
     CompositionLocalProvider(LocalContentColor provides LocalGlassColors.current.content) {
-        Box(modifier.height(if (searchVisible) GlasmioAdaptiveNavigationDefaults.SearchTopPadding + searchHeight else GlasmioToolbarDefaults.Height)
-            .padding(horizontal = horizontalMargin)
+        Box(modifier.height(if (searchVisible) GlasmioAdaptiveNavigationDefaults.SearchTopPadding + 48.dp else GlasmioToolbarDefaults.Height)
+            .padding(horizontal = IosPageHorizontalPadding)
             .onGloballyPositioned { searchOrigin = it.positionInWindow() }) {
             Box(Modifier.fillMaxWidth().height(GlasmioToolbarDefaults.Height)) {
-                CompositionLocalProvider(LocalGlasmioTopBarAnchorSide provides Alignment.Start) {
-                    HeaderSide(displaySourceLeading, displayTargetLeading,
-                        if (owner === source) displaySourceLeading else displayTargetLeading,
-                        retainedLeading, progress, tracking,
-                        Modifier.align(Alignment.CenterStart), leading = true) { old, new ->
-                        titles.publish(frame.fromEntryKey, true, source.leading, overflowEnabled, old, density)
-                        titles.publish(frame.toEntryKey, true, target.leading, overflowEnabled, new, density)
-                    }
+                HeaderSide(displaySourceLeading, displayTargetLeading,
+                    if (owner === source) displaySourceLeading else displayTargetLeading,
+                    retainedLeading, progress, tracking,
+                    Modifier.align(Alignment.CenterStart), leading = true) { old, new ->
+                    titles.publish(frame.fromEntryKey, true, source.leading, overflowEnabled, old, density)
+                    titles.publish(frame.toEntryKey, true, target.leading, overflowEnabled, new, density)
                 }
-                CompositionLocalProvider(LocalGlasmioTopBarAnchorSide provides Alignment.End) {
-                    HeaderSide(displaySourceTrailing, displayTargetTrailing,
-                        if (owner === source) displaySourceTrailing else displayTargetTrailing,
-                        retainedTrailing, progress, tracking,
-                        Modifier.align(Alignment.CenterEnd), leading = false) { old, new ->
-                        titles.publish(frame.fromEntryKey, false, source.trailing, overflowEnabled, old, density)
-                        titles.publish(frame.toEntryKey, false, target.trailing, overflowEnabled, new, density)
-                    }
+                HeaderSide(displaySourceTrailing, displayTargetTrailing,
+                    if (owner === source) displaySourceTrailing else displayTargetTrailing,
+                    retainedTrailing, progress, tracking,
+                    Modifier.align(Alignment.CenterEnd), leading = false) { old, new ->
+                    titles.publish(frame.fromEntryKey, false, source.trailing, overflowEnabled, old, density)
+                    titles.publish(frame.toEntryKey, false, target.trailing, overflowEnabled, new, density)
                 }
             }
             searchGroups.forEach { group ->
@@ -857,33 +669,26 @@ private fun HeaderSide(
     val origins = remember { mutableMapOf<Any, Int>() }
     val density = LocalDensity.current
     fun total(groups: List<GlasmioHeaderGroup>, old: Boolean): Int? {
-        var width = 0
-        var count = 0
-        for (group in groups) {
-            if (group.actions.isEmpty()) continue
+        val active = groups.filter { it.actions.isNotEmpty() }
+        if (active.isEmpty()) return 0
+        var width = with(density) { 8.dp.roundToPx() } * (active.size - 1)
+        active.forEach { group ->
             val endpoint = measured[group.key] ?: return null
             if (endpoint.density != density.density || endpoint.fontScale != density.fontScale) return null
-            val keys = if (old) endpoint.oldKeys else endpoint.newKeys
-            if (keys.size != group.actions.size) return null
-            group.actions.forEachIndexed { index, action ->
-                if (keys[index].action != action.key || keys[index].visual != action.visualKey) return null
-            }
+            val keys = group.actions.map { LayerKey(it.key, it.visualKey) }
+            if ((if (old) endpoint.oldKeys else endpoint.newKeys) != keys) return null
             width += if (old) endpoint.oldWidth else endpoint.newWidth
-            count++
         }
-        return if (count == 0) 0 else width + with(density) { 8.dp.roundToPx() } * (count - 1)
+        return width
     }
     fun publish() { onEndpointWidths(total(from, true), total(to, false)) }
     SideEffect { publish() }
     retainedRevision
-    from.forEach { retained[it.key] = it }
-    to.forEach { retained[it.key] = it }
-    val orderedKeys = buildSet {
-        owner.forEach { add(it.key) }
-        to.forEach { add(it.key) }
-        from.forEach { add(it.key) }
-        addAll(retained.keys)
-    }.toList()
+    (from + to).forEach { retained[it.key] = it }
+    val orderedKeys = buildList {
+        (owner + to + from).map { it.key }.distinct().forEach(::add)
+        retained.keys.filterNot { it in this }.forEach(::add)
+    }
     Layout(modifier = modifier.fillMaxWidth(), content = {
         orderedKeys.forEach { groupKey ->
             val fallback = retained.getValue(groupKey)
@@ -909,43 +714,33 @@ private fun HeaderSide(
             }
         }
     }) { measurables, constraints ->
-        val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
-        val children = Array(measurables.size) { measurables[it].measure(childConstraints) }
-        val widths = HashMap<Any, Int>(orderedKeys.size)
-        orderedKeys.forEachIndexed { index, key -> widths[key] = children[index].width }
+        val children = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+        val childrenByKey = orderedKeys.zip(children).toMap()
         val gap = 8.dp.roundToPx()
         val width = constraints.maxWidth
         fun positions(groups: List<GlasmioHeaderGroup>): Map<Any, Int> {
-            if (groups.isEmpty()) return emptyMap()
-            val positions = HashMap<Any, Int>(groups.size)
-            var start = if (leading) 0 else width
-            if (!leading) {
-                for (group in groups) {
-                    if (group.actions.isNotEmpty()) start -= (widths[group.key] ?: 0) + gap
-                }
-                start += gap
+            val active = groups.filter { it.actions.isNotEmpty() }
+            fun groupWidth(key: Any): Int = childrenByKey[key]?.width ?: 0
+            val total = active.sumOf { groupWidth(it.key) } + gap * (active.size - 1).coerceAtLeast(0)
+            var x = if (leading) 0 else width - total
+            return active.associate { group ->
+                (group.key to x).also { x += groupWidth(group.key) + gap }
             }
-            for (group in groups) {
-                if (group.actions.isEmpty()) continue
-                positions[group.key] = start
-                start += (widths[group.key] ?: 0) + gap
-            }
-            return positions
         }
+        val activePositions = positions(owner)
         val oldPositions = positions(from)
-        val destination = if (tracking) to else owner
-        val targetPositions = if (destination === from) oldPositions else positions(destination)
+        val newPositions = positions(to)
         val height = children.maxOfOrNull { it.height } ?: constraints.minHeight
         layout(width, height.coerceIn(constraints.minHeight, constraints.maxHeight)) {
             orderedKeys.forEachIndexed { index, groupKey ->
                 val x = if (tracking) {
-                    val oldX = oldPositions[groupKey] ?: targetPositions[groupKey] ?: origins[groupKey] ?: 0
-                    val newX = targetPositions[groupKey] ?: oldX
+                    val oldX = oldPositions[groupKey] ?: newPositions[groupKey] ?: origins[groupKey] ?: 0
+                    val newX = newPositions[groupKey] ?: oldX
                     (oldX + (newX - oldX) * progress).roundToInt()
                 } else {
                     // An outgoing group stays in its last screen position while fading.
                     // It neither joins the target row nor consumes the target's space.
-                    targetPositions[groupKey] ?: origins[groupKey] ?: oldPositions[groupKey] ?: 0
+                    activePositions[groupKey] ?: origins[groupKey] ?: oldPositions[groupKey] ?: 0
                 }
                 origins[groupKey] = x
                 children[index].placeRelative(x, 0)
@@ -966,14 +761,11 @@ private fun HeaderGroup(
     progress: Float, tracking: Boolean, onEndpoints: (Int, Int) -> Unit, onGone: () -> Unit,
 ) {
     val state = remember { HeaderGroupPresentation() }
-    var structureRevision by remember { mutableIntStateOf(0) }
-    var motionRevision by remember { mutableIntStateOf(0) }
-    var widthRevision by remember { mutableIntStateOf(0) }
-    var placementRevision by remember { mutableIntStateOf(0) }
+    var revision by remember { mutableIntStateOf(0) }
     var layoutRevision by remember { mutableIntStateOf(0) }
     val targetActions = to?.actions.orEmpty()
     val fromKeys = from?.actions.orEmpty().map { LayerKey(it.key, it.visualKey) }
-    val toKeys = if (from === to) fromKeys else to?.actions.orEmpty().map { LayerKey(it.key, it.visualKey) }
+    val toKeys = to?.actions.orEmpty().map { LayerKey(it.key, it.visualKey) }
     val signature = if (progress == 0f && !tracking) fromKeys else toKeys
     val reduced = remember { mutableStateOf(false) }
     val changed = state.signature != signature
@@ -1003,200 +795,94 @@ private fun HeaderGroup(
                 LayerKey(it.key, it.visualKey) == identity
             } ?: layer.action
             layer.content = liveAction.content
-            layer.badge = liveAction.badge
         }
         layer.visibility.target = targetVisibility
         layer.visibility.spring = if (tracking) HeaderSprings.interactive else HeaderSprings.geometry
     }
     state.presence.target = (if (from != null) 1f else 0f) * (1f - progress) + (if (to != null) 1f else 0f) * progress
-    // A closing menu can still draw this group's captured graphics layer after its page pops.
-    val menuOwnsSource = fallback.actions.any { it.menuAnchor?.isAcquired == true }
     SideEffect {
-        if (!menuOwnsSource && state.initialized && state.settled && state.presence.target == 0f && from == null && to == null) onGone()
+        if (state.initialized && state.settled && state.presence.target == 0f && from == null && to == null) onGone()
     }
     LaunchedEffect(state, signature, progress, layoutRevision) {
         val scale = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
         state.durationScale = scale
         reduced.value = scale == 0f
         do {
-            withFrameNanos { now ->
-                val prevWidth = state.width.value.roundToInt()
-                var prevXHash = 1
-                state.layers.values.forEach { prevXHash = prevXHash * 31 + it.x.value.roundToInt() }
-                val removed = state.tick(now, reduced.value)
-                motionRevision++
-                if (state.width.value.roundToInt() != prevWidth) widthRevision++
-                var nextXHash = 1
-                state.layers.values.forEach { nextXHash = nextXHash * 31 + it.x.value.roundToInt() }
-                if (removed || nextXHash != prevXHash) placementRevision++
-                if (removed || (state.initialized && state.settled && state.presence.target == 0f)) {
-                    structureRevision++
-                }
-            }
+            withFrameNanos { now -> state.tick(now, reduced.value); revision++ }
         } while (!state.settled)
         state.lastTick = 0L
     }
-    structureRevision // Recompose only on layer membership or exit completion; continuous motion stays in draw/placement.
+    revision // Recompose shell, foreground and geometry from one presentation frame.
     val layerEntries = state.layers.toList()
-    val hitActions = owner?.actions ?: (to ?: from ?: fallback).actions
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
     val pointLimit = with(density) { 16.dp.toPx() }
     val height = with(density) { 44.dp.toPx() }
+    val presence = state.presence.value.coerceIn(0f, 1f)
+    val sx = if (reduced.value) 1f else state.pulse.scale(state.width.value, pointLimit, true)
+    val sy = if (reduced.value) 1f else state.pulse.scale(height, pointLimit, false)
+    val appearScale = if (reduced.value) 1f else 1.2f - .2f * presence
     val search = owner?.search
     val searchOwnsSurface by remember(search) {
         derivedStateOf { search != null && (search.configuration.value.active || search.progress.value > 0f) }
-    }
-    val presentationBoundsProvider = remember(state, height) {
-        {
-            motionRevision
-            Rect(0f, 0f, state.width.value.coerceAtLeast(0f), height)
-        }
-    }
-    val presentationTransformProvider = remember(state, height, pointLimit, direction, reduced) {
-        {
-            motionRevision
-            val presence = state.presence.value.coerceIn(0f, 1f)
-            val sx = if (reduced.value) 1f else state.pulse.scale(state.width.value, pointLimit, true)
-            val sy = if (reduced.value) 1f else state.pulse.scale(height, pointLimit, false)
-            val appearScale = if (reduced.value) 1f else 1.2f - .2f * presence
-            val xScale = sx * appearScale
-            val yScale = sy * appearScale
-            ToolbarActionTransform(
-                xScale,
-                yScale,
-                state.width.value * (1f - xScale) / 2f + (if (reduced.value) 0f else state.kick.value * if (direction == LayoutDirection.Rtl) -1f else 1f),
-                height * (1f - yScale) / 2f,
-            )
-        }
     }
     GlasmioToolbarActionHost(
         modifier = Modifier.testTag("GlasmioHeaderGroup:${fallback.key}")
             .onGloballyPositioned { coordinates -> search?.sourceBounds = coordinates.boundsInWindow() }
             .then(if (searchOwnsSurface) Modifier.clearAndSetSemantics {} else Modifier)
             .graphicsLayer {
-                motionRevision
-                alpha = if (searchOwnsSurface) 0f else state.presence.value.coerceIn(0f, 1f)
-                // Group opacity allocates an offscreen layer. Preserve the enlarged shell and
-                // its shadow outside the layout slot throughout appearance and disappearance.
-                outsets = LayerOutsets(64.dp, 64.dp, 64.dp, 64.dp)
-            },
+            alpha = if (searchOwnsSurface) 0f else presence
+            // Group opacity allocates an offscreen layer. Preserve the enlarged shell and
+            // its shadow outside the layout slot throughout appearance and disappearance.
+            outsets = LayerOutsets(64.dp, 64.dp, 64.dp, 64.dp)
+        },
         style = (owner ?: to ?: from ?: fallback).style,
-        presentationBounds = presentationBoundsProvider,
-        presentationTransform = presentationTransformProvider,
+        presentationBounds = { Rect(0f, 0f, state.width.value.coerceAtLeast(0f), height) },
+        presentationTransform = {
+            val xScale = sx * appearScale
+            val yScale = sy * appearScale
+            ToolbarActionTransform(xScale, yScale,
+                state.width.value * (1f - xScale) / 2f + (if (reduced.value) 0f else state.kick.value * if (direction == LayoutDirection.Rtl) -1f else 1f),
+                height * (1f - yScale) / 2f)
+        },
     ) {
     val toolbarGroup = LocalIosToolbarActionGroup.current
-    val visualCount = layerEntries.size
-    Layout(
-        content = {
-            layerEntries.forEach { (identity, layer) ->
-                key("vis", identity) {
-                    val foreground = rememberGraphicsLayer()
-                    val recorded = remember { booleanArrayOf(false) }
-                    val blurPadPx = with(density) { 32.dp.roundToPx() }
-                    Box(Modifier
-                        .defaultMinSize(minWidth = 44.dp).height(44.dp)
-                        .graphicsLayer {
-                            motionRevision
-                            val member = toolbarGroup?.members?.firstOrNull()
-                            if (member != null) {
-                                val x = if (direction == LayoutDirection.Rtl) state.width.value - layer.x.value - layer.width else layer.x.value
-                                toolbarGroup.applyTransform(this, Rect(x, 0f, x + layer.width, height), toolbarGroup.pressTransform(member))
-                            }
-                        }
-                        .graphicsLayer {
-                            motionRevision
-                            val p = layer.visibility.value
-                            scaleX = if (reduced.value) 1f else .2f + .8f * p
-                            scaleY = if (reduced.value) 1f else .2f + .8f * p
-                        }.drawWithContent {
-                            motionRevision
-                            val p = layer.visibility.value
-                            val alpha = p.coerceIn(0f, 1f)
-                            val blur = if (reduced.value) 0f else 10.dp.toPx() * (1f - p).coerceIn(0f, 1f)
-                            val pad = if (blur > .01f) blurPadPx else 0
-                            val targetSize = IntSize(
-                                size.width.roundToInt().coerceAtLeast(1) + pad * 2,
-                                size.height.roundToInt().coerceAtLeast(1) + pad * 2,
-                            )
-                            if (!recorded[0] || layer.visibility.target > 0f || foreground.size != targetSize) {
-                                // Clip the padded icon buffer so the RuntimeShader blur stays bounded
-                                // to ~350x350 instead of expanding to the full screen.
-                                foreground.clip = pad > 0
-                                foreground.record(size = targetSize) {
-                                    if (pad > 0) {
-                                        drawContext.transform.translate(pad.toFloat(), pad.toFloat())
-                                        try {
-                                            this@drawWithContent.drawContent()
-                                        } finally {
-                                            drawContext.transform.translate(-pad.toFloat(), -pad.toFloat())
-                                        }
-                                    } else {
-                                        this@drawWithContent.drawContent()
-                                    }
-                                }
-                                recorded[0] = true
-                            }
-                            // Apply visibility opacity on the padded foreground layer directly so the
-                            // outer scale graphicsLayer never allocates an unpadded offscreen layer
-                            // that clips overflowing avatars or blur halos.
-                            foreground.alpha = alpha
-                            foreground.renderEffect = if (blur > .01f) {
-                                createAnimatedBlurComposeRenderEffect(blur, Shader.TileMode.DECAL)
-                            } else null
-                            if (pad > 0) {
-                                drawContext.transform.translate(-pad.toFloat(), -pad.toFloat())
-                                try {
-                                    drawLayer(foreground)
-                                } finally {
-                                    drawContext.transform.translate(pad.toFloat(), pad.toFloat())
-                                }
-                            } else {
-                                drawLayer(foreground)
-                            }
-                        }.padding(horizontal = 10.dp).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-                        CompositionLocalProvider(LocalSfToolbarSymbols provides true, LocalGlassContentColor provides LocalGlassColors.current.content) {
-                            GlasmioBadgedBox(layer.badge, announceBadge = false, content = layer.content)
+    SubcomposeLayout { constraints ->
+        revision // Observe all physical tracks in measurement and drawing in the same frame.
+        val visualPlaceables = layerEntries.map { (identity, layer) ->
+            subcompose(identity) {
+                val foreground = rememberGraphicsLayer()
+                val recorded = remember { booleanArrayOf(false) }
+                Box(Modifier
+                    .defaultMinSize(minWidth = 44.dp).height(44.dp).padding(horizontal = 10.dp)
+                    .graphicsLayer {
+                        val member = toolbarGroup?.members?.firstOrNull()
+                        if (member != null) {
+                            val x = if (direction == LayoutDirection.Rtl) state.width.value - layer.x.value - layer.width else layer.x.value
+                            toolbarGroup.applyTransform(this, Rect(x, 0f, x + layer.width, height), toolbarGroup.pressTransform(member))
                         }
                     }
-                }
-            }
-            hitActions.forEach { action ->
-                key("hit", action.key) {
-                    val ownsInteraction = owner?.actions?.any { it.key == action.key } == true &&
-                        !searchOwnsSurface
-                    val enabled = ownsInteraction && action.enabled
-                    val anchor = action.menuAnchor.takeIf { ownsInteraction }
-                    val longClick = action.onLongClick.takeIf { enabled }
-                    GlassSurface(
-                        modifier = Modifier.fillMaxSize()
-                            .then(
-                                if (anchor != null) {
-                                    Modifier.glasmioMenuAnchor(anchor, (longClick ?: action.onClick).takeIf { enabled })
-                                } else Modifier,
-                            )
-                            .then(if (ownsInteraction) Modifier else Modifier.clearAndSetSemantics {}),
-                        style = GlassSurfaceStyle.Navigation,
-                        enabled = enabled,
-                        onClick = if (ownsInteraction) action.onClick else null,
-                        onLongClick = longClick.takeIf { anchor == null },
-                    ) {
-                        if (ownsInteraction) Box(Modifier.matchParentSize().glasmioBadgeSemantics(action.badge).semantics {
-                            contentDescription = action.contentDescription
-                            if (anchor != null && longClick != null) onLongClick {
-                                longClick()
-                                true
-                            }
-                        })
+                    .graphicsLayer {
+                        // RenderEffect also needs room for the glyph's blur outside its slot.
+                        outsets = LayerOutsets(32.dp, 32.dp, 32.dp, 32.dp)
+                        val p = layer.visibility.value
+                        alpha = p.coerceIn(0f, 1f)
+                        scaleX = if (reduced.value) 1f else .2f + .8f * p
+                        scaleY = if (reduced.value) 1f else .2f + .8f * p
+                        val blur = if (reduced.value) 0f else 10.dp.toPx() * (1f - p).coerceIn(0f, 1f)
+                        renderEffect = if (blur > .01f) RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.DECAL).asComposeRenderEffect() else null
+                    }.drawWithContent {
+                        if (!recorded[0] || layer.visibility.target > 0f) {
+                            foreground.record { this@drawWithContent.drawContent() }
+                            recorded[0] = true
+                        }
+                        drawLayer(foreground)
+                    }.clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+                    CompositionLocalProvider(LocalSfToolbarSymbols provides true, LocalGlassContentColor provides LocalGlassColors.current.content) {
+                        layer.content()
                     }
                 }
-            }
-        },
-    ) { measurables, constraints ->
-        widthRevision // Re-measure only when the rounded pill width actually changes or structure recomposes.
-        val visualPlaceables = Array(layerEntries.size) { index ->
-            val (identity, layer) = layerEntries[index]
-            measurables[index].measure(if (layer.visibility.target == 0f && layer.width > 0) {
+            }.single().measure(if (layer.visibility.target == 0f && layer.width > 0) {
                 Constraints.fixed(layer.width, height.roundToInt())
             } else Constraints(maxWidth = constraints.maxWidth, maxHeight = height.roundToInt()))
                 .also { layer.width = it.width; state.measuredWidths[identity] = it.width }
@@ -1211,9 +897,8 @@ private fun HeaderGroup(
             }
             return x to positions
         }
-        val oldEndpoint = endpoint(fromKeys)
-        val (oldWidth, oldX) = oldEndpoint
-        val (newWidth, newX) = if (fromKeys == toKeys) oldEndpoint else endpoint(toKeys)
+        val (oldWidth, oldX) = endpoint(fromKeys)
+        val (newWidth, newX) = endpoint(toKeys)
         onEndpoints(oldWidth.roundToInt(), newWidth.roundToInt())
         if (state.kickRequested) {
             // Compatibility policy: only semantic matches contribute local member offsets.
@@ -1250,23 +935,31 @@ private fun HeaderGroup(
             state.initialized = true
         }
         if (layoutChanged) layoutRevision++
-        val hitPlaceables = Array(hitActions.size) { index ->
-            val action = hitActions[index]
+        val hitActions = owner?.actions ?: (to ?: from ?: fallback).actions
+        val hits = hitActions.map { action ->
             val layer = state.layers[LayerKey(action.key, action.visualKey)]
-            val placeable = measurables[visualCount + index].measure(
-                Constraints.fixed(layer?.width ?: 44.dp.roundToPx(), height.roundToInt()),
-            )
-            layer to placeable
+            val ownsInteraction = owner?.actions?.any { it.key == action.key } == true &&
+                !searchOwnsSurface
+            val hit = subcompose("hit" to action.key) {
+                GlassSurface(
+                    modifier = Modifier.fillMaxSize()
+                        .then(if (ownsInteraction) action.menuAnchor?.let { Modifier.glasmioMenuAnchor(it) } ?: Modifier else Modifier)
+                        .then(if (ownsInteraction) Modifier else Modifier.clearAndSetSemantics {}),
+                    style = GlassSurfaceStyle.Navigation,
+                    enabled = ownsInteraction && action.enabled,
+                    onClick = if (ownsInteraction) action.onClick else null,
+                ) {
+                    if (ownsInteraction) Box(Modifier.matchParentSize().semantics { contentDescription = action.contentDescription })
+                }
+            }.single().measure(Constraints.fixed(layer?.width ?: 44.dp.roundToPx(), height.roundToInt()))
+            (layer?.x?.value ?: 0f) to hit
         }
         layout(state.width.value.roundToInt().coerceIn(0, constraints.maxWidth), height.roundToInt()) {
-            placementRevision
             visualPlaceables.forEachIndexed { index, placeable ->
                 val layer = layerEntries[index].second
                 placeable.placeRelative(layer.x.value.roundToInt(), 0)
             }
-            hitPlaceables.forEach { (layer, placeable) ->
-                placeable.placeRelative((layer?.x?.value ?: 0f).roundToInt(), 0)
-            }
+            hits.forEach { (x, placeable) -> placeable.placeRelative(x.roundToInt(), 0) }
         }
     }
     }

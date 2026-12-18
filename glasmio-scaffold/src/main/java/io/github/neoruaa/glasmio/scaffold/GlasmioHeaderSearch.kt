@@ -17,9 +17,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import io.github.neoruaa.glasmio.core.IosPageHorizontalPadding
-import io.github.neoruaa.glasmio.core.LocalGlassDimensions
-import io.github.neoruaa.glasmio.ui.GlasmioBadgedBox
 import io.github.neoruaa.glasmio.ui.GlasmioSearchToolbar
 import io.github.neoruaa.glasmio.glass.GlasmioToolbarActionHost
 import io.github.neoruaa.glasmio.glass.GlasmioToolbarActionStyle
@@ -86,9 +83,6 @@ internal fun GlasmioHeaderSearchLayer(group: GlasmioHeaderGroup, originInWindow:
     if (!configuration.active && progress == 0f) return
     val source = state.sourceBounds ?: return
     val density = LocalDensity.current
-    val controlHeight = LocalGlassDimensions.current.iconButtonSize
-    // The header already reserves sidebar space. Apply the remaining safe area to the target.
-    val horizontalInsets = glasmioPageHorizontalInsets(extraHorizontalPadding = IosPageHorizontalPadding * 2)
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val ime = WindowInsets.ime
@@ -124,7 +118,6 @@ internal fun GlasmioHeaderSearchLayer(group: GlasmioHeaderGroup, originInWindow:
                     morphProgress = progress,
                     enabled = configuration.active,
                     modifier = Modifier.fillMaxSize(),
-                    glassFusion = false,
                     collapsedContent = {
                         CompositionLocalProvider(LocalSfToolbarSymbols provides true) {
                             Row(
@@ -136,13 +129,7 @@ internal fun GlasmioHeaderSearchLayer(group: GlasmioHeaderGroup, originInWindow:
                                     Box(
                                         Modifier.defaultMinSize(minWidth = 44.dp).height(44.dp).padding(horizontal = 10.dp),
                                         contentAlignment = Alignment.Center,
-                                    ) {
-                                        GlasmioBadgedBox(
-                                            action.badge,
-                                            announceBadge = false,
-                                            content = action.content,
-                                        )
-                                    }
+                                    ) { action.content() }
                                 }
                             }
                         }
@@ -152,14 +139,11 @@ internal fun GlasmioHeaderSearchLayer(group: GlasmioHeaderGroup, originInWindow:
         },
     ) { measurables, constraints ->
         val localSource = source.translate(-(originInWindow ?: source.topLeft))
-        val targetLeft = horizontalInsets.getLeft(this, layoutDirection)
-        val targetRight = horizontalInsets.getRight(this, layoutDirection)
-        val targetWidth = (constraints.maxWidth - targetLeft - targetRight).coerceAtLeast(1)
-        val width = (localSource.width + (targetWidth - localSource.width) * progress)
+        val width = (localSource.width + (constraints.maxWidth - localSource.width) * progress)
             .roundToInt().coerceIn(1, constraints.maxWidth.coerceAtLeast(1))
-        val height = (localSource.height + (controlHeight.toPx() - localSource.height) * progress)
+        val height = (localSource.height + (48.dp.toPx() - localSource.height) * progress)
             .roundToInt().coerceAtLeast(1)
-        val x = (localSource.left + (targetLeft - localSource.left) * progress).roundToInt()
+        val x = (localSource.left * (1f - progress)).roundToInt()
         val y = (localSource.top + (GlasmioAdaptiveNavigationDefaults.SearchTopPadding.toPx() - localSource.top) * progress)
             .roundToInt()
         val toolbar = measurables.single().measure(Constraints.fixed(width, height))

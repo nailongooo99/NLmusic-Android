@@ -1,17 +1,13 @@
 package io.github.neoruaa.glasmio.icons
 
-import androidx.annotation.RestrictTo
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.Color
@@ -28,13 +24,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.Rect
-import android.graphics.RectF
 import android.graphics.Typeface
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
-import kotlin.math.roundToInt
 
 /** Code points are resolved by the SF Symbols CLI using exact-name matching. */
 @Immutable
@@ -45,10 +38,6 @@ enum class SfSymbol(
 ) {
     House("house", 0x10039E),
     HouseFilled("house.fill", 0x10039F),
-    MusicHouse("music.house", 0x1004BC),
-    MusicHouseFilled("music.house.fill", 0x1004BD),
-    SquareStack("square.stack", 0x10040B),
-    SquareStackFilled("square.stack.fill", 0x10040C),
     Layers("square.3.layers.3d", 0x100BF0),
     InfoCircle("info.circle", 0x100174),
     Sparkles("sparkles", 0x1001BF),
@@ -89,8 +78,6 @@ enum class SfSymbol(
 private data class SfGlyphDrawCache(
     val paint: Paint,
     val bounds: Rect,
-    val glyph: String,
-    val inkBounds: RectF?,
 )
 
 /** Shared lazily by font, with weak ownership so a replaced provider can be released. */
@@ -118,13 +105,6 @@ private fun rememberSfGlyphCoverage(typeface: Typeface?): SfGlyphCoverage? = rem
 
 val LocalSfToolbarSymbols = staticCompositionLocalOf { false }
 
-/** Inherits an animated weight for symbols without an explicit weight. */
-@get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-val LocalSfIconVariableWeight = compositionLocalOf<Float?> { null }
-
-@get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-val LocalOptionTrailingIconInset = staticCompositionLocalOf { 0.dp }
-
 /**
  * Renders an SF symbol with [size] as its layout slot and [fontSize] as its typographic size.
  * [inkHeight] normalizes measured glyph height before optional slot fitting.
@@ -145,10 +125,26 @@ fun SfIcon(
     fitGlyphToBounds: Boolean = true,
     inkHeight: Dp? = null,
 ) {
-    SfIconContent(
-        symbol.systemName, symbol.codePoint, contentDescription,
-        Modifier.offset(x = -LocalOptionTrailingIconInset.current).then(modifier), tint, size, fontSize,
-        weight, mirrored && symbol.autoMirrored, fontFeatureSettings, fitGlyphToBounds, inkHeight,
+    val layoutDirection = LocalLayoutDirection.current
+    val toolbar = LocalSfToolbarSymbols.current
+    val glyphs = rememberSfGlyphCoverage(LocalGlasmioSymbolTypeface.current)
+    if (glyphs == null || !glyphs.hasGlyph(symbol.codePoint)) {
+        GlasmioResolvedIcon(symbol.systemName, contentDescription, modifier, tint, size,
+            mirrored && symbol.autoMirrored && layoutDirection == LayoutDirection.Rtl)
+        return
+    }
+    SfIconGlyph(
+        codePoint = symbol.codePoint,
+        contentDescription = contentDescription,
+        modifier = modifier,
+        tint = tint,
+        size = size,
+        fontSize = resolveSymbolFontSize(size, fontSize, toolbar),
+        weight = weight ?: if (toolbar) FontWeight.Medium else FontWeight.Normal,
+        fitToSlot = fitGlyphToBounds && !toolbar,
+        mirrored = mirrored && symbol.autoMirrored && layoutDirection == LayoutDirection.Rtl,
+        features = fontFeatureSettings,
+        inkHeight = inkHeight,
     )
 }
 
@@ -167,39 +163,28 @@ fun SfIcon(
     fitGlyphToBounds: Boolean = true,
     inkHeight: Dp? = null,
 ) {
-    val fontCodePoint = LocalGlasmioSymbolTypeface.current?.let { SfSymbolCatalog.codePointOrNull(systemName) }
-    SfIconContent(
-        systemName, fontCodePoint, contentDescription,
-        Modifier.offset(x = -LocalOptionTrailingIconInset.current).then(modifier), tint, size,
-        fontSize, weight, mirrored, fontFeatureSettings, fitGlyphToBounds, inkHeight,
-    )
-}
-
-/** Draws the selection mark with its visible stroke at the start of the icon slot. */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-@Composable
-fun SfLeadingCheckmark(size: Dp, weight: FontWeight, tint: Color, modifier: Modifier = Modifier) {
-    SfIconContent(
-        systemName = "checkmark",
-        codePoint = SfSymbolCatalog.codePointOrNull("checkmark"),
-        contentDescription = null,
+    val layoutDirection = LocalLayoutDirection.current
+    val toolbar = LocalSfToolbarSymbols.current
+    val codePoint = SfSymbolCatalog.codePointOrNull(systemName)
+    val glyphs = rememberSfGlyphCoverage(LocalGlasmioSymbolTypeface.current)
+    if (codePoint == null || glyphs == null || !glyphs.hasGlyph(codePoint)) {
+        GlasmioResolvedIcon(systemName, contentDescription, modifier, tint, size,
+            mirrored && layoutDirection == LayoutDirection.Rtl)
+        return
+    }
+    SfIconGlyph(
+        codePoint = codePoint,
+        contentDescription = contentDescription,
         modifier = modifier,
         tint = tint,
         size = size,
-        fontSize = TextUnit.Unspecified,
-        weight = weight,
-        mirrored = false,
-        features = "'ss16' 1",
-        fitGlyphToBounds = true,
-        inkHeight = null,
-        alignInkToStart = true,
+        fontSize = resolveSymbolFontSize(size, fontSize, toolbar),
+        weight = weight ?: if (toolbar) FontWeight.Medium else FontWeight.Normal,
+        fitToSlot = fitGlyphToBounds && !toolbar,
+        mirrored = mirrored && layoutDirection == LayoutDirection.Rtl,
+        features = fontFeatureSettings,
+        inkHeight = inkHeight,
     )
-}
-
-internal fun DrawScope.symbolInkCenterX(inkWidth: Float, alignInkToStart: Boolean): Float = when {
-    !alignInkToStart -> center.x
-    layoutDirection == LayoutDirection.Ltr -> inkWidth / 2f
-    else -> size.width - inkWidth / 2f
 }
 
 private fun resolveSymbolFontSize(size: Dp, fontSize: TextUnit, toolbar: Boolean): TextUnit {
@@ -210,104 +195,31 @@ private fun resolveSymbolFontSize(size: Dp, fontSize: TextUnit, toolbar: Boolean
 }
 
 @Composable
-private fun SfIconContent(
-    systemName: String,
-    codePoint: Int?,
+private fun SfIconGlyph(
+    codePoint: Int,
     contentDescription: String?,
     modifier: Modifier,
     tint: Color,
     size: Dp,
     fontSize: TextUnit,
-    weight: FontWeight?,
+    weight: FontWeight,
+    fitToSlot: Boolean,
     mirrored: Boolean,
     features: String,
-    fitGlyphToBounds: Boolean,
     inkHeight: Dp?,
-    alignInkToStart: Boolean = false,
 ) {
-    val toolbar = LocalSfToolbarSymbols.current
-    val mirrorInLayout = mirrored && LocalLayoutDirection.current == LayoutDirection.Rtl
-    val variableWeight = if (weight == null) LocalSfIconVariableWeight.current else null
-    val iconWeight = weight ?: variableWeight?.let { FontWeight(it.roundToInt()) }
-        ?: if (toolbar) FontWeight.Medium else FontWeight.Normal
     val density = LocalDensity.current
-    val requestedSize = with(density) { resolveSymbolFontSize(size, fontSize, toolbar).toPx() }
-    val slotSize = with(density) { size.toPx() }
-    val requestedInkHeight = with(density) { inkHeight?.toPx() }
-    val fitToSlot = fitGlyphToBounds && !toolbar
-    val baseTypeface = LocalGlasmioSymbolTypeface.current
-    val coverage = rememberSfGlyphCoverage(baseTypeface)
-    val nativeGlyph = if (baseTypeface != null && codePoint != null && coverage?.hasGlyph(codePoint) == true) {
-        rememberSfFontGlyph(
-            baseTypeface, codePoint, iconWeight, requestedSize, slotSize, requestedInkHeight,
-            features, fitToSlot,
-            weightAxis = variableWeight ?: iconWeight.weight.toFloat().takeIf { systemName == "progress.indicator" },
-            measureInk = alignInkToStart,
-        )
-    } else null
-    if (nativeGlyph == null) {
-        val resolver = LocalGlasmioIconResolver.current
-        if (resolver !== MaterialGlasmioIconResolver) {
-            resolver.resolve(systemName)?.let { customIcon ->
-                GlasmioResolvedIcon(customIcon, contentDescription, modifier, tint, size, mirrorInLayout, alignInkToStart)
-                return
-            }
-        }
+    val baseTypeface = LocalGlasmioSymbolTypeface.current ?: return
+    val typeface = remember(baseTypeface, weight) {
+        Typeface.create(baseTypeface, weight.weight, false)
     }
-    // Keep the font as the renderer throughout a weight animation when it covers the symbol.
-    val vector = if (variableWeight != null && nativeGlyph != null) null
-    else rememberSfComposeGlyph(systemName, iconWeight, features, keepPreviousWeight = variableWeight != null)
-    if (vector == null && nativeGlyph == null) {
-        GlasmioResolvedIcon(MaterialGlasmioIconResolver.resolve(systemName), contentDescription, modifier,
-            tint, size, mirrorInLayout, alignInkToStart)
-        return
-    }
-    val iconModifier = modifier.size(size).clearAndSetSemantics {
-        if (contentDescription != null) this.contentDescription = contentDescription
-    }.then(if (mirrorInLayout) Modifier.scale(-1f, 1f) else Modifier)
-    if (vector != null) {
-        SfComposeIcon(
-            vector, iconModifier, tint, size, requestedSize, requestedInkHeight,
-            fitToSlot, nativeGlyph?.bounds, alignInkToStart,
-        )
-    } else if (nativeGlyph != null) {
-        Canvas(iconModifier) {
-            drawIntoCanvas { canvas ->
-                val bounds = nativeGlyph.bounds
-                val ink = nativeGlyph.inkBounds
-                nativeGlyph.paint.color = tint.toArgb()
-                val width = ink?.width() ?: bounds.width().toFloat()
-                val x = symbolInkCenterX(width, alignInkToStart) - (ink?.centerX() ?: bounds.exactCenterX())
-                val baseline = center.y - bounds.exactCenterY()
-                canvas.nativeCanvas.drawText(nativeGlyph.glyph, x, baseline, nativeGlyph.paint)
-            }
-        }
-    }
-}
-
-@Composable
-private fun rememberSfFontGlyph(
-    baseTypeface: Typeface,
-    codePoint: Int,
-    weight: FontWeight,
-    requestedSize: Float,
-    iconSize: Float,
-    requestedInkHeight: Float?,
-    features: String,
-    fitToSlot: Boolean,
-    weightAxis: Float?,
-    measureInk: Boolean,
-): SfGlyphDrawCache {
     val glyph = remember(codePoint) { String(Character.toChars(codePoint)) }
-    return remember(
-        baseTypeface, weight, glyph, requestedSize, iconSize, fitToSlot,
-        features, requestedInkHeight, weightAxis, measureInk,
-    ) {
+    val requestedSize = with(density) { fontSize.toPx() }
+    val iconSize = with(density) { size.toPx() }
+    val requestedInkHeight = with(density) { inkHeight?.toPx() }
+    val drawCache = remember(typeface, glyph, requestedSize, iconSize, fitToSlot, features, requestedInkHeight) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-            typeface = baseTypeface
-            if (weightAxis == null || !setFontVariationSettings("'wght' $weightAxis")) {
-                typeface = Typeface.create(baseTypeface, weight.weight, false)
-            }
+            this.typeface = typeface
             textSize = requestedSize
             textAlign = Paint.Align.LEFT
             fontFeatureSettings = features
@@ -331,11 +243,29 @@ private fun rememberSfFontGlyph(
             paint.textSize *= scale
             paint.getTextBounds(glyph, 0, glyph.length, bounds)
         }
-        val inkBounds = if (measureInk) {
-            val path = Path()
-            paint.getTextPath(glyph, 0, glyph.length, 0f, 0f, path)
-            RectF().apply { path.computeBounds(this, true) }.takeUnless { it.isEmpty }
-        } else null
-        SfGlyphDrawCache(paint, bounds, glyph, inkBounds)
+        SfGlyphDrawCache(paint = paint, bounds = bounds)
+    }
+    val semanticsModifier = if (contentDescription == null) {
+        Modifier.clearAndSetSemantics { }
+    } else {
+        Modifier.clearAndSetSemantics { this.contentDescription = contentDescription }
+    }
+    Canvas(
+        modifier = modifier
+            .size(size)
+            .then(semanticsModifier)
+            .then(if (mirrored) Modifier.scale(scaleX = -1f, scaleY = 1f) else Modifier),
+    ) {
+        drawIntoCanvas { canvas ->
+            val paint = drawCache.paint
+            val bounds = drawCache.bounds
+            paint.color = tint.toArgb()
+            // Center from the actual ink bounds, not the font advance or line metrics.
+            // SF Symbols contains wide/offset glyphs whose typographic box otherwise
+            // appears shifted and is clipped at the right or bottom in a square control.
+            val x = this.size.width / 2f - (bounds.left + bounds.right) / 2f
+            val baseline = this.size.height / 2f - (bounds.top + bounds.bottom) / 2f
+            canvas.nativeCanvas.drawText(glyph, x, baseline, paint)
+        }
     }
 }

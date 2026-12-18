@@ -46,11 +46,7 @@ fun Modifier.glasmioHorizontalEdgeToEdge(
     }
 }
 
-/**
- * Adds page margins while reserving the sidebar and [contentPadding]. In narrow windows the
- * hardware margins relax to the actual left/right insets, then to zero, based on
- * [LocalGlasmioHorizontalSafeAreaMinWidth]. The supplied padding remains in every case.
- */
+/** Adds page margins while avoiding extra hardware-safe space beside the sidebar. */
 @Composable
 fun glasmioHorizontalContentPadding(
     contentPadding: PaddingValues = PaddingValues(),
@@ -59,13 +55,7 @@ fun glasmioHorizontalContentPadding(
 ): PaddingValues {
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
-    val extraHorizontalPadding = with(density) {
-        contentPadding.calculateLeftPadding(layoutDirection).roundToPx() +
-            contentPadding.calculateRightPadding(layoutDirection).roundToPx()
-    }
-    val horizontalInsets = resolvePageHorizontalInsets(
-        insets, density, layoutDirection, includeSidebar, extraHorizontalPaddingPx = extraHorizontalPadding,
-    )
+    val horizontalInsets = resolvePageHorizontalInsets(insets, density, layoutDirection, includeSidebar)
     return horizontalContentPadding(contentPadding, horizontalInsets, density, layoutDirection)
 }
 

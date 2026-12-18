@@ -84,8 +84,8 @@ checks = {
         and 'materialStroke = false' in (app / "ColorOsWidgets.kt").read_text(encoding="utf-8")
         and "DialogButtonBarDefaults.recommendedButtonColors()" in (app / "ColorOsWidgets.kt").read_text(encoding="utf-8")
         and 'ColorOsStatusBanner(' in main,
-    "COUI Android dependencies match the uploaded 2.3.0 source":
-        all(f'implementation("io.github.suqi8.coui.kmp:{name}-android:2.3.0")' in gradle
+    "COUI Android dependencies match the uploaded 2.1.0 source":
+        all(f'implementation("io.github.suqi8.coui.kmp:{name}-android:2.1.0")' in gradle
             for name in ("coui-ui", "coui-preference", "coui-icons", "coui-blur")),
     "version and update endpoint are 3.1 and aaabanbenhao.md":
         'versionName = "3.1"' in gradle and 'versionCode = 4' in gradle

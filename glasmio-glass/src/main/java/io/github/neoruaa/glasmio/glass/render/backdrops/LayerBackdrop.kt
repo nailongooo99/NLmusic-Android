@@ -9,19 +9,15 @@
 
 package io.github.neoruaa.glasmio.glass.render.backdrops
 
-import androidx.annotation.RestrictTo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.GraphicsContext
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Matrix
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -31,7 +27,6 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.IntSize
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 
 private val DefaultOnDraw: ContentDrawScope.() -> Unit = { drawContent() }
@@ -46,31 +41,13 @@ fun rememberLayerBackdrop(
     }
 }
 
-/** For source content whose pixels change only when its owning layer records again. */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-@Composable
-fun rememberStaticLayerBackdrop(): LayerBackdrop {
-    val layer = rememberGraphicsLayer()
-    return remember(layer) { LayerBackdrop(layer, DefaultOnDraw).apply { staticContent = true } }
-}
-
-@Composable
-internal fun rememberBoundedLayerBackdrop(): LayerBackdrop {
-    val layer = rememberGraphicsLayer()
-    return remember(layer) { LayerBackdrop(layer, DefaultOnDraw, clipSampleToBounds = true) }
-}
-
 @Stable
-class LayerBackdrop @JvmOverloads internal constructor(
+class LayerBackdrop internal constructor(
     val graphicsLayer: GraphicsLayer,
-    internal val onDraw: ContentDrawScope.() -> Unit,
-    private val clipSampleToBounds: Boolean = false,
+    internal val onDraw: ContentDrawScope.() -> Unit
 ) : Backdrop {
 
     internal val recordsContent: Boolean = onDraw === DefaultOnDraw
-    internal var staticContent = false
-    internal var recordingRevision = 0L
-        private set
 
     override val isCoordinatesDependent: Boolean = true
 
@@ -86,21 +63,6 @@ class LayerBackdrop @JvmOverloads internal constructor(
     private var screenMatrix: Matrix? = null
     private val sourceObservers = LinkedHashSet<() -> Unit>()
     private var sourceObserverSnapshot = emptyList<() -> Unit>()
-    internal var sharedMipCache: SharedBackdropMipCache? = null
-
-    internal fun releaseSharedMipCache(context: GraphicsContext) {
-        sharedMipCache?.release(context)
-        sharedMipCache = null
-    }
-
-    /** Returns source-to-consumer pixel translation when the transform is an exact unit translation. */
-    internal fun unitTranslationTo(consumer: LayoutCoordinates): Offset? {
-        if (!consumer.isAttached) return null
-        val source = layerCoordinates?.takeIf { it.isAttached } ?: return null
-        if (!updateTransform(source, consumer) || !sourceToConsumer.isUnitTranslation()) return null
-        val v = sourceToConsumer.values
-        return Offset(v[12], v[13])
-    }
 
     override fun observeSourceChanges(observer: () -> Unit): () -> Unit {
         if (sourceObservers.add(observer)) sourceObserverSnapshot = sourceObservers.toList()
@@ -110,11 +72,6 @@ class LayerBackdrop @JvmOverloads internal constructor(
     }
 
     internal fun notifySourceRecorded() {
-        recordingRevision++
-        notifySourcePositionChanged()
-    }
-
-    internal fun notifySourcePositionChanged() {
         // An observer can detach while handling a source change.
         // Rebuild the snapshot on membership changes instead of every recorded frame.
         sourceObserverSnapshot.forEach { it() }
@@ -137,19 +94,8 @@ class LayerBackdrop @JvmOverloads internal constructor(
             // Applying its manual inverse again would double the press scale/rotation.
             transform(sourceToConsumer)
         }) {
-            if (clipSampleToBounds) {
-                clipRect(0f, 0f, layerCoordinates.size.width.toFloat(), layerCoordinates.size.height.toFloat()) {
-                    drawLayer(graphicsLayer)
-                }
-            } else drawLayer(graphicsLayer)
+            drawLayer(graphicsLayer)
         }
-    }
-
-    internal fun boundedSamples(consumer: LayoutCoordinates): Rect? {
-        if (!clipSampleToBounds || !consumer.isAttached) return null
-        val recorded = layerCoordinates?.takeIf { it.isAttached } ?: return null
-        if (!updateTransform(recorded, consumer) || !sourceToConsumer.isUnitTranslation()) return null
-        return sourceToConsumer.map(Rect(0f, 0f, recorded.size.width.toFloat(), recorded.size.height.toFloat()))
     }
 
     private fun updateTransform(source: LayoutCoordinates, consumer: LayoutCoordinates): Boolean {
@@ -199,24 +145,6 @@ class LayerBackdrop @JvmOverloads internal constructor(
         }
         return TransformSignature(source, values.copyOf())
     }
-
-    /**
-     * Copies the current source-to-[consumer] transform into [outTransform] (length >= 16) and
-     * returns the source's recorded [IntSize], or null if either coordinate is detached or non-finite.
-     */
-    fun snapshotTransformIn(consumer: LayoutCoordinates, outTransform: FloatArray): IntSize? {
-        if (!consumer.isAttached) return null
-        val source = layerCoordinates?.takeIf { it.isAttached } ?: return null
-        if (!updateTransform(source, consumer)) return null
-        sourceToConsumer.values.copyInto(outTransform, 0, 0, 16)
-        return source.size
-    }
-}
-
-internal fun Matrix.isUnitTranslation(): Boolean {
-    val matrix = values
-    return matrix.all { it.isFinite() } && matrix[0] == 1f && matrix[5] == 1f &&
-        matrix[10] == 1f && matrix[14] == 0f && matrix.isAxisAligned()
 }
 
 private fun FloatArray.isAxisAligned(): Boolean =
@@ -224,10 +152,6 @@ private fun FloatArray.isAxisAligned(): Boolean =
         this[7] == 0f && this[8] == 0f && this[9] == 0f && this[11] == 0f && this[15] == 1f
 
 /** Fill edges that lie inside the consumer region, in consumer pixels; null edges lie outside. */
-internal interface SharedBackdropMipCache {
-    fun release(context: GraphicsContext)
-}
-
 private data class UniformFillSignature(
     val backdrop: LayerBackdrop,
     val left: Float?,

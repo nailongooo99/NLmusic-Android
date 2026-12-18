@@ -21,7 +21,6 @@ import io.github.neoruaa.glasmio.glass.LiquidContactShape
 import io.github.neoruaa.glasmio.glass.render.RuntimeShader
 import io.github.neoruaa.glasmio.glass.render.RuntimeShaderCacheImpl
 import io.github.neoruaa.glasmio.glass.render.asComposeShader
-import io.github.neoruaa.glasmio.glass.render.isRuntimeShaderSupported
 import io.github.neoruaa.glasmio.glass.render.internal.ShapeProvider
 
 internal data class HighlightElement(
@@ -76,7 +75,7 @@ internal class HighlightNode(
         }
         if (geometry != nextGeometry || style != nextStyle || shape is LiquidContactShape) {
             shader = with(nextStyle) { createShader(shape, cache) }
-            paint.shader = if (isRuntimeShaderSupported()) shader?.asComposeShader() else null
+            paint.shader = shader?.asComposeShader()
             geometry = nextGeometry
             style = nextStyle
             lastWidth = Float.NaN
@@ -95,8 +94,7 @@ internal class HighlightNode(
             blender.prepare(matrix)
             paint.nativePaint.xfermode = blender.shader
         }
-        val fallbackAlpha = if (shader == null && nativeStyle) 0.28f else nextStyle.color.alpha
-        paint.alpha = (effect.alpha * fallbackAlpha).coerceIn(0f, 1f)
+        paint.alpha = (effect.alpha * nextStyle.color.alpha).coerceIn(0f, 1f)
         val canvas = drawContext.canvas
         canvas.save()
         try {
@@ -104,7 +102,7 @@ internal class HighlightNode(
             canvas.clipPath(path)
             if (shader == null) {
                 paint.color = nextStyle.color.copy(alpha = 1f)
-                paint.alpha = (effect.alpha * fallbackAlpha).coerceIn(0f, 1f)
+                paint.alpha = (effect.alpha * nextStyle.color.alpha).coerceIn(0f, 1f)
                 paint.style = PaintingStyle.Stroke
                 paint.strokeWidth = width * 2f
                 canvas.drawPath(path, paint)

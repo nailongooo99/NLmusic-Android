@@ -17,20 +17,13 @@ import androidx.compose.ui.text.font.FontFamily
 @ChecksSdkIntAtLeast(api = Build.VERSION_CODES.TIRAMISU)
 fun supportsLiquidGlassShaders(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
-const val DefaultGlassDiffusion: Float = 0.5f
-
-fun normalizeGlassDiffusion(value: Float): Float =
-    value.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: DefaultGlassDiffusion
-
 @Immutable
 data class GlassAppearance(
     val liquidGlassEnabled: Boolean = true,
     val reduceTransparency: Boolean = false,
     /** Resolve an individual glass surface from its sampled backdrop, with hysteresis. */
     val adaptiveColorScheme: Boolean = false,
-    /** Normalized Clear-to-Tinted diffusion amount in 0f..1f (0.5f = native default). */
-    val glassDiffusion: Float = DefaultGlassDiffusion,
-    // NLmusic retains its existing material/debug preferences; upstream defaults remain unchanged.
+    /** App-controlled frosting intensity; 1f preserves the untouched upstream material. */
     val blurMultiplier: Float = 1f,
     val chromaticAberration: Boolean = true,
     val dispersionMultiplier: Float = 1f,
@@ -41,19 +34,15 @@ data class GlassAppearance(
 
     val usesBackdrop: Boolean
         get() = !reduceTransparency
-
-    val resolvedGlassDiffusion: Float
-        get() = normalizeGlassDiffusion(glassDiffusion)
 }
 
 val LocalGlassAppearance = staticCompositionLocalOf { GlassAppearance() }
 
-/** Host page visibility gates decorative motion, not user interaction. */
+/** Visual-only motion policy; app page lifecycle may suspend marquees without removing content. */
 val LocalGlasmioMotionAllowed = compositionLocalOf { true }
 
 /** Shared outer edge for top-toolbar buttons and aligned page content. */
 val IosPageHorizontalPadding = 16.dp
-val IosCardGroupSpacing = 20.dp
 
 @Immutable
 data class GlassColors(

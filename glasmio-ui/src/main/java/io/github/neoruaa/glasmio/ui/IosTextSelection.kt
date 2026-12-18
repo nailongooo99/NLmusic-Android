@@ -1,6 +1,5 @@
 package io.github.neoruaa.glasmio.ui
 
-import io.github.neoruaa.glasmio.glass.SkiaConvexShape
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -88,6 +87,8 @@ import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
 import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import io.github.neoruaa.glasmio.glass.glasmioMenuAnchor
 import io.github.neoruaa.glasmio.glass.rememberGlasmioMenuAnchorState
+import io.github.neoruaa.glasmio.glass.glassBackdropSource
+import io.github.neoruaa.glasmio.glass.trackBackdropPosition
 import io.github.neoruaa.glasmio.icons.SfIcon
 import kotlinx.coroutines.CompletableDeferred
 import kotlin.math.roundToInt
@@ -217,20 +218,18 @@ fun GlasmioTextSelectionMenu(
                 primaryActions.forEachIndexed { index, action ->
                     if (index > 0) Box(Modifier.width(1.dp).height(18.dp).background(colors.content.copy(alpha = 0.18f)))
                     Box(
-                        Modifier.height(44.dp).clip(SkiaConvexShape(ContinuousRoundedRectangle(20.dp))).menuSelection(action.checked)
+                        Modifier.height(44.dp).clip(ContinuousRoundedRectangle(20.dp))
                             .clickable(enabled = expanded && action.enabled, interactionSource = null, indication = null, role = Role.Button, onClick = action.onClick)
                             .padding(start = if (index > 0) 16.dp else 0.dp, end = if (additionalItems.isNotEmpty() || index < primaryActions.lastIndex) 16.dp else 0.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        MenuActionLabel(action.checked) {
-                            Text(action.title, style = IosTypography.subheadline.copy(fontSize = 15.sp, lineHeight = 18.sp, letterSpacing = GlasmioTheme.letterSpacing((-0.6).sp)),
-                                color = colors.content.copy(alpha = if (action.enabled) 1f else 0.45f), maxLines = 1)
-                        }
+                        Text(action.title, style = IosTypography.subheadline.copy(fontSize = 15.sp, lineHeight = 18.sp, letterSpacing = GlasmioTheme.letterSpacing((-0.6).sp)),
+                            color = colors.content.copy(alpha = if (action.enabled) 1f else 0.45f), maxLines = 1)
                     }
                 }
                 if (additionalItems.isNotEmpty()) {
                     Box(
-                        Modifier.size(36.dp).clip(SkiaConvexShape(ContinuousRoundedRectangle(18.dp)))
+                        Modifier.size(36.dp).clip(ContinuousRoundedRectangle(18.dp))
                             .background(if (colors.isDark) Color(0xFF373737) else Color(0xFFEDEDED))
                             .clickable(enabled = expanded, interactionSource = null, indication = null, role = Role.Button) {
                                 editingHost?.menuOwnsFocus = true
@@ -290,7 +289,7 @@ private fun TextSelectionQuickActions(actions: List<GlasmioCascadingMenuItem>, o
             val highlight = remember(scope) { InteractiveHighlight(scope) }
             val shape = ContinuousRoundedRectangle(20.dp)
             Column(
-                Modifier.weight(1f).height(56.dp).clip(SkiaConvexShape(shape)).menuSelection(action.checked)
+                Modifier.weight(1f).height(56.dp).clip(shape)
                     .background(Color.Black.copy(alpha = 0.15f * highlight.pressProgress), shape)
                     .clickable(enabled = action.enabled, interactionSource = null, indication = null, role = Role.Button) { onClick(action) }
                     .then(if (action.enabled) highlight.gestureModifier else Modifier)
@@ -301,10 +300,8 @@ private fun TextSelectionQuickActions(actions: List<GlasmioCascadingMenuItem>, o
                 Box(Modifier.fillMaxWidth().height(22.dp), contentAlignment = Alignment.Center) {
                     action.systemName?.let { SfIcon(it, null, size = 22.dp, fontSize = 13.sp, tint = colors.content) }
                 }
-                MenuActionLabel(action.checked) {
-                    Text(action.title, style = IosTypography.caption1.copy(fontSize = 12.sp, lineHeight = 18.sp, fontWeight = FontWeight(510)),
-                        color = colors.content.copy(alpha = if (action.enabled) 1f else 0.45f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                Text(action.title, style = IosTypography.caption1.copy(fontSize = 12.sp, lineHeight = 18.sp, fontWeight = FontWeight(510)),
+                    color = colors.content.copy(alpha = if (action.enabled) 1f else 0.45f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -328,6 +325,8 @@ fun GlasmioTextSelectionHost(
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null, neverEqualPolicy()) }
     var toolbarBounds by remember { mutableStateOf<Rect?>(null) }
     var retainedPresentation by remember { mutableStateOf<TextSelectionToolbarPresentation?>(null) }
+    val latestCoordinates by rememberUpdatedState(coordinates)
+    val latestToolbarBounds by rememberUpdatedState(toolbarBounds)
     DisposableEffect(toolbar) { onDispose { toolbar.hide() } }
     CompositionLocalProvider(
         LocalTextToolbar provides toolbar,
@@ -339,19 +338,20 @@ fun GlasmioTextSelectionHost(
                 .pointerInput(toolbar) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        if (toolbar.status == TextToolbarStatus.Shown) {
-                            val point = coordinates?.takeIf { it.isAttached }?.localToScreen(down.position)
-                            if (point != null && toolbarBounds?.contains(point) != true) toolbar.hide()
-                        }
+                        val point = latestCoordinates?.takeIf { it.isAttached }?.localToScreen(down.position)
+                        if (point != null && toolbar.status == TextToolbarStatus.Shown && latestToolbarBounds?.contains(point) != true) toolbar.hide()
                     }
                 },
         ) {
-            Box(Modifier.matchParentSize()) { content() }
-            GlasmioTextEditingOverlay(editingHost)
+            Box(Modifier.matchParentSize().then(
+                if (editingHost.magnifying) Modifier.glassBackdropSource(editingHost.recording)
+                    .trackBackdropPosition(editingHost.recording) else Modifier,
+            )) { content() }
+            GlasmioTextEditingOverlay(editingHost, backdrop)
+            val root = coordinates?.takeIf { it.isAttached }
             val session = toolbar.session
             val legacy = toolbar.legacy
-            val root = if (session != null || legacy != null) coordinates?.takeIf { it.isAttached } else null
-            val activePresentation = if (root != null) {
+            val activePresentation = if (root != null && (session != null || legacy != null)) {
                 val editingBounds = editingHost.active?.takeIf { it.chromeVisible }?.selectionBounds()
                 val screenBounds = editingBounds ?: if (session != null) {
                     val bounds = session.dataProvider.contentBounds(root)
