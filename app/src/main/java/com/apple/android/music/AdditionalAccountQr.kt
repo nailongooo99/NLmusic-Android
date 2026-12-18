@@ -673,15 +673,22 @@ internal object QQAccountData {
             throw AccountLoginError("QQ 音乐授权账号与返回资料不一致，请重新扫码")
         val name = info.field("nick", "nickname", "Name", "name").trim()
             .ifBlank { throw AccountLoginError("QQ 音乐未返回已授权账号昵称，请重新扫码") }
-        val vip = runCatching {
+        val membership = runCatching {
             val identity = call(credential, "VipLogin.VipLoginInter", "vip_login_base", JSONObject())
-                .optJSONObject("identity") ?: return@runCatching -1
-            val flags = listOf("HugeVip", "LMFlag", "svip", "vip").mapNotNull {
-                identity.field(it).toIntOrNull()
+                .optJSONObject("identity") ?: return@runCatching (-1 to "")
+            val flags = listOf("HugeVip", "LMFlag", "svip", "vip").mapNotNull { key ->
+                identity.field(key).toIntOrNull()?.let { key to it }
+            }.toMap()
+            when {
+                (flags["HugeVip"] ?: 0) > 0 || (flags["svip"] ?: 0) > 0 -> 1 to "超级会员"
+                (flags["LMFlag"] ?: 0) > 0 -> 1 to "豪华绿钻"
+                (flags["vip"] ?: 0) > 0 -> 1 to "绿钻会员"
+                flags.isNotEmpty() -> 0 to "普通账号"
+                else -> -1 to ""
             }
-            if (flags.isEmpty()) -1 else if (flags.any { it > 0 }) 1 else 0
-        }.getOrDefault(-1)
-        return NeteaseAccountProfile(id, name, MusicApi.artworkUrl(info.field("Logo", "logo", "avatar", "headpic", "headurl", "avatarUrl")), vip)
+        }.getOrDefault(-1 to "")
+        val vip = membership.first
+        return NeteaseAccountProfile(id, name, MusicApi.artworkUrl(info.field("Logo", "logo", "avatar", "headpic", "headurl", "avatarUrl")), vip, membership.second)
     }
     fun playlists(credential: String): List<MusicCollection> {
         val values = parseCredential(credential)

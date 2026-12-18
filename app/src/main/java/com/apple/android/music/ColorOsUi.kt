@@ -170,7 +170,6 @@ import io.github.suqi8.coui.kmp.basic.ScrollBehavior
 
 internal val LocalColorOsFluidStyle = staticCompositionLocalOf { false }
 internal val LocalCouiBlurEnabled = staticCompositionLocalOf { false }
-internal val LocalCouiKitControls = staticCompositionLocalOf { false }
 
 private val EmptyColorOsNavIcon by lazy { Builder(
     name = "ColorOsNavTextOnly",
@@ -202,27 +201,9 @@ internal fun ColorOsFluidTheme(preferences: Preferences, blurEnabled: Boolean, c
         // Shared screen wrappers have Glasmio default arguments. The ColorOS host must
         // supply harmless locals for those arguments without starting a Glass capture or
         // enabling refraction in the COUI tree.
-        val inertBackdrop = remember { emptyBackdrop() }
-        val kitControls = !MusicRuntime.startupCompatibilityFallback &&
-            (!MusicRuntime.couiCompatibilityFallback || !preferences.couiBlurEnabled)
-        val kitPalette = remember(colors) {
-            com.itos.coui.theme.CouiColorScheme(
-                accent = colors.primary,
-                onAccent = colors.onPrimary,
-                surface = colors.card,
-                container = colors.cardBackground,
-                onSurface = colors.labelPrimary,
-                onSurfaceVariant = colors.labelSecondary,
-                outlineVariant = colors.divider,
-                background = colors.backgroundWithCard,
-                card = colors.card,
-            )
-        }
+        val inertBackdrop = emptyBackdrop()
         CompositionLocalProvider(
             LocalColorOsFluidStyle provides true,
-            LocalCouiKitControls provides kitControls,
-            com.itos.coui.effect.LocalCouiSpotlightEnabled provides (blurEnabled && kitControls),
-            com.itos.coui.effect.LocalCouiContourGlowEnabled provides (blurEnabled && kitControls),
             LocalGlassColors provides glassColors,
             LocalGlassAppearance provides GlassAppearance(
                 liquidGlassEnabled = false,
@@ -246,9 +227,7 @@ internal fun ColorOsFluidTheme(preferences: Preferences, blurEnabled: Boolean, c
                 outline = colors.divider, error = colors.error,
             )) {
                 CompositionLocalProvider(LocalContentColor provides colors.labelPrimary) {
-                    com.itos.coui.theme.CouiTheme(darkTheme = colors.isDark, colorScheme = kitPalette) {
-                        ProvideTextStyle(COUITheme.textStyles.bodyXL, content = content)
-                    }
+                    ProvideTextStyle(COUITheme.textStyles.bodyXL, content = content)
                 }
             }
         }
@@ -827,7 +806,7 @@ internal fun ColorOsSearchHost(
     LaunchedEffect(active, searchState) {
         if (active) searchState.expand() else searchState.collapse()
     }
-    androidx.activity.compose.BackHandler(enabled = active && !imeVisible, onBack = dismissSearch)
+    NLBackHandler(enabled = active && !imeVisible, onBack = dismissSearch)
     val viewBackdrop = rememberColorOsViewBackdrop(backdrop)
     // COUI ToolbarSearch.kt supplies the horizontal circle-to-capsule spring,
     // metaball/cancel animation, and non-material fallback. The bottom-entry

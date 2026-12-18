@@ -99,6 +99,8 @@ internal object BackupPersonalization {
         "thirdPartyNetworkProtection" to "Boolean",
         "transitionMode" to "String",
         "uiScalePercent" to "Int",
+        "predictiveBack" to "Boolean",
+        "transparentBackgroundControls" to "Boolean",
         "uiStyle" to "String"
     )
     private fun preferenceType(key: String): String? = exact[key] ?: when {

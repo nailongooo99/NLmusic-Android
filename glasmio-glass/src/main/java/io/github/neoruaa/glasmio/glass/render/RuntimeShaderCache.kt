@@ -17,27 +17,20 @@ interface RuntimeShaderCache {
 
 internal class RuntimeShaderCacheImpl(
     private val pool: () -> RuntimeShaderPool? = SharedRuntimeShaderPool::current,
-    private val compile: (String) -> RuntimeShader = { source ->
-        if (isRuntimeShaderSupported()) RuntimeShader(source)
-        else error("RuntimeShader requires Android 13 (API 33)+")
-    },
+    private val compile: (String) -> RuntimeShader = ::RuntimeShader,
 ) : RuntimeShaderCache {
 
     private data class Entry(val source: String, val shader: RuntimeShader)
 
     private val runtimeShaders = mutableMapOf<String, Entry>()
-    var revision: Int = 0
-        private set
 
     override fun obtainRuntimeShader(key: String, string: String): RuntimeShader {
         val previous = runtimeShaders[key]
         if (previous != null && previous.source == string) return previous.shader
         val shared = pool()
-        // Do not return a still-owned builder to the pool if the new program fails to compile.
+        previous?.let { shared?.release(it.source, it.shader) }
         val shader = shared?.acquire(string) ?: compile(string)
         runtimeShaders[key] = Entry(string, shader)
-        previous?.let { shared?.release(it.source, it.shader) }
-        revision++
         return shader
     }
 
@@ -47,7 +40,6 @@ internal class RuntimeShaderCacheImpl(
         val shared = pool()
         if (shared != null) runtimeShaders.values.forEach { shared.release(it.source, it.shader) }
         runtimeShaders.clear()
-        revision++
     }
 }
 

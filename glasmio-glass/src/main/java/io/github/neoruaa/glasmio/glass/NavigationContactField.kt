@@ -1,6 +1,5 @@
 package io.github.neoruaa.glasmio.glass
 
-import io.github.neoruaa.glasmio.glass.render.isRuntimeShaderSupported
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.ColorSpace
@@ -88,7 +87,6 @@ internal class NavigationContactContour(approximation: FloatArray) {
 /** Container-owned storage survives the short-lived contour snapshots of a drag. */
 internal class NavigationContactField {
     private val buffers = ArrayList<Grid>(3)
-    private var upload: ByteBuffer? = null
     private var outsideXSquared = FloatArray(0)
     private var xOffset = FloatArray(0)
     private var xProjection = FloatArray(0)
@@ -105,6 +103,7 @@ internal class NavigationContactField {
         var uploadedGeneration = -1
         var bitmap: Bitmap? = null
         var shader: BitmapShader? = null
+        var upload: ByteBuffer? = null
     }
 
     fun grid(contour: NavigationContactContour, band: Float): Grid {
@@ -248,16 +247,15 @@ internal class NavigationContactField {
             val bitmap = Bitmap.createBitmap(grid.width, grid.height, Bitmap.Config.RGBA_F16,
                 false, ColorSpace.get(ColorSpace.Named.LINEAR_EXTENDED_SRGB)).apply { setPremultiplied(false) }
             grid.bitmap = bitmap
+            grid.upload = ByteBuffer.allocateDirect(bitmap.byteCount).order(ByteOrder.nativeOrder())
             grid.shader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
-                if (isRuntimeShaderSupported()) setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
+                setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
             }
         }
         if (grid.uploadedGeneration != grid.generation) {
             val bitmap = requireNotNull(grid.bitmap)
-            val bytes = upload?.takeIf { it.capacity() >= bitmap.byteCount }
-                ?: ByteBuffer.allocateDirect(bitmap.byteCount).order(ByteOrder.nativeOrder()).also { upload = it }
+            val bytes = requireNotNull(grid.upload)
             bytes.clear()
-            bytes.limit(bitmap.byteCount)
             if (!LiquidMenuNativeField.pack(grid.rgba, grid.width, grid.height, bitmap.rowBytes, bytes)) {
                 for (y in 0 until grid.height) {
                     bytes.position(y * bitmap.rowBytes)

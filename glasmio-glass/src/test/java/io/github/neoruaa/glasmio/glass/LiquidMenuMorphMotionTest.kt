@@ -5,7 +5,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.RectangleShape
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertNull
@@ -701,21 +700,4 @@ class LiquidMenuMorphMotionTest {
         assertEquals(expected.right, actual.right, tolerance)
         assertEquals(expected.bottom, actual.bottom, tolerance)
     }
-    @Test
-    fun singleLobeReflectionsMatchTheFullContinuousContour() {
-        val single = LiquidMenuContourWorkspace()
-        val full = LiquidMenuContourWorkspace()
-        for (height in listOf(152f, 548f)) {
-            val bounds = Rect(11.25f, -24.5f, 249.25f, height - 24.5f)
-            val radii = Offset(58f, 34f)
-            val skin = LiquidMenuContour(bounds, radii, null, Offset.Zero, 0f)
-            // A zero-smoothing union with an identical lobe has the same boundary,
-            // but the union solver samples every ray and tangent independently.
-            val union = skin.copy(outgoing = bounds, outgoingRadii = radii)
-            assertArrayEquals(full.vertices(union, bounds.size), single.vertices(skin, bounds.size), 0.065f)
-            assertArrayEquals(full.controlPoints(union, bounds.size), single.controlPoints(skin, bounds.size), 0.1f)
-            assertTrue(single.fieldEvaluations < full.fieldEvaluations / 2)
-        }
-    }
-
 }

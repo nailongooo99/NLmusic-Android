@@ -265,7 +265,6 @@ fun GlasmioTopBar(
                         val left = (availableWidth - width) / 2f
                         return left >= safeStart && left + width <= safeEnd
                     }
-                    val allowAnimatedBlurShader = LocalGlassAppearance.current.usesRefraction
                     val titleSqueezed = !startsAtLeading && !fitsCentered(titleWidth)
                     val subtitleSqueezed = !startsAtLeading && !fitsCentered(subtitleWidth)
                     val safeModifier = Modifier.fillMaxWidth().padding(
@@ -287,13 +286,10 @@ fun GlasmioTopBar(
                                 val scale = 0.92f + 0.08f * progress
                                 scaleX = scale
                                 scaleY = scale
-                                val blurPx = if (collapseProgressProvider == null) 8.dp.toPx() * (1f - progress) else 0f
-                                clip = blurPx >= .5f
-                                renderEffect = if (clip) createAnimatedBlurComposeRenderEffect(
-                                    blurPx, android.graphics.Shader.TileMode.CLAMP, size,
-                                    allowShader = allowAnimatedBlurShader,
-                                ) else null
-                            },
+                            }
+                            .then(if (collapseProgressProvider == null)
+                                Modifier.blur(8.dp * (1f - collapseProgress.coerceIn(0f, 1f)))
+                            else Modifier),
                         horizontalAlignment = if (startsAtLeading) Alignment.Start else Alignment.CenterHorizontally,
                     ) {
                         GlasmioToolbarTitle(

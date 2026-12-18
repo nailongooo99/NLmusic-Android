@@ -903,6 +903,7 @@ fun HomeScreen(
         item(key = "daily-recommendations") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 DailyRecommendationHero(daily, dailyLoading, currentTrack, playing, onDailyPlay, onDailyRetry, dailyPlatform)
+                HomeUpdatedAt(daily.updatedAt)
             }
         }
         if (catalogPlatform == Platform.QISHUI) {
@@ -936,7 +937,7 @@ fun HomeScreen(
                 }
             }
         } else {
-        item(key = "board-heading") { SectionHeader("音乐排行榜") }
+        item(key = "board-heading") { Column { SectionHeader("音乐排行榜"); HomeUpdatedAt(charts.updatedAt) } }
         if (charts.note.isNotBlank()) item(key = "board-note") { InfoNote(charts.note) }
         collectionGrid("charts-$currentChartPage-$columns", chartCards, columns, grid, isSaved, onSave, onOpen)
         if (charts.items.isNotEmpty()) item(key = "board-pagination") {
@@ -949,7 +950,7 @@ fun HomeScreen(
                     enabled = currentChartPage < chartPages, size = GlasmioButtonSize.Small) { Text("下一页") }
             }
         }
-        item(key = "featured-heading") { SectionHeader(if(catalogPlatform==Platform.BILIBILI) "哔哩哔哩收藏夹" else "热门歌单") }
+        item(key = "featured-heading") { Column { SectionHeader(if(catalogPlatform==Platform.BILIBILI) "哔哩哔哩收藏夹" else "热门歌单"); HomeUpdatedAt(featured.updatedAt) } }
         if (featured.note.isNotBlank()) item(key = "featured-note") { InfoNote(featured.note) }
         if (featured.items.isEmpty()) {
             item(key = "featured-empty") {
@@ -1978,6 +1979,8 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
         item { AppPreferenceGroupTitle("交互与布局") }
         item {
             AppGroupedList {
+                AppSwitchPreference(searchTitle = "预测性返回手势", title = { Text("预测性返回手势") }, checked = s.predictiveBack,
+                    onCheckedChange = { user.updateSettings(user.settings.copy(predictiveBack = it)) })
                 AppSwitchPreference(searchTitle = "点按震动触感反馈", title = { Text("点按震动触感反馈") }, checked = s.tapHaptics,
                     onCheckedChange = { user.updateSettings(user.settings.copy(tapHaptics = it)) })
                 GlasmioCascadeChoiceRow("悬浮底栏标签显示方式", s.floatingBarLabelMode,
@@ -2308,6 +2311,11 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                     Text("60%", style = AppTypography.caption1)
                     Text("120%", style = AppTypography.caption1)
                 }
+                AppButton(onClick = {
+                    user.updateSettings(user.settings.copy(uiScalePercent = 90))
+                    scaleDraft = 90f
+                    picker = null
+                }, modifier = Modifier.fillMaxWidth()) { Text("恢复默认（90%）") }
                 AppButton(onClick = {
                     user.updateSettings(user.settings.copy(uiScalePercent = scaleDraft.roundToInt().coerceIn(60, 120)))
                     picker = null
@@ -2986,16 +2994,6 @@ internal fun ColorOsMiniPlayer(
 private fun ColorOsMiniProgress(player: AudioPlayer, compact: Boolean) {
     if (!compact) {
         val duration = player.duration.coerceAtLeast(0)
-        if (LocalCouiKitControls.current) {
-            com.itos.coui.progressbar.ProgressBar(
-                modifier = Modifier.fillMaxWidth().height(16.dp),
-                progress = if (duration > 0) (player.position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
-                playing = player.playing, onSeek = null, enabled = true,
-                showConicLight = false, expandBackgroundOnPress = false,
-                color = COUITheme.colorScheme.primary,
-            )
-            return
-        }
         IntentSlider(
             value = if (duration > 0) (player.position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
             onValueChange = {}, modifier = Modifier.fillMaxWidth().height(16.dp), enabled = false,
@@ -3253,4 +3251,11 @@ private fun SelectionIndicator(selected: Boolean) {
             tint = if (selected) LocalGlassColors.current.accent else LocalGlassColors.current.secondaryContent)
         Text(if (selected) "已选" else "选择")
     }
+}
+
+@Composable
+private fun HomeUpdatedAt(time: Long) {
+    Text(if (time > 0L) "本地更新时间：" + java.text.DateFormat.getDateTimeInstance(
+        java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(time)) else "本地更新时间：暂无",
+        style = AppTypography.caption2, color = LocalGlassColors.current.secondaryContent)
 }

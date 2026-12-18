@@ -16,8 +16,6 @@ import androidx.compose.ui.node.requireDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.toIntSize
 
-internal const val FilterOutputInset = 4
-
 internal fun DrawScope.recordLayer(
     node: DelegatableNode,
     layer: GraphicsLayer,
@@ -34,10 +32,4 @@ internal fun DrawScope.recordLayer(
             drawContext.density = prevDensity
         }
     }
-}
-
-/** HWUI records hardware layer snapshots in 64-pixel backing tiles. */
-internal fun IntSize.withFullHardwareBacking(inset: Int = 0): IntSize {
-    fun align(value: Int): Int = if (value in 1..Int.MAX_VALUE - 63 - inset * 2) (value + inset * 2 + 63) and -64 else value
-    return IntSize(align(width), align(height))
 }

@@ -66,10 +66,12 @@ checks = {
      and 'Text("导入整个文件夹")' in mine and 'localImportBusy' in mine
      and 'ActivityResultContracts.OpenDocument()' in main and 'ActivityResultContracts.OpenDocumentTree()' in main
      and 'localImportBusy = libraryScanJob != null || duplicateReview != null || folderScanning' in main,
- "playback owner / feed / navigation unchanged": all(x in brush for x in
-     ['VerticalPager(', 'snapshotFlow { pager.settledPage }', 'player.enterBrushOrder', 'player.leaveBrushOrder',
-      'player.extendQueue', 'user.brushFeedMemory', 'onOpenArtist', 'onOpenAlbum'])
-     and all(x in screen for x in ['player.setMode(next)', 'player::toggle','player.skip(-1)','player.skip(1)','ImmersiveQueueDialog']),
+ "passive brush browsing / feed / navigation": all(x in brush for x in
+     ['VerticalPager(', 'snapshotFlow { pager.settledPage }', 'user.brushFeedMemory', 'onOpenArtist', 'onOpenAlbum',
+      'onPlay = {', 'player.setQueue(latestTracks)', 'player.requestTrack(track)'])
+     and 'player.enterBrushOrder' not in brush
+     and 'player.requestTrack' not in brush.split('snapshotFlow { pager.settledPage }.collect { index ->', 1)[1].split('val nearEnd', 1)[0]
+     and all(x in screen for x in ['player.setMode(next)', 'player::toggle', 'player.skip(-1)', 'player.skip(1)', 'ImmersiveQueueDialog']),
  "no new player or clock": all(x not in art+seek+screen+overlays+brush for x in ['ExoPlayer(', 'MediaPlayer(', 'PlaybackUiClock(']),
  "package/min SDK/R8 retained": 'minSdk = 33' in (root/"app/build.gradle.kts").read_text()
      and 'com.apple.android.music' in (root/"app/build.gradle.kts").read_text()

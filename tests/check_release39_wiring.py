@@ -11,8 +11,6 @@ checks={
  'Unified account refresh and playlist search': ('MainActivity.kt',['BilibiliProvider.sessionGeneration','syncBilibiliLibrary','playlistSearchItems','OfflineHomeScreen']),
  'Account recheck and retry': ('MusicAccounts.kt',['checkAllAccounts()','retryAllSync()','lastSync(provider']),
  'Health routing': ('UserApiEngine.kt',['SourceHealth.score','SourceHealth.record','SourceHealth.cooling','reportResolutionPhase']),
- 'Video sync policy': ('PlayerMvBackdrop.kt',['offsetMs','MergingMediaSource','setMaxVideoSize','player.release()']),
- 'Video controls': ('FullPlayer.kt',['wifiAvailable()','低电量关闭背景视频','播放 MV 原声','时间校准']),
  'Secondary playlist sorting': ('Screens.kt',['次级排序','secondSort','favoriteSecondSort','playCounts']),
  'Offline complete cache only': ('MusicResourceCache.kt',['allCompleteTracks','cache.isCached(url, 0, length)','nlmusicCachedOnly']),
  'Existing liquid navigation morph': ('MeloxBottomChrome.kt',['GlasmioNavigationBar','GlasmioFloatingSearchButton','compactProgress']),
@@ -20,3 +18,7 @@ checks={
 for name,(file,tokens) in checks.items():
  assert all(token in read(file) for token in tokens),name
  print('PASS',name)
+
+assert not (app/"PlayerMvBackdrop.kt").exists()
+assert "PlayerMvAction" not in read("FullPlayer.kt") + read("player/immersive/ImmersivePlayerScreen.kt")
+print("PASS MV removal")

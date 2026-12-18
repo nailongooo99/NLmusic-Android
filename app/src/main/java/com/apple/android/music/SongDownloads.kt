@@ -211,13 +211,13 @@ internal object SongDownloads {
     private data class Selection(val url: String, val size: Long?, val ext: String, val actualQuality: String)
 
     private suspend fun resolve(context: Context, song: MusicTrack, quality: DownloadQuality,
-                                source: String?, listenSave: Boolean = false): Selection {
+                                source: String?, listenSave: Boolean = false, rejected: Set<String> = emptySet()): Selection {
         val resolved = try {
             withTimeoutOrNull(SourceResolutionPolicy.LOOKUP_MS) {
                 if (song.platform == Platform.BILIBILI) runInterruptible(Dispatchers.IO) {
-                    BilibiliProvider.resolve(song, quality = quality.id, exact = !listenSave, audioOnly = true)
+                    BilibiliProvider.resolve(song, rejected = rejected, quality = quality.id, exact = !listenSave, audioOnly = true)
                 } else MusicRuntime.sources(context).resolve(song.copy(playableUri = ""), quality.id,
-                    downloadOnly = true, downloadSource = source)
+                    rejectedUrls = rejected, downloadOnly = true, downloadSource = source)
             }
         } catch (error: IOException) {
             currentCoroutineContext().ensureActive()
@@ -240,7 +240,7 @@ internal object SongDownloads {
                 } finally { head.close() }
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: IOException) { /* some CDNs refuse HEAD */ }
-            if (DownloadRules.badType(type)) throw DownloadQualityUnavailable("音源返回了非音频响应")
+            if (DownloadRules.badType(type)) type = "" // GET is authoritative; some CDNs return a synthetic HEAD response.
             Selection(url, size, DownloadRules.extension(url, quality.id, type),
                 runCatching { JSONObject(resolved.extra).optString("nlmusicActualQuality").ifBlank { quality.id } }.getOrDefault(quality.id))
         }
@@ -260,7 +260,8 @@ internal object SongDownloads {
         }
         InteractionNetworkGate.awaitIdleOnWorker()
         val request = okhttp3.Request.Builder().url(url).method(method, null)
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 10; Pixel 3) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/79.0.3945.79 Mobile Safari/537.36")
+            .apply { if (platform == Platform.BILIBILI && method == "GET") header("Range", "bytes=0-") }
+            .header("User-Agent", if (platform == Platform.BILIBILI) BilibiliProvider.UA else "Mozilla/5.0 (Linux; Android 10; Pixel 3) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/79.0.3945.79 Mobile Safari/537.36")
             .header("Referer", referer).header("Accept-Encoding", "identity").build()
         val call = SourceTransport.client(timeout, timeout, redirects = true).newCall(request)
         if (listenSave) ListenSave.registerCall(call)
@@ -297,7 +298,24 @@ internal object SongDownloads {
     private suspend fun runQuality(context: Context, song: MusicTrack, settings: DownloadPreferences,
                                    requestedQuality: DownloadQuality, source: String?, id: String,
                                    published: AtomicReference<Pair<String, List<String>>?>, listenSave: Boolean = false): Pair<String, List<String>> {
-        val selected = resolve(context, song, settings.quality, source, listenSave)
+        val rejected = mutableSetOf<String>()
+        var lastFailure: DownloadQualityUnavailable? = null
+        repeat(if (listenSave || song.platform == Platform.BILIBILI) 3 else 1) {
+            val selected = resolve(context, song, settings.quality, source, listenSave, rejected)
+            try {
+                return transferQuality(context, song, settings, requestedQuality, id, published, listenSave, selected)
+            } catch (failure: DownloadQualityUnavailable) {
+                lastFailure = failure
+                rejected += selected.url
+            }
+        }
+        throw lastFailure ?: DownloadQualityUnavailable("音源不可用")
+    }
+
+    private suspend fun transferQuality(context: Context, song: MusicTrack, settings: DownloadPreferences,
+                                    requestedQuality: DownloadQuality, id: String,
+                                    published: AtomicReference<Pair<String, List<String>>?>, listenSave: Boolean,
+                                    selected: Selection): Pair<String, List<String>> {
         return withContext(Dispatchers.IO) {
             val cacheDir = File(context.noBackupFilesDir, "song-download-staging")
             check(cacheDir.isDirectory || cacheDir.mkdirs()) { "无法创建下载临时目录" }
@@ -318,10 +336,18 @@ internal object SongDownloads {
                 try {
                     // Rate limiting applies to the source, not to a particular quality.
                     if (connection.code == 429) throw IOException("音源请求过于频繁，请稍后重试")
-                    if (connection.code != 200) throw DownloadQualityUnavailable("音频下载 HTTP ${connection.code}")
+                    val fullRange = connection.header("Content-Range")?.let {
+                        Regex("bytes 0-([0-9]+)/([0-9]+)", RegexOption.IGNORE_CASE).matchEntire(it.trim())
+                    }?.let { match ->
+                        val end = match.groupValues[1].toLongOrNull()
+                        val total = match.groupValues[2].toLongOrNull()
+                        end != null && total != null && total > 0 && end == total - 1
+                    } == true
+                    if (connection.code != 200 && !(connection.code == 206 && fullRange))
+                        throw DownloadQualityUnavailable("音频下载 HTTP ${connection.code}（非完整响应）")
                     val type = connection.header("Content-Type").orEmpty()
                     if (DownloadRules.badType(type)) throw DownloadQualityUnavailable("音源返回了非音频文件")
-                    val length = DownloadRules.contentLength(null, connection.header("Content-Length"))
+                    val length = DownloadRules.contentLength(connection.header("Content-Range"), connection.header("Content-Length"))
                         ?: selected.size
                     if (length != null && length > cacheDir.usableSpace) throw IOException("本机存储空间不足")
                     if (listenSave) ListenSave.reserve(context, length ?: 64L * 1024 * 1024)
@@ -376,14 +402,14 @@ internal object SongDownloads {
                             }
                         }
                     }
-                    val expected = connection.header("Content-Length")?.toLongOrNull()
+                    val expected = DownloadRules.contentLength(connection.header("Content-Range"), connection.header("Content-Length"))
                     if (downloaded <= 0 || expected != null && expected >= 0 && downloaded != expected)
                         throw DownloadQualityUnavailable("音频文件下载不完整")
                 } finally { connection.close() }
                 currentCoroutineContext().ensureActive()
                 val original = requireNotNull(raw)
                 verifyAudio(original, song, settings.quality)
-                if(song.platform == Platform.BILIBILI) verifyBilibiliAudio(original, selected.actualQuality)
+                if(song.platform == Platform.BILIBILI || ext == "m4a") verifyBilibiliAudio(original, if (song.platform == Platform.BILIBILI) selected.actualQuality else "")
                 update(id) { it.copy(status = DownloadStatus.WRITING, written = downloaded,
                     total = downloaded, speed = 0, message = "写入歌曲信息") }
                 val warnings = mutableListOf<String>()
@@ -422,10 +448,10 @@ internal object SongDownloads {
                     song.platform.key, song.id, selected.actualQuality)
                 val file = tagged ?: original
                 if (listenSave) ListenSave.reserve(context, file.length(), 0L)
-                val savedName = publish(context, file, baseName, ext, settings.path,
+                val savedName = publish(context, file, baseName, if (listenSave) ListenSave.AUDIO_EXTENSION else ext, settings.path,
                     reserveLyrics = lyrics.isNotBlank() || listenSave, requireIndex = listenSave,
                     onCommitted = { uri ->
-                         if (listenSave) ListenSave.remember(context, song.copy(extra = runCatching { JSONObject(song.extra) }.getOrDefault(JSONObject()).put("nlmusicActualQuality", selected.actualQuality).toString()), uri, file.length())
+                         if (listenSave) ListenSave.remember(context, song.copy(extra = runCatching { JSONObject(song.extra) }.getOrDefault(JSONObject()).put("nlmusicActualQuality", selected.actualQuality).put("nlmusicArchiveFormat", ext).toString()), uri, file.length())
                          else DownloadedAudioIndex.remember(context, song, selected.actualQuality, uri, file.length())
                      })
                 // The audio is committed: cancellation/fallback failures must not turn it into a failed download.
@@ -563,7 +589,7 @@ internal object SongDownloads {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
                 put(MediaStore.Downloads.MIME_TYPE, when (ext) {
                     "lrc" -> "text/plain"
-                    ListenSave.COVER_EXTENSION -> "application/octet-stream"
+                    ListenSave.COVER_EXTENSION, ListenSave.AUDIO_EXTENSION -> "application/octet-stream"
                     "jpg" -> "image/jpeg"
                     else -> DownloadRules.mime(ext)
                 })
@@ -592,6 +618,12 @@ internal object SongDownloads {
             }
             check(resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) },
                 null, null) > 0) { "无法发布下载文件" }
+            if (ext == ListenSave.AUDIO_EXTENSION) {
+                val validAudioName = resolver.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME, MediaStore.Downloads.MIME_TYPE), null, null, null)
+                    ?.use { it.moveToFirst() && it.getString(0).endsWith(".${ListenSave.AUDIO_EXTENSION}", true) &&
+                        it.getString(1).equals("application/octet-stream", true) } == true
+                check(validAudioName) { "系统未保留音频专用扩展名" }
+            }
             if (ext == ListenSave.COVER_EXTENSION) {
                 val validCover = resolver.query(uri,
                     arrayOf(MediaStore.Downloads.DISPLAY_NAME, MediaStore.Downloads.MIME_TYPE), null, null, null)

@@ -58,6 +58,19 @@ class UpdateManager(private val context: Context) {
         private set
     var downloaded by mutableStateOf<Uri?>(null)
         private set
+    private var deferredVersionThisLaunch: String? = null
+    private fun skipKey(version: String) = "deferred:$currentVersion:$version"
+    fun remainingDeferrals(version: String): Int =
+        UpdateDeferralPolicy.remaining(runCatching { prefs.getInt(skipKey(version), 0) }.getOrDefault(0))
+    fun defer(version: String) {
+        if ((gate as? VersionGate.Required)?.version != version || busy || deferredVersionThisLaunch == version) return
+        val remaining = remainingDeferrals(version)
+        if (remaining == 0) return
+        if (prefs.edit().putInt(skipKey(version), UpdateDeferralPolicy.afterSkip(UpdateDeferralPolicy.MAX - remaining)).commit()) {
+            deferredVersionThisLaunch = version
+            gate = VersionGate.Ready
+        }
+    }
     suspend fun check() {
         gate = VersionGate.Checking
         val outcome = withContext(Dispatchers.IO) {
@@ -73,7 +86,7 @@ class UpdateManager(private val context: Context) {
                 runCatching { prefs.getString("last_verified_version", null) }.getOrNull()
             }
         }
-        gate = if (outcome != null && outcome != currentVersion) VersionGate.Required(outcome)
+        gate = if (outcome != null && outcome != currentVersion && outcome != deferredVersionThisLaunch) VersionGate.Required(outcome)
             else VersionGate.Ready
     }
 

@@ -532,6 +532,8 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
         } finally { InteractionNetworkGate.finishTouch() }
     }
     CompositionLocalProvider(LocalDensity provides scaledDensity, LocalTapHaptics provides user.settings.tapHaptics,
+        LocalPredictiveBack provides user.settings.predictiveBack,
+        LocalTransparentBackgroundControls provides (user.settings.primaryBackgroundId.isNotBlank() && user.settings.transparentBackgroundControls),
         LocalDisplayRefreshStatus provides refreshStatus,
         LocalAppRefreshPreference provides refreshPreference,
         LocalAppFrameRate provides requestedRate,
@@ -1353,7 +1355,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     // Overlay/IME/dialog handlers take priority. Finish only from the actual Home
     // root, so opening the app again begins a new session even on Android 12+.
     val activity = LocalActivity.current
-    BackHandler(enabled = !searchActive && !playerExpanded &&
+    var backGestureProgress by remember { mutableFloatStateOf(0f) }
+    NLBackHandler(onProgress = { backGestureProgress = it }, enabled = !searchActive && !playerExpanded &&
         (collection != null || secondary != null || tab != "home" || activity != null)) {
         if (collection == null && secondary == null && tab == "home") activity?.finish()
         else backPage()
@@ -1455,13 +1458,15 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     CompositionLocalProvider(
         LocalGlassAppearance provides pageAppearance,
         LocalCouiBlurEnabled provides pageCouiBlur,
-        com.itos.coui.effect.LocalCouiSpotlightEnabled provides pageCouiBlur,
-        com.itos.coui.effect.LocalCouiContourGlowEnabled provides pageCouiBlur,
         io.github.suqi8.coui.kmp.effect.LocalCOUIMaterialEffectEnabled provides pageCouiBlur,
     ) {
     // Keep the page composed and measured for back navigation/shared artwork. Once
     // the opaque player has completed its entrance, omit underlying display-list replay.
-    FoldMainLayout(Modifier.fillMaxSize().drawWithContent {
+    FoldMainLayout(Modifier.fillMaxSize().graphicsLayer {
+        val progress = backGestureProgress
+        scaleX = 1f - .04f * progress
+        scaleY = scaleX
+    }.drawWithContent {
         val covered = playerExpanded && fullPlayerVisibility.currentState &&
             fullPlayerVisibility.targetState && fullPlayerVisibility.isIdle
         if (!covered) drawContent()

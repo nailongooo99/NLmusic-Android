@@ -217,6 +217,8 @@ data class Preferences(
     val homePlatformKey: String = "wy",
     val primaryBackgroundId: String = "",
     val primaryBackgroundBlur: Int = 30,
+    val transparentBackgroundControls: Boolean = true,
+    val predictiveBack: Boolean = true,
     val uiStyle: String = "ColorOS流体",
     val columns: Int = 3,
     val homeGrid: Boolean = true,
@@ -293,11 +295,12 @@ class UserData(context: Context) {
     }
     private val lyricOffsetPrefs = appContext.getSharedPreferences("nlmusic_lyric_offsets_v1", Context.MODE_PRIVATE)
     private var lyricOffsetRevision by mutableIntStateOf(0)
+    internal val lyricOffsetGeneration: Int get() = lyricOffsetRevision
     private fun verifiedRecording(a: MusicTrack, b: MusicTrack): Boolean =
         a.sameSong(b) || (a.duration > 0 && b.duration > 0 &&
             kotlin.math.abs(a.duration - b.duration) <= 1500L && MusicRuntime.verifiedVersionMatch(a, b))
     private fun recordingOffsetKey(song: MusicTrack, origin: MusicTrack?): String {
-        fun alias(t: MusicTrack) = lyricOffsetPrefs.getString("alias:${t.libraryKey}", null)
+        fun alias(t: MusicTrack) = runCatching { lyricOffsetPrefs.getString("alias:${t.libraryKey}", null) }.getOrNull()
         val source = origin?.takeIf { verifiedRecording(it, song) } ?: song
         alias(source)?.let { return it }
         alias(song)?.let { return it }
@@ -311,10 +314,10 @@ class UserData(context: Context) {
     internal fun lyricOffset(song: MusicTrack, origin: MusicTrack? = null): Int {
         @Suppress("UNUSED_VARIABLE") val revision = lyricOffsetRevision
         val key = recordingOffsetKey(song, origin)
-        return runCatching {
-            lyricOffsetPrefs.getInt("offset:$key", lyricOffsetPrefs.getInt(key,
-                lyricOffsetPrefs.getInt(song.libraryKey, 0)))
-        }.getOrDefault(0).coerceIn(-60000, 60000)
+        // Read each legacy key independently; a wrong-typed old key must not hide the new value.
+        val values = lyricOffsetPrefs.all
+        return (sequenceOf("offset:$key", key, song.libraryKey)
+            .mapNotNull { values[it] as? Int }.firstOrNull() ?: 0).coerceIn(-60000, 60000)
     }
     internal fun setLyricOffset(song: MusicTrack, ms: Int, origin: MusicTrack? = null) {
         val value = ms.coerceIn(-60000, 60000)
@@ -426,6 +429,8 @@ class UserData(context: Context) {
             homePlatformKey = stringPreference("homePlatformKey", Platform.NETEASE.key),
             primaryBackgroundId = stringPreference("primaryBackgroundId", ""),
             primaryBackgroundBlur = intPreference("primaryBackgroundBlur", 30).coerceIn(0, 100),
+            transparentBackgroundControls = boolPreference("transparentBackgroundControls", true),
+            predictiveBack = boolPreference("predictiveBack", true),
             uiStyle = safeUiStylePreference()
                 .takeIf { it in setOf("iOS液态玻璃", "ColorOS流体") } ?: "ColorOS流体",
             columns = intPreference("columns", 3).coerceIn(2, 4),
@@ -590,6 +595,8 @@ class UserData(context: Context) {
             .putString("homePlatformKey", next.homePlatformKey)
             .putString("primaryBackgroundId", next.primaryBackgroundId)
             .putInt("primaryBackgroundBlur", next.primaryBackgroundBlur)
+            .putBoolean("transparentBackgroundControls", next.transparentBackgroundControls)
+            .putBoolean("predictiveBack", next.predictiveBack)
             .remove("brushBlurStrength")
             .putString("uiStyle", next.uiStyle.takeIf { it in setOf("iOS液态玻璃", "ColorOS流体") } ?: "ColorOS流体")
             .putInt("columns", next.columns)

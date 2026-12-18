@@ -173,11 +173,6 @@ internal fun BrushScreen(
         }
     }
     val tracks = feed.items
-    val brushOwner = remember { Any() }
-    DisposableEffect(player, brushOwner, pageActive, foreground, tracks.isNotEmpty()) {
-        if (pageActive && foreground && tracks.isNotEmpty()) player.enterBrushOrder(brushOwner)
-        onDispose { player.leaveBrushOrder(brushOwner) }
-    }
     androidx.compose.runtime.key(sourceKey, tracks.firstOrNull()?.libraryKey) {
         val restoredIndex = tracks.indexOfFirst { player.queueOriginTrack?.sameSong(it) == true }
             .takeIf { it >= 0 } ?: tracks.indexOfFirst {
@@ -193,7 +188,7 @@ internal fun BrushScreen(
             } finally { reportPagerMotion(false) }
         }
         var expandedBrushLyrics by remember { mutableStateOf(false) }
-        androidx.activity.compose.BackHandler(enabled = expandedBrushLyrics && pageActive && foreground) {
+        NLBackHandler(enabled = expandedBrushLyrics && pageActive && foreground) {
             expandedBrushLyrics = false
         }
         val stageMode = remember(brushAnimation) {
@@ -243,33 +238,12 @@ internal fun BrushScreen(
                 if (tracks.isNotEmpty()) {
                     run {
                         val active by rememberUpdatedState(pageActive && foreground)
-                        // Do not reset the queue on each swipe: doing so discards the already
-                        // resolved/preloaded next track in AudioPlayer.
                         val currentTracks by rememberUpdatedState(tracks)
                         LaunchedEffect(pager, active) {
                             if (!active) return@LaunchedEffect
-                            if (player.queue.map { "${it.platform.key}:${it.id}" } !=
-                                tracks.map { "${it.platform.key}:${it.id}" }) player.setQueue(tracks)
-                            val existingIndex = tracks.indexOfFirst { player.queueOriginTrack?.sameSong(it) == true }
-                            if (existingIndex >= 0 && existingIndex != pager.settledPage)
-                                pager.scrollToPage(existingIndex)
-                            var first = true
                             snapshotFlow { pager.settledPage }.collect { index ->
-                                val track = currentTracks.getOrNull(index) ?: return@collect
-                                if (!first) feedback()
-                                first = false
-                                user.brushFeedMemory.select(feedKey, track)
-                                if (player.queueOriginTrack?.sameSong(track) != true) player.requestTrack(track)
+                                currentTracks.getOrNull(index)?.let { user.brushFeedMemory.select(feedKey, it) }
                             }
-                        }
-                        // Auto-next from the media player should advance the pager, rather than
-                        // leaving a stale card selected and restarting it when re-entering.
-                        val playingTrack = player.track // observe actual Media3 promotion, including crossfade
-                        val playingKey = player.queueOriginTrack?.libraryKey
-                        LaunchedEffect(playingTrack?.libraryKey, playingKey, active) {
-                            if (!active || pager.isScrollInProgress) return@LaunchedEffect
-                            val index = latestTracks.indexOfFirst { it.libraryKey == playingKey }
-                            if (index >= 0 && index != pager.settledPage) pager.animateScrollToPage(index)
                         }
                         val nearEnd = pager.settledPage >= (tracks.lastIndex - 2).coerceAtLeast(0)
                         LaunchedEffect(nearEnd, tracks.size, moreRetry, active, sourceKey) {
@@ -299,9 +273,6 @@ internal fun BrushScreen(
                                     hasMore = added.hasMore && combined.size > previous.size,
                                     note = added.note.ifBlank { feed.note })
                                 user.brushFeedMemory.save(feedKey, feed, qishuiFeedSession)
-                                if (player.queue.map { it.libraryKey } == previous.map { it.libraryKey }) {
-                                    if (drop > 0) player.setQueue(all) else player.extendQueue(added.items)
-                                }
                             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                             catch (_: Exception) { feed = feed.copy(note = "推荐分页暂时失败，请重试", hasMore = true) }
                             finally { loadingMoreFeed = false }
@@ -323,7 +294,10 @@ internal fun BrushScreen(
                                 playing = player.queueOriginTrack?.sameSong(track) == true && player.playing,
                                 onPlay = {
                                     if (player.queueOriginTrack?.sameSong(track) == true) player.toggle()
-                                    else player.requestTrack(track)
+                                    else {
+                                        player.setQueue(latestTracks)
+                                        player.requestTrack(track)
+                                    }
                                 },
                                 onFavorite = {
                                     if (user.isFavorite(track)) user.removeFavorite(track) else user.addFavorite(track)
@@ -653,7 +627,30 @@ internal fun ArtistScreen(
     val displayedAlbums = (albums + songs.mapNotNull { it.albumReference() } + listOfNotNull(seed.albumReference()))
         .distinctBy { it.id }
     val artistName = profile?.name ?: ref.name
-    LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding,
+    var artistTab by remember(seed.platform, ref) { mutableStateOf("songs") }
+    var encyclopedia by remember(seed.platform, ref) { mutableStateOf(false) }
+    val albumScroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    val encyclopediaScroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    NLBackHandler(enabled = encyclopedia) { encyclopedia = false }
+    if (encyclopedia) {
+        LazyColumn(state = encyclopediaScroll, modifier = Modifier.fillMaxSize(), contentPadding = padding,
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item { LargeTitle("艺人百科", collapse) }
+            item {
+                AppGroupedList {
+                    AppListRow("返回歌手主页", onClick = { encyclopedia = false })
+                    AppListRow("歌手", detail = artistName)
+                    AppListRow("歌曲数", detail = profile?.songs?.toString() ?: "未提供")
+                    AppListRow("专辑数", detail = profile?.albums?.toString() ?: "未提供")
+                    AppListRow("粉丝数", detail = profile?.fans?.toString() ?: "未提供")
+                    DetailDescription("基本资料", profile?.facts.orEmpty())
+                    DetailDescription("歌手介绍", profile?.intro.orEmpty().ifBlank { if (profileFailed) "资料加载失败" else "平台未提供" })
+                }
+            }
+        }
+        return
+    }
+    LazyColumn(state = if (artistTab == "songs") state else albumScroll, modifier = Modifier.fillMaxSize(), contentPadding = padding,
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { LargeTitle("歌手", collapse) }
         item {
@@ -667,11 +664,7 @@ internal fun ArtistScreen(
                         Text(seed.platform.title, style = AppTypography.caption1, color = LocalGlassColors.current.secondaryContent)
                     }
                 }
-                AppListRow("歌曲数", detail = profile?.songs?.toString() ?: "未提供", showTopSeparator = false)
-                AppListRow("专辑数", detail = profile?.albums?.toString() ?: "未提供")
-                AppListRow("粉丝数", detail = profile?.fans?.toString() ?: "未提供")
-                DetailDescription("基本资料", profile?.facts.orEmpty())
-                DetailDescription("歌手介绍", profile?.intro.orEmpty().ifBlank { if (profileFailed) "资料加载失败" else "平台未提供" })
+                AppListRow("艺人百科", onClick = { encyclopedia = true }, trailing = { AppIcon("chevron.right", null, size = 14.dp) })
                 AppListRow("播放已加载歌曲", subtitle = note, enabled = songs.isNotEmpty(),
                     onClick = { player.setQueue(songs); songs.firstOrNull()?.let(onSong) })
                 AppListRow(if (completeCatalog) "收藏全部歌曲到我的歌单" else "收藏已加载歌曲到我的歌单",
@@ -710,7 +703,11 @@ internal fun ArtistScreen(
                     })
             }
         }
-        if (displayedAlbums.isNotEmpty() || native) {
+        item {
+            AppWrappingChoices(listOf("songs" to "歌曲", "albums" to "音乐"), artistTab,
+                onSelected = { artistTab = it }, modifier = Modifier.fillMaxWidth())
+        }
+        if (artistTab == "albums") {
             item { SectionHeader("已收录专辑") }
             items(displayedAlbums, key = { "album:${it.platform.key}:${it.id}" }) { album ->
                 AppGroupedList {
@@ -720,7 +717,9 @@ internal fun ArtistScreen(
             }
             if (loadingAlbums) item { LoadingNote("正在读取专辑…") }
             if (albumMore && !loadingAlbums) item { AppButton(onClick = { albumPage++ }) { Text("加载更多专辑") } }
+            if (albumsFailed) item { AppButton(onClick = { retry++ }) { Text("重试读取专辑") } }
         }
+        if (artistTab == "songs") {
         item { SectionHeader("歌曲") }
         items(songs, key = { it.libraryKey }) { song ->
             BrushSongRow(song, songs.indexOf(song) + 1, onClick = { player.setQueue(songs); onSong(song) })
@@ -728,6 +727,7 @@ internal fun ArtistScreen(
         if (loading) item { LoadingNote("正在读取歌曲…") }
         if (failed || profileFailed || albumsFailed) item { AppButton(onClick = { retry++ }, enabled = !loading && !saving) { Text("重试读取资料") } }
         if (more && !loading && !failed) item { AppButton(onClick = { page++ }, enabled = !saving) { Text("加载更多歌曲") } }
+        }
     }
 }
 

@@ -131,6 +131,9 @@ internal fun PrimaryBackgroundPreference(user: UserData) {
                         .background(LocalGlassColors.current.container.copy(alpha = .85f)))
                 }
             }
+            AppSwitchPreference(title = { Text("自定义背景下控件透明") },
+                checked = settings.transparentBackgroundControls,
+                onCheckedChange = { user.updateSettings(user.settings.copy(transparentBackgroundControls = it)) })
             Text("背景模糊度  ${settings.primaryBackgroundBlur}%")
             AppSlider(value = settings.primaryBackgroundBlur.toFloat(), valueRange = 0f..100f,
                 onValueChange = { v ->

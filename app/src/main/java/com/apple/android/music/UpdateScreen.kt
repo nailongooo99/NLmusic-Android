@@ -43,7 +43,7 @@ fun UpdateRequiredScreen(manager: UpdateManager, version: String) {
         Spacer(Modifier.height(12.dp))
         Text("发现新版本 $version", style = AppTypography.title2)
         Spacer(Modifier.height(14.dp))
-        Text("当前版本需要更新后继续使用。请从以下渠道选择安装包，安装过程由 Android 系统确认。",
+        Text(if (manager.remainingDeferrals(version) > 0) "可延迟更新，剩余 ${manager.remainingDeferrals(version)} 次。安装过程由 Android 系统确认。" else "延迟次数已用完，当前版本需要更新后继续使用。",
             style = AppTypography.subheadline)
         Spacer(Modifier.height(22.dp))
         AppCard(Modifier.fillMaxWidth()) {
@@ -96,6 +96,10 @@ fun UpdateRequiredScreen(manager: UpdateManager, version: String) {
                 modifier = Modifier.fillMaxWidth()) {
                 Text("采用其他方式打开")
             }
+        }
+        if (manager.remainingDeferrals(version) > 0) {
+            AppButton(onClick = { manager.defer(version) }, modifier = Modifier.fillMaxWidth(),
+                enabled = !manager.busy) { Text("延迟更新（剩余 ${manager.remainingDeferrals(version)} 次）") }
         }
         Spacer(Modifier.height(18.dp))
     }

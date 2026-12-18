@@ -90,7 +90,7 @@ internal object SongRecognition {
     }
 }
 
-private data class RecognitionUi(val phase:String="idle",val progress:Float=0f,val level:Float=0f,
+internal data class RecognitionUi(val phase:String="idle",val progress:Float=0f,val level:Float=0f,
                                  val message:String="",val songs:List<MusicTrack> = emptyList())
 
 @Composable
@@ -98,11 +98,16 @@ internal fun RecognitionDialog(player:AudioPlayer,onPlay:(MusicTrack)->Unit,onCl
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
     val flow=remember { MutableStateFlow(RecognitionUi()) }
-    val state by flow.collectAsState()
+    val localState by flow.collectAsState()
+    val serviceState by RecognitionCaptureService.state.collectAsState()
+    var serviceMode by remember { mutableStateOf(false) }
+    var desktopMode by remember { mutableStateOf(false) }
+    val state = if (serviceMode) serviceState else localState
     var job by remember { mutableStateOf<Job?>(null) }
     var offset by remember { mutableStateOf("0") }
     fun start(uri:Uri?) {
         if(job?.isActive==true)return
+        serviceMode = false
         job=scope.launch {
             val from=offset.toLongOrNull()?.coerceIn(0,86400)?.times(1000) ?: 0L
             try {
@@ -135,12 +140,49 @@ internal fun RecognitionDialog(player:AudioPlayer,onPlay:(MusicTrack)->Unit,onCl
         if(granted)start(null) else flow.value=RecognitionUi("error",message="需要麦克风权限才能录音识曲")
     }
     val file=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){ uri -> if(uri!=null) start(uri) }
-    fun dismiss(){job?.cancel();onClose()}
+    val projection = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK && result.data != null) {
+            serviceMode = true
+            RecognitionCaptureService.start(context, result.data)
+        } else { serviceMode = false; flow.value = RecognitionUi("error", message = "未授予系统录制权限") }
+    }
+    var pendingMode by remember { mutableStateOf("") }
+    fun launchMode(mode: String) {
+        desktopMode = mode == "desktop"
+        if (mode == "projection") {
+            projection.launch(context.getSystemService(android.media.projection.MediaProjectionManager::class.java).createScreenCaptureIntent())
+        } else if (mode == "desktop" && !android.provider.Settings.canDrawOverlays(context)) {
+            context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:${context.packageName}")))
+            serviceMode = false
+            flow.value = RecognitionUi("error", message = "授权悬浮窗后，请返回并再次点击桌面悬浮窗识曲")
+        } else {
+            serviceMode = true
+            RecognitionCaptureService.start(context, desktop = mode == "desktop")
+        }
+    }
+    val capturePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) launchMode(pendingMode)
+        else { serviceMode = false; flow.value = RecognitionUi("error", message = "需要录音权限") }
+    }
+    fun selectMode(mode: String) {
+        pendingMode = mode
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+            launchMode(mode)
+        else capturePermission.launch(Manifest.permission.RECORD_AUDIO)
+    }
+    fun dismiss(){
+        job?.cancel()
+        if (serviceMode && !desktopMode && state.phase in setOf("waiting", "listening", "matching"))
+            context.stopService(android.content.Intent(context, RecognitionCaptureService::class.java))
+        onClose()
+    }
     AppAlertDialog(onDismissRequest=::dismiss,title="听歌识曲") {
         Column(Modifier.fillMaxWidth().heightIn(max=460.dp).verticalScroll(rememberScrollState()),
             horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
             val colors=LocalGlassColors.current
             when(state.phase){
+                "waiting" -> InfoNote("悬浮窗已开启，切换到音乐应用后点击悬浮窗的开始识曲。")
                 "listening"->{
                     Box(Modifier.size(132.dp),contentAlignment=Alignment.Center){
                         Box(Modifier.size((92+28*state.level).dp).background(colors.accent.copy(alpha=.14f),CircleShape))
@@ -165,12 +207,21 @@ internal fun RecognitionDialog(player:AudioPlayer,onPlay:(MusicTrack)->Unit,onCl
                 "error"->{Text("没有识别到歌曲",style=AppTypography.headline);InfoNote(state.message)}
             }
             if(state.phase in setOf("idle","done","error")){
+                AppButton(modifier=Modifier.fillMaxWidth(),onClick={selectMode("mix")}){Text("系统混音模式")}
+                AppButton(modifier=Modifier.fillMaxWidth(),onClick={selectMode("projection")}){Text("录制授权模式")}
+                AppButton(modifier=Modifier.fillMaxWidth(),onClick={selectMode("desktop")}){Text("桌面悬浮窗识曲模式")}
+                InfoNote("系统混音受设备限制；录制授权只能采集允许捕获的音频。悬浮窗需单独授权。")
                 AppButton(modifier=Modifier.fillMaxWidth(),onClick={
                     if(ContextCompat.checkSelfPermission(context,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)start(null)
                     else mic.launch(Manifest.permission.RECORD_AUDIO)
                 }){Text("麦克风识曲")}
                 AppTextField(offset,{offset=it.filter(Char::isDigit).take(5)},placeholder="本地片段起点（秒，默认0）")
                 AppButton(modifier=Modifier.fillMaxWidth(),onClick={file.launch(arrayOf("audio/*","video/*"))}){Text("选择本地音频片段")}
+            }
+            if (serviceMode && state.phase in setOf("waiting", "listening", "matching")) {
+                AppButton(modifier=Modifier.fillMaxWidth(), onClick={
+                    context.stopService(android.content.Intent(context, RecognitionCaptureService::class.java))
+                }) { Text("停止识曲") }
             }
             AppButton(modifier=Modifier.fillMaxWidth(),onClick=::dismiss){Text("关闭")}
         }

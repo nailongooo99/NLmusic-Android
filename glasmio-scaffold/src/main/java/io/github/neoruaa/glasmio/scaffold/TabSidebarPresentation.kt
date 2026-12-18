@@ -26,8 +26,6 @@ import com.kyant.shapes.RoundedRectangle
 import io.github.neoruaa.glasmio.ui.GlasmioTabBarPresentation
 import io.github.neoruaa.glasmio.core.GlassColors
 import io.github.neoruaa.glasmio.core.GlassAppearance
-import io.github.neoruaa.glasmio.core.LocalGlassAppearance
-import io.github.neoruaa.glasmio.glass.createAnimatedBlurComposeRenderEffect
 
 /** One presentation owner for the adaptive host and its measured top-tabs slot. */
 internal class AdaptiveSidebarCoordinator(initialExpanded: Boolean) {
@@ -78,7 +76,6 @@ internal fun TabSidebarContentPreview(
 ) {
     val density = LocalDensity.current
     val rendered = rememberGraphicsLayer()
-    val allowAnimatedBlurShader = LocalGlassAppearance.current.usesRefraction
     Box(Modifier.fillMaxSize().drawWithCache {
         val source = layer()
         val endpoint = endpointSize()
@@ -86,7 +83,6 @@ internal fun TabSidebarContentPreview(
         // Keep a reference to the owned endpoint layer. Its display list can update without
         // recording this padding wrapper again for every spring frame.
         if (source != null && endpoint.width > 0 && endpoint.height > 0) {
-            rendered.clip = true
             rendered.record(size = IntSize(endpoint.width + padding * 2, endpoint.height + padding * 2)) {
                 translate(padding.toFloat(), padding.toFloat()) { drawLayer(source) }
             }
@@ -100,7 +96,7 @@ internal fun TabSidebarContentPreview(
             if (frame.width <= 0f || frame.height <= 0f) return@onDrawWithContent
             val blur = (1f - p) * with(density) { 4.dp.toPx() }
             rendered.alpha = p
-            rendered.renderEffect = if (blur > .01f) createAnimatedBlurComposeRenderEffect(blur, Shader.TileMode.DECAL, allowShader = allowAnimatedBlurShader) else null
+            rendered.renderEffect = if (blur > .01f) RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.DECAL).asComposeRenderEffect() else null
             val shape = RoundedRectangle(with(density) { cornerRadius().coerceAtLeast(0f).toDp() })
             val outline = shape.createOutline(Size(frame.width, frame.height), layoutDirection, density)
             clip.rewind()

@@ -1,7 +1,3 @@
-# 固定必看提示词
-
-请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip、COUI-Kit-main.zip文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
-
 # NLmusic 7.3.5 · 源码候选
 
 **软件所有代码由 ChatGPT 辅助生成。**
@@ -10,7 +6,9 @@
 
 请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip（https://github.com/NEORUAA/Glasmio 项目源码）、 coui-coui17.zip（ https://github.com/suqi8/coui  项目源码）文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
 
-本轮变更及验证限制见 `NLMUSIC_7.3.5_TEST_REPORT.md`。
+本轮 15 项定向变更见 `NLMUSIC_7.3.5_15项交付说明.md`，实际执行日志见 `NLMUSIC_7.3.5_15项测试日志.txt`，文件差异清单见 `NLMUSIC_7.3.5_15项变更清单.txt`。
+
+本包是待 Android 编译及真机验收的完整源码候选；未生成 APK。原版本号 7.3.5、包名、最低 Android 13、Glasmio/COUI、R8 Full 及签名发行流程保留。
 
 ---
 

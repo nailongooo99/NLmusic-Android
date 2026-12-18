@@ -136,10 +136,8 @@ dependencies {
     implementation("androidx.media3:media3-datasource-okhttp:1.11.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.zxing:core:3.5.3")
-    implementation(project(":coui-kit"))
     // COUI 17 components are composed only when the user selects ColorOS流体.
-    // Legacy Android adapter (2.1.0): chrome/search/menu and specialized input compatibility.
-    // Common controls use the local COUI-Kit snapshot; keep legacy for guarded fallback.
+    // Keep the Android-only artifact version aligned with the uploaded coui-coui17 source (2.1.0).
     implementation("io.github.suqi8.coui.kmp:coui-ui-android:2.1.0")
     implementation("io.github.suqi8.coui.kmp:coui-preference-android:2.1.0")
     implementation("io.github.suqi8.coui.kmp:coui-icons-android:2.1.0")

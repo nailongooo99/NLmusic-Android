@@ -18,16 +18,17 @@ import java.util.concurrent.TimeUnit
 
 /** Provider-scoped credentials and data. Never stringify an authentication cookie in UI. */
 internal data class NeteaseAccountProfile(
-    val id: String, val nickname: String, val avatar: String, val vipType: Int
+    val id: String, val nickname: String, val avatar: String, val vipType: Int,
+    val membership: String = "", val membershipExpiresAt: Long = 0L
 ) {
     fun json() = JSONObject().put("id", id).put("nickname", nickname)
-        .put("avatar", avatar).put("vipType", vipType)
+        .put("avatar", avatar).put("vipType", vipType).put("membership", membership).put("membershipExpiresAt", membershipExpiresAt)
     companion object {
         fun fromJson(value: JSONObject): NeteaseAccountProfile? {
             val id = value.optString("id")
             if (id.isBlank() || id == "null" || id == "0") return null
             return NeteaseAccountProfile(id, value.optString("nickname"),
-                value.optString("avatar"), value.optInt("vipType", -1))
+                value.optString("avatar"), value.optInt("vipType", -1), value.optString("membership"), value.optLong("membershipExpiresAt"))
         }
     }
 }
@@ -157,8 +158,23 @@ internal class NeteaseAccountSession(context: Context, existingCookie: String? =
         val id = profile.optString("userId")
         if (result.optInt("code") != 200 || id.isBlank() || id == "0" || id == "null")
             throw IOException("网易云账号尚未通过验证")
+        val membership = runCatching {
+            val uid = id.toLong()
+            val response = eapi("/music-vip-membership/client/vip/info", JSONObject().put("userId", uid))
+            val data = requireNotNull(response.optJSONObject("data"))
+            require(response.optInt("code") == 200 && data.optLong("userId") == uid)
+            fun active(name: String, code: Long) = data.optJSONObject(name)?.takeIf {
+                it.optLong("vipCode") == code && it.optLong("expireTime") > System.currentTimeMillis()
+            }
+            val plus = active("redplus", 300)
+            val black = active("associator", 100)
+            val product = plus ?: black
+            val label = if (plus != null) "黑胶 SVIP" else if (black != null) "黑胶 VIP" else "普通账号"
+            val level = if (product != null) data.optInt("redVipLevel", product.optInt("vipLevel")) else 0
+            (label + if (level in 1..99) " · Lv.$level" else "") to (product?.optLong("expireTime") ?: 0L)
+        }.getOrDefault("" to 0L)
         return NeteaseAccountProfile(id, profile.optString("nickname"),
-            profile.optString("avatarUrl"), profile.optInt("vipType", -1))
+            profile.optString("avatarUrl"), profile.optInt("vipType", -1), membership.first, membership.second)
     }
 
     fun smartEffectKey(songId: String): String {

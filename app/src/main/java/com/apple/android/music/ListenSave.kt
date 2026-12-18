@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicReference
 /** Only this archive's indexed MediaStore rows are managed here; manual downloads are never pruned. */
 internal object ListenSave {
     const val PATH = "/storage/emulated/0/Download/NLmusic/边听边存"
+    const val AUDIO_EXTENSION = "NLmusicYinyue"
     const val COVER_EXTENSION = Release32FeaturePolicy.COVER_EXTENSION
 
     /** All archived covers use JPEG bytes. Restore the .jpg extension only in private

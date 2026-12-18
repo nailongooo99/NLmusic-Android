@@ -746,7 +746,8 @@ internal object QishuiProvider {
             else -> -1
         }
         return NeteaseAccountProfile(id, info.text("nickname", "name"),
-            image(info.opt("medium_avatar_url") ?: info.opt("avatar_url") ?: info.opt("url_avatar")), vip)
+            image(info.opt("medium_avatar_url") ?: info.opt("avatar_url") ?: info.opt("url_avatar")), vip,
+            if (vip == 1) "汽水音乐会员（平台未返回等级）" else if (vip == 0) "普通账号" else "")
     }
     fun userPlaylists(cookie: String): List<MusicCollection> {
         val all = mutableListOf<MusicCollection>()

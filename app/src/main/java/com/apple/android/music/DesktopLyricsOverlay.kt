@@ -271,7 +271,18 @@ class DesktopLyricsOverlay(private val context: Context) {
         }
     }
 
-    private fun render(position: Int) {
+    private var offsetCacheKey: Triple<String?, String?, Int>? = null
+    private var offsetCacheValue = 0
+    private fun render(rawPosition: Int) {
+        val player = MusicRuntime.player(context)
+        val user = MusicRuntime.user(context)
+        val key = Triple(song?.libraryKey, player.queueOriginTrack?.libraryKey, user.lyricOffsetGeneration)
+        if (key != offsetCacheKey) {
+            offsetCacheKey = key
+            offsetCacheValue = song?.let { user.lyricOffset(it, player.queueOriginTrack) } ?: 0
+        }
+        val offset = offsetCacheValue
+        val position = (rawPosition.toLong() - offset).coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
         val widget = view ?: return
         val index = LyricsParser.activeIndex(lines, position.toLong())
         if (index == lastIndex && rendered.isNotEmpty()) {

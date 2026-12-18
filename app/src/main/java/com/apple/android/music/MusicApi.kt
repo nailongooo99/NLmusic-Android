@@ -20,11 +20,13 @@ import java.net.URLEncoder
 data class ResultPage<T>(
     val items: List<T>, val note: String = "", val isLive: Boolean = true,
     val page: Int = 1, val hasMore: Boolean = false, val total: Int = 0,
-    val failed: Boolean = false
+    val failed: Boolean = false, val updatedAt: Long = 0L
 )
 
 /** Metadata requests follow LX source adapters. Unofficial upstream endpoints may change without notice. */
 object MusicApi {
+    private fun <T> ResultPage<T>.stampFetched(): ResultPage<T> =
+        if (isLive && !failed && items.isNotEmpty() && updatedAt == 0L) copy(updatedAt = System.currentTimeMillis()) else this
     private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
     private const val LIST_TTL = 3 * 60 * 1000L
     private const val DAILY_CACHE_MS = 10 * 60 * 1000L
@@ -65,7 +67,7 @@ object MusicApi {
                 // The capped metadata response is small; keep its blocking HTTPS read on
                 // IO and decode/map it away from Compose's main thread.
                 val tracks = withTimeout(15_000L) { MusicCatalogAdapters.neteaseDailyRecommendations(accountCookie) }
-                val result = ResultPage(tracks, isLive = true)
+                val result = ResultPage(tracks, isLive = true, updatedAt = System.currentTimeMillis())
                 cachedDaily = DailyCache(System.currentTimeMillis(), accountKey, result)
                 dailyGeneration++
                 result
@@ -85,18 +87,18 @@ object MusicApi {
     suspend fun dailyRecommendations(platform: Platform, force: Boolean = false,
                                      accountCookie: String? = null, qishuiMode: String = "default"): ResultPage<MusicTrack> {
         if (platform == Platform.NETEASE) return dailyRecommendations(force, accountCookie)
-        if (platform == Platform.QISHUI) return withContext(Dispatchers.IO) { QishuiProvider.daily(accountCookie, qishuiMode) }
-        if (platform == Platform.BILIBILI) return kotlinx.coroutines.runInterruptible(Dispatchers.IO) { BilibiliProvider.daily() }
+        if (platform == Platform.QISHUI) return withContext(Dispatchers.IO) { QishuiProvider.daily(accountCookie, qishuiMode).stampFetched() }
+        if (platform == Platform.BILIBILI) return kotlinx.coroutines.runInterruptible(Dispatchers.IO) { BilibiliProvider.daily().stampFetched() }
         if (platform == Platform.QQ && !accountCookie.isNullOrBlank()) {
             val tracks = try { withContext(Dispatchers.IO) { QQAccountData.daily(accountCookie) } }
                 catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                 catch (_: Exception) { emptyList() }
-            if (tracks.isNotEmpty()) return ResultPage(tracks, "QQ音乐 · 账号每日推荐", true)
+            if (tracks.isNotEmpty()) return ResultPage(tracks, "QQ音乐 · 账号每日推荐", true, updatedAt = System.currentTimeMillis())
         }
         val chart = baselineCharts(platform).firstOrNull { it.name.contains("新歌") }
             ?: baselineCharts(platform).firstOrNull()
             ?: return ResultPage(emptyList(), "该平台暂无推荐接口", false)
-        val result = tracks(chart, force = force)
+        val result = tracks(chart, force = force).stampFetched()
         return result.copy(note = listOf("${platform.title} · ${chart.name}（公开榜单，非账号个性化推荐）",
             result.note).filter { it.isNotBlank() }.joinToString("；"))
     }
@@ -219,7 +221,7 @@ object MusicApi {
     suspend fun playlists(p: Platform, sort: SortType, page: Int = 1): ResultPage<MusicCollection> {
         val requested = page.coerceIn(1, 100)
         if (sort !in p.availableSorts()) return unsupported(p, sort)
-        if (p == Platform.BILIBILI) return kotlinx.coroutines.runInterruptible(Dispatchers.IO) { BilibiliProvider.playlists(requested) }
+        if (p == Platform.BILIBILI) return kotlinx.coroutines.runInterruptible(Dispatchers.IO) { BilibiliProvider.playlists(requested).stampFetched() }
         return collectionPage(playlistKey(p, sort, requested), "${p.title} · ${sort.label} · 第 $requested 页",
             preferCached = requested > 1) {
             try {
@@ -426,11 +428,11 @@ object MusicApi {
         val items = array.objects().map(decode)
         if (items.size != array.length()) return null
         json.getLong("savedAt") to ResultPage(items, json.optString("note"), true,
-            json.getInt("page"), json.optBoolean("hasMore"), json.optInt("total"))
+            json.getInt("page"), json.optBoolean("hasMore"), json.optInt("total"), updatedAt = json.getLong("savedAt"))
     }.getOrNull()
 
     private fun writePage(context: Context, key: String, label: String, page: ResultPage<*>, items: JSONArray): Boolean {
-        val json = JSONObject().put("savedAt", System.currentTimeMillis())
+        val json = JSONObject().put("savedAt", page.updatedAt.takeIf { it > 0 } ?: System.currentTimeMillis())
             .put("note", page.note).put("page", page.page)
             .put("hasMore", page.hasMore).put("total", page.total).put("items", items)
         return MusicResourceCache.write(context, "catalog", key, json.toString().toByteArray(Charsets.UTF_8), label)
@@ -458,8 +460,9 @@ object MusicApi {
             else {
                 val fresh = kotlinx.coroutines.runInterruptible { fetch() }
                 if (fresh.isLive && !fresh.failed && fresh.items.isNotEmpty()) {
-                    writePage(context, key, label, fresh, BackupCodec.collectionsJson(fresh.items))
-                    fresh
+                    val stamped = fresh.copy(updatedAt = System.currentTimeMillis())
+                    writePage(context, key, label, stamped, BackupCodec.collectionsJson(stamped.items))
+                    stamped
                 } else cached?.second?.copy(note = "在线更新失败，显示上次缓存的列表") ?: fresh
             }
             ArtworkCache.warm(result.items.asSequence().map(MusicCollection::cover))

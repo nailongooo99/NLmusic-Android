@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
 import java.io.IOException
 
 internal object BilibiliProvider {
-    private const val UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Mobile Safari/537.36"
+    internal const val UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Mobile Safari/537.36"
     private const val BASE = "https://api.bilibili.com"
     private val bvidPattern = Regex("BV[0-9A-Za-z]{10}")
     private val mixin = intArrayOf(46,47,18,2,53,8,23,32,15,50,10,31,58,3,45,35,27,43,5,49,33,9,42,19,29,28,14,39,12,38,41,13,37,48,7,16,24,55,40,61,26,17,0,1,60,51,30,4,22,25,54,21,56,59,6,63,57,62,11,36,20,34,44,52)
@@ -182,25 +182,6 @@ internal object BilibiliProvider {
             }
         }
         throw IOException("暂无可用的授权视频音轨；请检查网络或登录状态")
-    }
-    fun mvUrls(song: MusicTrack, height: Int = 720): List<String> {
-        val s = snapshot()
-        val bv = videoId(song)
-        val c = cid(song, s)
-        val params = mapOf("bvid" to bv, "cid" to c, "qn" to "80", "fnval" to "16", "fnver" to "0")
-        val d = signed("/x/player/wbi/playurl", params, s)
-        val rows = d.optJSONObject("dash")?.optJSONArray("video").rows()
-            .filter { it.optInt("height", 720) <= height }
-            .sortedWith(compareByDescending<JSONObject> { it.optString("codecs").startsWith("avc") }
-                .thenByDescending { it.optInt("id") })
-        val urls = rows.flatMap { row ->
-            listOf(row.optString("baseUrl").ifBlank { row.optString("base_url") }) +
-                (row.optJSONArray("backupUrl") ?: row.optJSONArray("backup_url")).let { array ->
-                    if (array == null) emptyList() else (0 until array.length()).map { array.optString(it) }
-                }
-        }.filter(::mediaAllowed).distinct()
-        checkSession(s)
-        return urls
     }
     fun search(query: String,page: Int): ResultPage<MusicTrack> = safePage(page) {
         val s=snapshot()
@@ -435,7 +416,11 @@ internal object BilibiliProvider {
         synchronized(this) {
             checkSession(before)
             val verified = NeteaseAccountProfile(mid.toString(), profile.optString("uname"),
-                secure(profile.optString("face")).takeIf(SafeNet::validHttps).orEmpty(), -1)
+                secure(profile.optString("face")).takeIf(SafeNet::validHttps).orEmpty(), profile.optInt("vipStatus", -1),
+                if (profile.optInt("vipStatus", -1) == 1) profile.optJSONObject("vip_label")?.optString("text").orEmpty()
+                    .ifBlank { if (profile.optInt("vipType") == 2) "年度大会员" else "大会员" }
+                else if (profile.optInt("vipStatus", -1) == 0) "普通账号" else "",
+                profile.optLong("vipDueDate"))
             requireNotNull(storage) { "账号存储尚未初始化" }.save(d, verified)
             session=d;owner=mid;accountProfile=verified;revision++; sessionGeneration = revision;wbiKey="";wbiTime=0
         }

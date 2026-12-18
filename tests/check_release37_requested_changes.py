@@ -22,11 +22,10 @@ check("Search lyric neighbors", "LyricSearchContext.around" in read("SearchLyric
     and "hit - 1" in read("LyricSearchContext.kt") and "hit + 2" in read("LyricSearchContext.kt"))
 full = read("FullPlayer.kt")
 cover = read("player/immersive/ImmersivePlayerScreen.kt")
-mv = read("PlayerMvBackdrop.kt")
-check("MV cover / lyric / pure video wiring",
-    all(x in full for x in ("PlayerMvBackdrop", "mvOnly", "PlayerMvAction"))
-    and "PlayerMvAction" in cover and "C.TRACK_TYPE_AUDIO, !originalAudio" in mv
-    and "player.release()" in mv and "music.positionForLyrics()" in mv)
+check("MV feature removed; audio paths retained",
+    not (app / "PlayerMvBackdrop.kt").exists()
+    and all(x not in full + cover for x in ("PlayerMvBackdrop", "mvOnly", "PlayerMvAction"))
+    and "audioOnly = true" in read("SongDownloads.kt"))
 usage, chart = read("NetworkUsage.kt"), read("DailyTrafficChart.kt")
 check("Toolbar refresh and channel-separated seven-day chart",
     "networkUsageRefresh++" in read("MainActivity.kt") and "LaunchedEffect(refreshRequest)" in usage

@@ -254,7 +254,6 @@ fun GlasmioPinnedListPage(
         animationSpec = collapseAnimationSpec,
     )
     val collapseProgress = if (showsLargeTitle) animatedCollapse else 1f
-    val allowAnimatedBlurShader = LocalGlassAppearance.current.usesRefraction
     val scrollEdgeProgress = rememberGlasmioHeaderScrollEdge(listState, collapseEnterBreakpoint)
     GlasmioPinnedPage(
         title = title,
@@ -302,13 +301,8 @@ fun GlasmioPinnedListPage(
                                     scaleX = scale
                                     scaleY = scale
                                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
-                                    val blurPx = 6.dp.toPx() * collapseProgress
-                                    clip = blurPx >= .5f
-                                    renderEffect = if (clip) createAnimatedBlurComposeRenderEffect(
-                                        blurPx, android.graphics.Shader.TileMode.CLAMP, size,
-                                        allowShader = allowAnimatedBlurShader,
-                                    ) else null
                                 }
+                                .blur(6.dp * collapseProgress)
                                 .offset(y = (-10).dp)
                                 .padding(horizontal = largeTitleHorizontalPadding, vertical = 6.dp),
                         ) {

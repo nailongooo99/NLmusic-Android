@@ -98,10 +98,3 @@ The supplied GPL-3.0 license is retained in `licenses/CurrentMusicX-GPL-3.0.txt`
 ## CurrentMusicX 1.3.8-ci.364 (Bilibili / adaptive audio)
 
 本次依据用户提供的授权参考包移植 Bilibili 接口与音频 DSP、动态 EQ、虚拟低频、节拍识别和马达驱动。上游为 GPL-3.0，副本位于 `licenses/CurrentMusicX-GPL-3.0.txt`。上游 BiliWbi 注明其算法参考 Bilight (MIT)。发布前应确认授权范围及 GPL 衍生作品的整体分发义务；不能仅凭本次移植推定另有专有授权。原项目的 LICENSE 未擅自更改。
-
-## COUI-Kit core (local Android source)
-
-- Upstream: ItosEO / COUI-Kit, uploaded source snapshot marked 17.0.2-alpha2 (2026-12-16).
-- License: Mozilla Public License 2.0 (MPL-2.0). The covered source files retain their applicable license; NLmusic's root Apache-2.0 license does not relicense them.
-- Included source and notices: `coui-kit/`. See `coui-kit/LICENSE`, `NOTICE`, `TRADEMARKS.md`, `ICON_SOURCES.md` and `src/main/resources/META-INF/`. The source archive includes the modified covered files.
-- Integration changes: `CouiEffectLocals.kt`, `CouiSpotlight.kt`, and `slider/Slider.kt` retain host compatibility policy and cancellation behavior. The existing old COUI Android binaries are retained only for compatibility and as unmigrated component dependencies.

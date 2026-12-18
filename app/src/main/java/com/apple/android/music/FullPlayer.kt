@@ -212,51 +212,6 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     var speedDialog by remember { mutableStateOf(false) }
     var effectsDialog by remember { mutableStateOf(false) }
     var queueDialog by remember { mutableStateOf(false) }
-    var mvEnabled by remember(song.libraryKey) { mutableStateOf(false) }
-    var mvOnly by remember(song.libraryKey) { mutableStateOf(false) }
-    var mvSource by remember(song.libraryKey) { mutableStateOf<PlayerMvSource?>(null) }
-    var mvLoading by remember(song.libraryKey) { mutableStateOf(false) }
-    var mvNotice by remember(song.libraryKey) { mutableStateOf("") }
-    val mvContext = LocalContext.current
-    val mvPrefs = remember(mvContext) { mvContext.getSharedPreferences("nlmusic_mv_policy", android.content.Context.MODE_PRIVATE) }
-    var mvHeight by remember { mutableIntStateOf(mvPrefs.getInt("height",720)) }
-    var wifiOnly by remember { mutableStateOf(mvPrefs.getBoolean("wifiOnly",true)) }
-    var lowPowerClose by remember { mutableStateOf(mvPrefs.getBoolean("lowPowerClose",true)) }
-    var mvOffset by remember(song.libraryKey) { mutableLongStateOf(mvPrefs.getLong("offset:"+song.libraryKey,0L)) }
-    var mvOptions by remember { mutableStateOf(false) }
-    var mvOriginal by remember(song.libraryKey) { mutableStateOf(false) }
-    var mvVideoPlaying by remember(song.libraryKey) { mutableStateOf(true) }
-    val mvSupported = PlayerMvResolver.supported(song.platform)
-    fun wifiAvailable(): Boolean {
-        val cm=mvContext.getSystemService(android.net.ConnectivityManager::class.java)
-        return cm?.let { it.getNetworkCapabilities(it.activeNetwork) }?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true
-    }
-    LaunchedEffect(mvEnabled, mvOnly, lowPowerClose) {
-        while(mvEnabled && !mvOnly && lowPowerClose) {
-            val power=mvContext.getSystemService(android.os.PowerManager::class.java)
-            val battery=mvContext.getSystemService(android.os.BatteryManager::class.java)
-            if(power?.isPowerSaveMode==true || (battery?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 100) in 0..15) {
-                mvEnabled=false; mvSource=null; mvNotice="低电量：已关闭背景 MV"; break
-            }
-            kotlinx.coroutines.delay(2000)
-        }
-    }
-    val toggleMv = {
-        if (mvEnabled) { mvEnabled = false; mvOnly = false; mvOriginal=false; mvSource = null }
-        else if (mvSupported) { mvNotice = ""; mvOptions = true }
-    }
-    LaunchedEffect(song.libraryKey, mvEnabled, mvHeight) {
-        mvSource = null
-        if (!mvEnabled) { mvLoading = false; return@LaunchedEffect }
-        mvLoading = true
-        try {
-            mvSource = kotlinx.coroutines.withTimeoutOrNull(20_000L) { PlayerMvResolver.resolve(song,mvHeight) }
-            if (mvSource == null) { mvEnabled = false; mvOnly = false; mvNotice = "暂无可用 MV 播放地址" }
-        } catch (cancel: CancellationException) { throw cancel }
-        catch (_: Exception) { mvEnabled = false; mvOnly = false; mvNotice = "MV 加载失败，请重试" }
-        finally { mvLoading = false }
-    }
-    val mvFailure = { mvEnabled = false; mvOnly = false; mvSource = null; mvNotice = "MV 播放失败，已恢复封面" }
     val context = LocalContext.current
     val settings = user.settings
     val bitmap = rememberArtworkBitmap(song.cover, song)
@@ -264,7 +219,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     val lyricAppearance = DebugRender.lyrics(settings.playerLyrics)
     val colorOsStyle = LocalColorOsFluidStyle.current
     val themeSurface = if (colorOsStyle) COUITheme.colorScheme.backgroundWithCard else LocalGlassColors.current.groupedBackground
-    val lyricSurface = if (mvSource != null) Color.Black else if (lyricAppearance.coverBackground) Color(palette.bottom) else themeSurface
+    val lyricSurface = if (lyricAppearance.coverBackground) Color(palette.bottom) else themeSurface
     val lyricInk = if (lyricSurface.luminance() > .42f) Color(0xff15151b) else Color.White
     val lyricSecondary = lyricInk.copy(alpha = if (settings.immersiveHighContrast) 1f else .78f)
     val modal = sourceInspector || desktopDialog || lyricSettingsDialog || biliSubtitleDialog || sleepDialog || speedDialog || effectsDialog || queueDialog
@@ -297,7 +252,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         !MusicRuntime.startupCompatibilityFallback && !modal
     val returnToCover = { portraitPure = false; portraitLyrics = false }
     val dismissNow by rememberUpdatedState(onDismiss)
-    BackHandler {
+    NLBackHandler {
         when {
             sourceInspector -> sourceInspector = false
             sleepDialog -> sleepDialog = false
@@ -307,15 +262,13 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
             speedDialog -> speedDialog = false
             effectsDialog -> effectsDialog = false
             queueDialog -> queueDialog = false
-            mvOnly -> mvOnly = false
-            mvEnabled -> { mvEnabled = false; mvSource = null }
             landscapePlayer -> dismissNow()
             pureLyrics -> portraitPure = false
             showLyrics -> returnToCover()
             else -> dismissNow()
         }
     }
-    val lightStatus = if (mvSource != null) false else if (showLyrics) lyricInk.luminance() < .45f else palette.lightTop
+    val lightStatus = if (showLyrics) lyricInk.luminance() < .45f else palette.lightTop
     val lightNav = showLyrics && lyricInk.luminance() < .45f
     DisposableEffect(context, lightStatus, lightNav) {
         val activity = context as? ComponentActivity
@@ -363,41 +316,13 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         shiftedLyrics(raw, offset) to note
     }
 
-    val activeMv = mvSource
-    val mvBackdrop: (@Composable (Modifier) -> Unit)? = if (activeMv == null) null else { modifier ->
-        PlayerMvBackdrop(activeMv, player, fit = false, onFailure = mvFailure, modifier = modifier, offsetMs=mvOffset)
-        Box(modifier.background(Color.Black.copy(alpha = .34f)))
-    }
-    if (mvOnly && mvSource != null) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-            PlayerMvBackdrop(requireNotNull(mvSource), player, fit = true, onFailure = mvFailure, modifier = Modifier.matchParentSize(), offsetMs=mvOffset, originalAudio=mvOriginal, videoPlaying=mvVideoPlaying)
-            Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().safeDrawingPadding().padding(horizontal = 12.dp)
-                .background(Color.Black.copy(alpha = .38f)), horizontalArrangement = Arrangement.SpaceBetween) {
-                ImmersiveAction("chevron.down", "恢复播放器", Color.White, 24.dp, onClick = { mvOnly = false; mvOriginal=false })
-                ImmersiveAction("text.alignleft", "显示歌词", Color.White, 24.dp, onClick = { mvOnly = false; mvOriginal=false; portraitLyrics = true })
-                ImmersiveAction("slider.horizontal.3", "MV 设置", Color.White, 24.dp, onClick = { mvOptions=true })
-                ImmersiveAction("xmark", "关闭 MV", Color.White, 24.dp, onClick = toggleMv)
-            }
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().safeDrawingPadding().padding(12.dp),
-                horizontalAlignment=Alignment.CenterHorizontally) {
-                if (song.platform != Platform.BILIBILI || mvSource?.audioUrl != null) {
-                    AppButton(onClick={
-                        if(!mvOriginal) { player.pause(); mvVideoPlaying=true; mvOriginal=true }
-                        else { mvOriginal=false }
-                    }) { Text(if(mvOriginal) "切换至高音质音乐音源" else "播放 MV 原声") }
-                    if(mvOriginal) AppButton(onClick={mvVideoPlaying=!mvVideoPlaying}) { Text(if(mvVideoPlaying) "暂停视频" else "播放视频") }
-                }
-            }
-        }
-    } else if (!showLyrics) {
+    if (!showLyrics) {
         CompositionLocalProvider(LocalLyricInk provides Color.White) {
             ImmersivePlayerScreen(player, user, song, bitmap, palette, artworkTransitionActive,
                 onArtworkBoundsChanged, onDismiss, { onArtistClick(song) }, { DebugFold.tabletopStyle = "歌词"; portraitLyrics = true },
                 { sleepDialog = true }, { sourceInspector = true }, { desktopDialog = true },
                 { if(song.platform==Platform.BILIBILI) biliSubtitleDialog=true else lyricSettingsDialog = true }, { portraitLyrics = true; portraitPure = true },
                 modal,
-                mvBackdrop = mvBackdrop, mvSupported = mvSupported, mvActive = mvSource != null,
-                mvLoading = mvLoading, onMv = toggleMv, onMvOnly = { mvOnly = true },
                 queueContent = { QueuePane(player, emptyBackdrop()) },
                 lyrics = { modifier ->
                     ImmersiveLyricPreview(player, renderedLines, renderedNote, settings.lyricTranslation,
@@ -415,7 +340,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         val density = LocalDensity.current
         val lyricMode = com.github.mytv.music.ui.player.stage.LyricVisualizers.byId(lyricAppearance.animation.upstreamId)
         var lyricRail by remember { mutableStateOf<Rect?>(null) }
-        val useFullStage = mvSource == null && fold?.separating != true && fold?.posture != Posture.Tabletop &&
+        val useFullStage = fold?.separating != true && fold?.posture != Posture.Tabletop &&
             lyricAppearance.animation != LyricAnimation.CLASSIC &&
             (renderedLines.isNotEmpty() || (lyricMode.drawsWithoutLyrics && renderedNote.isBlank())) &&
             (lyricRail?.height ?: 0f) >= with(density) { lyricMode.minTextHeight.toPx() }
@@ -448,8 +373,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                 val height = maxHeight
                 val wide = width >= 600.dp || (width > height && width >= 440.dp)
                 val split = fold?.separating == true
-                if (mvBackdrop != null) mvBackdrop(Modifier.matchParentSize())
-                else if (settings.primaryBackgroundId.isNotBlank() && !stageOwnBackground)
+                if (settings.primaryBackgroundId.isNotBlank() && !stageOwnBackground)
                     PrimaryPageBackground(settings, Modifier.matchParentSize())
                 else if (lyricAppearance.coverBackground && !stageOwnBackground)
                     ImmersiveBackdrop(palette, player.playing && MusicRuntime.isForeground && settings.immersiveMotion, motion)
@@ -467,14 +391,12 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                 val header: @Composable () -> Unit = {
                     if (chromeVisible) Column(Modifier.fillMaxWidth().then(chrome)) {
                         if (landscapePlayer) {
-                            ImmersiveActionStrip(slots = 2 + if (mvSupported) 1 else 0) {
+                            ImmersiveActionStrip(slots = 2) {
                                 ImmersiveAction("chevron.down", "收起播放器", lyricInk, 24.dp,
                                     Modifier.weight(1f), onClick = onDismiss)
                                 PlayerDownloadAction(favoriteSong, user, tint = lyricInk, modifier = Modifier.weight(1f))
-                                if (mvSupported) PlayerMvAction(mvSource != null, mvLoading, lyricInk, Modifier.weight(1f), toggleMv)
                             }
-                        } else ImmersiveActionStrip(slots = 3 + (if (pureLyrics) 0 else 1) + (if (tabletop && !pureLyrics) 1 else 0) +
-                            (if (mvSupported) 1 else 0) + (if (mvSource != null) 1 else 0)) {
+                        } else ImmersiveActionStrip(slots = 3 + (if (pureLyrics) 0 else 1) + (if (tabletop && !pureLyrics) 1 else 0)) {
                             ImmersiveAction("chevron.down", "收起播放器", lyricInk, 22.dp,
                                 Modifier.weight(1f), onClick = onDismiss)
                             ImmersiveAction("music.note", "返回沉浸式封面", lyricInk, 23.dp,
@@ -488,9 +410,6 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                                     DebugFold.tabletopStyle = if (tabletopClock) "歌词" else "时钟"
                                 })
                             if (!pureLyrics) PlayerDownloadAction(favoriteSong, user, tint = lyricInk, modifier = Modifier.weight(1f))
-                            if (mvSupported) PlayerMvAction(mvSource != null, mvLoading, lyricInk, Modifier.weight(1f), toggleMv)
-                            if (mvSource != null) ImmersiveAction("arrow.up.left.and.arrow.down.right", "全屏 MV", lyricInk, 22.dp,
-                                Modifier.weight(1f), onClick = { mvOnly = true })
                         }
                         if (!pureLyrics) Row(Modifier.fillMaxWidth().padding(vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -555,11 +474,8 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                         }
                         // The shortcut rail occupies only the top edge and scrolls on compact windows.
                         Box(Modifier.width(minOf(336.dp, (width - 260.dp).coerceAtLeast(96.dp)))) {
-                            ImmersiveActionStrip(slots = 7 + (if (mvSupported) 1 else 0) + (if (mvSource != null) 1 else 0)) {
+                            ImmersiveActionStrip(slots = 7) {
                                 PlayerDownloadAction(favoriteSong, user, tint = lyricInk, modifier = Modifier.weight(1f))
-                                if (mvSupported) PlayerMvAction(mvSource != null, mvLoading, lyricInk, Modifier.weight(1f), toggleMv)
-                                if (mvSource != null) ImmersiveAction("arrow.up.left.and.arrow.down.right", "全屏 MV", lyricInk, 22.dp,
-                                    Modifier.weight(1f), onClick = { mvOnly = true })
                                 shortcutActions(this)
                             }
                         }
@@ -637,28 +553,6 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                 }
             }
         }
-    }
-    if (mvOptions) AppAlertDialog(onDismissRequest={mvOptions=false},title="MV 设置") {
-        Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            AppWrappingChoices(listOf("480" to "480p","720" to "720p","1080" to "1080p"),mvHeight.toString(),
-                onSelected={mvHeight=it.toInt(); mvPrefs.edit().putInt("height",mvHeight).apply()}, modifier=Modifier.fillMaxWidth())
-            AppSwitchPreference(title={Text("仅 Wi-Fi 加载 MV")},checked=wifiOnly,onCheckedChange={wifiOnly=it;mvPrefs.edit().putBoolean("wifiOnly",it).apply()})
-            AppSwitchPreference(title={Text("低电量关闭背景视频")},checked=lowPowerClose,onCheckedChange={lowPowerClose=it;mvPrefs.edit().putBoolean("lowPowerClose",it).apply()})
-            Text("时间校准：${mvOffset} ms（正值提前视频）")
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                AppButton(onClick={mvOffset=(mvOffset-500).coerceAtLeast(-60000);mvPrefs.edit().putLong("offset:"+song.libraryKey,mvOffset).apply()}) {Text("-0.5s")}
-                AppButton(onClick={mvOffset=0;mvPrefs.edit().remove("offset:"+song.libraryKey).apply()}) {Text("归零")}
-                AppButton(onClick={mvOffset=(mvOffset+500).coerceAtMost(60000);mvPrefs.edit().putLong("offset:"+song.libraryKey,mvOffset).apply()}) {Text("+0.5s")}
-            }
-            AppButton(modifier=Modifier.fillMaxWidth(),onClick={
-                mvOptions=false
-                if(wifiOnly && !wifiAvailable()) { mvEnabled=false; mvSource=null; mvNotice="当前非 Wi-Fi 网络，已阻止加载" }
-                else mvEnabled=true
-            }) {Text("应用并播放 MV")}
-        }
-    }
-    if (mvNotice.isNotBlank()) AppAlertDialog(onDismissRequest = { mvNotice = "" }, title = "MV 播放", message = mvNotice) {
-        AppButton(modifier = Modifier.fillMaxWidth(), onClick = { mvNotice = "" }) { Text("确定") }
     }
     if (queueDialog) ImmersiveQueueDialog(onClose = { queueDialog = false }, palette = palette,
         content = { QueuePane(player, emptyBackdrop()) })
@@ -1305,7 +1199,9 @@ private fun QueuePane(player: AudioPlayer, backdrop: Backdrop) {
 
 @Composable
 private fun SleepTimerDialog(player: AudioPlayer, onClose: () -> Unit) {
-    var minutes by remember { mutableIntStateOf(30) }
+    var minutesText by remember { mutableStateOf("30") }
+    val minutes = minutesText.toIntOrNull()?.takeIf { it in 1..1440 }
+    var extend by remember { mutableStateOf(player.sleepExtendToEnd) }
     var now by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
     LaunchedEffect(player.sleepDeadline) {
         while (player.sleepDeadline > 0L) {
@@ -1316,19 +1212,22 @@ private fun SleepTimerDialog(player: AudioPlayer, onClose: () -> Unit) {
     val remaining = ((player.sleepDeadline - now).coerceAtLeast(0L) + 999L) / 1000L
     AppAlertDialog(onDismissRequest = onClose, title = "睡眠定时",
         message = if (player.sleepDeadline > 0L)
-            "剩余 ${remaining / 60} 分 ${remaining % 60} 秒；到时自动停止播放。"
+            if (player.sleepWaitingForEnd) "正在等待当前歌曲播完" else "剩余 ${remaining / 60} 分 ${remaining % 60} 秒。"
         else "设置播放时长，时间结束后自动停止播放。") {
-        Text("$minutes 分钟", style = AppTypography.headline)
+        AppTextField(minutesText, { minutesText = it.filter(Char::isDigit).take(4) },
+            Modifier.fillMaxWidth(), placeholder = "自定义时间（1–1440 分钟）")
+        AppSwitchPreference(title = { Text("自动延长到整首歌播完") }, checked = extend,
+            onCheckedChange = { extend = it })
         listOf(listOf(15, 30, 45), listOf(60, 90)).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEach { value ->
-                    AppButton(onClick = { minutes = value }, modifier = Modifier.weight(1f)) {
+                    AppButton(onClick = { minutesText = value.toString() }, modifier = Modifier.weight(1f)) {
                         Text(if (minutes == value) "$value 分 ✓" else "$value 分")
                     }
                 }
             }
         }
-        AppButton(onClick = { player.scheduleSleepTimer(minutes); onClose() },
+        AppButton(onClick = { minutes?.let { player.scheduleSleepTimer(it, extend); onClose() } }, enabled = minutes != null,
             modifier = Modifier.fillMaxWidth()) { Text("开启睡眠定时") }
         if (player.sleepDeadline > 0L) AppButton(
             onClick = { player.cancelSleepTimer(); onClose() },

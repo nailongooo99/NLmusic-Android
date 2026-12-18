@@ -112,19 +112,48 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     // Monotonic deadline, shared by the UI, player and background media-service tick.
     var sleepDeadline by mutableLongStateOf(0L)
         private set
+    var sleepExtendToEnd by mutableStateOf(false)
+        private set
+    var sleepWaitingForEnd by mutableStateOf(false)
+        private set
+    private var sleepEndTrack: String? = null
+    private var sleepEndLimit = 0L
     private val sleepTimerCallback = Runnable { checkSleepTimer() }
-    fun scheduleSleepTimer(minutes: Int) {
-        require(minutes in 1..180)
+    fun scheduleSleepTimer(minutes: Int, extendToEnd: Boolean = false) {
+        require(minutes in 1..1440)
         cancelSleepTimer()
+        sleepExtendToEnd = extendToEnd
         sleepDeadline = SystemClock.elapsedRealtime() + minutes * 60_000L
         bufferingHandler.postDelayed(sleepTimerCallback, minutes * 60_000L)
     }
     fun cancelSleepTimer() {
         bufferingHandler.removeCallbacks(sleepTimerCallback)
         sleepDeadline = 0L
+        sleepExtendToEnd = false
+        sleepWaitingForEnd = false
+        sleepEndTrack = null
+        sleepEndLimit = 0L
     }
     internal fun checkSleepTimer() {
-        if (sleepDeadline == 0L || SystemClock.elapsedRealtime() < sleepDeadline) return
+        val now = SystemClock.elapsedRealtime()
+        if (sleepDeadline == 0L || now < sleepDeadline) return
+        if (sleepExtendToEnd && !sleepWaitingForEnd && playing && track != null) {
+            discardStage()
+            sleepWaitingForEnd = true
+            sleepEndTrack = track?.libraryKey
+            sleepEndLimit = now + ((duration - position).coerceAtLeast(0) / playbackSpeedForSleep()).toLong() + 30_000L
+            bufferingHandler.postDelayed(sleepTimerCallback, 1000L)
+            return
+        }
+        if (sleepWaitingForEnd && playing && track?.libraryKey == sleepEndTrack && now < sleepEndLimit) {
+            bufferingHandler.removeCallbacks(sleepTimerCallback)
+            bufferingHandler.postDelayed(sleepTimerCallback, 1000L)
+            return
+        }
+        finishSleepTimer()
+    }
+    private fun playbackSpeedForSleep(): Float = engine?.playbackParameters?.speed?.coerceAtLeast(.1f) ?: 1f
+    private fun finishSleepTimer() {
         cancelSleepTimer()
         MusicRuntime.cancelPendingPlaybackForSleep()
         clearPreload()
@@ -376,6 +405,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     fun requestTrack(song: MusicTrack) {
+        if (sleepWaitingForEnd) { finishSleepTimer(); return }
         if (library.backupRestoring || library.globalBackup.restoring) return
         val candidate = preloaded(song)
         val validated = freshPreloaded(song)
@@ -617,6 +647,8 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
 
     /** A staged decoder can safely overlap only after Media3 declares it READY. */
     private fun tickTransition() {
+        if (sleepExtendToEnd && sleepDeadline > 0L &&
+            sleepDeadline - SystemClock.elapsedRealtime() <= 15_000L) { discardStage(); return }
         if (pendingSearchTrack != null) { discardStage(); return }
         if (overlap != null) return // A dedicated 50-ms envelope ticker is already running.
         val current = engine ?: return
@@ -870,6 +902,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     fun skip(direction: Int, automatic: Boolean = false) {
+        if (sleepWaitingForEnd) { finishSleepTimer(); return }
         if (direction > 0 && pendingSearchTrack != null) { playQueuedSearchNow(); return }
         val current = queueIdentity ?: track ?: return
         // LX's single-repeat is an end-of-track policy, not a prohibition on manual skip.
@@ -1021,7 +1054,9 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                             position = 0
                             library.forgetExitProgress()
                             MediaPlaybackService.notifyPlayerChanged()
-                            skip(1, automatic = true)
+                            if (sleepDeadline > 0L && SystemClock.elapsedRealtime() >= sleepDeadline) {
+                                finishSleepTimer()
+                            } else skip(1, automatic = true)
                         }
                     }
                     MediaPlaybackService.notifyPlayerChanged()
@@ -1100,6 +1135,8 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             nextScope.launch(Dispatchers.IO) { MusicResourceCache.registerAudio(context, song, quality, source, reusable) }
         }
         return MediaItem.Builder().setUri(Uri.parse(song.playableUri)).apply {
+                val archivedFormat = runCatching { org.json.JSONObject(song.extra).optString("nlmusicArchiveFormat") }.getOrDefault("")
+                if (song.playableUri.startsWith("content://") && archivedFormat.isNotBlank()) setMimeType(DownloadRules.mime(archivedFormat))
                 if (!song.playableUri.startsWith("content://") && Uri.parse(song.playableUri).path.orEmpty().endsWith(".m3u8", ignoreCase = true))
                     setMimeType(MimeTypes.APPLICATION_M3U8)
             }.build()

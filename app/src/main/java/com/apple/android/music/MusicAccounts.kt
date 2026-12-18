@@ -735,8 +735,13 @@ internal fun AccountSettingsScreen(
             delay(300_000)
         }
     }
+    var avatarPicker by remember { mutableStateOf(false) }
     val avatarOptions = listOf("auto" to "自动（网易云 > QQ > 汽水 > 哔哩哔哩）") +
         vault.avatarProfiles().map { it.first.key to it.first.title }
+    if (avatarPicker) AppAlertDialog(onDismissRequest = { avatarPicker = false }, title = "设置入口头像") {
+        AppWrappingChoices(avatarOptions, avatarOptions.firstOrNull { it.first == vault.avatarChoice }?.first ?: "auto",
+            onSelected = { vault.selectAvatar(it); avatarPicker = false }, modifier = Modifier.fillMaxWidth())
+    }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding,
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { LargeTitle("账号设置", collapse) }
@@ -759,9 +764,8 @@ internal fun AccountSettingsScreen(
         item(key = "account-avatar-choice") {
             AppGroupedList {
                 AppListRow("设置入口头像", subtitle = "指定已登录账号，退出后自动回退", showTopSeparator = false,
-                    detail = vault.entryAvatar()?.first?.title ?: "默认图标")
-                AppWrappingChoices(avatarOptions, avatarOptions.firstOrNull { it.first == vault.avatarChoice }?.first ?: "auto",
-                    onSelected = vault::selectAvatar, modifier = Modifier.fillMaxWidth().padding(10.dp))
+                    detail = vault.entryAvatar()?.first?.title ?: "默认图标",
+                    onClick = { avatarPicker = true }, trailing = { AppIcon("chevron.right", null, size = 14.dp) })
             }
         }
         items(accounts, key = { it.provider.id }) { account ->
@@ -773,11 +777,7 @@ internal fun AccountSettingsScreen(
                 MusicAccountProvider.KUGOU -> Platform.KUGOU
             }
             val accountInfo = profile?.let {
-                "${it.nickname} · " + when {
-                    it.vipType > 0 -> "会员"
-                    it.vipType == 0 -> "非会员"
-                    else -> "会员状态未知"
-                }
+                "${it.nickname} · " + membershipDisplay(it, account.provider.title)
             } ?: if (account.hasSession) "已保存登录态，待验证" else "尚未登录"
             AppGroupedList {
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -876,7 +876,7 @@ internal fun AccountSettingsScreen(
         }
         item(key = "bilibili-account") {
             AppGroupedList {
-                AppListRow("哔哩哔哩", subtitle = biliProfile?.nickname ?: "尚未登录", showTopSeparator = false,
+                AppListRow("哔哩哔哩", subtitle = biliProfile?.let { "${it.nickname} · ${membershipDisplay(it, "哔哩哔哩")}" } ?: "尚未登录", showTopSeparator = false,
                     leading = { if (biliProfile != null) Artwork(biliProfile.avatar, Platform.BILIBILI,
                         biliProfile.nickname, Modifier.size(44.dp), circular = true)
                         else AppIcon("person.crop.circle", null) },
@@ -1436,4 +1436,16 @@ private fun AdditionalNativeQRDialog(provider: MusicAccountProvider, vault: Musi
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text("取消") }
         }
     }
+}
+
+private fun membershipDisplay(profile: NeteaseAccountProfile, platform: String): String {
+    val expiry = profile.membershipExpiresAt
+    val label = when {
+        expiry > 0 && expiry <= System.currentTimeMillis() -> "已到期，待重新核验"
+        profile.membership.isNotBlank() -> profile.membership
+        profile.vipType > 0 -> "$platform 会员（等级未返回，类型码 ${profile.vipType}）"
+        profile.vipType == 0 -> "普通账号"
+        else -> "会员状态待核验"
+    }
+    return label + if (expiry > 0) " · 到期 " + java.text.DateFormat.getDateInstance().format(java.util.Date(expiry)) else ""
 }

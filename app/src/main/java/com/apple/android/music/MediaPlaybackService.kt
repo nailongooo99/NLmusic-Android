@@ -67,7 +67,8 @@ class MediaPlaybackService : Service() {
     private fun bluetoothLine(track: MusicTrack): String {
         val settings = MusicRuntime.user(applicationContext).settings
         val lines = LyricRepository.cached(track, settings.lyricSource, settings.playerLyrics.publicMetadata) ?: return ""
-        val index = LyricsParser.activeIndex(lines, player.position.toLong())
+        val offset = MusicRuntime.user(applicationContext).lyricOffset(track, player.queueOriginTrack)
+        val index = LyricsParser.activeIndex(lines, player.position.toLong() - offset)
         val activeLine = lines.getOrNull(index) ?: return ""
         return buildList {
             add(activeLine.text)

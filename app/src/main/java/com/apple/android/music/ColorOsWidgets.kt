@@ -1,7 +1,5 @@
 package com.apple.android.music
 
-import androidx.compose.foundation.selection.toggleable
-
 import androidx.compose.ui.unit.DpSize
 
 import androidx.compose.foundation.background
@@ -37,7 +35,6 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
@@ -137,9 +134,17 @@ internal fun AppButton(
 ) {
     val tapClick = ModifierTapFeedback(onClick) ?: onClick
     val brushColors = LocalBrushControlColors.current
+    val transparent = LocalTransparentBackgroundControls.current && brushColors == null
     if (!LocalColorOsFluidStyle.current) {
         if (brushColors == null) {
-            GlasmioButton(tapClick, modifier, backdrop, style, navigationSurfaceColor, enabled,
+            if (transparent) {
+                val clear = LocalGlassColors.current.copy(container = Color.Transparent, prominentContainer = Color.Transparent)
+                CompositionLocalProvider(LocalGlassColors provides clear,
+                    LocalGlassAppearance provides LocalGlassAppearance.current.copy(liquidGlassEnabled = false, reduceTransparency = true)) {
+                    GlasmioButton(tapClick, modifier, backdrop, style, Color.Transparent, enabled,
+                        emphasis, navigationSurfaceAlphaMultiplier, false, detailAction, size, destructive, content = content)
+                }
+            } else GlasmioButton(tapClick, modifier, backdrop, style, navigationSurfaceColor, enabled,
                 emphasis, navigationSurfaceAlphaMultiplier, sampleBackdrop, detailAction, size,
                 destructive, content = content)
         } else {
@@ -157,6 +162,8 @@ internal fun AppButton(
     }
     val primary = emphasis == GlassEmphasis.Prominent
     val colors = when {
+        transparent -> ButtonDefaults.buttonColors(color = Color.Transparent, disabledColor = Color.Transparent,
+            contentColor = COUITheme.colorScheme.labelPrimary, disabledContentColor = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
         brushColors != null -> ButtonDefaults.buttonColors(
             color = brushColors.surface,
             disabledColor = brushColors.surface.copy(alpha = .72f),
@@ -178,36 +185,6 @@ internal fun AppButton(
         null -> 44.dp
     }
     val foreground = if (enabled) colors.contentColor else colors.disabledContentColor
-    if (LocalCouiKitControls.current) {
-        val style = if (primary) com.itos.coui.button.CouiButtonStyle.Primary
-            else com.itos.coui.button.CouiButtonStyle.Secondary
-        val kitColors = if (brushColors != null) com.itos.coui.button.CouiButtonColors(
-            surface = brushColors.surface, content = brushColors.content,
-            disabledSurface = brushColors.surface.copy(alpha = .72f),
-            disabledContent = brushColors.content.copy(alpha = .6f),
-        ) else if (destructive) com.itos.coui.button.CouiButtonColors(
-            surface = COUITheme.colorScheme.error.copy(alpha = .12f), content = COUITheme.colorScheme.error,
-            disabledSurface = COUITheme.colorScheme.dialogButton,
-            disabledContent = COUITheme.colorScheme.error.copy(alpha = .3f),
-        ) else if (primary) com.itos.coui.button.CouiButtonDefaults.primaryColors()
-        else com.itos.coui.button.CouiButtonDefaults.secondaryColors()
-        val localContour = com.itos.coui.effect.LocalCouiContourGlowEnabled.current && sampleBackdrop && brushColors == null
-        val localSpotlight = com.itos.coui.effect.LocalCouiSpotlightEnabled.current && sampleBackdrop && brushColors == null
-        CompositionLocalProvider(
-            com.itos.coui.effect.LocalCouiContourGlowEnabled provides localContour,
-            com.itos.coui.effect.LocalCouiSpotlightEnabled provides localSpotlight,
-        ) {
-            com.itos.coui.button.Button(
-                modifier = modifier.heightIn(min = minHeight), onClick = tapClick,
-                enabled = enabled, style = style, colors = kitColors,
-            ) {
-                CompositionLocalProvider(LocalContentColor provides if (enabled) kitColors.content else kitColors.disabledContent) {
-                    ProvideTextStyle(com.itos.coui.button.CouiButtonDefaults.textStyle(), content = { content() })
-                }
-            }
-        }
-        return
-    }
     COUIButton(
         onClick = tapClick,
         enabled = enabled,
@@ -215,7 +192,7 @@ internal fun AppButton(
         modifier = modifier,
         minHeight = minHeight,
         colors = colors,
-        material = if (MusicRuntime.startupCompatibilityFallback || brushColors != null) ButtonMaterial.None else ButtonMaterial.Auto,
+        material = if (MusicRuntime.startupCompatibilityFallback || brushColors != null || transparent) ButtonMaterial.None else ButtonMaterial.Auto,
         materialBackdrop = false,
     ) {
         CompositionLocalProvider(LocalContentColor provides foreground) {
@@ -249,12 +226,14 @@ internal fun AppIconButton(
 ) {
     val tapClick = ModifierTapFeedback(onClick) ?: onClick
     val brushColors = LocalBrushControlColors.current
+    val transparent = LocalTransparentBackgroundControls.current && brushColors == null
     if (!LocalColorOsFluidStyle.current) {
         if (brushColors == null) {
+            val iconSurface = if (transparent) Color.Transparent else navigationSurfaceColor
             GlasmioIconButton(onClick = tapClick, modifier = modifier, backdrop = backdrop,
-                style = style, navigationSurfaceColor = navigationSurfaceColor,
+                style = style, navigationSurfaceColor = iconSurface,
                 navigationSurfaceAlphaMultiplier = navigationSurfaceAlphaMultiplier,
-                enabled = enabled, emphasis = emphasis, sampleBackdrop = sampleBackdrop,
+                enabled = enabled, emphasis = emphasis, sampleBackdrop = sampleBackdrop && !transparent,
                 morphProgress = morphProgress, morphCaptureWidth = morphCaptureWidth,
                 nativeNavigationFlex = nativeNavigationFlex, groupSurfaceSeparation = groupSurfaceSeparation,
                 onLongClick = onLongClick, detailAction = detailAction, size = size,
@@ -276,37 +255,13 @@ internal fun AppIconButton(
         return
     }
     val diameter = size ?: 40.dp
-    if (LocalCouiKitControls.current && (cornerRadius == null || cornerRadius == diameter / 2) &&
-        onLongClick == null && !nativeNavigationFlex) {
-        val ink = brushColors?.content ?: COUITheme.colorScheme.labelPrimary
-        val kitColors = brushColors?.let {
-            com.itos.coui.button.CouiButtonColors(it.surface, it.content,
-                it.surface.copy(alpha = .72f), it.content.copy(alpha = .6f))
-        } ?: com.itos.coui.button.CouiButtonDefaults.secondaryColors()
-        val localContour = com.itos.coui.effect.LocalCouiContourGlowEnabled.current && sampleBackdrop && brushColors == null
-        val localSpotlight = com.itos.coui.effect.LocalCouiSpotlightEnabled.current && sampleBackdrop && brushColors == null
-        CompositionLocalProvider(
-            com.itos.coui.effect.LocalCouiContourGlowEnabled provides localContour,
-            com.itos.coui.effect.LocalCouiSpotlightEnabled provides localSpotlight,
-        ) {
-            com.itos.coui.button.Button(
-                modifier = modifier.size(diameter), onClick = tapClick, enabled = enabled,
-                colors = kitColors, contentPadding = PaddingValues(0.dp),
-            ) {
-                CompositionLocalProvider(LocalContentColor provides if (enabled) ink else kitColors.disabledContent) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center, content = content)
-                }
-            }
-        }
-        return
-    }
     COUIIconButton(
         onClick = tapClick,
         enabled = enabled,
         modifier = modifier.size(diameter),
         cornerRadius = cornerRadius ?: diameter / 2,
-        material = brushColors == null && LocalCouiBlurEnabled.current && sampleBackdrop,
-        backgroundColor = brushColors?.surface ?: Color.Unspecified,
+        material = !transparent && brushColors == null && LocalCouiBlurEnabled.current && sampleBackdrop,
+        backgroundColor = if (transparent) Color.Transparent else brushColors?.surface ?: Color.Unspecified,
         minWidth = diameter,
         minHeight = diameter,
         content = {
@@ -519,28 +474,6 @@ internal fun AppAlertButton(
         Text(text, modifier = Modifier.weight(1f, fill = false), style = COUITheme.textStyles.buttonL,
             color = textColor, textAlign = TextAlign.Center, softWrap = true, maxLines = Int.MAX_VALUE)
     }
-    if (LocalCouiKitControls.current) {
-        val kitColors = when {
-            primary -> com.itos.coui.button.CouiButtonDefaults.primaryColors()
-            destructive -> com.itos.coui.button.CouiButtonColors(
-                COUITheme.colorScheme.dialogButton, COUITheme.colorScheme.error,
-                COUITheme.colorScheme.dialogButton, COUITheme.colorScheme.error.copy(alpha = .3f))
-            else -> com.itos.coui.button.CouiButtonDefaults.secondaryColors()
-        }
-        val ink = if (enabled) kitColors.content else kitColors.disabledContent
-        com.itos.coui.button.Button(
-            modifier = modifier.heightIn(min = 44.dp), onClick = tapClick,
-            enabled = enabled, colors = kitColors,
-            style = if (primary) com.itos.coui.button.CouiButtonStyle.Primary else com.itos.coui.button.CouiButtonStyle.Secondary,
-        ) {
-            CompositionLocalProvider(LocalContentColor provides ink) {
-                if (content != null) content()
-                else Text(text, style = com.itos.coui.button.CouiButtonDefaults.textStyle(),
-                    color = ink, textAlign = TextAlign.Center)
-            }
-        }
-        return
-    }
     COUIButton(
         onClick = tapClick,
         enabled = enabled,
@@ -585,6 +518,12 @@ internal fun AppGroupedList(
     framed: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (LocalTransparentBackgroundControls.current) {
+        CompositionLocalProvider(LocalColorOsGroupedContent provides true) {
+            Column(modifier.fillMaxWidth(), content = content)
+        }
+        return
+    }
     if (!LocalColorOsFluidStyle.current) {
         GlasmioGroupedList(modifier, framed, content)
         return
@@ -607,10 +546,6 @@ internal fun AppGroupedList(
 @Composable
 internal fun ColorOsRowDivider(show: Boolean) {
     if (show && LocalColorOsGroupedContent.current) {
-        if (LocalCouiKitControls.current) {
-            com.itos.coui.layout.Divider()
-            return
-        }
         HorizontalDivider(modifier = Modifier.padding(horizontal = DividerDefaults.CardInset),
             thickness = androidx.compose.ui.platform.LocalDensity.current.run { maxOf(1, DividerDefaults.Thickness.roundToPx()).toDp() })
     }
@@ -664,31 +599,7 @@ internal fun AppListRow(
         }
     }
     val row: @Composable () -> Unit = {
-        if (LocalCouiKitControls.current && leading == null) {
-            val nativeSummary: (@Composable () -> Unit)? = if (subtitle == null) null else {
-                {
-                    Text(subtitle, modifier = Modifier.fillMaxWidth().appTextMarquee(),
-                        style = com.itos.coui.text.rememberCouiTextStyle(com.itos.coui.text.CouiTextKind.ItemSummary),
-                        color = COUITheme.colorScheme.labelSecondary, maxLines = 1, softWrap = false,
-                        overflow = TextOverflow.Clip)
-                }
-            }
-            com.itos.coui.layout.Item(
-                modifier = rowModifier, icon = startAction, enabled = enabled, onClick = tapClick,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = if (subtitle == null) 10.dp else 8.dp),
-                title = {
-                    Text(title, modifier = Modifier.fillMaxWidth().appTextMarquee(),
-                        style = com.itos.coui.text.rememberCouiTextStyle(com.itos.coui.text.CouiTextKind.ItemTitle),
-                        color = titleColor.takeIf { it != Color.Unspecified } ?: COUITheme.colorScheme.labelPrimary,
-                        textAlign = titleAlignment, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
-                },
-                summary = nativeSummary,
-                trailing = {
-                    if (endActions != null) Row(verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp), content = endActions)
-                },
-            )
-        } else BasicComponent(
+        BasicComponent(
             modifier = rowModifier,
             insideMargin = PaddingValues(horizontal = 16.dp, vertical = if (subtitle == null) 10.dp else 8.dp),
             startAction = startAction,
@@ -709,13 +620,6 @@ internal fun AppListRow(
 internal fun AppPreferenceGroupTitle(title: String, modifier: Modifier = Modifier) {
     if (!LocalColorOsFluidStyle.current) {
         GlasmioSectionTitle(title, modifier.settingSearchAnchor(title))
-    } else if (LocalCouiKitControls.current) {
-        com.itos.coui.text.Text(
-            modifier = modifier.settingSearchAnchor(title).padding(horizontal = 16.dp, vertical = 8.dp),
-            text = title, kind = com.itos.coui.text.CouiTextKind.GroupTitle,
-            color = COUITheme.colorScheme.labelSecondary,
-            textAlign = TextAlign.Start,
-        )
     } else {
         PreferenceCategory(title, modifier = modifier.settingSearchAnchor(title), titleType = PreferenceCategoryTitleType.Large)
     }
@@ -742,33 +646,6 @@ internal fun AppSwitchPreference(
     }
     val rowModifier = anchored.fillMaxWidth()
     ColorOsRowDivider(showTopSeparator)
-    if (LocalCouiKitControls.current) {
-        // One toggle semantic and click owner; the thumb may still commit a horizontal drag.
-        val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-        val summary: (@Composable () -> Unit)? = if (description == null) null else {
-            { com.itos.coui.text.Text(text = description, kind = com.itos.coui.text.CouiTextKind.ItemSummary) }
-        }
-        com.itos.coui.layout.Item(
-            modifier = rowModifier.toggleable(value = checked, enabled = isEnabled, role = Role.Switch,
-                interactionSource = source, indication = null,
-                onValueChange = { feedback(); onCheckedChange(it) }),
-            icon = icon,
-            enabled = isEnabled,
-            title = {
-                CompositionLocalProvider(LocalContentColor provides COUITheme.colorScheme.labelPrimary) {
-                    ProvideTextStyle(com.itos.coui.text.rememberCouiTextStyle(com.itos.coui.text.CouiTextKind.ItemTitle),
-                        content = title)
-                }
-            },
-            summary = summary,
-            trailing = {
-                com.itos.coui.switch.Switch(checked = checked, onCheckedChange = null,
-                    onDragCheckedChange = onCheckedChange, enabled = isEnabled,
-                    interactionSource = source, hapticFeedbackEnabled = LocalTapHaptics.current)
-            },
-        )
-        return
-    }
     BasicComponent(
         modifier = rowModifier,
         insideMargin = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
@@ -970,18 +847,6 @@ private fun <T> NativeAppSegmentedControl(
     // COUI's native non-shader segment retains the indicator/drag springs. Keep its
     // state scoped to the actual set of options, e.g. when a playlist platform changes.
     // Do not request intrinsic responsive sizing or a sampled shader in a LazyColumn.
-    if (LocalCouiKitControls.current && playbackColors == null && itemContent == null && positionAnimation == null) {
-        androidx.compose.runtime.key(items.map { it.first }) {
-            com.itos.coui.segmentbutton.SegmentedControl(
-                modifier = modifier.height(height),
-                labels = items.map { it.second }, selectedIndex = selectedIndex,
-                onSelected = { index -> items.getOrNull(index)?.first?.let(select) },
-                enabled = enabled, commitOnRelease = deferSelection,
-                small = height <= 32.dp,
-            )
-        }
-        return
-    }
     androidx.compose.runtime.key(items.map { it.first }) {
         SegmentButton(
             items = items.map { it.second },
@@ -1015,16 +880,6 @@ internal fun AppSlider(
     if (!LocalColorOsFluidStyle.current) {
         GlasmioSlider(value, onValueChange, modifier, valueRange, enabled, backdrop,
             onValueChangeFinished, onValueChangeCancelled)
-    } else if (LocalCouiKitControls.current && valueRange.start.isFinite() &&
-        valueRange.endInclusive.isFinite() && valueRange.endInclusive >= valueRange.start &&
-        (valueRange.endInclusive - valueRange.start).isFinite()) {
-        com.itos.coui.slider.Slider(
-            value = value.takeIf { it.isFinite() }?.coerceIn(valueRange) ?: valueRange.start,
-            onValueChange = onValueChange, modifier = modifier, valueRange = valueRange,
-            enabled = enabled, hapticEnabled = LocalTapHaptics.current,
-            onValueChangeFinished = onValueChangeFinished ?: {},
-            onValueChangeCancelled = onValueChangeCancelled,
-        )
     } else {
         COUISlider(value = value, onValueChange = onValueChange, modifier = modifier,
             valueRange = valueRange, enabled = enabled, onValueChangeFinished = onValueChangeFinished,

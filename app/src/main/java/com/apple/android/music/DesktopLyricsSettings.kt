@@ -199,7 +199,7 @@ internal fun lyricColor(value: String, fallback: Color): Color {
  * Draft settings are committed together; dismissal never changes the user's saved preferences. */
 @Composable
 internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null, recordingOrigin: MusicTrack? = null, expandOffsetInitially: Boolean = false, onClose: () -> Unit) {
-    var offsetText by remember(song?.libraryKey) { mutableStateOf((song?.let { user.lyricOffset(it, recordingOrigin) } ?: 0).toString()) }
+    var offsetText by remember(song?.libraryKey, recordingOrigin?.libraryKey) { mutableStateOf((song?.let { user.lyricOffset(it, recordingOrigin) } ?: 0).toString()) }
     var offsetExpanded by remember(song?.libraryKey) { mutableStateOf(expandOffsetInitially) }
     val offsetValue = offsetText.toIntOrNull()?.takeIf { it in -60000..60000 }
     var draft by remember { mutableStateOf(user.settings.playerLyrics.normalized()) }

@@ -157,7 +157,7 @@ internal object DownloadRules {
         if (starts("OggS")) return "ogg"
         if (starts("RIFF") && starts("WAVE", 8)) return "wav"
         if (starts("MAC ")) return "ape"
-        if (starts("ftyp", 4)) return "m4a"
+        if (starts("ftyp", 4) || starts("styp", 4) || starts("moov", 4)) return "m4a"
         if (starts("ID3")) return "mp3"
         if (bytes.size >= 2 && (bytes[0].toInt() and 255) == 255) {
             val second = bytes[1].toInt() and 255
