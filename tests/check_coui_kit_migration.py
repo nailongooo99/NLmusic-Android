@@ -9,10 +9,31 @@ src = root / "app/src/main/java/com/apple/android/music"
 def read(name): return (src / name).read_text(encoding="utf-8")
 
 manifest = (vendor / "UPSTREAM_SOURCE_SHA256.txt").read_text().splitlines()
+nav_prefix = "src/main/java/com/itos/coui/navigation3/"
+archived = set()
 for row in manifest:
     digest, path = row.split("  ", 1)
+    if path.startswith(nav_prefix):
+        assert not (vendor / path).exists(), f"Unused Nav3 source accidentally compiled: {path}"
+        archived.add(path)
+        path = "upstream-only/" + path
     assert hashlib.sha256((vendor / path).read_bytes()).hexdigest() == digest, path
-print(f"PASS {len(manifest)} upstream source/resource hashes")
+assert archived == {nav_prefix + name for name in (
+    "BackMotionState.kt", "BackTransitions.kt", "CouiBackPreset.kt", "PredictiveBackNavDisplay.kt"
+)}
+assert not (vendor / nav_prefix).exists(), "Remove the old Nav3 directory before overlaying the ZIP"
+print(f"PASS {len(manifest)} upstream source/resource hashes ({len(archived)} archived Nav3 sources)")
+kitgradle = (vendor / "build.gradle.kts").read_text()
+glasmio_gradle = (root / "glasmio-scaffold/build.gradle.kts").read_text()
+assert "androidx.navigation3:" not in kitgradle
+assert 'implementation("androidx.activity:activity-compose:1.13.0")' in kitgradle
+assert 'api("top.yukonga.miuix.kmp:miuix-navigation3-ui-android:0.9.3")' in glasmio_gradle
+for file in (vendor / "src").rglob("*.kt"):
+    text = file.read_text(encoding="utf-8")
+    assert "androidx.navigation3." not in text and "com.itos.coui.navigation3" not in text, file
+for file in (root / "app/src").rglob("*.kt"):
+    assert "com.itos.coui.navigation3" not in file.read_text(encoding="utf-8"), file
+print("PASS Navigation3 isolation, original Glasmio provider and direct Activity dependency")
 
 ui, widgets, screens, icons = map(read, ("ColorOsUi.kt", "ColorOsWidgets.kt", "Screens.kt", "AppVisualRoles.kt"))
 appgradle = (root / "app/build.gradle.kts").read_text()

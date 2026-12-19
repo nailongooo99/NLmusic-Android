@@ -1,4 +1,4 @@
-# NLmusic 7.3.5 · COUI-Kit 定向迁移源码候选
+# NLmusic 7.3.5 · COUI-Kit Navigation3 构建冲突修复候选
 
 **软件所有代码由 ChatGPT 辅助生成。**
 
@@ -6,7 +6,11 @@
 
 请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip、COUI-Kit-main.zip文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
 
-本轮接入用户提供的 COUI-Kit 17.0.2-alpha2 核心源码（`coui-kit/`），迁移普通按钮、开关、普通分段选择器、部分设置滑条、迷你播放器展开进度条和共享图标渲染。未完成全量旧 COUI 替换：导航、搜索、弹窗、部分特殊控件和旧材质采样仍使用原实现，Glasmio 不变。
+本次修复 Build #54 / Release #51 的 Navigation3 重复类冲突。保留原 Glasmio 的 Miuix Navigation3 实现，将未使用的 COUI-Kit Navigation3 适配源码移至 `coui-kit/upstream-only/`（不参与构建），移除 COUI-Kit 对官方 Navigation3 UI 的依赖，并显式声明 Activity Compose。没有改动 App Kotlin 代码、Glasmio 源码或 R8 签名设置。详见 [本次修复与验收](docs/COUI_NAV3_HOTFIX.zh-CN.md)。
+
+**覆盖旧仓库时务必删除旧路径 `coui-kit/src/main/java/com/itos/coui/navigation3/` 下的四个 Kotlin 文件，不能只上传新增和修改文件。** 推荐使用随交付提供的 Git 补丁，或以新 ZIP 完整同步 Git 工作目录。
+
+上一轮接入用户提供的 COUI-Kit 17.0.2-alpha2 核心源码（`coui-kit/`），迁移普通按钮、开关、普通分段选择器、部分设置滑条、迷你播放器展开进度条和共享图标渲染。未完成全量旧 COUI 替换：导航、搜索、弹窗、部分特殊控件和旧材质采样仍使用原实现，Glasmio 不变。
 
 - [迁移范围、对比、实际验证和发行说明](docs/COUI_KIT_MIGRATION.zh-CN.md)
 - [旧/新参考包逐文件 SHA-256 清单](docs/COUI_REFERENCE_FILE_INVENTORY.tsv)
@@ -15,7 +19,7 @@
 - [COUI-Kit 上游更新记录](coui-kit/UPSTREAM_CHANGELOG.md)
 - [COUI-Kit 许可证](coui-kit/LICENSE) · [来源声明](coui-kit/NOTICE)
 
-本轮源码尚未通过完整 Android 编译和真机验收；不要将其当作已经验证的正式 APK。Git 建议提交描述：`refactor(ui): 接入 COUI-Kit 17.0.2-alpha2 并迁移 ColorOS 流体常用控件`。
+本轮源码尚未通过完整 Android 编译和真机验收；不要将其当作已经验证的正式 APK。Git 建议提交描述：`fix(build): 隔离 COUI-Kit 可选 Navigation3 适配并修复重复类冲突`。
 
 本轮 15 项定向变更见 `NLMUSIC_7.3.5_15项交付说明.md`，实际执行日志见 `NLMUSIC_7.3.5_15项测试日志.txt`，文件差异清单见 `NLMUSIC_7.3.5_15项变更清单.txt`。
 

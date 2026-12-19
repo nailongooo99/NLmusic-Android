@@ -1,0 +1,98 @@
+NLmusic Navigation3 hotfix — actual local results
+
+$ python3 -S tests/check_coui_kit_migration.py
+exit=0
+PASS 181 upstream source/resource hashes (4 archived Nav3 sources)
+PASS Navigation3 isolation, original Glasmio provider and direct Activity dependency
+PASS core module pinned locally
+PASS independent Glasmio publication
+PASS native theme uses existing app scheme
+PASS native button with existing fallback
+PASS switch retains app haptic setting
+PASS slider validates finite range and retains old path
+PASS segment guards specialized cases
+PASS mini-player new progress is read-only, no conic shader
+PASS icon keeps Glasmio fallback
+PASS legacy navigation and search preserved
+PASS MPL notices retained
+PASS Android 13 and signing/R8 preserved
+PASS both SDK minors are installed in CI
+PASS required README prompt
+14 integration source checks passed; Android compilation and device rendering not tested.
+
+
+$ bash tests/check_nlmusic_735_targeted.sh
+exit=0
+PASS update deferral counter: 3 skips, fourth blocked, corrupt bounds
+PASS system mix overlap, resampling and cleanup
+PASS source wiring: deferral persistence
+PASS source wiring: lyric offset main
+PASS source wiring: lyric offset brush
+PASS source wiring: lyric offset desktop
+PASS source wiring: predictive cancel
+PASS source wiring: recognition modes
+PASS source wiring: capture cleanup
+PASS source wiring: membership details
+PASS source wiring: sleep boundary
+PASS source wiring: artist split
+PASS source wiring: archive extension
+PASS source wiring: download verification
+PASS source wiring: timestamps
+PASS source wiring: avatar picker
+PASS source wiring: transparent controls
+PASS source wiring: scale reset
+PASS MV removal, passive brush, manifest XML, R8 and minSdk
+
+
+$ python3 -S tests/check_github_release.py
+exit=0
+PASS valid_tag
+PASS valid_manual_branch
+PASS colon_uppercase_fingerprint
+PASS missing_secret
+PASS malformed_base64
+PASS missing_fingerprint
+PASS malformed_fingerprint
+PASS wrong_original_certificate
+PASS wrong_keystore_password
+PASS wrong_alias
+PASS gradle_failed
+PASS missing_r8_mapping
+PASS wrong_application_id
+PASS wrong_tag
+PASS apk_verification_failure
+PASS wrong_apk_certificate
+PASS extra_apk_signer
+17 offline release orchestration cases passed (mocked Gradle/apksigner).
+
+
+$ bash ./gradlew :app:checkDebugDuplicateClasses :app:checkReleaseDuplicateClasses --console=plain --no-daemon
+exit=1
+Downloading https://services.gradle.org/distributions/gradle-9.6.0-bin.zip
+
+Exception in thread "main" java.net.UnknownHostException: services.gradle.org
+	at java.base/sun.nio.ch.NioSocketImpl.connect(NioSocketImpl.java:567)
+	at java.base/java.net.SocksSocketImpl.connect(SocksSocketImpl.java:327)
+	at java.base/java.net.Socket.connect(Socket.java:751)
+	at java.base/sun.security.ssl.SSLSocketImpl.connect(SSLSocketImpl.java:304)
+	at java.base/sun.net.NetworkClient.doConnect(NetworkClient.java:178)
+	at java.base/sun.net.www.http.HttpClient.openServer(HttpClient.java:539)
+	at java.base/sun.net.www.http.HttpClient.openServer(HttpClient.java:644)
+	at java.base/sun.net.www.protocol.https.HttpsClient.<init>(HttpsClient.java:265)
+	at java.base/sun.net.www.protocol.https.HttpsClient.New(HttpsClient.java:378)
+	at java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.getNewHttpClient(AbstractDelegateHttpsURLConnection.java:196)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.plainConnect0(HttpURLConnection.java:1260)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.plainConnect(HttpURLConnection.java:1146)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.connect(HttpURLConnection.java:1075)
+	at java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.connect(AbstractDelegateHttpsURLConnection.java:181)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream0(HttpURLConnection.java:1707)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream(HttpURLConnection.java:1632)
+	at java.base/sun.net.www.protocol.https.HttpsURLConnectionImpl.getInputStream(HttpsURLConnectionImpl.java:223)
+	at org.gradle.wrapper.Download.downloadInternal(Download.java:87)
+	at org.gradle.wrapper.Download.download(Download.java:67)
+	at org.gradle.wrapper.Install$1.call(Install.java:68)
+	at org.gradle.wrapper.Install$1.call(Install.java:48)
+	at org.gradle.wrapper.ExclusiveFileAccessManager.access(ExclusiveFileAccessManager.java:69)
+	at org.gradle.wrapper.Install.createDist(Install.java:48)
+	at org.gradle.wrapper.WrapperExecutor.execute(WrapperExecutor.java:107)
+	at org.gradle.wrapper.GradleWrapperMain.main(GradleWrapperMain.java:63)

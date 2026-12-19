@@ -83,6 +83,8 @@ jobs:
         run: bash ./gradlew :app:verifyMaterialKolorReleaseClasspath --console=plain --no-configuration-cache
       - name: Enforce independent library boundary
         run: '! rg "com\.ljyh\.mei" glasmio-*/src'
+      - name: Check Debug and Release duplicate classes
+        run: ./gradlew :app:checkDebugDuplicateClasses :app:checkReleaseDuplicateClasses --console=plain
       - run: ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --console=plain
       - name: Stage Glasmio libraries for the existing consumer check
         run: ./gradlew publishAllPublicationsToStagingRepository --console=plain
