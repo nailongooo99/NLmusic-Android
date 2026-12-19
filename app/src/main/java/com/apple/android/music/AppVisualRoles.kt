@@ -19,7 +19,7 @@ import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.icons.SfSymbol
 import io.github.neoruaa.glasmio.core.LocalGlassColors
-import io.github.suqi8.coui.kmp.basic.Icon
+import com.itos.coui.icon.Icon as KitIcon
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -57,7 +57,7 @@ internal fun AppIcon(symbol: SfSymbol, contentDescription: String?, modifier: Mo
 internal fun AppIcon(systemName: String, contentDescription: String?, modifier: Modifier = Modifier,
                      tint: Color = Color.Unspecified, size: Dp = 24.dp) {
     if (LocalColorOsFluidStyle.current) {
-        Icon(colorOsIcon(systemName), contentDescription, modifier = modifier.size(size),
+        KitIcon(imageVector = colorOsIcon(systemName), contentDescription = contentDescription, modifier = modifier.size(size),
             tint = if (tint == Color.Unspecified) LocalContentColor.current else tint)
     } else if (tint == Color.Unspecified) {
         SfIcon(systemName, contentDescription, modifier, size = size)

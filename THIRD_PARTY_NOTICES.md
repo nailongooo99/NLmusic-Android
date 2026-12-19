@@ -11,7 +11,10 @@ Glasmio was extracted from the reusable UI implementation in [MeiloX](https://gi
 | [AndroidX](https://android.googlesource.com/platform/frameworks/support), Google and contributors | Compose, Material, lifecycle, activity, vector fallback icons | Apache-2.0 |
 | [Reorderable](https://github.com/Calvin-LL/Reorderable), Calvin Liang and contributors | Drag reordering | Apache-2.0 |
 | [Miuix](https://github.com/compose-miuix-ui/miuix), Miuix contributors | Display-cutout safe-area repair, overscroll, and the Sample's Navigation3 transitions | Apache-2.0 |
-| [COUI](https://github.com/suqi8/coui), compose-coui-ui contributors | Optional ColorOS-style Android UI components (`coui-ui`, `coui-preference`, `coui-icons`, `coui-blur` 2.1.0) | Apache-2.0 |
+| [COUI](https://github.com/suqi8/coui), compose-coui-ui contributors | Legacy ColorOS-style Android UI components retained during migration (`coui-ui`, `coui-preference`, `coui-icons`, `coui-blur` 2.1.0) | Apache-2.0 |
+| [COUI-Kit](https://github.com/ItosEO/COUI-Kit), ItosEO and contributors | Vendored Android core from the supplied 17.0.2-alpha2 snapshot, under `coui-kit/`; selected ColorOS controls | MPL-2.0; third-party portions retain their original terms |
+
+The COUI-Kit corresponding source is included in `coui-kit/src/`; see [MPL-2.0 license](coui-kit/LICENSE), [NOTICE](coui-kit/NOTICE), [trademark policy](coui-kit/TRADEMARKS.md) and source checksums. When distributing APKs, make the matching source available to recipients under the applicable terms. NLmusic is not affiliated with or endorsed by OPPO.
 
 The Apache-2.0 license text is included in [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt). Dependencies also retain the notices in their own distributions.
 

@@ -20,6 +20,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: COUI-Kit source integrity and migration checks
+        run: python3 -S tests/check_coui_kit_migration.py
       - name: NLmusic 7.3.5 targeted regression tests
         run: bash tests/check_nlmusic_735_targeted.sh
       - name: LX JavaScript bridge regression tests
@@ -75,7 +77,7 @@ jobs:
           packages: platform-tools
           log-accepted-android-sdk-licenses: false
       - uses: gradle/actions/setup-gradle@v4
-      - run: sdkmanager 'platforms;android-37.1' 'build-tools;36.0.0' 'ndk;30.0.16248370' 'cmake;3.22.1'
+      - run: sdkmanager 'platforms;android-37.1' 'platforms;android-37.2' 'build-tools;36.0.0' 'ndk;30.0.16248370' 'cmake;3.22.1'
       - run: chmod +x gradlew
       - name: Verify MaterialKolor Release binary classpath
         run: bash ./gradlew :app:verifyMaterialKolorReleaseClasspath --console=plain --no-configuration-cache

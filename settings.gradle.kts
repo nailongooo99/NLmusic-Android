@@ -8,4 +8,4 @@ dependencyResolutionManagement {
 rootProject.name = "NailongMusic"
 include(":glasmio-core", ":glasmio-glass", ":glasmio-ui", ":glasmio-scaffold", ":glasmio-preference", ":glasmio-icons")
 
-include(":app")
+include(":coui-kit", ":app")

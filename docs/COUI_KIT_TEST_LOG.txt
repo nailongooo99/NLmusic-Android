@@ -1,0 +1,281 @@
+NLmusic COUI-Kit migration — actual local checks
+Environment: JDK 21, no Android SDK or preinstalled Gradle; outbound DNS unavailable for Gradle distribution.
+Static/source and mocked release checks are not Android runtime tests.
+
+===== MODIFIED SOURCE: bash tests/check_nlmusic_735_targeted.sh | exit=0 =====
+PASS update deferral counter: 3 skips, fourth blocked, corrupt bounds
+PASS system mix overlap, resampling and cleanup
+PASS source wiring: deferral persistence
+PASS source wiring: lyric offset main
+PASS source wiring: lyric offset brush
+PASS source wiring: lyric offset desktop
+PASS source wiring: predictive cancel
+PASS source wiring: recognition modes
+PASS source wiring: capture cleanup
+PASS source wiring: membership details
+PASS source wiring: sleep boundary
+PASS source wiring: artist split
+PASS source wiring: archive extension
+PASS source wiring: download verification
+PASS source wiring: timestamps
+PASS source wiring: avatar picker
+PASS source wiring: transparent controls
+PASS source wiring: scale reset
+PASS MV removal, passive brush, manifest XML, R8 and minSdk
+
+===== MODIFIED SOURCE: python3 -S tests/check_coloros_chrome_geometry.py | exit=1 =====
+Traceback (most recent call last):
+  File "/tmp/nlmusic_amoautrb/nl/tests/check_coloros_chrome_geometry.py", line 8, in <module>
+    assert "val reserved = (slot + gap) * shrink" in ui
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError
+
+===== MODIFIED SOURCE: python3 -S tests/check_github_release.py | exit=0 =====
+PASS valid_tag
+PASS valid_manual_branch
+PASS colon_uppercase_fingerprint
+PASS missing_secret
+PASS malformed_base64
+PASS missing_fingerprint
+PASS malformed_fingerprint
+PASS wrong_original_certificate
+PASS wrong_keystore_password
+PASS wrong_alias
+PASS gradle_failed
+PASS missing_r8_mapping
+PASS wrong_application_id
+PASS wrong_tag
+PASS apk_verification_failure
+PASS wrong_apk_certificate
+PASS extra_apk_signer
+17 offline release orchestration cases passed (mocked Gradle/apksigner).
+
+===== MODIFIED SOURCE: python3 -S tests/check_performance_refactor.py | exit=1 =====
+PASS only the service owns periodic global progress sampling
+PASS media service and existing transport controls remain
+PASS removed app volume feature is not coupled to progress/lyrics
+PASS statistics use a serialized IO writer and retain failed rows
+PASS statistics observation does not synchronously touch SQLite
+PASS statistics backup and restore keep atomic semantics
+PASS stats count no longer queries SQLite on main Compose
+PASS new installs render lightweight material first, existing toggle survives
+FAIL titles avoid GPU blur on compatibility material
+FAIL full-screen lyrics read the local engine clock only while visible and playing
+FAIL only active lyric rows read local clock and cache exact word timings
+PASS desktop overlay reads clock without mutating player state
+PASS metadata and notification updates coalesce without removing Bluetooth
+PASS playlist, favorites, playback and settings remain in source
+PASS large user JSON loads on IO before publishing a single ready state
+PASS daily feed follows public NetEase fallback with bounded cache and single flight
+PASS home recommendation uses the swipeable vinyl cover carousel
+PASS full player artwork shares one measured moving cover with the mini player
+PASS fixed brand launch keeps measured flight and the startup fallback
+FAIL settings choice rows use Glasmio cascading menus
+FAIL drag seeks only on commit, with cancellation clearing preview
+PASS artwork single-flight and budget tracking keep cache work off the UI lock
+PASS navigation animation does not read fractional progress in root composition
+Traceback (most recent call last):
+  File "/tmp/nlmusic_amoautrb/nl/tests/check_performance_refactor.py", line 123, in <module>
+    assert all(checks.values()), 'Performance source invariant failed'
+           ~~~^^^^^^^^^^^^^^^^^
+AssertionError: Performance source invariant failed
+
+===== MODIFIED SOURCE: python3 -S tests/check_dual_ui_search_and_service.py | exit=1 =====
+PASS COUI card border drawn after native motion and uses COUI shape
+PASS outer button and segment borders removed
+PASS COUI compatibility fallback disables squircle shaders
+PASS captured page and search results cannot sample their own layer
+PASS segment controls use safe indices, stable option sets and native nonshader springs
+PASS mini player samples the navigation source with the same blur and 28dp radius
+PASS COUI playback glyphs do not use message forward or back
+PASS iOS empty search is rendered and nav hit target stays above mini player
+PASS lyrics reset changes exactly the requested four settings
+PASS song artwork resolves for visible rows and supports Migu resource fallback
+FAIL service measurement returns real elapsed ms, not a placeholder
+FAIL manual refresh and settings change are scoped to current measurement
+Traceback (most recent call last):
+  File "/tmp/nlmusic_amoautrb/nl/tests/check_dual_ui_search_and_service.py", line 30, in <module>
+    assert all(checks.values()), "Dual UI/search/service source checks failed"
+           ~~~^^^^^^^^^^^^^^^^^
+AssertionError: Dual UI/search/service source checks failed
+
+===== MODIFIED SOURCE: python3 -S tests/check_coloros_style.py | exit=1 =====
+Traceback (most recent call last):
+  File "/tmp/nlmusic_amoautrb/nl/tests/check_coloros_style.py", line 16, in <module>
+    theme_group = settings[settings.index('AppPreferenceGroupTitle("主题设置")'):]
+                           ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: substring not found
+
+===== MODIFIED SOURCE: bash ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --console=plain --no-daemon | exit=1 =====
+Downloading https://services.gradle.org/distributions/gradle-9.6.0-bin.zip
+
+Exception in thread "main" java.net.UnknownHostException: services.gradle.org
+	at java.base/sun.nio.ch.NioSocketImpl.connect(NioSocketImpl.java:567)
+	at java.base/java.net.SocksSocketImpl.connect(SocksSocketImpl.java:327)
+	at java.base/java.net.Socket.connect(Socket.java:751)
+	at java.base/sun.security.ssl.SSLSocketImpl.connect(SSLSocketImpl.java:304)
+	at java.base/sun.net.NetworkClient.doConnect(NetworkClient.java:178)
+	at java.base/sun.net.www.http.HttpClient.openServer(HttpClient.java:539)
+	at java.base/sun.net.www.http.HttpClient.openServer(HttpClient.java:644)
+	at java.base/sun.net.www.protocol.https.HttpsClient.<init>(HttpsClient.java:265)
+	at java.base/sun.net.www.protocol.https.HttpsClient.New(HttpsClient.java:378)
+	at java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.getNewHttpClient(AbstractDelegateHttpsURLConnection.java:196)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.plainConnect0(HttpURLConnection.java:1260)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.plainConnect(HttpURLConnection.java:1146)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.connect(HttpURLConnection.java:1075)
+	at java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.connect(AbstractDelegateHttpsURLConnection.java:181)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream0(HttpURLConnection.java:1707)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream(HttpURLConnection.java:1632)
+	at java.base/sun.net.www.protocol.https.HttpsURLConnectionImpl.getInputStream(HttpsURLConnectionImpl.java:223)
+	at org.gradle.wrapper.Download.downloadInternal(Download.java:87)
+	at org.gradle.wrapper.Download.download(Download.java:67)
+	at org.gradle.wrapper.Install$1.call(Install.java:68)
+	at org.gradle.wrapper.Install$1.call(Install.java:48)
+	at org.gradle.wrapper.ExclusiveFileAccessManager.access(ExclusiveFileAccessManager.java:69)
+	at org.gradle.wrapper.Install.createDist(Install.java:48)
+	at org.gradle.wrapper.WrapperExecutor.execute(WrapperExecutor.java:107)
+	at org.gradle.wrapper.GradleWrapperMain.main(GradleWrapperMain.java:63)
+
+===== MODIFIED SOURCE: python3 -S tests/check_coui_kit_migration.py | exit=0 =====
+PASS 181 upstream source/resource hashes
+PASS core module pinned locally
+PASS independent Glasmio publication
+PASS native theme uses existing app scheme
+PASS native button with existing fallback
+PASS switch retains app haptic setting
+PASS slider validates finite range and retains old path
+PASS segment guards specialized cases
+PASS mini-player new progress is read-only, no conic shader
+PASS icon keeps Glasmio fallback
+PASS legacy navigation and search preserved
+PASS MPL notices retained
+PASS Android 13 and signing/R8 preserved
+PASS both SDK minors are installed in CI
+PASS required README prompt
+14 integration source checks passed; Android compilation and device rendering not tested.
+
+
+===== ORIGINAL INPUT BASELINE: python3 -S tests/check_coloros_chrome_geometry.py | exit=1 =====
+Traceback (most recent call last):
+  File "/tmp/nlmusic_amoautrb/baseline/tests/check_coloros_chrome_geometry.py", line 8, in <module>
+    assert "val reserved = (slot + gap) * shrink" in ui
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError
+
+===== ORIGINAL INPUT BASELINE: python3 -S tests/check_performance_refactor.py | exit=1 =====
+PASS only the service owns periodic global progress sampling
+PASS media service and existing transport controls remain
+PASS removed app volume feature is not coupled to progress/lyrics
+PASS statistics use a serialized IO writer and retain failed rows
+PASS statistics observation does not synchronously touch SQLite
+PASS statistics backup and restore keep atomic semantics
+PASS stats count no longer queries SQLite on main Compose
+PASS new installs render lightweight material first, existing toggle survives
+FAIL titles avoid GPU blur on compatibility material
+FAIL full-screen lyrics read the local engine clock only while visible and playing
+FAIL only active lyric rows read local clock and cache exact word timings
+PASS desktop overlay reads clock without mutating player state
+PASS metadata and notification updates coalesce without removing Bluetooth
+PASS playlist, favorites, playback and settings remain in source
+PASS large user JSON loads on IO before publishing a single ready state
+PASS daily feed follows public NetEase fallback with bounded cache and single flight
+PASS home recommendation uses the swipeable vinyl cover carousel
+PASS full player artwork shares one measured moving cover with the mini player
+PASS fixed brand launch keeps measured flight and the startup fallback
+FAIL settings choice rows use Glasmio cascading menus
+FAIL drag seeks only on commit, with cancellation clearing preview
+PASS artwork single-flight and budget tracking keep cache work off the UI lock
+PASS navigation animation does not read fractional progress in root composition
+Traceback (most recent call last):
+  File "/tmp/nlmusic_amoautrb/baseline/tests/check_performance_refactor.py", line 123, in <module>
+    assert all(checks.values()), 'Performance source invariant failed'
+           ~~~^^^^^^^^^^^^^^^^^
+AssertionError: Performance source invariant failed
+
+===== ORIGINAL INPUT BASELINE: python3 -S tests/check_dual_ui_search_and_service.py | exit=1 =====
+PASS COUI card border drawn after native motion and uses COUI shape
+PASS outer button and segment borders removed
+PASS COUI compatibility fallback disables squircle shaders
+PASS captured page and search results cannot sample their own layer
+PASS segment controls use safe indices, stable option sets and native nonshader springs
+PASS mini player samples the navigation source with the same blur and 28dp radius
+PASS COUI playback glyphs do not use message forward or back
+PASS iOS empty search is rendered and nav hit target stays above mini player
+PASS lyrics reset changes exactly the requested four settings
+PASS song artwork resolves for visible rows and supports Migu resource fallback
+FAIL service measurement returns real elapsed ms, not a placeholder
+FAIL manual refresh and settings change are scoped to current measurement
+Traceback (most recent call last):
+  File "/tmp/nlmusic_amoautrb/baseline/tests/check_dual_ui_search_and_service.py", line 30, in <module>
+    assert all(checks.values()), "Dual UI/search/service source checks failed"
+           ~~~^^^^^^^^^^^^^^^^^
+AssertionError: Dual UI/search/service source checks failed
+
+===== ORIGINAL INPUT BASELINE: python3 -S tests/check_coloros_style.py | exit=1 =====
+Traceback (most recent call last):
+  File "/tmp/nlmusic_amoautrb/baseline/tests/check_coloros_style.py", line 16, in <module>
+    theme_group = settings[settings.index('AppPreferenceGroupTitle("主题设置")'):]
+                           ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: substring not found
+
+
+===== FINAL SOURCE RECHECK: python3 -S tests/check_coui_kit_migration.py | exit=0 =====
+PASS 181 upstream source/resource hashes
+PASS core module pinned locally
+PASS independent Glasmio publication
+PASS native theme uses existing app scheme
+PASS native button with existing fallback
+PASS switch retains app haptic setting
+PASS slider validates finite range and retains old path
+PASS segment guards specialized cases
+PASS mini-player new progress is read-only, no conic shader
+PASS icon keeps Glasmio fallback
+PASS legacy navigation and search preserved
+PASS MPL notices retained
+PASS Android 13 and signing/R8 preserved
+PASS both SDK minors are installed in CI
+PASS required README prompt
+14 integration source checks passed; Android compilation and device rendering not tested.
+
+===== FINAL SOURCE RECHECK: bash tests/check_nlmusic_735_targeted.sh | exit=0 =====
+PASS update deferral counter: 3 skips, fourth blocked, corrupt bounds
+PASS system mix overlap, resampling and cleanup
+PASS source wiring: deferral persistence
+PASS source wiring: lyric offset main
+PASS source wiring: lyric offset brush
+PASS source wiring: lyric offset desktop
+PASS source wiring: predictive cancel
+PASS source wiring: recognition modes
+PASS source wiring: capture cleanup
+PASS source wiring: membership details
+PASS source wiring: sleep boundary
+PASS source wiring: artist split
+PASS source wiring: archive extension
+PASS source wiring: download verification
+PASS source wiring: timestamps
+PASS source wiring: avatar picker
+PASS source wiring: transparent controls
+PASS source wiring: scale reset
+PASS MV removal, passive brush, manifest XML, R8 and minSdk
+
+===== FINAL SOURCE RECHECK: python3 -S tests/check_github_release.py | exit=0 =====
+PASS valid_tag
+PASS valid_manual_branch
+PASS colon_uppercase_fingerprint
+PASS missing_secret
+PASS malformed_base64
+PASS missing_fingerprint
+PASS malformed_fingerprint
+PASS wrong_original_certificate
+PASS wrong_keystore_password
+PASS wrong_alias
+PASS gradle_failed
+PASS missing_r8_mapping
+PASS wrong_application_id
+PASS wrong_tag
+PASS apk_verification_failure
+PASS wrong_apk_certificate
+PASS extra_apk_signer
+17 offline release orchestration cases passed (mocked Gradle/apksigner).
+
+No Android APK, on-device UI result, actual R8 result, or frame-time measurement was produced.

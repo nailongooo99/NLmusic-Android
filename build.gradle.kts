@@ -36,7 +36,7 @@ allprojects {
 }
 
 subprojects {
-    plugins.withId("com.android.library") {
+    if (name.startsWith("glasmio-")) plugins.withId("com.android.library") {
         apply(plugin = "maven-publish")
         apply(plugin = "signing")
         val legalResources = tasks.register<PrepareLegalResources>("prepareLegalResources") {

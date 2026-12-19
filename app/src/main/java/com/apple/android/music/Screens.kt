@@ -108,6 +108,7 @@ import io.github.suqi8.coui.kmp.basic.FloatingNavigationBarDefaults
 import io.github.suqi8.coui.kmp.theme.COUIRoundCorner
 import io.github.suqi8.coui.kmp.blur.LayerBackdrop as CouiLayerBackdrop
 import io.github.suqi8.coui.kmp.basic.IntentSlider
+import com.itos.coui.progressbar.ProgressBar as KitProgressBar
 import io.github.suqi8.coui.kmp.basic.IntentSliderPlaybackState
 import io.github.suqi8.coui.kmp.basic.IntentSliderSize
 import io.github.suqi8.coui.kmp.basic.Icon as COUIIcon
@@ -2994,8 +2995,20 @@ internal fun ColorOsMiniPlayer(
 private fun ColorOsMiniProgress(player: AudioPlayer, compact: Boolean) {
     if (!compact) {
         val duration = player.duration.coerceAtLeast(0)
+        val progress = if (duration > 0) (player.position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+        if (!MusicRuntime.startupCompatibilityFallback) {
+            KitProgressBar(
+                modifier = Modifier.fillMaxWidth().height(16.dp),
+                progress = progress,
+                playing = player.playing,
+                showConicLight = false,
+                expandBackgroundOnPress = false,
+                thickness = 4.dp,
+            )
+            return
+        }
         IntentSlider(
-            value = if (duration > 0) (player.position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
+            value = progress,
             onValueChange = {}, modifier = Modifier.fillMaxWidth().height(16.dp), enabled = false,
             showThumb = false, materialBackdrop = false,
             playbackState = if (player.playing) IntentSliderPlaybackState.Playing else IntentSliderPlaybackState.Paused,

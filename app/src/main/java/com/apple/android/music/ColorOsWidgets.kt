@@ -93,6 +93,12 @@ import io.github.suqi8.coui.kmp.basic.CardDefaults
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton as COUIIconButton
 import io.github.suqi8.coui.kmp.basic.Switch
+import com.itos.coui.switch.Switch as KitSwitch
+import com.itos.coui.slider.Slider as KitSlider
+import com.itos.coui.segmentbutton.SegmentedControl as KitSegmentedControl
+import com.itos.coui.button.Button as KitButton
+import com.itos.coui.button.CouiButtonColors
+import com.itos.coui.button.CouiButtonStyle
 import io.github.suqi8.coui.kmp.basic.TextField as COUITextField
 import io.github.suqi8.coui.kmp.basic.TextFieldMode
 import io.github.suqi8.coui.kmp.basic.TextFieldDefaults
@@ -185,6 +191,32 @@ internal fun AppButton(
         null -> 44.dp
     }
     val foreground = if (enabled) colors.contentColor else colors.disabledContentColor
+    if (!MusicRuntime.startupCompatibilityFallback && !MusicRuntime.couiCompatibilityFallback && !DebugRender.disableMaterial) {
+        // The new native button handles touch motion without recording a page backdrop.
+        KitButton(
+            modifier = modifier.heightIn(min = minHeight),
+            onClick = tapClick,
+            enabled = enabled,
+            style = when {
+                transparent -> CouiButtonStyle.Transparent
+                primary && brushColors == null && !destructive -> CouiButtonStyle.Primary
+                else -> CouiButtonStyle.Secondary
+            },
+            colors = CouiButtonColors(
+                surface = colors.color,
+                content = colors.contentColor,
+                disabledSurface = colors.disabledColor,
+                disabledContent = colors.disabledContentColor,
+            ),
+        ) {
+            CompositionLocalProvider(LocalContentColor provides foreground) {
+                ProvideTextStyle(COUITheme.textStyles.buttonL.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)) {
+                    content()
+                }
+            }
+        }
+        return
+    }
     COUIButton(
         onClick = tapClick,
         enabled = enabled,
@@ -650,7 +682,18 @@ internal fun AppSwitchPreference(
         modifier = rowModifier,
         insideMargin = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         startAction = icon,
-        endActions = { Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = isEnabled) },
+        endActions = {
+            if (MusicRuntime.startupCompatibilityFallback) {
+                Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = isEnabled)
+            } else {
+                KitSwitch(
+                    checked = checked,
+                    onCheckedChange = onCheckedChange,
+                    enabled = isEnabled,
+                    hapticFeedbackEnabled = LocalTapHaptics.current,
+                )
+            }
+        },
         onClick = { if (isEnabled) { feedback(); onCheckedChange(!checked) } },
         role = Role.Switch,
         enabled = isEnabled,
@@ -844,6 +887,24 @@ private fun <T> NativeAppSegmentedControl(
     if (items.isEmpty()) return
     val selectedIndex = items.indexOfFirst { it.first == selected }.coerceAtLeast(0)
     val playbackColors = LocalPlaybackSegmentColors.current
+    // Keep specialized per-selection text colors, external motion and custom slots on
+    // the existing path; the new native API has a single label color and fixed heights.
+    if (!MusicRuntime.startupCompatibilityFallback && !MusicRuntime.couiCompatibilityFallback && !DebugRender.disableMaterial &&
+        playbackColors == null &&
+        positionAnimation == null && itemContent == null && (height == 32.dp || height == 40.dp)) {
+        val labels = remember(items) { items.map { it.second } }
+        KitSegmentedControl(
+            modifier = modifier,
+            labels = labels,
+            selectedIndex = selectedIndex,
+            onSelected = { index -> items.getOrNull(index)?.first?.let(select) },
+            enabled = enabled,
+            small = height == 32.dp,
+            commitOnRelease = deferSelection,
+            textStyle = COUITheme.textStyles.buttonM,
+        )
+        return
+    }
     // COUI's native non-shader segment retains the indicator/drag springs. Keep its
     // state scoped to the actual set of options, e.g. when a playlist platform changes.
     // Do not request intrinsic responsive sizing or a sampled shader in a LazyColumn.
@@ -880,6 +941,20 @@ internal fun AppSlider(
     if (!LocalColorOsFluidStyle.current) {
         GlasmioSlider(value, onValueChange, modifier, valueRange, enabled, backdrop,
             onValueChangeFinished, onValueChangeCancelled)
+    } else if (!MusicRuntime.startupCompatibilityFallback && !MusicRuntime.couiCompatibilityFallback &&
+        !DebugRender.disableMaterial && onValueChangeCancelled == null &&
+        value.isFinite() && valueRange.start.isFinite() && valueRange.endInclusive.isFinite() &&
+        valueRange.endInclusive >= valueRange.start &&
+        (valueRange.endInclusive - valueRange.start).isFinite()) {
+        KitSlider(
+            value = value.coerceIn(valueRange),
+            onValueChange = onValueChange,
+            modifier = modifier,
+            valueRange = valueRange,
+            enabled = enabled,
+            hapticEnabled = LocalTapHaptics.current,
+            onValueChangeFinished = onValueChangeFinished ?: {},
+        )
     } else {
         COUISlider(value = value, onValueChange = onValueChange, modifier = modifier,
             valueRange = valueRange, enabled = enabled, onValueChangeFinished = onValueChangeFinished,

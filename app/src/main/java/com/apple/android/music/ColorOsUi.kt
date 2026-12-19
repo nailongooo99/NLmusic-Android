@@ -156,6 +156,9 @@ import io.github.suqi8.coui.kmp.icon.extended.Playlist
 import io.github.suqi8.coui.kmp.icon.extended.Settings
 import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import com.itos.coui.theme.CouiTheme as KitTheme
+import com.itos.coui.theme.CouiColorScheme
+import com.itos.coui.effect.LocalCouiContourGlowEnabled
 import io.github.suqi8.coui.kmp.theme.COUIRoundCorner
 import io.github.suqi8.coui.kmp.squircle.SquircleShape
 import io.github.suqi8.coui.kmp.squircle.isSquircleEnabled
@@ -213,6 +216,7 @@ internal fun ColorOsFluidTheme(preferences: Preferences, blurEnabled: Boolean, c
             LocalBlurBackdrop provides inertBackdrop,
             LocalCOUIMaterialEffectEnabled provides blurEnabled,
             LocalCouiBlurEnabled provides blurEnabled,
+            LocalCouiContourGlowEnabled provides blurEnabled,
             LocalSquircleEnabled provides !MusicRuntime.startupCompatibilityFallback,
         ) {
             // Material3 Text is used by shared business screens; bridge only its text and
@@ -227,7 +231,24 @@ internal fun ColorOsFluidTheme(preferences: Preferences, blurEnabled: Boolean, c
                 outline = colors.divider, error = colors.error,
             )) {
                 CompositionLocalProvider(LocalContentColor provides colors.labelPrimary) {
-                    ProvideTextStyle(COUITheme.textStyles.bodyXL, content = content)
+                    KitTheme(
+                        darkTheme = colors.isDark,
+                        colorScheme = remember(colors) {
+                            CouiColorScheme(
+                                accent = colors.primary,
+                                onAccent = colors.onPrimary,
+                                surface = colors.card,
+                                container = colors.cardBackground,
+                                onSurface = colors.labelPrimary,
+                                onSurfaceVariant = colors.labelSecondary,
+                                outlineVariant = colors.divider,
+                                background = colors.backgroundWithCard,
+                                card = colors.card,
+                            )
+                        },
+                    ) {
+                        ProvideTextStyle(COUITheme.textStyles.bodyXL, content = content)
+                    }
                 }
             }
         }
