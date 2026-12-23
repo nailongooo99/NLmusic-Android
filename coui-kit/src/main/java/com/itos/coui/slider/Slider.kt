@@ -68,6 +68,9 @@ fun Slider(
     enabled: Boolean = true,
     hapticEnabled: Boolean = true,
     onValueChangeFinished: () -> Unit = {},
+    onValueChangeCancelled: (() -> Unit)? = null,
+    directManipulation: Boolean = false,
+    spotlightEnabled: Boolean = true,
 ) {
     val resolvedColors = colors ?: CouiSliderDefaults.colors(CouiTheme.colorSchemeFor(dark).controlAccent, dark, enabled)
     require(steps >= 0 && steps < Int.MAX_VALUE)
@@ -82,18 +85,24 @@ fun Slider(
     val onChange by rememberUpdatedState(onValueChange)
     val onFinished by rememberUpdatedState(onValueChangeFinished)
     val hapticOn by rememberUpdatedState(hapticEnabled)
-    val motion = remember(valueRange, steps, showTickMarks, density, view) {
-        CouiSliderMotion(valueRange, steps, showTickMarks, density, value, { onChange(it) }, { onFinished() }) { code, section ->
-            if (hapticOn) performSliderHaptic(view, code, section)
+    val onCancelled by rememberUpdatedState(onValueChangeCancelled)
+    val motion = remember(valueRange, steps, showTickMarks, density, view, directManipulation) {
+        var lastHaptic = 0L
+        CouiSliderMotion(valueRange, steps, showTickMarks, density, value, { onChange(it) }, { onFinished() }, directManipulation) { code, section ->
+            val now = android.os.SystemClock.uptimeMillis()
+            if (hapticOn && (!directManipulation || code == 306 || now - lastHaptic >= 45L)) {
+                lastHaptic = now
+                performSliderHaptic(view, code, section)
+            }
         }
     }
     val touch = remember(scope, density) { CouiTouchMotion(scope, density, deformationEnabled = false) }
     val renderer = remember(density, shape, layoutDirection) { CouiSliderRenderer(density, shape, layoutDirection) }
-    val (spotlightInput, drawSpotlight) = rememberCouiSpotlight(
+    val (spotlightInput, drawSpotlight) = if (spotlightEnabled) rememberCouiSpotlight(
         interactive = interactive,
         preset = SpotlightPreset.OpaqueMedium1,
         dark = dark,
-    )
+    ) else Modifier to null
     SideEffect {
         motion.syncValue(value)
         if (!interactive) {
@@ -155,11 +164,11 @@ fun Slider(
                     var dragging = false
                     var completed = false
                     fun fingerX(x: Float): Float {
-                        val local = x - pointerOffset - touch.translationX.value - 14f * density
+                        val local = x - pointerOffset - (if (directManipulation) 0f else touch.translationX.value) - 14f * density
                         return if (rtl) motion.length - local else local
                     }
                     try {
-                        tracker.addChange(downTime, down)
+                        if (!directManipulation) tracker.addChange(downTime, down)
                         motion.press(fingerX(down.position.x))
                         touch.begin(down.position, size)
                         while (true) {
@@ -173,7 +182,7 @@ fun Slider(
                                 touch.switchPointer(tracked.position, next.position)
                                 active = next.id
                                 tracker.clear()
-                                tracker.addChange(downTime, next)
+                                if (!directManipulation) tracker.addChange(downTime, next)
                                 continue
                             }
                             if (tracked.isConsumed) break
@@ -191,11 +200,13 @@ fun Slider(
                                 completed = true
                                 break
                             }
-                            tracker.addChange(downTime, tracked)
-                            tracker.computeCurrentVelocity(1000, 8000f)
+                            if (!directManipulation) {
+                                tracker.addChange(downTime, tracked)
+                                tracker.computeCurrentVelocity(1000, 8000f)
+                            }
                             val delta = tracked.position - origin
                             if (!dragging && abs(delta.y) > viewConfiguration.touchSlop && abs(delta.y) > abs(delta.x)) break
-                            if (abs(delta.x) >= 5f) touch.move(Offset(tracked.position.x, down.position.y))
+                            if (!directManipulation && abs(delta.x) >= 5f) touch.move(Offset(tracked.position.x, down.position.y))
                             if (dragging || abs(delta.x) > viewConfiguration.touchSlop) {
                                 dragging = true
                                 motion.drag(fingerX(tracked.position.x), tracker.xVelocity * if (rtl) -1f else 1f)
@@ -207,6 +218,7 @@ fun Slider(
                         if (!completed) {
                             motion.cancelGesture()
                             touch.release(Offset.Zero)
+                            if (directManipulation && dragging) (onCancelled ?: onFinished).invoke()
                         }
                     }
                 }

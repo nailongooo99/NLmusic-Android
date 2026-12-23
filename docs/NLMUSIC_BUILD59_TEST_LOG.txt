@@ -1,0 +1,535 @@
+Build59 actual verification — executed locally, no Android build or APK.
+JDK 21 runtime with compiler module (java -m jdk.compiler/com.sun.tools.javac.Main); temporary directory redirected to workspace.
+Build workflow pre-SDK offline steps: 21/21 passed.
+
+=== COUI-Kit source integrity and migration checks | EXIT 0 ===
+PASS 181 source/resource hashes (4 archived Nav3, 2 pinned NLmusic slider fixes)
+PASS Navigation3 isolation, original Glasmio provider and direct Activity dependency
+PASS core module pinned locally
+PASS independent Glasmio publication
+PASS native theme uses existing app scheme
+PASS native button with existing fallback
+PASS switch retains app haptic setting
+PASS slider uses fixed direct Canvas path, including safe compatibility mode
+PASS segment guards specialized cases
+PASS mini-player new progress is read-only, no conic shader
+PASS icon keeps Glasmio fallback
+PASS legacy navigation and search preserved
+PASS MPL notices retained
+PASS Android 13 and signing/R8 preserved
+PASS both SDK minors are installed in CI
+PASS required README prompt
+14 integration source checks passed; Android compilation and device rendering not tested.
+
+=== NLmusic 7.3.5 targeted regression tests | EXIT 0 ===
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+PASS update deferral counter: 3 skips, fourth blocked, corrupt bounds
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+PASS system mix overlap, resampling and cleanup
+PASS source wiring: deferral persistence
+PASS source wiring: lyric offset main
+PASS source wiring: lyric offset brush
+PASS source wiring: lyric offset desktop
+PASS source wiring: predictive cancel
+PASS source wiring: recognition modes
+PASS source wiring: capture cleanup
+PASS source wiring: membership details
+PASS source wiring: sleep boundary
+PASS source wiring: artist split
+PASS source wiring: archive extension
+PASS source wiring: download verification
+PASS source wiring: timestamps
+PASS source wiring: avatar picker
+PASS source wiring: transparent controls
+PASS source wiring: scale reset
+PASS MV removal, passive brush, manifest XML, R8 and minSdk
+
+=== NLmusic 7.3.5 independent 17-item source regression | EXIT 0 ===
+PASS normalized background slider
+PASS shared row playback/download state
+PASS natural lyric offset
+PASS favorite preserves recent
+PASS search playlist append
+PASS removed account-bound Kugou resolver; public Current remains
+PASS removed Current login and listening report service
+PASS download deletion exact uri
+PASS selectable concept player
+PASS compact settings
+PASS favorite sorting
+PASS sort details and unknown handling
+PASS transparent list surfaces
+PASS top account notice
+PASS predictive back cancel/commit
+PASS smart transition defaults
+PASS voluntary support and requested URL
+PASS 17 source integration checks (not Android runtime tests)
+
+=== NLmusic Build59 download, account, slider and predictive-back regressions | EXIT 0 ===
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+PASS different quality copy never inherits selection
+PASS identity is scoped to the actual song
+PASS exact copy equality
+PASS refresh preserves only visible exact copies
+PASS select all
+PASS clear all
+PASS empty list
+PASS protect even paused current copy
+PASS different quality copy remains deletable
+PASS no current track
+PASS batch action only for downloads, not ListenSave
+PASS selection retained by exact committed copy
+PASS batch confirmation uses only selected visible snapshot
+PASS exact URI and identity guard
+PASS single invalidation per batch + concurrent replacement preserved
+PASS skip active file on main looper, continue after failure
+PASS batch selection exits before navigating
+PASS no Current account, authenticated connector or reporting in runtime
+PASS public Current services and LX fallback remain
+PASS retired private vault only
+PASS ColorOS direct motion ignores echoes while pressed, snaps to finger
+PASS ColorOS releases without fling, has compatibility path
+PASS COUI stationary coordinates, cancellation and throttled haptics
+PASS Glasmio single recognizer, vertical scroll and 48dp touch target
+PASS background blur preview debounces; persistence on release
+PASS platform API34 progress with Android13 completion fallback
+PASS predictive completion guarded and cancel restores
+PASS page preview seeks actual parent; cancel rewinds
+PASS search uses actual morph and IME gate
+PASS player and dialogs retain back precedence
+PASS Android manifest opt-in present
+PASS package/API33 & R8 Full preserved
+PASS 22 Build59 source integration checks (not Android execution)
+
+=== LX JavaScript bridge regression tests | EXIT 0 ===
+PASS LX standard status-free init, song/quality mapping, signed HTTP+HTTPS URLs, POST callback and binary response
+PASS LX raw script, new script instance, callback this, cancel/duplicate response, HTTP status, syntax/rejection, oversized request fixtures
+PASS normalized URL forms, signed query, invalid protocol, abort and stale callback
+PASS AndroidManifest.xml parses and permits LX HTTP media
+PASS LX standard inited event accepted without status field
+PASS LX sources validated by advertised action and quality
+PASS actual HTTP(S) music URL is not rewritten
+PASS private/local music hosts rejected
+PASS configured user/cloud group order
+PASS cloud Markdown links and cached plain JS URLs both parsed
+PASS HTTPS-only source JS downloads
+PASS HTTP source API GET/POST form and multipart supported
+PASS binary source HTTP response round-trips as bytes
+PASS source callback response includes url, source, and type
+PASS failed expired URL is not reused
+PASS cloud refresh bounded to one retry
+PASS same-URL cloud update invalidates script cache and WebView
+PASS foreground playback does not wait for the interaction gate
+PASS source failures are surfaced after initialization
+PASS outer budget uses shared resolution policy
+PASS cross-platform alternatives require song/artist/duration match
+PASS NetEase 128/320/FLAC quality maps to actual request levels
+PASS Media3 accepts HTTP(S) and evicts invalid cache
+PASS Kotlin error diagnostics support HTTP status
+PASS original readme prompt untouched
+PASS 22 offline LX playback pipeline checks; live licensed source still required.
+PASS mine platform persisted
+PASS brush source/platform persisted; one artwork style
+PASS brush active-track identity and bounded feed memory
+PASS brush lyric stage reused
+PASS full-window stage and measured rail
+PASS stage honors explicit text palette
+PASS fixed save header
+PASS bounded feed pagination
+PASS no public substitution for authenticated recommendation
+PASS home preference mode routed
+PASS welfare current session and explicit eligibility
+PASS cache URL bytes isolated
+PASS private media and playlists not cached
+PASS merge history without double-counting ranks
+PASS wall preview/export share tile generator
+PASS multiple qualities use one source traversal
+PASS new COUI glyphs are not generic info
+PASS minimum SDK/R8 preserved
+18 targeted source-level assertions passed.
+PASS exact nested R8 bridge
+PASS bounded continuous worker dispatch
+PASS per-quality timeout not outer cancellation
+PASS cold script download cancellable
+PASS foreground cancels speculative lookup
+PASS bounded optional log
+PASS snapshot and disk write outside Compose
+PASS independent process log files
+PASS privacy rules present
+PASS TXT export with SAF
+PASS lazy log display
+PASS large scrollable banners for both UI styles
+PASS existing release guarantees
+PASS 13 source-level runtime diagnostics assertions (not an Android compile).
+PASS safe COUI default matches model, persistence and JVM test
+PASS per-source budget covers initialization and URL
+PASS cold group budget includes actual 1s script preparation grace
+PASS outer budgets allow both groups
+PASS downloaded before complete cache
+PASS cache marked offline-only
+PASS shared source resolution
+PASS network policy uses current capabilities
+PASS independent desired quality fields
+PASS bounded inspection
+PASS unknown actual quality remains possible
+PASS provider authorization retained
+PASS startup renderer repair marker
+PASS source enable state retained
+PASS source inspector present
+PASS 15 source-level refactor assertions; Android compilation and live playback are still required.
+PASS landscape controls initially visible and wakeable
+PASS source preload and reusable completed result
+PASS display settings under theme
+PASS always-on cover without redundant toggle
+PASS watermark attach and remove
+PASS real debug network metrics and optical parameters
+PASS hidden version entry no disclosure
+PASS separate traffic groups and proportional bars
+PASS local background and default 30 percent
+PASS palette swatches
+PASS AMLL renderer
+PASS typed search and directory navigation
+PASS recent search removal and landing recommendations
+PASS quality test bounded reads and backoff
+PASS alphabet index only in sorted mode
+PASS persist reorder only on save
+PASS independent CD shelf preview lifecycle
+PASS startup autoplay opt-in
+PASS release config retained
+PASS 19 Release31 source wiring checks; Android compile and device tests still required.
+PASS: Actions14 candidate source wiring checks (not Android compilation)
+[afp] input samples n= 24000
+[afp] begin fingerprinting
+[afp] input samples n= 24000
+[afp] begin fingerprinting
+PASS reference WASM generates a deterministic fingerprint from 3 seconds of synthesized 8 kHz PCM
+PASS mic permission and UI
+PASS both recognition routes
+PASS local audio bounded decode
+PASS Kugou QR and encrypted account storage
+PASS four postures and hardware source
+PASS fold player components
+PASS runtime-only debugging and measured frames
+PASS render gates
+PASS real PCM bridge
+PASS account-scoped prediction
+PASS authorized VIP route and ten minute cooldown
+PASS route telemetry
+PASS pinned asset 3d_output2.vpf
+PASS pinned asset 3d_spatial_lower.vpf
+PASS pinned asset libCore_MNN_JNI.so
+PASS pinned asset libMNN.so
+PASS pinned asset libMNN_Express.so
+PASS pinned asset libSAudio.so
+PASS pinned asset libc++_shared.so
+PASS pinned asset libeffect0.so
+PASS pinned asset libneaudioeffects.so
+PASS pinned asset libviper4android.so
+PASS pinned asset libvipercreativecore.so
+PASS pinned asset smartae.ncae
+PASS pinned asset viper_blackdiamond.irs
+PASS pinned asset viper_blackdiamond_headset.irs
+PASS source wiring + 14 pinned assets; not an Android compile or device run
+
+=== Bilibili and adaptive audio integration checks | EXIT 0 ===
+PASS: Bilibili/adaptive-audio source wiring, provider isolation and R8 release invariants
+
+=== Release39 audio representation, health and integration policies | EXIT 0 ===
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+PASS AAC high is not mislabeled 320k
+PASS FLAC representation
+PASS Dolby representation
+PASS no unrequested Dolby
+PASS strict requested quality
+PASS supported fallback
+PASS FLAC quality order
+PASS three failures trigger cooldown
+PASS cooldown expires
+PASS health declines after failures
+PASS success clears cooldown
+PASS success restores positive score
+PASS Bilibili extended DASH
+PASS Bilibili archive dedicated audio
+PASS Bilibili actual chart images
+PASS Encrypted multi-account
+PASS Official hosted password authorization
+PASS Unified account refresh and playlist search
+PASS Account recheck and retry
+PASS Health routing
+PASS Secondary playlist sorting
+PASS Offline complete cache only
+PASS Existing liquid navigation morph
+PASS MV removal
+
+=== Release37 account, player and library integration checks | EXIT 0 ===
+PASS Bilibili account entry and verified local storage
+PASS Qishui authorized grant tier selection
+PASS Search lyric neighbors
+PASS MV feature removed; audio paths retained
+PASS Toolbar refresh and channel-separated seven-day chart
+PASS Long press quick actions
+PASS Account avatar preference
+PASS Draggable alphabet index
+PASS Audio effects shortcut in both players
+PASS Five minute foreground policy visibility
+PASS Audition section after favorites
+PASS Seven-platform coverage remains explicit
+PASS Release37 requested source wiring.
+
+=== NLmusic live material and fold pane policy tests | EXIT 0 ===
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+PASS gesture-independent material, book/tabletop pane geometry, clipped hinge
+
+=== NLmusic original effects, icon and performance regression tests | EXIT 0 ===
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+PASS membership expiry, monotonic deadline, account/song/generation binding, hash/size/host validation, 120/144Hz budgets
+PASS actual bundled smart resource contains 18 song-category objects and default 0
+PASS smart preset selects a single verified resource category
+PASS song/account/generation binding and periodic verification wired
+PASS actual playback and preloaded PCM use track-bound smart presets
+PASS official entitlement/catalog/component-resolution routes wired
+PASS bounded resource cache, digest validation, cookie isolation and redirect checks
+PASS existing DTS/Plus/CreativeCore choices use on-demand official assets
+PASS all 36 literal AppIcon names mapped in ColorOS
+PASS all 12 app-used SF enum symbols mapped in ColorOS
+PASS Glasmio exact fallback for distinct new roles
+PASS no generic Info substitution for unknown roles and queue is distinct
+PASS indexed collection membership, bounded row-cover lookup and nonrecursive list buttons
+PASS primary glass visibility and independent COUI blur gate retained
+PASS actual deadline and phase instrumentation wired
+PASS no stale app-volume references: 
+PASS internal playback and crossfade gain retained
+PASS Actions17 source/data checks (not Android compilation or real-device measurements)
+
+=== NLmusic global backup version and recovery regression tests | EXIT 0 ===
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+PASS SHA-256 known vector
+PASS strict immutable version naming
+PASS version metadata roundtrip
+PASS intact snapshot validates
+PASS partial snapshot rejected
+PASS corrupted snapshot rejected
+PASS unrelated paths not treated as backups
+PASS pruning never removes newest, foreign or arbitrary documents
+PASS retain twelve recent plus six older representative days
+PASS seven distinct daily representatives retained
+PASS reinstall with old versions requires explicit decision
+PASS empty or approved folder can sync
+PASS library changes are due after two seconds
+PASS rapid edits coalesced
+PASS statistics use thirty-second interval
+PASS unapproved history blocks automatic writes
+PASS unchanged library does not generate versions
+PASS interrupted restore only permits explicit replay
+PASS simulated interrupted new write leaves previous file recoverable
+19 Actions20 backup policy checks passed.
+PASS explicit backup intent, scoped MediaStore or granted custom directory
+PASS backup switch JVM setter does not clash with explicit API
+PASS no all-files access permission
+PASS library prefs and both databases tracked
+PASS new file verified before pruning
+PASS reinstall gate and pending journal protect previous versions
+PASS private checkpoint and explicit rollback
+PASS main snapshots, IO serialization, full statistics
+PASS UI native components and lifecycle
+PASS brush seek and navigation retained
+PASS R8 full release
+
+=== Actions22 playback, login crypto and targeted source checks | EXIT 0 ===
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+PASS 20480 contrast cases and 5 synthetic KuGou crypto checks
+PASS per-record search deletion
+PASS mode-specific lyric settings persistence
+PASS contrast roles and pink favorite
+PASS glass dispersion preference
+PASS player comments UI removed
+PASS landscape mode and restore
+PASS downloaded library and index
+PASS real UID sampling
+PASS early preload
+PASS linear queue extension and exit reports
+PASS startup cloud refresh and timestamp
+PASS search pending play
+PASS matching corners
+PASS IME material guard
+PASS backup grant
+PASS login modes
+PASS full R8
+17 targeted wiring assertions (not Android runtime tests)
+
+=== Actions24 account, playback and UI policy regression checks | EXIT 0 ===
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+PASS 12 executable two-song preload budget and freshness assertions
+PASS desktop lock default
+PASS single migration marker
+PASS shared daily platform
+PASS same actual card shape
+PASS independent account slots
+PASS encrypted rollback and persistence
+PASS account switch invalidation
+PASS login methods inside dialog
+PASS brush second candidate
+PASS brush original labels removed
+PASS direct speed download and favorite
+PASS landscape restore and sleep
+PASS queue contrast palette
+PASS scroll material deferral
+PASS optics switch controls effective enablement
+PASS search promotion handoff
+PASS R8 Full retained
+PASS 17 integration wiring checks (not Android runtime tests)
+
+=== Actions25 recovery, download confirmation and list snapshot regression checks | EXIT 0 ===
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+PASS 266 executable COUI retry, interruption and safety-gate assertions
+PASS remember progress default off (constructor and saved-preference default)
+PASS explicit setting honored at first play
+PASS QR text updated
+PASS warning red in both themes
+PASS landscape shares artwork layout and one favorite per pane
+PASS direct speed/download and retained source/sleep/desktop
+PASS landscape transport and return retained
+PASS single download confirmation host
+PASS confirmation consumes request before enqueue
+PASS single batch and retry confirmation
+PASS durable COUI guard before enabling
+PASS five-second foreground retry / circuit breaker
+PASS preference not overridden in compatibility mode
+PASS same immutable recent/favorite snapshots for keys and rows
+PASS atomic recent publication
+PASS coverflow stale index guarded
+PASS lyrics active index guarded
+PASS R8 Full kept
+PASS 18 Actions25 integration checks (source assertions, not Android runtime tests)
+
+=== Unified immersive player interaction and integration tests | EXIT 0 ===
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+PASS 27 executable immersive layout / gesture / seek assertions
+PASS all adjustable immersive settings have defaults, read/write, and UI
+PASS cover always enabled, old stored preference ignored
+PASS no obsolete cover / seek / comment UI path
+PASS all windows use same cover
+PASS brush cover and full lyrics use same renderer and real track
+PASS return to cover, pure lyrics, and back navigation
+PASS full window stage and tabletop clock preserved
+PASS artwork mask isolated, no stretch, bounded cache
+PASS real direct speed and download, no duplicate more entries
+PASS removed player share and comments
+PASS transparent accessible controls and both icon languages
+PASS lyric chrome and seek adapt to background
+PASS real lyric clock and safe current lines
+PASS guarded source-bound seek and vertical gesture handoff
+PASS one import entry and native SAF choices
+PASS passive brush browsing / feed / navigation
+PASS no new player or clock
+PASS package/min SDK/R8 retained
+PASS 18 source integration checks (not Android compilation)
+
+=== Offline release orchestration regression tests | EXIT 0 ===
+PASS valid_tag
+PASS valid_manual_branch
+PASS colon_uppercase_fingerprint
+PASS missing_secret
+PASS malformed_base64
+PASS missing_fingerprint
+PASS malformed_fingerprint
+PASS wrong_original_certificate
+PASS wrong_keystore_password
+PASS wrong_alias
+PASS gradle_failed
+PASS missing_r8_mapping
+PASS wrong_application_id
+PASS wrong_tag
+PASS apk_verification_failure
+PASS wrong_apk_certificate
+PASS extra_apk_signer
+17 offline release orchestration cases passed (mocked Gradle/apksigner).
+
+=== NLmusic playback and QR trace regression tests | EXIT 0 ===
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+PASS QishuiPlaybackClock: audible duration, pause, resume, count once, 15-second cadence, new session
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+PASS: 48 Qishui diagnostic assertions
+
+=== NLmusic signer policy regression tests | EXIT 0 ===
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+PASS 19 signer policy assertions (no network or real credentials)
+
+=== NLmusic authorized Soda SDK regression tests | EXIT 0 ===
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+PASS 34 SDK session/origin/device assertions
+PASS 6 exact SDK asset hashes, all JS/HTML script syntax checks, 5 mocked challenge cases
+
+=== Release32 daily traffic, lyric search, shelf and cover policies | EXIT 0 ===
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+Release32 production Java policy: 28 checks passed.
+Release32 source integration checks passed (not Android runtime tests).
+
+=== Release33 weekly traffic, NetEase account features and landscape edge layout | EXIT 0 ===
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/e9c6dae3163b/NLmusic/../verification/tmp
+PASS 380 calendar and cloud-pagination assertions
+PASS weekly range and fixed independent trend
+PASS bar default and no paging
+PASS four real sign paths
+PASS real task progress endpoints
+PASS account-scoped opt-in and foreground retry backoff
+PASS authenticated transport and account recheck
+PASS cloud private paging and count
+PASS task and cloud navigation with back route
+PASS new pages use existing Glasmio COUI wrapper components
+PASS landscape edge bands before half-screen fallback
+PASS build configuration retained
+
+=== REAL Gradle wrapper final build attempt | EXIT 1 ===
+Downloading https://services.gradle.org/distributions/gradle-9.6.0-bin.zip
+
+Exception in thread "main" java.net.SocketException: Network is unreachable
+	at java.base/sun.nio.ch.Net.connect0(Native Method)
+	at java.base/sun.nio.ch.Net.connect(Net.java:601)
+	at java.base/sun.nio.ch.Net.connect(Net.java:590)
+	at java.base/sun.nio.ch.NioSocketImpl.connect(NioSocketImpl.java:583)
+	at java.base/java.net.Socket.connect(Socket.java:751)
+	at java.base/sun.net.NetworkClient.doConnect(NetworkClient.java:178)
+	at java.base/sun.net.www.http.HttpClient.openServer(HttpClient.java:539)
+	at java.base/sun.net.www.http.HttpClient$1.run(HttpClient.java:598)
+	at java.base/sun.net.www.http.HttpClient$1.run(HttpClient.java:596)
+	at java.base/java.security.AccessController.doPrivileged(AccessController.java:571)
+	at java.base/sun.net.www.http.HttpClient.privilegedOpenServer(HttpClient.java:595)
+	at java.base/sun.net.www.http.HttpClient.openServer(HttpClient.java:639)
+	at java.base/sun.net.www.protocol.https.HttpsClient.<init>(HttpsClient.java:265)
+	at java.base/sun.net.www.protocol.https.HttpsClient.New(HttpsClient.java:378)
+	at java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.getNewHttpClient(AbstractDelegateHttpsURLConnection.java:205)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.plainConnect0(HttpURLConnection.java:1281)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.plainConnect(HttpURLConnection.java:1146)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.connect(HttpURLConnection.java:1075)
+	at java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.connect(AbstractDelegateHttpsURLConnection.java:181)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream0(HttpURLConnection.java:1707)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream(HttpURLConnection.java:1632)
+	at java.base/sun.net.www.protocol.https.HttpsURLConnectionImpl.getInputStream(HttpsURLConnectionImpl.java:223)
+	at org.gradle.wrapper.Download.downloadInternal(Download.java:87)
+	at org.gradle.wrapper.Download.download(Download.java:67)
+	at org.gradle.wrapper.Install$1.call(Install.java:68)
+	at org.gradle.wrapper.Install$1.call(Install.java:48)
+	at org.gradle.wrapper.ExclusiveFileAccessManager.access(ExclusiveFileAccessManager.java:69)
+	at org.gradle.wrapper.Install.createDist(Install.java:48)
+	at org.gradle.wrapper.WrapperExecutor.execute(WrapperExecutor.java:107)
+	at org.gradle.wrapper.GradleWrapperMain.main(GradleWrapperMain.java:63)
+
+=== Additional legacy check_page_loading.py ===
+Both original Build58 ZIP and modified Build59 produced the same five FAIL assertions: cached content/skeleton, routes/depths, requested build metadata, visible material/scroll gate, 3.4 runtime metadata. Baseline also failed; not part of current build.yml. No unrelated changes were made to make this legacy script pass.
+
+Android SDK, APK, R8, actual platform touch gestures, and OEM tests: NOT EXECUTED.

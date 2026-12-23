@@ -8,7 +8,7 @@ checks = {
     "lyric offset main": ("FullPlayer.kt", ["user.lyricOffset(song, player.queueOriginTrack)", "shiftedLyrics(raw, offset)"]),
     "lyric offset brush": ("BrushLyrics.kt", ["user.lyricOffset", "shiftedLyrics(raw, offset)"]),
     "lyric offset desktop": ("DesktopLyricsOverlay.kt", ["rawPosition.toLong() - offset"]),
-    "predictive cancel": ("NLBackHandler.kt", ["PredictiveBackHandler", "events.collect", "finally { progress.value(0f) }"]),
+    "predictive cancel": ("NLBackHandler.kt", ["PredictiveBackHandler", "events.collect", "gestureEnd?.invoke(committed)", "Animatable(last).animateTo(0f"]),
     "recognition modes": ("SongRecognition.kt", ['selectMode("mix")', 'selectMode("projection")', 'selectMode("desktop")']),
     "capture cleanup": ("RecognitionCaptureService.kt", ["registerCallback", "releaseProjection()", "recorder.release()", "stopForeground"]),
     "membership details": ("NeteaseAccountSession.kt", ["redplus", "associator", "membershipExpiresAt"]),

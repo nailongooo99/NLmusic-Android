@@ -577,6 +577,7 @@ internal fun ArtistScreen(
     seed: MusicTrack, ref: ArtistReference, user: UserData,
     state: LazyListState, padding: PaddingValues, collapse: () -> Float,
     player: AudioPlayer, onSong: (MusicTrack) -> Unit, onAlbum: (AlbumReference) -> Unit,
+    pageActive: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
     val native = ArtistAlbumCatalog.supportsArtist(seed.platform, ref)
@@ -636,7 +637,7 @@ internal fun ArtistScreen(
     var encyclopedia by remember(seed.platform, ref) { mutableStateOf(false) }
     val albumScroll = androidx.compose.foundation.lazy.rememberLazyListState()
     val encyclopediaScroll = androidx.compose.foundation.lazy.rememberLazyListState()
-    NLBackHandler(enabled = encyclopedia) { encyclopedia = false }
+    NLBackHandler(enabled = encyclopedia && pageActive) { encyclopedia = false }
     if (encyclopedia) {
         LazyColumn(state = encyclopediaScroll, modifier = Modifier.fillMaxSize(), contentPadding = padding,
             verticalArrangement = Arrangement.spacedBy(10.dp)) {

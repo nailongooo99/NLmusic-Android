@@ -8,6 +8,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -347,7 +349,7 @@ fun GlasmioSlider(
         modifier
             .swipeBackExcluded(enabled)
             .fillMaxWidth()
-            .height(40.dp)
+            .height(48.dp)
             .progressSemantics(displayedValue, valueRange)
             .semantics {
                 if (!enabled) disabled()
@@ -463,44 +465,52 @@ fun GlasmioSlider(
                 )
                 .then(thumbGlassModifier),
         )
-        // Use a stationary input surface. Measuring deltas in the translated thumb's
-        // coordinates subtracts its own movement and makes dragging feel damped.
+        // One stationary recognizer arbitrates taps, horizontal drags and vertical
+        // scrolling. Only consume after horizontal touch slop; the thumb never owns coordinates.
         Box(
-            Modifier.fillMaxSize()
-                .pointerInput(enabled, valueRange, animation) {
-                    if (!enabled) return@pointerInput
-                    detectTapGestures(
-                        onPress = {
-                            animation.press()
-                            tryAwaitRelease()
-                            if (!dragging) animation.release()
-                        },
-                        onTap = { position ->
-                            if (currentEnabled) {
-                                updateFromPosition(position.x)
-                                currentOnValueChangeFinished?.invoke()
+            Modifier.fillMaxSize().pointerInput(enabled, valueRange, animation) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    val origin = down.position
+                    var completed = false
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.isConsumed || !currentEnabled) break
+                            if (!change.pressed) {
+                                val inside = change.position.x in 0f..size.width.toFloat() &&
+                                    change.position.y in 0f..size.height.toFloat()
+                                if (dragging || inside) {
+                                    if (!dragging) {
+                                        dragValue = currentValue
+                                        dragging = true
+                                    }
+                                    updateFromPosition(change.position.x)
+                                    change.consume()
+                                    finishGesture(false)
+                                    completed = true
+                                }
+                                break
                             }
-                        },
-                    )
-                }
-                .pointerInput(enabled, valueRange, animation) {
-                    if (!enabled) return@pointerInput
-                    detectHorizontalDragGestures(
-                        onDragStart = { position ->
-                            if (currentEnabled) {
+                            val delta = change.position - origin
+                            if (!dragging) {
+                                if (kotlin.math.abs(delta.y) > viewConfiguration.touchSlop &&
+                                    kotlin.math.abs(delta.y) > kotlin.math.abs(delta.x)) break
+                                if (kotlin.math.abs(delta.x) <= viewConfiguration.touchSlop) continue
                                 dragValue = currentValue
                                 dragging = true
                                 animation.press()
-                                updateFromPosition(position.x)
                             }
-                        },
-                        onDragEnd = { finishGesture(false) },
-                        onDragCancel = { finishGesture(true) },
-                        onHorizontalDrag = { change, _ ->
-                            if (currentEnabled) updateFromPosition(change.position.x)
-                        },
-                    )
-                },
+                            updateFromPosition(change.position.x)
+                            change.consume()
+                        }
+                    } finally {
+                        if (!completed && dragging) finishGesture(true)
+                    }
+                }
+            },
         )
     }
 }

@@ -199,16 +199,12 @@ internal object LibraryRefresh {
         // worker's shared WebView. Direct URL probes, cover and lyric work stay concurrent.
         if (track.platform == Platform.NETEASE || track.platform == Platform.QISHUI) {
             for ((index, quality) in qualities.withIndex()) {
-                val direct = attempt(15_000) { PlaybackSources.official(track, quality, context) }
+                val direct = attempt(15_000) { PlaybackSources.official(track, quality) }
                 if (direct != null && !PlaybackSources.isPreview(direct) && probeUrl(direct.playableUri))
                     return AudioMatch(direct, index)
             }
             // Do not pass private-account platforms to the generic script engine.
             return null
-        }
-        if (track.platform == Platform.KUGOU) {
-            val direct = attempt(15_000) { PlaybackSources.official(track, qualities.first(), context) }
-            if (direct != null && !PlaybackSources.isPreview(direct) && probeUrl(direct.playableUri)) return AudioMatch(direct, 0)
         }
         return sourceLock.withLock { attempt(if (MusicRuntime.user(context).hasCustomAudioSources) 60_000 else 36_000) {
             val rejected = mutableSetOf<String>()

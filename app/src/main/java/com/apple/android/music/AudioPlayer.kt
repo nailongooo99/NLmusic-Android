@@ -778,7 +778,6 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             preloadSourceInspection(context, next.song, library)
         }
         qishuiReporter.observe(next.song, playing, position.toLong(), duration.toLong())
-        CurrentListeningPublisher.observe(context, next.song, playing, duration.toLong())
         buffering = false
         message = ""
         shufflePending = shufflePending.filterNot { it.sameSong(next.song) }
@@ -1088,7 +1087,6 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                         library.statistics.observe(track, isPlaying, duration.toLong())
                     }
                     playing = isPlaying
-                    CurrentListeningPublisher.observe(context, track, isPlaying, duration.toLong())
                     RuntimeLog.event("playback.media3", "platform=${song.platform.key} isPlaying=$isPlaying")
                     qishuiReporter.observe(song, isPlaying, player.currentPosition.coerceAtLeast(0L),
                         player.duration.takeIf { it > 0L } ?: duration.toLong())
@@ -1310,7 +1308,6 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         }
         library.statistics.observe(track, engine?.isPlaying == true, duration.toLong())
         qishuiReporter.observe(track, engine?.isPlaying == true, position.toLong(), duration.toLong())
-        CurrentListeningPublisher.observe(context, track, engine?.isPlaying == true, duration.toLong())
         val now = android.os.SystemClock.elapsedRealtime()
         if (track != null && now - lastProgressWrite >= 15_000L) {
             lastProgressWrite = now
@@ -1405,7 +1402,6 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     private fun releaseEngine() {
-        CurrentListeningPublisher.observe(context, null, false, 0L)
         qishuiReporter.finish("change_queue")
         clearPreload()
         discardStage()

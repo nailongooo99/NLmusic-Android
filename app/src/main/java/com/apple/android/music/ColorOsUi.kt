@@ -36,6 +36,9 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.activity.compose.BackHandler
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -829,7 +832,12 @@ internal fun ColorOsSearchHost(
         if (active) searchState.expand() else searchState.collapse()
     }
     var gestureProgress by remember { mutableFloatStateOf(0f) }
-    NLBackHandler(enabled = active && !imeVisible, onProgress = { gestureProgress = it }, onBack = dismissSearch)
+    val searchVisible by remember(progress) { derivedStateOf { progress.value > .001f } }
+    LaunchedEffect(active) { if (active) gestureProgress = 0f }
+    LaunchedEffect(searchVisible) { if (!searchVisible) gestureProgress = 0f }
+    BackHandler(enabled = !active && searchVisible) { /* retain search ownership until closed */ }
+    NLBackHandler(enabled = active && !imeVisible, resetOnCommit = false,
+        onProgress = { gestureProgress = it }, onBack = dismissSearch)
     val viewBackdrop = rememberColorOsViewBackdrop(backdrop)
     // COUI ToolbarSearch.kt supplies the horizontal circle-to-capsule spring,
     // metaball/cancel animation, and non-material fallback. The bottom-entry
@@ -840,10 +848,9 @@ internal fun ColorOsSearchHost(
     val endCenterY = hostTop + statusTop + with(density) { 28.dp.toPx() }
     Box(Modifier.fillMaxSize().onGloballyPositioned { hostTop = it.positionInRoot().y }) {
         Box(Modifier.fillMaxSize().then(if (active) Modifier.clearAndSetSemantics {} else Modifier), content = content)
-        val searchVisible by remember(progress) { derivedStateOf { progress.value > .001f } }
         if (active || searchVisible) {
             Box(Modifier.fillMaxSize().graphicsLayer {
-                alpha = progress.value.coerceIn(0f, 1f) * (1f - gestureProgress * .25f)
+                alpha = progress.value.coerceIn(0f, 1f) * (1f - gestureProgress * .65f)
                 scaleX = 1f - gestureProgress * .05f
                 scaleY = scaleX
             }
@@ -854,8 +861,9 @@ internal fun ColorOsSearchHost(
                     modifier = Modifier.fillMaxSize()
                         .graphicsLayer {
                             translationY = ((sourceCenter?.y ?: endCenterY) - endCenterY) *
-                                (1f - progress.value.coerceIn(0f, 1f)) + size.height * gestureProgress * .035f
-                            scaleX = 1f - gestureProgress * .05f
+                                (1f - progress.value.coerceIn(0f, 1f)) + size.height * gestureProgress * .25f
+                            alpha = 1f - gestureProgress * .35f
+                            scaleX = 1f - gestureProgress * .10f
                             scaleY = scaleX
                         },
                 ) {
@@ -936,7 +944,16 @@ internal fun AppFloatingSearch(
         val focus = LocalFocusManager.current
         val keyboard = LocalSoftwareKeyboardController.current
         var gestureProgress by remember { mutableFloatStateOf(0f) }
-        NLBackHandler(enabled = active && handleBack && !imeVisible, onProgress = { gestureProgress = it }) {
+        val scope = rememberCoroutineScope()
+        val isActive by rememberUpdatedState(active)
+        val searchVisible by remember(transition) { derivedStateOf { (transition?.progress ?: 0f) > .001f } }
+        BackHandler(enabled = !active && searchVisible) { /* retain search ownership until closed */ }
+        NLBackHandler(enabled = active && handleBack && !imeVisible,
+            onProgress = { gestureProgress = it },
+            onEvent = { event -> transition?.seekTo(1f - event.progress.coerceIn(0f, 1f)) },
+            onGestureEnd = { committed ->
+                if (!committed && isActive) scope.launch { transition?.restoreOpen() }
+            }) {
             focus.clearFocus(); keyboard?.hide(); onQueryChange(androidx.compose.ui.text.input.TextFieldValue("")); onDismiss()
         }
         GlasmioFloatingSearch(
@@ -955,6 +972,7 @@ internal fun AppFloatingSearch(
             backdrop = backdrop,
             showEmptyResults = true,
             preferTopAlignment = true,
+            predictiveResults = true,
             results = { padding ->
                 Box(Modifier.fillMaxSize().graphicsLayer {
                     scaleX = 1f - gestureProgress * .05f

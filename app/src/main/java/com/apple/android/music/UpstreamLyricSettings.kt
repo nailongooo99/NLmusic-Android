@@ -72,13 +72,16 @@ internal fun UpstreamLyricSettings(prefs: PlayerLyricPreferences, onChange: (Pla
 @Composable
 private fun StageNumericControl(label: String, min: Float, max: Float, value: Float,
                                 format: (Float) -> String, update: (Float) -> Unit) {
+    var draft by remember(min, max, value) { mutableFloatStateOf(value) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, style = AppTypography.subheadline)
-            Text(format(value), style = AppTypography.caption1, color = LocalGlassColors.current.secondaryContent)
+            Text(format(draft), style = AppTypography.caption1, color = LocalGlassColors.current.secondaryContent)
         }
-        if (max > min) AppSlider(value = ((value - min) / (max - min)).coerceIn(0f, 1f),
-            onValueChange = { update(min + it.coerceIn(0f, 1f) * (max - min)) },
-            modifier = Modifier.fillMaxWidth())
+        if (max > min) AppSlider(value = ((draft - min) / (max - min)).coerceIn(0f, 1f),
+            onValueChange = { draft = min + it.coerceIn(0f, 1f) * (max - min) },
+            modifier = Modifier.fillMaxWidth(),
+            onValueChangeFinished = { if (draft != value) update(draft) },
+            onValueChangeCancelled = { draft = value })
     }
 }

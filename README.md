@@ -1,3 +1,33 @@
+# NLmusic 7.3.5 · Build59 四项定向优化候选
+
+**软件所有代码由 ChatGPT 辅助生成。**
+
+## 固定必看提示词
+
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip、COUI-Kit-main.zip文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
+
+## 本轮变更
+
+以用户提供的 7.3.5 Build58 Dex Fix 为基线，仅针对指定四项功能、相关回归测试和交付说明修改。Build59 是此次源码包标记，未擅自变更应用版本名或 versionCode。应用包名仍为 `com.apple.android.music`，最低 Android 13（API 33），保留既有 Glasmio / COUI-Kit、GitHub Actions、原发行签名及 R8 Full 优化配置。
+
+1. 我的下载：批量操作、单选、全选/取消全选、退出及确认删除；按歌曲与实际音频 URI 精确操作，保留其他音质副本和音乐库记录，当前播放器使用的音频跳过。
+2. 移除 Current 服务器账号界面、账号专属酷狗概念版音源及 Current 听歌上报。升级后仅清理该服务孤立的本地凭据；保留无须该账号的 Current 歌词/网易云服务及原其他平台账号、LX 音源。
+3. Glasmio、COUI-Kit 滑条统一优化：直接跟手、手势仲裁、回传取整保护、释放提交、取消恢复、兼容渲染与触感节流，背景模糊预览降低高频 RenderEffect 重建。
+4. 预测性返回：Android 14+ 使用公开 Activity Compose 手势事件，页面 SeekableTransitionState 预览真实父页面；支持左右屏幕边缘、手势取消、播放器/搜索返回与关闭遮挡。Android 13 保留完成式返回；系统返回桌面动画由系统决定。不复制参考项目的隐藏 API 绕过方式。
+
+## 验证与发布
+
+- 本环境实际执行：构建工作流在 Android SDK 安装前的 21 组离线步骤全部通过，包括新增 10 项可执行 Java 选择/保护策略断言、22 项源码集成断言。另有既有历史独立脚本 `check_page_loading.py` 的 5 项旧断言不符合 Build58 基线；新旧版本结果一致，未改动无关旧功能。
+- Gradle Wrapper 均在下载 Gradle 9.6.0 时因网络不可达中止，未进行 Kotlin/Android 完整编译、Lint、R8、APK 签名或真实设备验收。不要把本源码候选当作已构建成功的正式安装包。
+- 新增 Android Instrumentation 滑条与返回分发器用例，接入既有 Android 13–17 兼容工作流（动画开启也复测）。仍须在 GitHub Actions 和真机上运行。
+- [本轮详细交付与新手 GitHub 指南](docs/NLMUSIC_BUILD59_DELIVERY.zh-CN.md)
+- [真实离线检查日志](docs/NLMUSIC_BUILD59_TEST_LOG.txt)
+- [完整文件变更清单](docs/NLMUSIC_BUILD59_CHANGED_FILES.txt)
+
+Git 提交描述：`feat: 完善下载批量删除、移除Current账号专属音源并优化滑条与预测性返回`
+
+---
+
 # NLmusic 7.3.5 · 17 项定向优化候选
 
 **软件所有代码由 ChatGPT 辅助生成。**

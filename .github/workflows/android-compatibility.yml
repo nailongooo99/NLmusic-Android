@@ -38,6 +38,9 @@ jobs:
           script: |
             bash scripts/check_release_startup.sh
             bash ./gradlew :app:connectedDebugAndroidTest --console=plain
+            # Run the gesture suite again with the real animation clock enabled.
+            adb shell settings put global animator_duration_scale 1
+            bash ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.apple.android.music.Build59InteractionTest --console=plain
       - uses: actions/upload-artifact@v4
         if: always()
         with:

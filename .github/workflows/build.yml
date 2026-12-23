@@ -26,6 +26,8 @@ jobs:
         run: bash tests/check_nlmusic_735_targeted.sh
       - name: NLmusic 7.3.5 independent 17-item source regression
         run: python3 -S tests/check_nlmusic_735_17.py
+      - name: NLmusic Build59 download, account, slider and predictive-back regressions
+        run: bash tests/check_build59_targeted.sh
       - name: LX JavaScript bridge regression tests
         run: |
           node tests/check_user_api_bridge.js

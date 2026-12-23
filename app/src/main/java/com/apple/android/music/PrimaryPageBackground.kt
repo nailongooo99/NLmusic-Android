@@ -24,6 +24,8 @@ import io.github.neoruaa.glasmio.core.LocalGlassColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -98,6 +100,14 @@ internal fun PrimaryBackgroundPreference(user: UserData) {
     val scope = rememberCoroutineScope()
     val settings = user.settings
     var blurDraft by remember(settings.primaryBackgroundId, settings.primaryBackgroundBlur) { mutableFloatStateOf(settings.primaryBackgroundBlur.toFloat()) }
+    var previewBlur by remember(settings.primaryBackgroundId, settings.primaryBackgroundBlur) { mutableIntStateOf(settings.primaryBackgroundBlur) }
+    LaunchedEffect(settings.primaryBackgroundId, settings.primaryBackgroundBlur) {
+        snapshotFlow { blurDraft.roundToInt() }.collectLatest { level ->
+            // Do not rebuild RenderEffect on every pointer sample; the label remains live.
+            delay(90L)
+            previewBlur = level
+        }
+    }
     var importing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -123,7 +133,7 @@ internal fun PrimaryBackgroundPreference(user: UserData) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(16.dp))
                 .background(LocalGlassColors.current.groupedBackground)) {
-                PrimaryPageBackground(settings.copy(primaryBackgroundBlur = blurDraft.roundToInt()), Modifier.matchParentSize())
+                PrimaryPageBackground(settings.copy(primaryBackgroundBlur = previewBlur), Modifier.matchParentSize())
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("效果预览", style = AppTypography.headline)
                     Box(Modifier.fillMaxWidth().height(36.dp).clip(RoundedCornerShape(10.dp))
@@ -144,7 +154,13 @@ internal fun PrimaryBackgroundPreference(user: UserData) {
                 AppSlider(value = blurDraft / 100f, modifier = Modifier.fillMaxWidth(), valueRange = 0f..1f,
                     onValueChange = { blurDraft = (it * 100f).coerceIn(0f, 100f) },
                     onValueChangeFinished = {
-                        user.updateSettings(user.settings.copy(primaryBackgroundBlur = blurDraft.roundToInt()))
+                        val committed = blurDraft.roundToInt()
+                        previewBlur = committed
+                        if (committed != user.settings.primaryBackgroundBlur)
+                            user.updateSettings(user.settings.copy(primaryBackgroundBlur = committed))
+                    }, onValueChangeCancelled = {
+                        blurDraft = user.settings.primaryBackgroundBlur.toFloat()
+                        previewBlur = user.settings.primaryBackgroundBlur
                     })
             }
             AppButton(modifier = Modifier.fillMaxWidth(), enabled = !importing, onClick = {

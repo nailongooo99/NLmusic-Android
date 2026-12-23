@@ -67,3 +67,11 @@ internal fun musicDestination(
         else -> "设置"
     })
 }
+
+/** Parent hierarchy shared by ordinary Back and predictive preview. */
+internal fun musicBackSecondary(secondary: String?): String? = when (secondary) {
+    "disclaimer", "license", "privacy" -> "about"
+    "neteaseTasks" -> "accounts"
+    "backup", "storage", "networkUsage", "downloads", "about" -> "settings:data"
+    else -> null
+}

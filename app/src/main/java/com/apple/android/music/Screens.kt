@@ -2067,18 +2067,20 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                     !MusicRuntime.startupCompatibilityFallback) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        var clarityDraft by remember(s.glassClarityLevel) { mutableFloatStateOf(s.glassClarityLevel.toFloat()) }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("液态玻璃通透性", style = AppTypography.body)
-                            Text("${s.glassClarityLevel + 1}/5", style = AppTypography.subheadline,
+                            Text("${clarityDraft.roundToInt() + 1}/5", style = AppTypography.subheadline,
                                 color = LocalGlassColors.current.secondaryContent)
                         }
                         // Glasmio's original liquid slider; only persist one of five detents.
-                        AppSlider(value = s.glassClarityLevel.toFloat(), valueRange = 0f..4f,
-                            onValueChange = { value ->
-                                val level = value.roundToInt().coerceIn(0, 4)
+                        AppSlider(value = clarityDraft, valueRange = 0f..4f,
+                            onValueChange = { clarityDraft = it },
+                            onValueChangeFinished = {
+                                val level = clarityDraft.roundToInt().coerceIn(0, 4)
                                 if (level != user.settings.glassClarityLevel)
                                     user.updateSettings(user.settings.copy(glassClarityLevel = level))
-                            })
+                            }, onValueChangeCancelled = { clarityDraft = user.settings.glassClarityLevel.toFloat() })
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("清晰", style = AppTypography.caption1,
                                 color = LocalGlassColors.current.secondaryContent)
@@ -2400,8 +2402,6 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { LargeTitle("音源设置", collapse) }
-        item { AppPreferenceGroupTitle("Current 服务器") }
-        item { CurrentMusicSettings() }
         item { AppGroupedList { AppListRow("音质检测", subtitle = "逐平台、逐档测速与音频头核验", showTopSeparator = false, leading = { AppIcon("speedometer", null) }, onClick = { qualityTestOpen = true }) } }
         item { AppPreferenceGroupTitle("期望音质") }
         item {
@@ -3280,7 +3280,7 @@ internal fun DownloadSettingsScreen(user: UserData, state: LazyListState, paddin
 }
 
 @Composable
-private fun SelectionIndicator(selected: Boolean) {
+internal fun SelectionIndicator(selected: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         AppIcon(if (selected) "checkmark.circle.fill" else "circle", null, size = 18.dp,
             tint = if (selected) LocalGlassColors.current.accent else LocalGlassColors.current.secondaryContent)

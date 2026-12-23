@@ -22,6 +22,7 @@ internal class CouiSliderMotion(
     initialValue: Float,
     private val onValueChange: (Float) -> Unit,
     private val onValueChangeFinished: () -> Unit,
+    private val directManipulation: Boolean = false,
     private val feedback: (Int, Boolean) -> Unit,
 ) {
     private val intervals = steps + 1
@@ -65,9 +66,12 @@ internal class CouiSliderMotion(
     val visualFraction: Float get() = if (length > 0f) (position.value / length).coerceIn(0f, 1f) else fraction
 
     fun syncValue(externalValue: Float) {
-        if (externalValue == lastExternalValue) return
-        lastExternalValue = externalValue
+        // A controlled setting can round the callback or recompose one frame late.
+        // During direct drag the finger owns the value, not the external echo.
+        if (directManipulation && pressed) return
         val next = externalValue.coerceIn(range)
+        if (externalValue == lastExternalValue && (!directManipulation || next == value)) return
+        lastExternalValue = externalValue
         // 调用方可以把等分档位转成整数, 不让该回传反复打断同一档的视觉动画。
         if (next == value || steps > 0 && index(normalize(next)) == index(fraction)) return
         cancelGesture()
@@ -108,7 +112,8 @@ internal class CouiSliderMotion(
         } else {
             setFraction(x / length, vibrate = true)
             // 原厂 FlexibleFollowHand 使用千分比, 首次远距离拖动也走同一响应时间。
-            position.animateTo(x, 0.15f, minimumChange = length / 1000f)
+            if (directManipulation) position.snapTo(x)
+            else position.animateTo(x, 0.15f, minimumChange = length / 1000f)
         }
         if (x < length) bumpingEnd = false
         if (!section && x >= length && velocity > 0f && !bumpingEnd) startGlitter(velocity)
@@ -118,6 +123,13 @@ internal class CouiSliderMotion(
         if (!pressed) return
         releaseAppearance()
         pressed = false
+        if (directManipulation && !section) {
+            dragging = false
+            setFraction(quantize(normalizePosition(fingerX)), vibrate = true)
+            position.snapTo(fraction * length)
+            onValueChangeFinished()
+            return
+        }
         if (!dragging) {
             val target = quantize(normalizePosition(fingerX))
             if (section) {

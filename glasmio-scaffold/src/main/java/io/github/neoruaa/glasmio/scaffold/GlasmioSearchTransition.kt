@@ -32,6 +32,13 @@ class GlasmioSearchTransition internal constructor(initialProgress: Float) {
 
     val settled: Boolean get() = animatable.value == animatable.targetValue
 
+    /** Drive both toolbar and navigation from platform predictive Back progress. */
+    suspend fun seekTo(progress: Float) {
+        animatable.snapTo(progress.coerceIn(0f, 1f))
+    }
+
+    suspend fun restoreOpen() { animateTo(true) }
+
     internal suspend fun animateTo(active: Boolean) {
         animatable.animateTo(if (active) 1f else 0f, SearchMorphSpring)
     }

@@ -1,26 +1,78 @@
 package com.apple.android.music
 
+import android.os.Build
+import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 
 internal val LocalPredictiveBack = compositionLocalOf { true }
 internal val LocalTransparentBackgroundControls = compositionLocalOf { false }
 
-/** Only commit navigation on gesture completion; cancellation restores the original screen. */
+/** API 33 only delivers completion; API 34+ delivers the platform's actual gesture stream.
+ * No hidden APIs or OEM-specific reflection. Children (dialogs, player, search) register last.
+ * Only commit on normal flow completion; cancellation settles back to the same content.
+ */
 @Composable
-internal fun NLBackHandler(enabled: Boolean = true, onProgress: (Float) -> Unit = {}, onBack: () -> Unit) {
-    val predictive = LocalPredictiveBack.current
-    val back = rememberUpdatedState(onBack)
-    val progress = rememberUpdatedState(onProgress)
-    BackHandler(enabled = enabled && !predictive) { back.value() }
+internal fun NLBackHandler(
+    enabled: Boolean = true,
+    onProgress: (Float) -> Unit = {},
+    onEvent: (suspend (BackEventCompat) -> Unit)? = null,
+    onGestureEnd: ((Boolean) -> Unit)? = null,
+    resetOnCommit: Boolean = true,
+    onBack: () -> Unit,
+) {
+    val predictive = LocalPredictiveBack.current && Build.VERSION.SDK_INT >= 34
+    val enabledNow by rememberUpdatedState(enabled)
+    val predictiveNow by rememberUpdatedState(predictive)
+    val back by rememberUpdatedState(onBack)
+    val progress by rememberUpdatedState(onProgress)
+    val event by rememberUpdatedState(onEvent)
+    val gestureEnd by rememberUpdatedState(onGestureEnd)
+    val resetCommit by rememberUpdatedState(resetOnCommit)
+    val scope = rememberCoroutineScope()
+    var settling by remember { mutableStateOf<Job?>(null) }
+
+    BackHandler(enabled = enabled && !predictive) { if (enabledNow) back() }
     PredictiveBackHandler(enabled = enabled && predictive) { events ->
+        settling?.cancel()
+        var last = 0f
+        var committed = false
         try {
-            events.collect { progress.value(it.progress.coerceIn(0f, 1f)) }
-            back.value()
-        } finally { progress.value(0f) }
+            if (!enabledNow || !predictiveNow) throw CancellationException("Back owner changed")
+            events.collect {
+                if (!enabledNow || !predictiveNow) throw CancellationException("Back owner changed")
+                if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    last = it.progress.coerceIn(0f, 1f)
+                    progress(last)
+                    event?.invoke(it)
+                }
+            }
+            if (enabledNow && predictiveNow) {
+                committed = true
+                back()
+            }
+        } finally {
+            gestureEnd?.invoke(committed)
+            if (!committed && last > 0f && enabledNow && predictiveNow) {
+                // Like CurrentMusicX: recover the original layer smoothly on a cancelled swipe.
+                settling = scope.launch {
+                    Animatable(last).animateTo(0f, tween(180)) { progress(value) }
+                    progress(0f)
+                }
+            } else if (!committed || resetCommit) progress(0f)
+        }
+    }
+    LaunchedEffect(enabled, predictive) {
+        if (!predictive || !enabled && resetCommit) {
+            settling?.cancel()
+            progress(0f)
+        }
     }
 }

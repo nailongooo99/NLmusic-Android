@@ -15,22 +15,55 @@ internal object DownloadedAudioIndex {
         private set
     @Synchronized private fun changed() { androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot { revision++ } }
 
-    /** Delete only the exact committed audio URI, never an arbitrary user-owned track. */
-    suspend fun delete(context: Context, track: MusicTrack): Boolean = withContext(Dispatchers.IO) {
-        val uri = Uri.parse(track.playableUri)
-        val matches = prefs(context).all.filter { (key, raw) ->
-            key.substringBeforeLast(':') == track.libraryKey && runCatching { JSONObject(raw as String).optString("uri") == uri.toString() }.getOrDefault(false)
+    data class DeleteResult(val removed: List<MusicTrack>, val skipped: Int, val failed: Int)
+    private val indexWriteLock = Any()
+
+    /** Delete only indexed copies. A single revision invalidates the UI for the whole batch. */
+    suspend fun deleteBatch(context: Context, tracks: List<MusicTrack>,
+                            inUse: (MusicTrack) -> Boolean): DeleteResult = withContext(Dispatchers.IO) {
+        val removed = mutableListOf<MusicTrack>()
+        var skipped = 0
+        var failed = 0
+        try {
+            for (track in tracks.distinctBy { it.libraryKey to it.playableUri }) {
+                // Player state is main-looper owned. Recheck immediately before each provider operation.
+                if (withContext(Dispatchers.Main.immediate) { inUse(track) }) {
+                    skipped++
+                    continue
+                }
+                try {
+                    if (deleteExact(context, track)) removed.add(track) else failed++
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (_: Exception) { failed++ }
+            }
+            DeleteResult(removed.toList(), skipped, failed)
+        } finally {
+            if (removed.isNotEmpty()) changed()
         }
-        if (uri.scheme != "content" || matches.isEmpty()) return@withContext false
+    }
+    private fun deleteExact(context: Context, track: MusicTrack): Boolean {
+        val uri = Uri.parse(track.playableUri)
+        val store = prefs(context)
+        fun matches(raw: Any?): Boolean = runCatching {
+            JSONObject(raw as String).optString("uri") == uri.toString()
+        }.getOrDefault(false)
+        val keys = store.all.filter { (key, raw) ->
+            key.substringBeforeLast(':') == track.libraryKey && matches(raw)
+        }.keys
+        if (uri.scheme != "content" || keys.isEmpty()) return false
         val removed = runCatching {
             if (android.provider.DocumentsContract.isDocumentUri(context, uri))
                 android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri)
             else context.contentResolver.delete(uri, null, null) > 0
         }.getOrDefault(false)
-        if (!removed) return@withContext false
-        prefs(context).edit().apply { matches.keys.forEach { remove(it) } }.apply()
-        changed()
-        true
+        if (!removed) return false
+        // If a parallel download replaced an index entry, never erase that new record.
+        synchronized(indexWriteLock) {
+            val current = store.all
+            store.edit().apply { keys.filter { matches(current[it]) }.forEach { remove(it) } }.apply()
+        }
+        return true
     }
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences("nlmusic_downloaded_audio_v1", Context.MODE_PRIVATE)
@@ -39,10 +72,12 @@ internal object DownloadedAudioIndex {
 
     fun remember(context: Context, track: MusicTrack, quality: String, uri: Uri, bytes: Long) {
         if (uri.scheme != "content" || bytes <= 0) return
-        prefs(context).edit().putString(key(track, quality),
-            JSONObject().put("uri", uri.toString()).put("quality", quality).put("bytes", bytes)
-                .put("track", track.copy(playableUri = "").toJson())
-                .put("completedAt", System.currentTimeMillis()).toString()).apply()
+        synchronized(indexWriteLock) {
+            prefs(context).edit().putString(key(track, quality),
+                JSONObject().put("uri", uri.toString()).put("quality", quality).put("bytes", bytes)
+                    .put("track", track.copy(playableUri = "").toJson())
+                    .put("completedAt", System.currentTimeMillis()).toString()).apply()
+        }
         changed()
     }
     data class Copy(val track: MusicTrack, val quality: String, val bytes: Long)

@@ -8,9 +8,12 @@ import android.provider.OpenableColumns
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.rememberTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -88,6 +91,7 @@ import io.github.neoruaa.glasmio.icons.*
 import io.github.neoruaa.glasmio.scaffold.*
 import io.github.neoruaa.glasmio.ui.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1024,9 +1028,30 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         playScope.launch { albumState.scrollToItem(0) }
     }
     val destination = musicDestination(tab, secondary, collection)
-    val pageTransition = updateTransition(targetState = destination, label = "ios-page-navigation")
+    // Reuse the existing Glasmio/COUI AnimatedContent; seek it instead of navigating
+    // ahead of the user's finger. The real destination is still the single source of truth.
+    val pageSeek = remember { SeekableTransitionState(destination) }
+    val pageTransition = rememberTransition(pageSeek, label = "ios-page-navigation")
+    var previewTarget by remember { mutableStateOf<MusicPageDestination?>(null) }
+    LaunchedEffect(destination, previewTarget) {
+        if (previewTarget != null) return@LaunchedEffect
+        if (pageSeek.currentState == destination && pageSeek.targetState != destination) {
+            // Cancellation: rewind the same transition, then dispose the preview page.
+            val settling = Animatable(pageSeek.fraction)
+            coroutineScope {
+                val seek = launch {
+                    snapshotFlow { settling.value }.collectLatest { pageSeek.seekTo(it.coerceIn(0f, 1f)) }
+                }
+                settling.animateTo(0f, tween(180))
+                seek.cancel()
+            }
+            pageSeek.snapTo(destination)
+        } else if (pageSeek.currentState != destination || pageSeek.targetState != destination) {
+            pageSeek.animateTo(destination)
+        }
+    }
     LaunchedEffect(pageTransition, launchOverlayVisible) {
-        try { snapshotFlow { pageTransition.isRunning || launchOverlayVisible }.collect { InteractionNetworkGate.setPageAnimating(it) } }
+        try { snapshotFlow { pageTransition.isRunning || previewTarget != null || launchOverlayVisible }.collect { InteractionNetworkGate.setPageAnimating(it) } }
         finally { InteractionNetworkGate.setPageAnimating(false) }
     }
     val detailRequestKey = collection?.let {
@@ -1339,12 +1364,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             }
             collection != null -> collection = null
             secondary == "album" -> secondary = if (albumReturnToArtist) "artist" else null
-            secondary != null -> secondary = when (secondary) {
-                "disclaimer", "license", "privacy" -> "about"
-                "neteaseTasks" -> "accounts"
-                "backup", "storage", "networkUsage", "downloads", "about" -> "settings:data"
-                else -> null
-            }
+            secondary != null -> secondary = musicBackSecondary(secondary)
             tab != "home" -> {
                 searchReturns.clear()
                 tab = "home"
@@ -1352,14 +1372,40 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         }
         navScroll.expand()
     }
-    // Overlay/IME/dialog handlers take priority. Finish only from the actual Home
-    // root, so opening the app again begins a new session even on Android 12+.
+    // Overlay/IME/dialog handlers take priority. Android 14+ owns system back-to-home
+    // when prediction is enabled; Android 13 and disabled prediction keep legacy completion.
     val activity = LocalActivity.current
+    val predictiveEnabled = LocalPredictiveBack.current
+    val canPopPage = collection != null || secondary != null || tab != "home"
+    val returnsToSearch = (collection != null || secondary == "artist" || secondary == "album" && !albumReturnToArtist) &&
+        searchReturns.isNotEmpty()
+    val parentPage = when {
+        returnsToSearch -> null // Search is restored only on commit, using its retained context.
+        collection != null -> musicDestination(tab, secondary, null)
+        secondary == "album" -> musicDestination(tab, if (albumReturnToArtist) "artist" else null, null)
+        secondary != null -> musicDestination(tab, musicBackSecondary(secondary), null)
+        tab != "home" -> musicDestination("home", null, null)
+        else -> null
+    }
     var backGestureProgress by remember { mutableFloatStateOf(0f) }
+    var backGestureDirection by remember { mutableFloatStateOf(1f) }
     var playerBackGestureProgress by remember { mutableFloatStateOf(0f) }
-    NLBackHandler(onProgress = { backGestureProgress = it }, enabled = !searchActive && !playerExpanded &&
-        (collection != null || secondary != null || tab != "home" || activity != null)) {
-        if (collection == null && secondary == null && tab == "home") activity?.finish()
+    val canSeekPage = parentPage != null && !pageTransition.isRunning &&
+        pageSeek.currentState == destination && pageSeek.targetState == destination
+    NLBackHandler(
+        enabled = !searchActive && !playerExpanded && !launchOverlayVisible &&
+            (canPopPage || (!predictiveEnabled && activity != null)),
+        onProgress = { backGestureProgress = it },
+        onEvent = { event ->
+            backGestureDirection = if (event.swipeEdge == androidx.activity.BackEventCompat.EDGE_RIGHT) -1f else 1f
+            if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                if (previewTarget == null && canSeekPage) previewTarget = parentPage
+                previewTarget?.let { pageSeek.seekTo(event.progress.coerceIn(0f, 1f), it) }
+            }
+        },
+        onGestureEnd = { previewTarget = null },
+    ) {
+        if (!canPopPage) activity?.finish()
         else backPage()
     }
 
@@ -1464,10 +1510,13 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     // Keep the page composed and measured for back navigation/shared artwork. Once
     // the opaque player has completed its entrance, omit underlying display-list replay.
     FoldMainLayout(Modifier.fillMaxSize().graphicsLayer {
-        val progress = backGestureProgress
+        // Only use a small fallback transform if the parent is a search overlay or
+        // the current transition cannot safely be sought (e.g. a second rapid Back).
+        val progress = if (previewTarget == null && pageSeek.targetState == pageSeek.currentState &&
+            android.animation.ValueAnimator.areAnimatorsEnabled()) backGestureProgress else 0f
         scaleX = 1f - .06f * progress
         scaleY = scaleX
-        translationX = size.width * .04f * progress
+        translationX = size.width * .04f * progress * backGestureDirection
         translationY = size.height * .012f * progress
     }.drawWithContent {
         val covered = playerExpanded && fullPlayerVisibility.currentState &&
@@ -1628,7 +1677,16 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                         val forward = targetState.order >= initialState.order
                         val tabSwitch = targetState.secondary == null && initialState.secondary == null &&
                             targetState.collection == null && initialState.collection == null
-                        if (colorOsStyle && !tabSwitch) {
+                        if (previewTarget?.key == targetState.key) {
+                            // Glasmio's parallax pop and COUI's directional Back transform:
+                            // the parent stays behind the departing page and tracks the system clock.
+                            val direction = backGestureDirection.toInt()
+                            val duration = if (colorOsStyle) 300 else 370
+                            ((slideInHorizontally(tween(duration, easing = LinearEasing)) { -it * direction / 4 } +
+                                fadeIn(tween(duration, easing = LinearEasing), initialAlpha = .75f)) togetherWith
+                                slideOutHorizontally(tween(duration, easing = LinearEasing)) { it * direction })
+                                .apply { targetContentZIndex = -1f }
+                        } else if (colorOsStyle && !tabSwitch) {
                             // COUI detail transitions remain unchanged; tab switches use Glasmio motion.
                             fadeIn(tween(200)) togetherWith fadeOut(tween(150))
                         } else (slideInHorizontally(tween(370, easing = FastOutSlowInEasing)) {
@@ -1831,7 +1889,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                             screen.secondary == "storage" -> StorageManagerScreen(storageState, padding, collapse)
                             screen.secondary == "networkUsage" -> NetworkUsageScreen(networkUsageState, padding, collapse, networkUsageRefresh)
                             screen.secondary == "stats" -> ListeningStatisticsScreen(user, statsState, padding, collapse, statsRefresh, accountVault.combinedLibrary)
-                            screen.secondary == "myDownloads" -> MyDownloadsScreen(user, player, myDownloadsState, padding, collapse, onSong)
+                            screen.secondary == "myDownloads" -> MyDownloadsScreen(user, player, myDownloadsState, padding, collapse, onSong, pageActive = active && !searchActive && !playerExpanded)
                             screen.secondary == "listenSave" -> MyDownloadsScreen(user, player, listenSaveState, padding, collapse, onSong, listenSave = true)
                             screen.secondary == "downloads" -> DownloadSettingsScreen(user, downloadState, padding, collapse)
                             screen.secondary == "about" -> AboutScreen(aboutState, padding, collapse,
@@ -1856,7 +1914,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                     secondary = "album"
                                     navScroll.expand()
                                     playScope.launch { albumState.scrollToItem(0) }
-                                })
+                                }, pageActive = active && !searchActive && !playerExpanded)
                             } ?: AppGroupedList { AppListRow("歌手信息不可用", subtitle = "请从播放页重新打开歌手主页", showTopSeparator = false) }
                             screen.secondary == "album" -> albumAnchor?.let {
                                 AlbumScreen(it, user, albumState, padding, collapse, player, onSong)

@@ -4,18 +4,6 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NLmusic17PolicyTest {
-    @Test fun currentProtocolIdsAndQuality() {
-        val hash = "0123456789ABCDEF0123456789ABCDEF"
-        assertEquals(32, hash.length)
-        assertEquals(hash.lowercase() + "-42", CurrentProtocol.kugouId(hash, "42", ""))
-        assertEquals("42", CurrentProtocol.kugouId("", "", "42"))
-        assertNull(CurrentProtocol.kugouId("invalid", "", "https://example.org"))
-        assertEquals("lossless", CurrentProtocol.kugouLevel("flac"))
-        assertEquals("auto", CurrentProtocol.kugouLevel("unknown"))
-        assertEquals("kugou", CurrentProtocol.platform("kg"))
-        assertEquals("qqmusic", CurrentProtocol.platform("tx"))
-    }
-
     @Test fun offsetsPreserveOriginalAndTimedWords() {
         val original = listOf(LyricLine(1000, "字", listOf(LyricWord("字", 1100, 500))))
         assertEquals(900L, shiftedLyrics(original, -100).single().startMs)

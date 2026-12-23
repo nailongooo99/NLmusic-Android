@@ -11,18 +11,25 @@ def read(name): return (src / name).read_text(encoding="utf-8")
 manifest = (vendor / "UPSTREAM_SOURCE_SHA256.txt").read_text().splitlines()
 nav_prefix = "src/main/java/com/itos/coui/navigation3/"
 archived = set()
+# Keep the upstream evidence while permitting only the two pinned, reviewed local slider patches.
+local_patches = {path: digest for digest, path in
+    (row.split("  ", 1) for row in (vendor / "NLMUSIC_SLIDER_PATCH_SHA256.txt").read_text().splitlines())}
+assert set(local_patches) == {
+    "src/main/java/com/itos/coui/slider/Slider.kt",
+    "src/main/java/com/itos/coui/slider/CouiSliderMotion.kt",
+}
 for row in manifest:
     digest, path = row.split("  ", 1)
     if path.startswith(nav_prefix):
         assert not (vendor / path).exists(), f"Unused Nav3 source accidentally compiled: {path}"
         archived.add(path)
         path = "upstream-only/" + path
-    assert hashlib.sha256((vendor / path).read_bytes()).hexdigest() == digest, path
+    assert hashlib.sha256((vendor / path).read_bytes()).hexdigest() == local_patches.get(path, digest), path
 assert archived == {nav_prefix + name for name in (
     "BackMotionState.kt", "BackTransitions.kt", "CouiBackPreset.kt", "PredictiveBackNavDisplay.kt"
 )}
 assert not (vendor / nav_prefix).exists(), "Remove the old Nav3 directory before overlaying the ZIP"
-print(f"PASS {len(manifest)} upstream source/resource hashes ({len(archived)} archived Nav3 sources)")
+print(f"PASS {len(manifest)} source/resource hashes ({len(archived)} archived Nav3, {len(local_patches)} pinned NLmusic slider fixes)")
 kitgradle = (vendor / "build.gradle.kts").read_text()
 glasmio_gradle = (root / "glasmio-scaffold/build.gradle.kts").read_text()
 assert "androidx.navigation3:" not in kitgradle
@@ -43,7 +50,7 @@ checks = {
     "native theme uses existing app scheme": all(x in ui for x in ("KitTheme(", "CouiColorScheme(", "darkTheme = colors.isDark", "accent = colors.primary")),
     "native button with existing fallback": all(x in widgets for x in ("KitButton(", "COUIButton(", "CouiButtonColors(", "MusicRuntime.startupCompatibilityFallback")),
     "switch retains app haptic setting": all(x in widgets for x in ("KitSwitch(", "hapticFeedbackEnabled = LocalTapHaptics.current")),
-    "slider validates finite range and retains old path": all(x in widgets for x in ("KitSlider(", "COUISlider(", "onValueChangeCancelled == null", "(valueRange.endInclusive - valueRange.start).isFinite()", "hapticEnabled = LocalTapHaptics.current")),
+    "slider uses fixed direct Canvas path, including safe compatibility mode": all(x in widgets for x in ("KitSlider(", "directManipulation = true", "spotlightEnabled = !MusicRuntime.startupCompatibilityFallback", "onValueChangeCancelled = onValueChangeCancelled", "hapticEnabled = LocalTapHaptics.current")) and "COUISlider(" not in widgets,
     "segment guards specialized cases": all(x in widgets for x in ("KitSegmentedControl(", "playbackColors == null", "positionAnimation == null && itemContent == null", "SegmentButton(")),
     "mini-player new progress is read-only, no conic shader": all(x in screens for x in ("KitProgressBar(", "showConicLight = false", "expandBackgroundOnPress = false", "IntentSlider(")),
     "icon keeps Glasmio fallback": "KitIcon(imageVector = colorOsIcon(systemName)" in icons and "SfIcon(systemName" in icons,

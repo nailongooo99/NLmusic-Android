@@ -176,15 +176,19 @@ fun DesktopLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
 @Composable
 private fun DesktopSlider(label: String, suffix: String, value: Int, min: Int, max: Int,
                           onValue: (Int) -> Unit) {
+    var draft by remember(value, min, max) { mutableFloatStateOf(value.toFloat()) }
+    val preview = draft.roundToInt().coerceIn(min, max)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, style = AppTypography.subheadline)
-            Text(suffix, style = AppTypography.caption1,
+            Text(suffix.replaceFirst(value.toString(), preview.toString()), style = AppTypography.caption1,
                 color = LocalGlassColors.current.secondaryContent)
         }
-        AppSlider(value = (value - min).toFloat() / (max - min),
-            onValueChange = { ratio -> onValue((min + ratio * (max - min)).roundToInt().coerceIn(min, max)) },
-            modifier = Modifier.fillMaxWidth())
+        AppSlider(value = (draft - min) / (max - min),
+            onValueChange = { ratio -> draft = min + ratio * (max - min) },
+            modifier = Modifier.fillMaxWidth(),
+            onValueChangeFinished = { draft.roundToInt().coerceIn(min, max).takeIf { it != value }?.let(onValue) },
+            onValueChangeCancelled = { draft = value.toFloat() })
     }
 }
 

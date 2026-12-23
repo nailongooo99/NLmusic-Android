@@ -34,7 +34,7 @@ private suspend fun scanSources(context: android.content.Context, user: UserData
     suspend fun query(row: InspectRow): InspectRow? {
         return try {
             val candidate = if (row.local) row.candidate
-                else if (row.official) PlaybackSources.official(row.track, row.quality, context)
+                else if (row.official) PlaybackSources.official(row.track, row.quality)
                 else row.link?.takeIf(user::sourceEnabled)?.let { engine.exact(row.track, row.quality, it) }
             if (candidate == null || PlaybackSources.isPreview(candidate)) return null
             // A valid URL/header alone is not sufficient. Prepare with Media3,
@@ -62,9 +62,6 @@ private suspend fun scanSources(context: android.content.Context, user: UserData
                 for (quality in AudioQualityPolicy.expected.filterNot { it == "highest" })
                     pending.add(InspectRow("official:${track.libraryKey}:$quality", track, quality, official = true))
             } else {
-                if (track.platform == Platform.KUGOU && CurrentMusicAccess.view.value.kugou && CurrentMusicAccess.view.value.label.isNotBlank())
-                    for (quality in listOf("128k", "320k", "flac")) pending.add(
-                        InspectRow("current:${track.libraryKey}:$quality", track, quality, official = true))
                 // Preserve the existing platform authorization boundary.
                 for (link in (cloudLinks + customLinks).distinct().filter(user::sourceEnabled)) {
                     val declared = engine.declaredFor(track, link)
@@ -158,7 +155,7 @@ internal fun SourceInspectorDialog(song: MusicTrack, user: UserData, onDismiss: 
     val customLinks = user.customScriptUrls.toList()
     fun label(row: InspectRow): String {
         if (row.local) return if (row.candidate?.playableUri?.startsWith("content://") == true) "本地文件" else "本地缓存"
-        if (row.official) return if (row.track.platform == Platform.KUGOU) "Current 酷狗概念版" else "${row.track.platform.title} 官方音源"
+        if (row.official) return "${row.track.platform.title} 官方音源"
         val cloudIndex = cloudLinks.indexOf(row.link.orEmpty())
         return if (cloudIndex >= 0) "服务器音源${cloudIndex + 1}"
         else "自定义音源${(customLinks.indexOf(row.link.orEmpty()) + 1).coerceAtLeast(1)}"
@@ -180,7 +177,7 @@ internal fun SourceInspectorDialog(song: MusicTrack, user: UserData, onDismiss: 
             busy = true
             scope.launch {
                 try {
-                    val fresh = PlaybackSources.official(row.track, row.quality, context)
+                    val fresh = PlaybackSources.official(row.track, row.quality)
                     if (fresh == null || PlaybackSources.isPreview(fresh) || !SourceMediaCheck.ready(context, fresh)) note = "账号未返回可准备的完整授权音频"
                     else { MusicRuntime.playSelectedSource(context, origin, fresh); onDismiss() }
                 } catch (c: CancellationException) { throw c }

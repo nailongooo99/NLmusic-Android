@@ -178,6 +178,10 @@ fun FullPlayerSheet(player: AudioPlayer, user: UserData, visible: Boolean, onDis
         onDispose { if (keep) view.keepScreenOn = previous }
     }
     val clickBlocker = remember { MutableInteractionSource() }
+    BackHandler(enabled = !visible && visibilityState.currentState) { /* wait for dock exit */ }
+    LaunchedEffect(visible, visibilityState.currentState) {
+        if (!visible && !visibilityState.currentState) onBackProgress(0f)
+    }
     visibilityState.targetState = visible && song != null
     AnimatedVisibility(visibleState = visibilityState,
         modifier = Modifier.fillMaxSize().appFrameRate(LocalAppFrameRate.current).zIndex(50f)
@@ -257,8 +261,14 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     val returnToCover = { portraitPure = false; portraitLyrics = false }
     val dismissNow by rememberUpdatedState(onDismiss)
     var backProgress by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(visible) { if (!visible) { backProgress = 0f; onBackProgress(0f) } }
-    NLBackHandler(enabled = visible, onProgress = { backProgress = it; onBackProgress(if (showLyrics && (!landscapePlayer || settings.conceptPlayer)) 0f else it) }) {
+    val returnsToCover = showLyrics && (!landscapePlayer || settings.conceptPlayer)
+    LaunchedEffect(showLyrics, pureLyrics, visible) {
+        if (visible) { backProgress = 0f; onBackProgress(0f) }
+    }
+    NLBackHandler(enabled = visible, resetOnCommit = false, onProgress = {
+        backProgress = if (modal) 0f else it
+        onBackProgress(if (modal || returnsToCover) 0f else it)
+    }) {
         when {
             sourceInspector -> sourceInspector = false
             sleepDialog -> sleepDialog = false
@@ -324,9 +334,9 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
 
     Box(Modifier.fillMaxSize().graphicsLayer {
         val progress = backProgress.coerceIn(0f, 1f)
-        scaleX = 1f - progress * .07f
+        scaleX = 1f - progress * if (returnsToCover) .025f else .14f
         scaleY = scaleX
-        translationY = size.height * progress * .10f
+        translationY = size.height * progress * if (returnsToCover) .02f else .42f
     }) {
     if (!showLyrics) {
         CompositionLocalProvider(LocalLyricInk provides Color.White) {

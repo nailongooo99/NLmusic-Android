@@ -105,7 +105,6 @@ import io.github.suqi8.coui.kmp.basic.TextFieldMode
 import io.github.suqi8.coui.kmp.basic.TextFieldDefaults
 import io.github.suqi8.coui.kmp.basic.SegmentButton
 import io.github.suqi8.coui.kmp.basic.SegmentButtonDefaults
-import io.github.suqi8.coui.kmp.basic.Slider as COUISlider
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.icon.extended.Music
@@ -946,27 +945,28 @@ internal fun AppSlider(
     onValueChangeFinished: (() -> Unit)? = null,
     onValueChangeCancelled: (() -> Unit)? = null,
 ) {
+    val validRange = valueRange.start.isFinite() && valueRange.endInclusive.isFinite() &&
+        valueRange.start < valueRange.endInclusive && (valueRange.endInclusive - valueRange.start).isFinite()
+    val safeRange = if (validRange) valueRange else 0f..1f
+    val safeValue = if (value.isFinite()) value.coerceIn(safeRange) else safeRange.start
+    val interactive = enabled && validRange && value.isFinite()
     if (!LocalColorOsFluidStyle.current) {
-        GlasmioSlider(value, onValueChange, modifier, valueRange, enabled, backdrop,
+        GlasmioSlider(safeValue, onValueChange, modifier, safeRange, interactive, backdrop,
             onValueChangeFinished, onValueChangeCancelled)
-    } else if (!MusicRuntime.startupCompatibilityFallback && !MusicRuntime.couiCompatibilityFallback &&
-        !DebugRender.disableMaterial && onValueChangeCancelled == null &&
-        value.isFinite() && valueRange.start.isFinite() && valueRange.endInclusive.isFinite() &&
-        valueRange.endInclusive >= valueRange.start &&
-        (valueRange.endInclusive - valueRange.start).isFinite()) {
+    } else {
+        // COUI-Kit renders its own Canvas track without sampling the page backdrop.
+        // Direct manipulation keeps settings/rounded values from interrupting the pointer.
         KitSlider(
-            value = value.coerceIn(valueRange),
+            value = safeValue,
             onValueChange = onValueChange,
             modifier = modifier,
-            valueRange = valueRange,
-            enabled = enabled,
+            valueRange = safeRange,
+            enabled = interactive,
             hapticEnabled = LocalTapHaptics.current,
             onValueChangeFinished = onValueChangeFinished ?: {},
+            onValueChangeCancelled = onValueChangeCancelled,
+            directManipulation = true,
+            spotlightEnabled = !MusicRuntime.startupCompatibilityFallback && !MusicRuntime.couiCompatibilityFallback && !DebugRender.disableMaterial,
         )
-    } else {
-        COUISlider(value = value, onValueChange = onValueChange, modifier = modifier,
-            valueRange = valueRange, enabled = enabled, onValueChangeFinished = onValueChangeFinished,
-            height = 4.dp, material = LocalCouiBlurEnabled.current)
     }
 }
-

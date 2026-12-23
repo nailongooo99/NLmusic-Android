@@ -748,7 +748,6 @@ internal fun AccountSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { LargeTitle("账号设置", collapse) }
         if (vault.combinedLibrary.status.isNotBlank()) item(key = "account-sync-status") { InfoNote(vault.combinedLibrary.status) }
-        item(key = "current-service-account") { CurrentMusicSettings() }
         item(key="check-all-accounts") {
             AppGroupedList {
                 AppListRow("检查全部账号有效性", subtitle=if(checking) "正在验证…" else "向各平台核验当前登录态",

@@ -129,6 +129,7 @@ fun GlasmioFloatingSearch(
     results: @Composable BoxScope.(PaddingValues) -> Unit = {},
     showEmptyResults: Boolean = false,
     preferTopAlignment: Boolean = false,
+    predictiveResults: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val density = LocalDensity.current
@@ -249,7 +250,9 @@ fun GlasmioFloatingSearch(
         ) {
             AnimatedVisibility(visible = active, enter = fadeIn(), exit = fadeOut()) {
                 Box(
-                    Modifier.fillMaxSize().background(
+                    Modifier.fillMaxSize().then(
+                        if (predictiveResults) Modifier.graphicsLayer { alpha = morph.progress.coerceIn(0f, 1f) } else Modifier
+                    ).background(
                         if (query.text.isEmpty() && !showEmptyResults) Color.Transparent else MaterialTheme.colorScheme.background,
                     ),
                 ) {
