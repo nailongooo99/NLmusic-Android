@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import android.view.HapticFeedbackConstants
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun rememberLibraryLongPress(): () -> Unit {
