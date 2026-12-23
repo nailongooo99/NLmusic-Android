@@ -166,7 +166,8 @@ internal object CurrentMusicAccess {
     private var catalog: Catalog? = null
     private suspend fun sources(owner: Session): List<Source> = catalogLock.withLock {
         val now = SystemClock.elapsedRealtime()
-        catalog?.takeIf { it.owner === owner && now - it.at < 300_000 }?.let { return@withLock it.sources }
+        val cached = catalog
+        if (cached != null && cached.owner === owner && now - cached.at < 300_000) return@withLock cached.sources
         val root = request(owner.server, "audio-sources", token = owner.token)
         check(root.optInt("version") == 1) { "Current 音源协议不受支持" }
         val rows = root.getJSONArray("sources")
