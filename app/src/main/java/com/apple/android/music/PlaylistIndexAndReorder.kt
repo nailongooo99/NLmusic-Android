@@ -122,14 +122,16 @@ internal fun PlaylistReorderDialog(collection: MusicCollection, user: UserData,
                 verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 items(draft, key = { it.libraryKey }) { song ->
                     val key = song.libraryKey
+                    val rowState = rememberSongRowState(song, MusicRuntime.player(androidx.compose.ui.platform.LocalContext.current.applicationContext))
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                        .background(if (dragging == key) LocalGlassColors.current.accent.copy(alpha = .16f)
-                            else LocalGlassColors.current.container).padding(8.dp),
+                        .background(if (dragging == key || rowState.current) LocalGlassColors.current.accent.copy(alpha = .16f)
+                            else if (LocalTransparentBackgroundControls.current) androidx.compose.ui.graphics.Color.Transparent else LocalGlassColors.current.container).padding(8.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Artwork(song.cover, song.platform, song.title, Modifier.size(40.dp), track = song)
                         Column(Modifier.weight(1f)) {
                             Text(song.title, style = AppTypography.body, maxLines = 1)
                             Text(song.artist, color = LocalGlassColors.current.secondaryContent, style = AppTypography.caption1, maxLines = 1)
+                            SongRowStatus(rowState)
                         }
                         Box(Modifier.size(44.dp).semantics { contentDescription = "长按拖动 ${song.title}" }
                             .pointerInput(key, saving) {

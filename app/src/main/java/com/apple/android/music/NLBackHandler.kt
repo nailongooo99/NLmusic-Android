@@ -16,12 +16,11 @@ internal fun NLBackHandler(enabled: Boolean = true, onProgress: (Float) -> Unit 
     val predictive = LocalPredictiveBack.current
     val back = rememberUpdatedState(onBack)
     val progress = rememberUpdatedState(onProgress)
-    if (predictive) {
-        PredictiveBackHandler(enabled = enabled) { events ->
-            try {
-                events.collect { progress.value(it.progress.coerceIn(0f, 1f)) }
-                back.value()
-            } finally { progress.value(0f) }
-        }
-    } else BackHandler(enabled = enabled) { back.value() }
+    BackHandler(enabled = enabled && !predictive) { back.value() }
+    PredictiveBackHandler(enabled = enabled && predictive) { events ->
+        try {
+            events.collect { progress.value(it.progress.coerceIn(0f, 1f)) }
+            back.value()
+        } finally { progress.value(0f) }
+    }
 }

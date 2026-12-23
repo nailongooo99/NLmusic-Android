@@ -81,7 +81,15 @@ internal fun ImmersiveBackdrop(palette: ImmersiveArtworkPolicy.Palette, running:
 /** The mask belongs only to the offscreen image, never to its background or controls. */
 @Composable
 internal fun ImmersiveArtwork(bitmap: Bitmap?, height: Dp, fadeEnd: Dp, hidden: Boolean,
-                              onBounds: (Rect?) -> Unit, modifier: Modifier = Modifier, motion: Boolean = true) {
+                              onBounds: (Rect?) -> Unit, modifier: Modifier = Modifier, motion: Boolean = true, conceptMotion: Boolean = false) {
+    val scale = remember { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(bitmap, motion, conceptMotion) {
+        if (!motion || !conceptMotion) { scale.snapTo(1f); return@LaunchedEffect }
+        while (true) {
+            scale.animateTo(1.055f, tween(9000))
+            scale.animateTo(1f, tween(9000))
+        }
+    }
     val stops = remember { Array(33) { i -> val x=i/32f; x to Color.White.copy(alpha=ImmersiveArtworkPolicy.fade(x)) } }
     Box(modifier.fillMaxWidth().height(height).onGloballyPositioned { onBounds(it.boundsInRoot()) }
         .graphicsLayer { compositingStrategy=CompositingStrategy.Offscreen; alpha=if(hidden) 0f else 1f }
@@ -93,7 +101,7 @@ internal fun ImmersiveArtwork(bitmap: Bitmap?, height: Dp, fadeEnd: Dp, hidden: 
         androidx.compose.animation.Crossfade(targetState=bitmap,modifier=Modifier.fillMaxSize(),
             animationSpec=tween(if(motion) 360 else 0),label="artwork crossfade") { art ->
             val image=remember(art) { art?.asImageBitmap() }
-            if(image!=null) Image(image,contentDescription=null,modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+            if(image!=null) Image(image,contentDescription=null,modifier=Modifier.fillMaxSize().graphicsLayer { scaleX=scale.value; scaleY=scale.value },contentScale=ContentScale.Crop)
             else Box(Modifier.fillMaxSize(),contentAlignment=androidx.compose.ui.Alignment.Center) {
                 io.github.neoruaa.glasmio.icons.SfIcon("music.note",null,tint=Color.White.copy(alpha=.2f),size=64.dp)
             }

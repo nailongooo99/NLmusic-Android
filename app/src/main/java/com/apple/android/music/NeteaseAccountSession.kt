@@ -123,6 +123,17 @@ internal class NeteaseAccountSession(context: Context, existingCookie: String? =
         }
     }
 
+    /** CurrentMusicX native dynamic-cover route, optional for a verified user session. */
+    internal fun dynamicCover(songId: String): String? {
+        require(songId.matches(Regex("[1-9][0-9]{0,19}")))
+        authenticatedCookie()
+        val raw = eapi("/songplay/dynamic-cover", JSONObject().put("songId", songId))
+        val url = raw.optJSONObject("data")?.optString("videoPlayUrl").orEmpty()
+        val host = runCatching { android.net.Uri.parse(url).host.orEmpty().lowercase() }.getOrDefault("")
+        return url.takeIf { SafeNet.validHttps(it) &&
+            listOf("126.net", "163.com", "127.net").any { domain -> host == domain || host.endsWith(".$domain") } }
+    }
+
     fun qrKey(): String {
         val response = eapi("/login/qrcode/unikey", JSONObject().put("type", 3))
         return response.optString("unikey").takeIf { it.isNotBlank() && it != "null" }

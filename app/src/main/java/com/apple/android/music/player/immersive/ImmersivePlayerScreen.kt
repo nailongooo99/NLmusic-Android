@@ -46,6 +46,7 @@ internal fun ImmersiveCoverLayout(
     hidden: Boolean, onArtworkBoundsChanged: (Rect?) -> Unit,
     identity: String, onDismiss: (() -> Unit)? = null, onLyrics: (() -> Unit)? = null,
     embedded: Boolean = false, modifier: Modifier = Modifier,
+    concept: Boolean = false, conceptTrack: MusicTrack? = null,
     header: @Composable (Color) -> Unit, content: @Composable (Boolean) -> Unit,
 ) {
     val dismiss by rememberUpdatedState(onDismiss)
@@ -79,7 +80,12 @@ internal fun ImmersiveCoverLayout(
         ImmersiveBackdrop(palette, running, motion)
         val artPanel: @Composable (Dp, Dp, Boolean) -> Unit = { artHeight, fadeEnd, gestures ->
             Box(Modifier.fillMaxWidth().height(artHeight)) {
-                    ImmersiveArtwork(bitmap, artHeight, fadeEnd, hidden, onArtworkBoundsChanged, motion = motion)
+                    ImmersiveArtwork(bitmap, artHeight, fadeEnd, hidden, onArtworkBoundsChanged, motion = motion, conceptMotion = concept && running)
+                    if (concept && conceptTrack != null) {
+                        ConceptMotionCover(conceptTrack, palette, enabled = motion && !hidden && MusicRuntime.isForeground,
+                            running = running, fadeFraction = fadeEnd.value / artHeight.value.coerceAtLeast(1f),
+                            modifier = Modifier.matchParentSize())
+                    }
                     Box(Modifier.fillMaxWidth().height(minOf(120.dp, artHeight)).background(Brush.verticalGradient(listOf(
                         (if (palette.lightTop) Color.White else Color.Black).copy(alpha = .25f), Color.Transparent))))
                 if (gestures && !embedded) Box(Modifier.fillMaxWidth().height(fadeEnd.coerceAtMost(artHeight))
@@ -145,9 +151,9 @@ internal fun ImmersiveCoverLayout(
                 }
             }
             else -> {
-                val artHeight = minOf(width * 1.55f, height * .78f)
+                val artHeight = if (concept) height else minOf(width * 1.55f, height * .78f)
                 var boundary by remember(width, height) { mutableStateOf(height * .55f) }
-                val fadeEnd = minOf(boundary, artHeight).coerceAtLeast(1.dp)
+                val fadeEnd = minOf(if (concept) boundary + height * .14f else boundary, artHeight).coerceAtLeast(1.dp)
                 artPanel(artHeight, fadeEnd, true)
                 Column(Modifier.align(Alignment.BottomCenter).widthIn(max = 600.dp).fillMaxWidth()
                     .onGloballyPositioned {
@@ -198,7 +204,7 @@ internal fun ImmersivePlayerScreen(
     ImmersiveCoverLayout(hd ?: previewBitmap, palette,
         player.playing && MusicRuntime.isForeground && settings.immersiveMotion && !artworkTransitionActive,
         motion, artworkTransitionActive, onArtworkBoundsChanged,
-        identity = "${song.platform.key}:${song.id}", onDismiss = onDismiss, onLyrics = onLyrics,
+        identity = "${song.platform.key}:${song.id}", onDismiss = onDismiss, onLyrics = onLyrics, concept = settings.conceptPlayer, conceptTrack = song,
         header = { topInk ->
             ImmersiveAction("chevron.down", "收起播放器", topInk, 24.dp, onClick = onDismiss)
             PlayerDownloadAction(favoriteSong, user, tint = topInk)

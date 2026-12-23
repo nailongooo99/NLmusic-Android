@@ -406,7 +406,10 @@ private fun FavoriteButton(song: MusicTrack, user: UserData) {
 internal fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> Unit,
                     favorite: Boolean = true, onRemove: (() -> Unit)? = null, showAlbum: Boolean = false, searchResult: Boolean = false,
                     allowDownload: Boolean = true, onMoveFavorite: (() -> Unit)? = null, shortSource: Boolean = false,
-                    lyricQuery: String? = null) {
+                    lyricQuery: String? = null, sortDetail: String? = null,
+                    player: AudioPlayer? = null) {
+    val context = LocalContext.current.applicationContext
+    val rowPlayer = player ?: remember(context) { MusicRuntime.player(context) }
     // Match the uploaded Glasmio IosLists grouped row (68dp / 16dp spacing),
     // but render a rich subtitle so the source prefix can really be bold.
     val badge = when {
@@ -426,12 +429,14 @@ internal fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> U
     val feedback = rememberTapFeedback()
     val longPress = rememberLibraryLongPress()
     var quickMenu by remember(song.libraryKey) { mutableStateOf(false) }
+    val rowState = rememberSongRowState(song, rowPlayer)
     val rowBackground = if (LocalColorOsFluidStyle.current) {
         val shape = colorOsSurfaceShape(CardDefaults.CornerRadius, COUIRoundCorner.Normal.Weight)
-        Modifier.clip(shape).background(COUITheme.colorScheme.card, shape)
+        Modifier.clip(shape).background(if (LocalTransparentBackgroundControls.current) Color.Transparent else COUITheme.colorScheme.card, shape)
     } else appStandaloneRowBackground()
     Row(Modifier.fillMaxWidth().heightIn(min = if (lyricSnippet != null) 140.dp else if (showAlbum) 84.dp else 68.dp)
         .then(rowBackground)
+        .then(if (rowState.current) Modifier.background(colors.accent.copy(alpha = .18f), RoundedCornerShape(16.dp)) else Modifier)
         .combinedClickable(onClick = { feedback(); onSong(song) },
             onLongClick = { longPress(); quickMenu = true }, onLongClickLabel = "歌曲快捷操作")
         .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -439,7 +444,7 @@ internal fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> U
         Artwork(displayed.cover, song.platform, song.title, Modifier.size(48.dp), track = displayed, thumbnailPx = thumbnailPx)
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
-            Text(song.title, modifier = Modifier.fillMaxWidth().appTextMarquee(), style = AppTypography.body, color = colors.content,
+            Text(song.title, modifier = Modifier.fillMaxWidth().appTextMarquee(), style = AppTypography.body, color = if (rowState.current) colors.accent else colors.content,
                 maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
             val subtitle = remember(source, song.artist, showAlbum, colors.content) { buildAnnotatedString {
                 withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = colors.content)) { append(source) }
@@ -452,15 +457,16 @@ internal fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> U
             if (showAlbum) Text("专辑：${song.albumName.ifBlank { "未知专辑" }}",
                 modifier = Modifier.fillMaxWidth().appTextMarquee(), style = AppTypography.caption1, color = colors.secondaryContent,
                 maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
+            SongRowStatus(rowState, sortDetail)
             if (lyricSnippet != null) Text(
                 SearchLyricSnippet.highlight("歌词：$lyricSnippet", lyricQuery.orEmpty(), colors.accent),
                 modifier = Modifier.fillMaxWidth().padding(top = 3.dp), style = AppTypography.caption1,
                 color = colors.secondaryContent, maxLines = 6, overflow = TextOverflow.Ellipsis)
         }
         if (onMoveFavorite != null) AppIconButton(onClick = onMoveFavorite, size = 44.dp, sampleBackdrop = false) {
-            AppIcon("heart", "收藏 ${song.title}", tint = colors.secondaryContent, size = 21.dp)
+            AppIcon(if (user.isFavorite(song)) "heart.fill" else "heart", if (user.isFavorite(song)) "已收藏 ${song.title}" else "收藏 ${song.title}", tint = if (user.isFavorite(song)) Color(0xFFEA394B) else colors.secondaryContent, size = 21.dp)
         }
-        if (allowDownload && !song.playableUri.startsWith("content://") && !song.playableUri.startsWith("file://")) {
+        if (allowDownload && !rowState.downloaded && SongDownloads.canDownload(song)) {
             // Progress updates must not recompose every visible song row.
             val downloading by remember(song.platform, song.id) {
                 derivedStateOf { SongDownloads.task(song)?.active == true }
@@ -1027,6 +1033,9 @@ private fun DailyRecommendationHero(
                             Text(shown.artist.ifBlank { "未知歌手" }, style = AppTypography.caption1,
                                 color = LocalGlassColors.current.secondaryContent,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val state = rememberSongRowState(shown, MusicRuntime.player(LocalContext.current.applicationContext))
+                            songStatusText(state)?.let { Text(it, style = AppTypography.caption1,
+                                color = if (state.current) LocalGlassColors.current.accent else LocalGlassColors.current.secondaryContent) }
                         }
                     }
                 }
@@ -1281,16 +1290,16 @@ internal fun CollectionScreen(
     val filteredSongs = if (collection.isLocalPlaylist && localQuery.isNotBlank()) page.items.filter {
         it.title.contains(localQuery, true) || it.artist.contains(localQuery, true) || it.albumName.contains(localQuery, true)
     } else page.items.toList()
-    val playCounts by produceState<Map<String,Int>>(emptyMap(), songSort, secondSort, page.items) {
+    val playCounts by produceState<Map<String,Int>>(emptyMap(), songSort, secondSort, page.items, user.statistics.playCountRevision) {
         if (songSort == PlaylistSort.PLAYS || secondSort == PlaylistSort.PLAYS) value = withContext(Dispatchers.IO) {
-            user.statistics.records().groupBy { it.key }.mapValues { row -> row.value.sumOf { it.plays } }
+            runCatching { user.statistics.records().groupBy { it.key }.mapValues { row -> row.value.sumOf { it.plays } } }.getOrDefault(emptyMap())
         }
     }
     val addedTimes = remember(sortKey,page.items) { user.playlistAddedTimes(sortKey,page.items) }
     val visibleSongs = if (editMode) filteredSongs else sortPlaylist(sortPlaylist(filteredSongs, secondSort, playCounts,addedTimes), songSort, playCounts,addedTimes)
     val showAlphabetRail = songSort.alphabetical && !editMode && !batchMode && visibleSongs.isNotEmpty()
     Box(Modifier.fillMaxSize()) {
-        blurred?.let { background ->
+        if (user.settings.primaryBackgroundId.isBlank()) blurred?.let { background ->
             Image(background.asImageBitmap(), contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize().graphicsLayer { alpha = .40f })
@@ -1398,11 +1407,11 @@ internal fun CollectionScreen(
                 onSortedSong(song, visibleSongs, songSort, localQuery.isBlank())
             }
             item(key = "detail-sort") {
-                GlasmioCascadeChoiceRow("歌曲排序", songSort.label, PlaylistSort.entries.map { it.label }) {
+                PlaylistSortChoiceRow("歌曲排序", songSort.label, PlaylistSort.entries.map { it.label }) {
                     songSort = PlaylistSort.entries.first { sort -> sort.label == it }
                     user.savePlaylistSort(sortKey, songSort)
                 }
-                GlasmioCascadeChoiceRow("次级排序", secondSort.label, PlaylistSort.entries.map { it.label }) {
+                PlaylistSortChoiceRow("次级排序", secondSort.label, PlaylistSort.entries.map { it.label }) {
                     secondSort=PlaylistSort.entries.first { entry -> entry.label==it }
                     user.savePlaylistSecondarySort(sortKey,secondSort)
                 }
@@ -1440,7 +1449,7 @@ internal fun CollectionScreen(
                             }) { Text("下移") }
                         }
                     }
-                } else SongRow(song, user, playVisible)
+                } else SongRow(song, user, playVisible, sortDetail = playlistSortDetail(song, songSort, secondSort, playCounts, addedTimes))
             }
             if (page.hasMore) item(key = "detail-more") {
                 AppButton(modifier = Modifier.fillMaxWidth(), enabled = !loadingMore, onClick = onLoadMore) {
@@ -1599,12 +1608,14 @@ internal fun MineScreen(
     var recentSort by remember { mutableStateOf(user.playlistSort("mine:recent")) }
     var favoriteSort by remember { mutableStateOf(user.playlistSort("mine:favorites")) }
     var favoriteSecondSort by remember { mutableStateOf(user.playlistSecondarySort("mine:favorites")) }
-    val playCounts by produceState<Map<String,Int>>(emptyMap(), recentSort, favoriteSort, favoriteSecondSort, user.recent.size, user.favorites.size) {
+    val playCounts by produceState<Map<String,Int>>(emptyMap(), recentSort, favoriteSort, favoriteSecondSort, user.recent.toList(), user.favorites.toList(), user.statistics.playCountRevision) {
         if (recentSort == PlaylistSort.PLAYS || favoriteSort == PlaylistSort.PLAYS || favoriteSecondSort == PlaylistSort.PLAYS) value = withContext(Dispatchers.IO) {
-            user.statistics.records().groupBy { it.key }.mapValues { row -> row.value.sumOf { it.plays } }
+            runCatching { user.statistics.records().groupBy { it.key }.mapValues { row -> row.value.sumOf { it.plays } } }.getOrDefault(emptyMap())
         }
     }
-    val recentItems = sortPlaylist(user.recent.toList(), recentSort, playCounts)
+    val recentSnapshot = user.recent.toList()
+    val recentTimes = user.playlistAddedTimes("mine:recent", recentSnapshot)
+    val recentItems = sortPlaylist(recentSnapshot, recentSort, playCounts, recentTimes)
     val favoriteSnapshot=user.favorites.toList()
     val favoriteTimes=remember(favoriteSnapshot) { user.playlistAddedTimes("mine:favorites",favoriteSnapshot) }
     val favoriteItems = sortPlaylist(sortPlaylist(favoriteSnapshot,favoriteSecondSort,playCounts,favoriteTimes), favoriteSort, playCounts,favoriteTimes)
@@ -1738,11 +1749,11 @@ internal fun MineScreen(
         }
         item(key = "favorite-heading") { SectionHeader("我的收藏", "${favoriteItems.size} 首", favoritesExpanded) { favoritesExpanded = !favoritesExpanded; user.saveMineSectionExpanded("favorites", favoritesExpanded) } }
         if (favoritesExpanded) {
-            item(key = "favorite-secondary-sort") { GlasmioCascadeChoiceRow("次级排序", favoriteSecondSort.label, PlaylistSort.entries.map { it.label }) {
+            item(key = "favorite-secondary-sort") { PlaylistSortChoiceRow("次级排序", favoriteSecondSort.label, PlaylistSort.entries.map { it.label }) {
                 favoriteSecondSort=PlaylistSort.entries.first { entry -> entry.label==it }
                 user.savePlaylistSecondarySort("mine:favorites",favoriteSecondSort)
             } }
-            item(key = "favorite-sort") { GlasmioCascadeChoiceRow("歌曲排序", favoriteSort.label, PlaylistSort.entries.map { it.label }) {
+            item(key = "favorite-sort") { PlaylistSortChoiceRow("歌曲排序", favoriteSort.label, PlaylistSort.entries.map { it.label }) {
                 favoriteSort = PlaylistSort.entries.first { sort -> sort.label == it }
                 user.savePlaylistSort("mine:favorites", favoriteSort)
             } }
@@ -1773,19 +1784,19 @@ internal fun MineScreen(
                     BatchDownloadRow(song, key in favoriteKeys) {
                         favoriteKeys = if (key in favoriteKeys) favoriteKeys - key else favoriteKeys + key
                     }
-                } else SongRow(song, user, { player.setQueue(favoriteItems); onSong(it) }, favorite = false, onRemove = { user.removeFavorite(song) }, shortSource = true)
+                } else SongRow(song, user, { player.setQueue(favoriteItems); onSong(it) }, favorite = false, onRemove = { user.removeFavorite(song) }, shortSource = true, sortDetail = playlistSortDetail(song, favoriteSort, favoriteSecondSort, playCounts, favoriteTimes))
             }
         }
         item(key = "recent-heading") { SectionHeader("试听列表", "${recentItems.size} 首", recentExpanded) { recentExpanded = !recentExpanded; user.saveMineSectionExpanded("recent", recentExpanded) } }
         if (recentExpanded) {
-            item(key = "recent-sort") { GlasmioCascadeChoiceRow("歌曲排序", recentSort.label, PlaylistSort.entries.map { it.label }) {
+            item(key = "recent-sort") { PlaylistSortChoiceRow("歌曲排序", recentSort.label, PlaylistSort.entries.map { it.label }) {
                 recentSort = PlaylistSort.entries.first { sort -> sort.label == it }
                 user.savePlaylistSort("mine:recent", recentSort)
             } }
             if (recentItems.isEmpty()) item(key = "recent-empty") { InfoNote("暂无试听记录") }
             items(recentItems, key = { "recent:${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
                 SongRow(song, user, { player.setQueue(recentItems); onSong(it) }, favorite = false, onRemove = { user.removeRecent(song) },
-                    onMoveFavorite = { user.moveRecentToFavorites(song) }, shortSource = true)
+                    onMoveFavorite = { user.moveRecentToFavorites(song) }, shortSource = true, sortDetail = playlistSortDetail(song, recentSort, PlaylistSort.DEFAULT, playCounts, recentTimes))
             }
         }
     }
@@ -1911,8 +1922,9 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
     val context = LocalContext.current
     val s = user.settings
     Box(Modifier.fillMaxSize()) {
+    CompositionLocalProvider(LocalCompactSettingsRows provides true) {
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
-        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { LargeTitle(settingsSectionTitle(section), collapse) }
         if (section == null) {
         item {
@@ -1955,6 +1967,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                 }
             }
         }
+        item(key = "support-nlmusic") { SupportNLMusicCard() }
         }
         if (section == "theme" || section == "display") {
         item { AppPreferenceGroupTitle("外观与配色") }
@@ -2164,6 +2177,10 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
         item { AppPreferenceGroupTitle("沉浸式播放器") }
         item {
             AppGroupedList {
+                GlasmioCascadeChoiceRow("播放器样式", if (s.conceptPlayer) "概念模式" else "经典模式",
+                    listOf("概念模式", "经典模式"), showTopSeparator = false) {
+                    user.updateSettings(user.settings.copy(conceptPlayer = it == "概念模式"))
+                }
                 AppSwitchPreference(searchTitle = "封面动态取色", title = { Text("封面动态取色") }, checked = s.immersivePalette,
                     onCheckedChange = { user.updateSettings(user.settings.copy(immersivePalette = it)) })
                 AppSwitchPreference(searchTitle = "环境流体动画", title = { Text("环境流体动画") }, checked = s.immersiveMotion,
@@ -2244,6 +2261,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
         }
         }
     }
+    } // Compact settings rows
     } // Settings list
     if (playerLyricsDialog) {
         val player = MusicRuntime.player(context)
@@ -2382,6 +2400,8 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { LargeTitle("音源设置", collapse) }
+        item { AppPreferenceGroupTitle("Current 服务器") }
+        item { CurrentMusicSettings() }
         item { AppGroupedList { AppListRow("音质检测", subtitle = "逐平台、逐档测速与音频头核验", showTopSeparator = false, leading = { AppIcon("speedometer", null) }, onClick = { qualityTestOpen = true }) } }
         item { AppPreferenceGroupTitle("期望音质") }
         item {
@@ -3092,7 +3112,7 @@ fun GlasmioLandscapeNavigationRail(
 
 @Composable
 private fun appStandaloneRowBackground(): Modifier =
-    if (LocalColorOsFluidStyle.current) Modifier else Modifier.glasmioGroupedListBackground()
+    if (LocalTransparentBackgroundControls.current || LocalColorOsFluidStyle.current) Modifier else Modifier.glasmioGroupedListBackground()
 
 /** Overflow-only scrolling. COUI MarqueeText and GlasmioToolbarTitle supply the two timing profiles. */
 @Composable
@@ -3107,8 +3127,10 @@ else if (LocalColorOsFluidStyle.current) {
 @Composable
 private fun BatchDownloadRow(song: MusicTrack, selected: Boolean, onToggle: () -> Unit) {
     val eligible = SongDownloads.canDownload(song)
-    AppListRow(song.title, subtitle = song.artist + if (!eligible) " · 已是本地文件" else "",
-        modifier = appStandaloneRowBackground().semantics {
+    val rowState = rememberSongRowState(song, MusicRuntime.player(LocalContext.current.applicationContext))
+    AppListRow(song.title, subtitle = listOfNotNull(song.artist, songStatusText(rowState)).joinToString(" · "),
+        titleColor = if (rowState.current) LocalGlassColors.current.accent else Color.Unspecified,
+        modifier = appStandaloneRowBackground().then(if (rowState.current) Modifier.background(LocalGlassColors.current.accent.copy(alpha = .18f), RoundedCornerShape(16.dp)) else Modifier).semantics {
             stateDescription = if (!eligible) "不可下载" else if (selected) "已选择" else "未选择"
         },
         showTopSeparator = false, showDisclosure = false,

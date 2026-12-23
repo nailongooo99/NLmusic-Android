@@ -46,6 +46,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioNavigationScrollState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -827,7 +828,8 @@ internal fun ColorOsSearchHost(
     LaunchedEffect(active, searchState) {
         if (active) searchState.expand() else searchState.collapse()
     }
-    NLBackHandler(enabled = active && !imeVisible, onBack = dismissSearch)
+    var gestureProgress by remember { mutableFloatStateOf(0f) }
+    NLBackHandler(enabled = active && !imeVisible, onProgress = { gestureProgress = it }, onBack = dismissSearch)
     val viewBackdrop = rememberColorOsViewBackdrop(backdrop)
     // COUI ToolbarSearch.kt supplies the horizontal circle-to-capsule spring,
     // metaball/cancel animation, and non-material fallback. The bottom-entry
@@ -840,7 +842,11 @@ internal fun ColorOsSearchHost(
         Box(Modifier.fillMaxSize().then(if (active) Modifier.clearAndSetSemantics {} else Modifier), content = content)
         val searchVisible by remember(progress) { derivedStateOf { progress.value > .001f } }
         if (active || searchVisible) {
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                alpha = progress.value.coerceIn(0f, 1f) * (1f - gestureProgress * .25f)
+                scaleX = 1f - gestureProgress * .05f
+                scaleY = scaleX
+            }
                 .background(COUITheme.colorScheme.backgroundWithCard))
             CompositionLocalProvider(LocalMaterialBackdrop provides viewBackdrop) {
                 ToolbarFloatingSearchBar(
@@ -848,7 +854,9 @@ internal fun ColorOsSearchHost(
                     modifier = Modifier.fillMaxSize()
                         .graphicsLayer {
                             translationY = ((sourceCenter?.y ?: endCenterY) - endCenterY) *
-                                (1f - progress.value.coerceIn(0f, 1f))
+                                (1f - progress.value.coerceIn(0f, 1f)) + size.height * gestureProgress * .035f
+                            scaleX = 1f - gestureProgress * .05f
+                            scaleY = scaleX
                         },
                 ) {
                     SearchBar(
@@ -923,6 +931,14 @@ internal fun AppFloatingSearch(
             results = results,
         )
     } else {
+        val density = LocalDensity.current
+        val imeVisible = WindowInsets.ime.getBottom(density) > 0
+        val focus = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
+        var gestureProgress by remember { mutableFloatStateOf(0f) }
+        NLBackHandler(enabled = active && handleBack && !imeVisible, onProgress = { gestureProgress = it }) {
+            focus.clearFocus(); keyboard?.hide(); onQueryChange(androidx.compose.ui.text.input.TextFieldValue("")); onDismiss()
+        }
         GlasmioFloatingSearch(
             active = active,
             query = query,
@@ -933,13 +949,19 @@ internal fun AppFloatingSearch(
             cancelLabel = cancelLabel,
             extraBottomSpacing = extraBottomSpacing,
             resultsBottomSpacing = 72.dp,
-            handleBack = handleBack,
+            handleBack = false,
             transition = transition,
             sourceBoundsInWindow = sourceBoundsInWindow,
             backdrop = backdrop,
             showEmptyResults = true,
             preferTopAlignment = true,
-            results = results,
+            results = { padding ->
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    scaleX = 1f - gestureProgress * .05f
+                    scaleY = scaleX
+                    translationY = size.height * gestureProgress * .04f
+                }) { results(padding) }
+            },
             content = content,
         )
     }

@@ -39,6 +39,7 @@ internal val settingSearchEntries = listOf(
     SettingSearchEntry("与其他应用同时播放", "settings:playback"),
     SettingSearchEntry("蓝牙耳机断连时自动暂停播放", "settings:playback"),
     SettingSearchEntry("歌曲衔接", "settings:playback"),
+    SettingSearchEntry("播放器样式", "settings:playback"),
     SettingSearchEntry("封面动态取色", "settings:playback"),
     SettingSearchEntry("环境流体动画", "settings:playback"),
     SettingSearchEntry("进度条光束", "settings:playback"),

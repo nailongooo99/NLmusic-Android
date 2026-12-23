@@ -1,0 +1,53 @@
+NLmusic 7.3.5 / 17-item source delivery
+Original file bytes compared to user-uploaded baseline.
+
+Modified originals (32):
+.github/workflows/build.yml
+README.md
+app/src/main/java/com/apple/android/music/ArtistBrushScreens.kt
+app/src/main/java/com/apple/android/music/AudioPlayer.kt
+app/src/main/java/com/apple/android/music/BackupPersonalization.kt
+app/src/main/java/com/apple/android/music/ColorOsUi.kt
+app/src/main/java/com/apple/android/music/ColorOsWidgets.kt
+app/src/main/java/com/apple/android/music/DesktopLyricsSettings.kt
+app/src/main/java/com/apple/android/music/DownloadedAudioIndex.kt
+app/src/main/java/com/apple/android/music/FullPlayer.kt
+app/src/main/java/com/apple/android/music/LibraryQuickActions.kt
+app/src/main/java/com/apple/android/music/LibraryRefresh.kt
+app/src/main/java/com/apple/android/music/ListeningStatistics.kt
+app/src/main/java/com/apple/android/music/MainActivity.kt
+app/src/main/java/com/apple/android/music/MusicAccounts.kt
+app/src/main/java/com/apple/android/music/MusicModels.kt
+app/src/main/java/com/apple/android/music/MusicRuntime.kt
+app/src/main/java/com/apple/android/music/MyDownloadsScreen.kt
+app/src/main/java/com/apple/android/music/NLBackHandler.kt
+app/src/main/java/com/apple/android/music/NeteaseAccountSession.kt
+app/src/main/java/com/apple/android/music/PlaybackSources.kt
+app/src/main/java/com/apple/android/music/PlaylistIndexAndReorder.kt
+app/src/main/java/com/apple/android/music/PlaylistSort.kt
+app/src/main/java/com/apple/android/music/PrimaryPageBackground.kt
+app/src/main/java/com/apple/android/music/Screens.kt
+app/src/main/java/com/apple/android/music/SettingsSearch.kt
+app/src/main/java/com/apple/android/music/SongLyricOffset.kt
+app/src/main/java/com/apple/android/music/SongRecognition.kt
+app/src/main/java/com/apple/android/music/SourceInspector.kt
+app/src/main/java/com/apple/android/music/player/immersive/ImmersivePlayerArtwork.kt
+app/src/main/java/com/apple/android/music/player/immersive/ImmersivePlayerScreen.kt
+tests/check_actions25_targeted.py
+
+New files (13):
+app/src/main/java/com/apple/android/music/CurrentListeningPublisher.kt
+app/src/main/java/com/apple/android/music/CurrentMusicAccess.kt
+app/src/main/java/com/apple/android/music/CurrentMusicSettings.kt
+app/src/main/java/com/apple/android/music/CurrentProtocol.kt
+app/src/main/java/com/apple/android/music/PlaylistSortChoiceRow.kt
+app/src/main/java/com/apple/android/music/SongRowState.kt
+app/src/main/java/com/apple/android/music/SupportNLMusicCard.kt
+app/src/main/java/com/apple/android/music/player/immersive/ConceptMotionCover.kt
+app/src/test/java/com/apple/android/music/NLmusic17PolicyTest.kt
+tests/check_nlmusic_735_17.py
+docs/NLMUSIC_735_17_DELIVERY.zh-CN.md
+docs/NLMUSIC_735_17_TEST_LOG.txt
+docs/NLMUSIC_735_17_CHANGED_FILES.txt
+
+No original files removed.

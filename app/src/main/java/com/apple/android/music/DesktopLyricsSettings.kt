@@ -229,15 +229,16 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
                     showTopSeparator = false, onClick = { offsetExpanded = !offsetExpanded },
                     trailing = { AppIcon(if (offsetExpanded) "chevron.up" else "chevron.down", null, size = 14.dp) })
                 if (offsetExpanded) {
-                InfoNote("单位：毫秒。正值延后歌词，负值提前歌词。")
+                InfoNote("歌词显示过早时选「延后」，显示过晚时选「提前」。")
+                if (offsetValue != null) InfoNote(lyricOffsetDescription(offsetValue))
                 AppTextField(offsetText, { offsetText = it.take(7) }, Modifier.fillMaxWidth(),
-                    placeholder = "-60000 至 60000")
+                    placeholder = "精确调整（毫秒，-60000 至 60000）")
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AppButton(onClick = { offsetText = ((offsetValue ?: 0) - 100).coerceAtLeast(-60000).toString() },
-                        modifier = Modifier.weight(1f)) { Text("-100 ms") }
+                        modifier = Modifier.weight(1f)) { Text("提前0.1秒") }
                     AppButton(onClick = { offsetText = "0" }, modifier = Modifier.weight(1f)) { Text("恢复默认") }
                     AppButton(onClick = { offsetText = ((offsetValue ?: 0) + 100).coerceAtMost(60000).toString() },
-                        modifier = Modifier.weight(1f)) { Text("+100 ms") }
+                        modifier = Modifier.weight(1f)) { Text("延后0.1秒") }
                 }
                 if (offsetValue == null) InfoNote("请输入 -60000 至 60000 的整数")
                 }

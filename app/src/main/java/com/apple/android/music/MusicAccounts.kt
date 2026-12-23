@@ -742,9 +742,13 @@ internal fun AccountSettingsScreen(
         AppWrappingChoices(avatarOptions, avatarOptions.firstOrNull { it.first == vault.avatarChoice }?.first ?: "auto",
             onSelected = { vault.selectAvatar(it); avatarPicker = false }, modifier = Modifier.fillMaxWidth())
     }
+    Box(Modifier.fillMaxSize()) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalCompactSettingsRows provides true) {
     LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding,
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { LargeTitle("账号设置", collapse) }
+        if (vault.combinedLibrary.status.isNotBlank()) item(key = "account-sync-status") { InfoNote(vault.combinedLibrary.status) }
+        item(key = "current-service-account") { CurrentMusicSettings() }
         item(key="check-all-accounts") {
             AppGroupedList {
                 AppListRow("检查全部账号有效性", subtitle=if(checking) "正在验证…" else "向各平台核验当前登录态",
@@ -885,8 +889,26 @@ internal fun AccountSettingsScreen(
                     onClick = { biliDialog = true })
             }
         }
-        if (vault.combinedLibrary.status.isNotBlank()) item { InfoNote(vault.combinedLibrary.status) }
-        if (notice.isNotBlank()) item { InfoNote(notice) }
+    }
+    } // Compact settings geometry
+    val banner = notice.ifBlank { vault.combinedLibrary.status }
+    var dismissedBanner by remember { mutableStateOf("") }
+    LaunchedEffect(banner) {
+        dismissedBanner = ""
+        if (banner.isNotBlank()) { delay(6000); dismissedBanner = banner }
+    }
+    if (banner.isNotBlank() && banner != dismissedBanner) {
+        Box(Modifier.align(Alignment.TopCenter).padding(top = padding.calculateTopPadding(), start = 12.dp, end = 12.dp)) {
+            if (LocalColorOsFluidStyle.current) ColorOsStatusBanner(banner, checking,
+                onDismiss = { dismissedBanner = banner }, modifier = Modifier.fillMaxWidth())
+            else androidx.compose.runtime.CompositionLocalProvider(LocalTransparentBackgroundControls provides false) {
+                AppCard(Modifier.fillMaxWidth()) {
+                    AppListRow(banner, showTopSeparator = false, showDisclosure = false,
+                        trailing = { AppIconButton(onClick = { dismissedBanner = banner }) { AppIcon("xmark", "关闭提示") } })
+                }
+            }
+        }
+    }
     }
     if (biliDialog) BilibiliAccountDialog(onChanged = { notice = if (BilibiliProvider.loggedIn)
         "哔哩哔哩账号已登录" else "哔哩哔哩账号已退出" }, onClose = { biliDialog = false })

@@ -1,10 +1,18 @@
-# NLmusic 7.3.5 · COUI-Kit Navigation3 构建冲突修复候选
+# NLmusic 7.3.5 · 17 项定向优化候选
 
 **软件所有代码由 ChatGPT 辅助生成。**
 
 ## 固定必看提示词
 
 请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip、COUI-Kit-main.zip文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
+
+## 本轮优化（17 项）
+
+保留应用包名 `com.apple.android.music`、Android 13（API 33）最低要求、两套既有主题设计、GitHub Actions 构建与 R8 Full Release 发行链。新增概念播放页和 Current 授权服务接入，修复列表状态、收藏、排序、删除下载、设置页面及预测性返回等功能。完整功能说明、兼容边界与验证步骤见 [17 项专项交付与验收](docs/NLMUSIC_735_17_DELIVERY.zh-CN.md)，离线检查与构建尝试输出见 [测试记录](docs/NLMUSIC_735_17_TEST_LOG.txt)。
+
+本交付为源码候选，保留原 7.3.5/versionCode 8；尚未生成 APK。必须先通过 GitHub Actions 的 Debug 编译、单元测试、Lint 与签名 Release 流程，再执行设备和线上服务验收。Current 登录和状态上报由用户自行授权；不将其他音乐平台凭据传给 Current。首次使用概念模式与智能过渡为默认，已有明确保存的设置不强制覆盖。
+
+## 上一轮修复记录
 
 本次修复 Build #54 / Release #51 的 Navigation3 重复类冲突。保留原 Glasmio 的 Miuix Navigation3 实现，将未使用的 COUI-Kit Navigation3 适配源码移至 `coui-kit/upstream-only/`（不参与构建），移除 COUI-Kit 对官方 Navigation3 UI 的依赖，并显式声明 Activity Compose。没有改动 App Kotlin 代码、Glasmio 源码或 R8 签名设置。详见 [本次修复与验收](docs/COUI_NAV3_HOTFIX.zh-CN.md)。
 

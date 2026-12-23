@@ -1356,6 +1356,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     // root, so opening the app again begins a new session even on Android 12+.
     val activity = LocalActivity.current
     var backGestureProgress by remember { mutableFloatStateOf(0f) }
+    var playerBackGestureProgress by remember { mutableFloatStateOf(0f) }
     NLBackHandler(onProgress = { backGestureProgress = it }, enabled = !searchActive && !playerExpanded &&
         (collection != null || secondary != null || tab != "home" || activity != null)) {
         if (collection == null && secondary == null && tab == "home") activity?.finish()
@@ -1464,11 +1465,13 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     // the opaque player has completed its entrance, omit underlying display-list replay.
     FoldMainLayout(Modifier.fillMaxSize().graphicsLayer {
         val progress = backGestureProgress
-        scaleX = 1f - .04f * progress
+        scaleX = 1f - .06f * progress
         scaleY = scaleX
+        translationX = size.width * .04f * progress
+        translationY = size.height * .012f * progress
     }.drawWithContent {
         val covered = playerExpanded && fullPlayerVisibility.currentState &&
-            fullPlayerVisibility.targetState && fullPlayerVisibility.isIdle
+            fullPlayerVisibility.targetState && fullPlayerVisibility.isIdle && playerBackGestureProgress <= 0f
         if (!covered) drawContent()
     }, secondary = {
         if (!playerExpanded) FoldCompanionPane(player,user,onExpand={playerExpanded=true})
@@ -1861,7 +1864,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                             screen.tab == "home" && !online -> OfflineHomeScreen(user, player, padding, onSong)
                             screen.tab == "home" -> HomeScreen(charts, recentPlaylists, chartBusy, homeState,
                                 padding, collapse, user.settings.columns, user.settings.homeGrid,
-                                daily = daily, dailyLoading = dailyBusy, currentTrack = player.track,
+                                daily = daily, dailyLoading = dailyBusy, currentTrack = player.queueOriginTrack,
                                 dailyPlatform = dailyPlatform,
                                 qishuiModes = qishuiModes, qishuiModesNote = qishuiModesNote,
                                 catalogPlatform = platform, qishuiMode = dailyQishuiMode, onQishuiMode = {
@@ -2227,6 +2230,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     FullPlayerSheet(player, user, playerExpanded, onDismiss = { playerExpanded = false },
         onArtistClick = ::chooseArtist,
         visibilityState = fullPlayerVisibility,
+        onBackProgress = { playerBackGestureProgress = it },
         artworkTransitionActive = sharedArtworkFlightActive,
         onArtworkBoundsChanged = { bounds -> playerArtworkBounds.value = bounds })
     DownloadConfirmations.Host(user)

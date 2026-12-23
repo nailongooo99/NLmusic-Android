@@ -198,9 +198,7 @@ internal fun RecognitionDialog(player:AudioPlayer,onPlay:(MusicTrack)->Unit,onCl
                 "done"->{
                     Text("找到 ${state.songs.size} 个结果",style=AppTypography.headline)
                     state.songs.forEach { song ->
-                        AppListRow(song.title,subtitle=song.artist,detail=song.platform.title,
-                            leading={Artwork(song.cover,song.platform,song.title,Modifier.size(48.dp))},
-                            onClick={onPlay(song);dismiss()})
+                        SongRow(song, MusicRuntime.user(context), { onPlay(it); dismiss() })
                     }
                     InfoNote(state.message)
                 }

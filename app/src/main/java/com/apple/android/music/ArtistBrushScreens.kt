@@ -524,8 +524,12 @@ private fun BrushHero(
 
 @Composable
 private fun BrushSongRow(song: MusicTrack, index: Int, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().height(66.dp).clickable(onClick = onClick)
-        .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    val state = rememberSongRowState(song, MusicRuntime.player(LocalContext.current.applicationContext))
+    Row(Modifier.fillMaxWidth().heightIn(min = 66.dp)
+        .clip(RoundedCornerShape(16.dp))
+        .background(if (state.current) LocalGlassColors.current.accent.copy(alpha = .18f) else Color.Transparent)
+        .clickable(onClick = onClick)
+        .padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(index.toString().padStart(2, '0'), modifier = Modifier.width(34.dp),
             style = AppTypography.caption1, color = LocalGlassColors.current.secondaryContent)
         Artwork(song.cover, song.platform, song.title, Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)), track = song)
@@ -535,15 +539,16 @@ private fun BrushSongRow(song: MusicTrack, index: Int, onClick: () -> Unit) {
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("${song.artist} · ${song.platform.title}", style = AppTypography.caption1,
                 color = LocalGlassColors.current.secondaryContent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            SongRowStatus(state)
         }
-        AppIcon("play.circle", "播放${song.title}", tint = LocalGlassColors.current.secondaryContent, size = 22.dp)
+        AppIcon(if (state.current && !state.playing) "pause.circle" else "play.circle", "播放${song.title}", tint = LocalGlassColors.current.secondaryContent, size = 22.dp)
     }
 }
 
 @Composable
 private fun BrushCollectionRow(collection: MusicCollection, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().height(72.dp).clip(RoundedCornerShape(16.dp))
-        .background(LocalGlassColors.current.groupedBackground).clickable(onClick = onClick)
+        .background(if (LocalTransparentBackgroundControls.current) Color.Transparent else LocalGlassColors.current.groupedBackground).clickable(onClick = onClick)
         .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Artwork(collection.cover, collection.platform, collection.name,
             Modifier.size(50.dp).clip(RoundedCornerShape(12.dp)))

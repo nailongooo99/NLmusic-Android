@@ -100,6 +100,7 @@ internal object BackupPersonalization {
         "transitionMode" to "String",
         "uiScalePercent" to "Int",
         "predictiveBack" to "Boolean",
+        "conceptPlayer" to "Boolean",
         "transparentBackgroundControls" to "Boolean",
         "uiStyle" to "String"
     )

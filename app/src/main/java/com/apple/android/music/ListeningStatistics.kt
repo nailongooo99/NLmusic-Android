@@ -66,6 +66,9 @@ class ListeningStatistics(context: Context) : SQLiteOpenHelper(context.applicati
     private val queueLock = Any()
     private val backupChanges = java.util.concurrent.atomic.AtomicLong()
     internal fun backupRevision(): Long = backupChanges.get()
+    private val countedPlays = androidx.compose.runtime.mutableLongStateOf(0L)
+    internal val playCountRevision: Long get() = countedPlays.longValue
+
 
     /** Called on the player thread; never performs a database operation. */
     @Synchronized fun observe(song: MusicTrack?, playing: Boolean, actualDurationMs: Long = song?.duration ?: 0L) {
@@ -161,6 +164,7 @@ class ListeningStatistics(context: Context) : SQLiteOpenHelper(context.applicati
                 return
             }
             synchronized(queueLock) { repeat(batch.size) { queuedRows.removeFirst() } }
+            if (batch.any { it.plays > 0 }) androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot { countedPlays.longValue++ }
         }
     }
 

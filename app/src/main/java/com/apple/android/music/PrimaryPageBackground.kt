@@ -87,7 +87,7 @@ internal fun PrimaryPageBackground(settings: Preferences, modifier: Modifier = M
             Image(image.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize().blur((settings.primaryBackgroundBlur.coerceIn(0, 100) * .36f).dp))
             // A fixed semantic scrim keeps body text legible on both supported appearances.
-            Box(Modifier.matchParentSize().background(LocalGlassColors.current.groupedBackground.copy(alpha = .40f)))
+            Box(Modifier.matchParentSize().background(LocalGlassColors.current.groupedBackground.copy(alpha = if (settings.transparentBackgroundControls) .55f else .40f)))
         }
     }
 }
@@ -97,6 +97,7 @@ internal fun PrimaryBackgroundPreference(user: UserData) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val settings = user.settings
+    var blurDraft by remember(settings.primaryBackgroundId, settings.primaryBackgroundBlur) { mutableFloatStateOf(settings.primaryBackgroundBlur.toFloat()) }
     var importing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -122,7 +123,7 @@ internal fun PrimaryBackgroundPreference(user: UserData) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(16.dp))
                 .background(LocalGlassColors.current.groupedBackground)) {
-                PrimaryPageBackground(settings, Modifier.matchParentSize())
+                PrimaryPageBackground(settings.copy(primaryBackgroundBlur = blurDraft.roundToInt()), Modifier.matchParentSize())
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("效果预览", style = AppTypography.headline)
                     Box(Modifier.fillMaxWidth().height(36.dp).clip(RoundedCornerShape(10.dp))
@@ -134,13 +135,18 @@ internal fun PrimaryBackgroundPreference(user: UserData) {
             AppSwitchPreference(title = { Text("自定义背景下控件透明") },
                 checked = settings.transparentBackgroundControls,
                 onCheckedChange = { user.updateSettings(user.settings.copy(transparentBackgroundControls = it)) })
-            Text("背景模糊度  ${settings.primaryBackgroundBlur}%")
-            AppSlider(value = settings.primaryBackgroundBlur.toFloat(), valueRange = 0f..100f,
-                onValueChange = { v ->
-                    val next = v.roundToInt().coerceIn(0, 100)
-                    if (next != user.settings.primaryBackgroundBlur)
-                        user.updateSettings(user.settings.copy(primaryBackgroundBlur = next))
-                })
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("背景模糊度", style = AppTypography.body)
+                Text("${blurDraft.roundToInt()}%", style = AppTypography.subheadline)
+            }
+            // Normalized range avoids the COUI track's intrinsic measurement overflow.
+            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                AppSlider(value = blurDraft / 100f, modifier = Modifier.fillMaxWidth(), valueRange = 0f..1f,
+                    onValueChange = { blurDraft = (it * 100f).coerceIn(0f, 100f) },
+                    onValueChangeFinished = {
+                        user.updateSettings(user.settings.copy(primaryBackgroundBlur = blurDraft.roundToInt()))
+                    })
+            }
             AppButton(modifier = Modifier.fillMaxWidth(), enabled = !importing, onClick = {
                 val old = user.settings.primaryBackgroundId
                 user.updateSettings(user.settings.copy(primaryBackgroundId = "", primaryBackgroundBlur = 30))

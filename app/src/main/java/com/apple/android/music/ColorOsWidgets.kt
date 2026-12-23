@@ -520,6 +520,8 @@ internal fun AppAlertButton(
     }
 }
 
+internal val LocalCompactSettingsRows = androidx.compose.runtime.compositionLocalOf { false }
+
 @Composable
 internal fun AppCard(
     modifier: Modifier = Modifier,
@@ -528,6 +530,10 @@ internal fun AppCard(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val tapClick = ModifierTapFeedback(onClick)
+    if (LocalTransparentBackgroundControls.current) {
+        Box(modifier.then(if (tapClick != null) Modifier.clickable(onClick = tapClick) else Modifier), content = content)
+        return
+    }
     if (!LocalColorOsFluidStyle.current) {
         GlasmioCard(modifier, backdrop, tapClick, content)
         return
@@ -601,7 +607,8 @@ internal fun AppListRow(
     titleAlignment: TextAlign = TextAlign.Start,
 ) {
     val tapClick = ModifierTapFeedback(onClick)
-    val anchored = modifier.settingSearchAnchor(title)
+    val compactSettings = LocalCompactSettingsRows.current
+    val anchored = modifier.settingSearchAnchor(title).then(if (compactSettings) Modifier.heightIn(min = if (LocalColorOsFluidStyle.current) 64.dp else 68.dp) else Modifier)
     if (!LocalColorOsFluidStyle.current) {
         GlasmioListRow(title, anchored, subtitle, detail, systemName, leading, tapClick, trailing,
             showTopSeparator, enabled, showDisclosure, titleColor, titleAlignment)
@@ -634,7 +641,7 @@ internal fun AppListRow(
     val row: @Composable () -> Unit = {
         BasicComponent(
             modifier = rowModifier,
-            insideMargin = PaddingValues(horizontal = 16.dp, vertical = if (subtitle == null) 10.dp else 8.dp),
+            insideMargin = PaddingValues(horizontal = 16.dp, vertical = if (compactSettings) 8.dp else if (subtitle == null) 10.dp else 8.dp),
             startAction = startAction,
             endActions = endActions,
             onClick = tapClick,
@@ -677,7 +684,7 @@ internal fun AppSwitchPreference(
             isEnabled, showTopSeparator)
         return
     }
-    val rowModifier = anchored.fillMaxWidth()
+    val rowModifier = anchored.fillMaxWidth().then(if (LocalCompactSettingsRows.current) Modifier.heightIn(min = 64.dp) else Modifier)
     ColorOsRowDivider(showTopSeparator)
     BasicComponent(
         modifier = rowModifier,

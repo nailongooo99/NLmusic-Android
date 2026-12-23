@@ -235,7 +235,8 @@ data class Preferences(
     val lyricSource: String = "自动择优·逐字优先",
     val autoSelectCurrentService: Boolean = true,
     val pauseOnBluetoothDisconnect: Boolean = true,
-    val transitionMode: SongTransition = SongTransition.NONE,
+    val transitionMode: SongTransition = SongTransition.SMART,
+    val conceptPlayer: Boolean = true,
     val preloadNext: Boolean = true,
     val keepPlayerScreenOn: Boolean = true,
     val immersivePalette: Boolean = true,
@@ -452,8 +453,9 @@ class UserData(context: Context) {
             autoSelectCurrentService = true,
             pauseOnBluetoothDisconnect = boolPreference("pauseOnBluetoothDisconnect", true),
             transitionMode = SongTransition.entries.firstOrNull {
-                it.name == stringPreference("transitionMode", SongTransition.NONE.name)
-            } ?: SongTransition.NONE,
+                it.name == stringPreference("transitionMode", SongTransition.SMART.name)
+            } ?: SongTransition.SMART,
+            conceptPlayer = boolPreference("conceptPlayer", true),
             preloadNext = boolPreference("preloadNext", true),
             keepPlayerScreenOn = boolPreference("keepPlayerScreenOn", true),
             immersivePalette = boolPreference("immersivePalette", true),
@@ -616,6 +618,7 @@ class UserData(context: Context) {
             .putBoolean("autoSelectCurrentService", next.autoSelectCurrentService)
             .putBoolean("pauseOnBluetoothDisconnect", next.pauseOnBluetoothDisconnect)
             .putString("transitionMode", next.transitionMode.name)
+            .putBoolean("conceptPlayer", next.conceptPlayer)
             .putBoolean("preloadNext", next.preloadNext)
             .putBoolean("keepPlayerScreenOn", next.keepPlayerScreenOn)
             .remove("immersivePlayer")
@@ -762,15 +765,10 @@ class UserData(context: Context) {
 
     fun isFavorite(song: MusicTrack) = (song.platform to song.id) in favoriteKeys
 
+    /** 收藏 is idempotent here: preserve the audition history and original ordering. */
     fun moveRecentToFavorites(song: MusicTrack) {
-        if (!libraryMutationAllowed()) return
-        if (!isFavorite(song)) {
-            favorites.add(0,song)
-            prefs.edit().putLong("added:mine:favorites:${song.libraryKey}",System.currentTimeMillis()).apply()
-        }
-        recent.removeAll { it.id == song.id && it.platform == song.platform }
-        fun json(tracks: List<MusicTrack>) = JSONArray().apply { tracks.forEach { put(it.toJson()) } }.toString()
-        prefs.edit().putString("favorites", json(favorites)).putString("recent", json(recent)).apply()
+        if (!libraryMutationAllowed() || isFavorite(song)) return
+        addFavorite(song)
     }
 
     fun removeFavorite(song: MusicTrack) {
@@ -789,6 +787,12 @@ class UserData(context: Context) {
         if (selected.isEmpty()) return 0
         val keys = selected.map { it.libraryKey }.toSet()
         val merged = (selected + recent.filterNot { it.libraryKey in keys }).take(100)
+        val now = System.currentTimeMillis()
+        val editor = prefs.edit()
+        selected.forEach { editor.putLong("added:mine:recent:${it.libraryKey}", now) }
+        val remaining = merged.map { it.libraryKey }.toSet()
+        recent.filterNot { it.libraryKey in remaining }.forEach { editor.remove("added:mine:recent:${it.libraryKey}") }
+        editor.apply()
         androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
             recent.clear()
             recent.addAll(merged)
@@ -800,6 +804,7 @@ class UserData(context: Context) {
     fun removeRecent(song: MusicTrack) {
         if (!libraryMutationAllowed()) return
         recent.removeAll { it.id == song.id && it.platform == song.platform }
+        prefs.edit().remove("added:mine:recent:${song.libraryKey}").apply()
         saveTracks("recent", recent)
     }
 
@@ -1017,6 +1022,20 @@ class UserData(context: Context) {
         }
         val index = localPlaylists.indexOfFirst { it.id == collection.id }
         if (index < 0) localPlaylists.add(0, collection) else localPlaylists[index] = collection
+    }
+
+    internal suspend fun appendToLocalPlaylist(collection: MusicCollection, song: MusicTrack): Boolean = libraryMutationMutex.withLock {
+        check(libraryMutationAllowed()) { "音乐库正在恢复" }
+        check(localPlaylists.any { it.id == collection.id }) { "歌单已删除" }
+        withContext(Dispatchers.IO) {
+            val existing = localStore.songs(collection.id)
+            if (existing.any { it.sameSong(song) }) return@withContext false
+            require(existing.size < 10_000) { "歌单已达上限" }
+            val clean = if (song.playableUri.startsWith("content://") || song.playableUri.startsWith("file://")) song else song.copy(playableUri = "")
+            localStore.save(collection, existing + clean)
+            prefs.edit().putLong("added:${collection.sortPreferenceKey}:${song.libraryKey}", System.currentTimeMillis()).apply()
+            true
+        }.also { if (it) globalBackup.markDirty() }
     }
 
     internal suspend fun deleteLocalPlaylist(collection: MusicCollection): Unit = libraryMutationMutex.withLock {

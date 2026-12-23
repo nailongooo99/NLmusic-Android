@@ -85,7 +85,8 @@ object MusicRuntime {
             }
         }
     }
-    private var pendingRequestKey: String? = null
+    private var pendingRequestKey by mutableStateOf<String?>(null)
+    internal fun isResolvingTrack(song: MusicTrack): Boolean = resolving && pendingRequestKey == song.libraryKey
     private var lastDuplicateNoticeAt = 0L
     private var backgroundWarmup: Job? = null
     private var startupCloudRefresh: Job? = null

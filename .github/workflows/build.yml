@@ -24,6 +24,8 @@ jobs:
         run: python3 -S tests/check_coui_kit_migration.py
       - name: NLmusic 7.3.5 targeted regression tests
         run: bash tests/check_nlmusic_735_targeted.sh
+      - name: NLmusic 7.3.5 independent 17-item source regression
+        run: python3 -S tests/check_nlmusic_735_17.py
       - name: LX JavaScript bridge regression tests
         run: |
           node tests/check_user_api_bridge.js

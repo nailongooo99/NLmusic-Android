@@ -167,7 +167,8 @@ fun FullPlayerSheet(player: AudioPlayer, user: UserData, visible: Boolean, onDis
                     onArtistClick: (MusicTrack) -> Unit = {},
                     artworkTransitionActive: Boolean = false,
                     onArtworkBoundsChanged: (Rect?) -> Unit = {},
-                    visibilityState: MutableTransitionState<Boolean> = remember { MutableTransitionState(false) }) {
+                    visibilityState: MutableTransitionState<Boolean> = remember { MutableTransitionState(false) },
+                    onBackProgress: (Float) -> Unit = {}) {
     val song = player.track?.let(user::withLibraryCover)
     val view = LocalView.current
     DisposableEffect(view, visible, song != null, user.settings.keepPlayerScreenOn, MusicRuntime.isForeground) {
@@ -184,8 +185,10 @@ fun FullPlayerSheet(player: AudioPlayer, user: UserData, visible: Boolean, onDis
         enter = slideInVertically(tween(340)) { it } + fadeIn(tween(180)),
         exit = slideOutVertically(tween(270)) { it } + fadeOut(tween(220))) {
         MusicPageRenderScope(active = visible && MusicRuntime.isForeground, transitioning = !visible && MusicRuntime.isForeground, motionAllowed = !DebugRender.pauseDecoration) {
-            if (song != null) FullPlayerContent(player, user, song, onDismiss, onArtistClick,
-                artworkTransitionActive, onArtworkBoundsChanged)
+            CompositionLocalProvider(LocalTransparentBackgroundControls provides false) {
+                if (song != null) FullPlayerContent(player, user, song, onDismiss, onArtistClick,
+                    artworkTransitionActive, onArtworkBoundsChanged, onBackProgress, visible)
+            }
         }
     }
 }
@@ -194,7 +197,8 @@ fun FullPlayerSheet(player: AudioPlayer, user: UserData, visible: Boolean, onDis
 private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTrack, onDismiss: () -> Unit,
                               onArtistClick: (MusicTrack) -> Unit,
                               artworkTransitionActive: Boolean,
-                              onArtworkBoundsChanged: (Rect?) -> Unit) {
+                              onArtworkBoundsChanged: (Rect?) -> Unit,
+                              onBackProgress: (Float) -> Unit, visible: Boolean) {
     // The active pane is independent of the song and window orientation. Auto-next
     // and rotation must not force the user out of the lyrics they are reading.
     var portraitLyrics by remember { mutableStateOf(false) }
@@ -202,7 +206,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     val landscapePlayer = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
         android.content.res.Configuration.ORIENTATION_LANDSCAPE &&
         LocalNLFold.current.posture != Posture.Book && LocalNLFold.current.posture != Posture.Tabletop
-    val showLyrics = landscapePlayer || portraitLyrics
+    val showLyrics = (landscapePlayer && !user.settings.conceptPlayer) || portraitLyrics
     val pureLyrics = !landscapePlayer && portraitPure
     var desktopDialog by remember { mutableStateOf(false) }
     var sleepDialog by remember { mutableStateOf(false) }
@@ -252,7 +256,9 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         !MusicRuntime.startupCompatibilityFallback && !modal
     val returnToCover = { portraitPure = false; portraitLyrics = false }
     val dismissNow by rememberUpdatedState(onDismiss)
-    NLBackHandler {
+    var backProgress by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(visible) { if (!visible) { backProgress = 0f; onBackProgress(0f) } }
+    NLBackHandler(enabled = visible, onProgress = { backProgress = it; onBackProgress(if (showLyrics && (!landscapePlayer || settings.conceptPlayer)) 0f else it) }) {
         when {
             sourceInspector -> sourceInspector = false
             sleepDialog -> sleepDialog = false
@@ -262,7 +268,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
             speedDialog -> speedDialog = false
             effectsDialog -> effectsDialog = false
             queueDialog -> queueDialog = false
-            landscapePlayer -> dismissNow()
+            landscapePlayer && !settings.conceptPlayer -> dismissNow()
             pureLyrics -> portraitPure = false
             showLyrics -> returnToCover()
             else -> dismissNow()
@@ -316,6 +322,12 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
         shiftedLyrics(raw, offset) to note
     }
 
+    Box(Modifier.fillMaxSize().graphicsLayer {
+        val progress = backProgress.coerceIn(0f, 1f)
+        scaleX = 1f - progress * .07f
+        scaleY = scaleX
+        translationY = size.height * progress * .10f
+    }) {
     if (!showLyrics) {
         CompositionLocalProvider(LocalLyricInk provides Color.White) {
             ImmersivePlayerScreen(player, user, song, bitmap, palette, artworkTransitionActive,
@@ -391,9 +403,11 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                 val header: @Composable () -> Unit = {
                     if (chromeVisible) Column(Modifier.fillMaxWidth().then(chrome)) {
                         if (landscapePlayer) {
-                            ImmersiveActionStrip(slots = 2) {
+                            ImmersiveActionStrip(slots = if (settings.conceptPlayer) 3 else 2) {
                                 ImmersiveAction("chevron.down", "收起播放器", lyricInk, 24.dp,
                                     Modifier.weight(1f), onClick = onDismiss)
+                                if (settings.conceptPlayer) ImmersiveAction("music.note", "返回沉浸式封面", lyricInk, 23.dp,
+                                    Modifier.weight(1f), onClick = returnToCover)
                                 PlayerDownloadAction(favoriteSong, user, tint = lyricInk, modifier = Modifier.weight(1f))
                             }
                         } else ImmersiveActionStrip(slots = 3 + (if (pureLyrics) 0 else 1) + (if (tabletop && !pureLyrics) 1 else 0)) {
@@ -554,6 +568,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
             }
         }
     }
+    } // Predictive gesture visual transform
     if (queueDialog) ImmersiveQueueDialog(onClose = { queueDialog = false }, palette = palette,
         content = { QueuePane(player, emptyBackdrop()) })
     if (sourceInspector) SourceInspectorDialog(song, user) { sourceInspector = false }
@@ -1176,7 +1191,8 @@ private fun QueuePane(player: AudioPlayer, backdrop: Backdrop) {
         if (queue.isEmpty()) Text("没有后续歌曲", style = AppTypography.subheadline, color = playerTextColor(.65f))
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             items(queue, key = { "${it.platform.key}:${it.id}" }) { song ->
-                Row(Modifier.fillMaxWidth().clickable { player.requestTrack(song) }.padding(vertical = 3.dp),
+                val rowState = rememberSongRowState(song, player)
+                Row(Modifier.fillMaxWidth().background(if (rowState.current) LocalGlassColors.current.accent.copy(alpha = .18f) else Color.Transparent, RoundedCornerShape(12.dp)).clickable { player.requestTrack(song) }.padding(vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Artwork(song.cover, song.platform, song.title, Modifier.size(46.dp), track = song)
                     Spacer(Modifier.width(10.dp))
@@ -1185,6 +1201,7 @@ private fun QueuePane(player: AudioPlayer, backdrop: Backdrop) {
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(song.artist, style = AppTypography.caption1, color = playerTextColor(.58f),
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        SongRowStatus(rowState)
                     }
                     Text(timeString(song.duration.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()),
                         style = AppTypography.caption2, color = playerTextColor(.6f))

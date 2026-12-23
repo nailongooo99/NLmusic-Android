@@ -39,10 +39,12 @@ internal object PlaybackSources {
         (direct + downloads + cached).distinctBy { it.track.playableUri }
     }
 
-    suspend fun official(track: MusicTrack, quality: String): MusicTrack? {
+    suspend fun official(track: MusicTrack, quality: String, context: Context? = null): MusicTrack? {
         return try {
             withTimeoutOrNull(15_000L) {
                 if (track.platform == Platform.BILIBILI) return@withTimeoutOrNull kotlinx.coroutines.runInterruptible(Dispatchers.IO) { BilibiliProvider.resolve(track, quality = quality) }
+                if (track.platform == Platform.KUGOU && context != null)
+                    return@withTimeoutOrNull CurrentMusicAccess.resolveKugou(context, track, quality)
                 when (NativeProviderAdapter.primaryRoute(track.platform)) {
                     NativePlaybackRoute.CURRENT -> CurrentMusicServices.resolveNetEase(track, quality)
                         .let { marked(it, quality, "Current") }
@@ -94,6 +96,13 @@ internal object PlaybackSources {
             return NativeProviderAdapter.fallback(clean, qualities, rejected, onPreview)
         }
         if (qualities.isEmpty()) return null
+        if (clean.platform == Platform.KUGOU && CurrentMusicAccess.view.value.kugou) {
+            // One bounded authenticated attempt; LX fallback remains available even on service failure.
+            val found = official(clean, qualities.first(), context)
+            if (found != null && found.playableUri !in rejected) {
+                if (isPreview(found)) onPreview(found) else return found
+            }
+        }
         return try {
             withTimeoutOrNull(SourceResolutionPolicy.LOOKUP_MS) {
                 MusicRuntime.sources(context).resolve(clean, qualities.first(), rejected,
