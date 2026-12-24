@@ -26,12 +26,14 @@ internal fun NLBackHandler(
     onEvent: (suspend (BackEventCompat) -> Unit)? = null,
     onGestureEnd: ((Boolean) -> Unit)? = null,
     resetOnCommit: Boolean = true,
+    ownerKey: Any? = null,
     onBack: () -> Unit,
 ) {
     val predictive = LocalPredictiveBack.current && Build.VERSION.SDK_INT >= 34
     val enabledNow by rememberUpdatedState(enabled)
     val predictiveNow by rememberUpdatedState(predictive)
     val back by rememberUpdatedState(onBack)
+    val currentOwner by rememberUpdatedState(ownerKey)
     val progress by rememberUpdatedState(onProgress)
     val event by rememberUpdatedState(onEvent)
     val gestureEnd by rememberUpdatedState(onGestureEnd)
@@ -42,25 +44,26 @@ internal fun NLBackHandler(
     BackHandler(enabled = enabled && !predictive) { if (enabledNow) back() }
     PredictiveBackHandler(enabled = enabled && predictive) { events ->
         settling?.cancel()
+        val initialOwner = currentOwner
         var last = 0f
         var committed = false
         try {
-            if (!enabledNow || !predictiveNow) throw CancellationException("Back owner changed")
+            if (!enabledNow || !predictiveNow || initialOwner != currentOwner) throw CancellationException("Back owner changed")
             events.collect {
-                if (!enabledNow || !predictiveNow) throw CancellationException("Back owner changed")
+                if (!enabledNow || !predictiveNow || initialOwner != currentOwner) throw CancellationException("Back owner changed")
                 if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
                     last = it.progress.coerceIn(0f, 1f)
                     progress(last)
                     event?.invoke(it)
                 }
             }
-            if (enabledNow && predictiveNow) {
+            if (enabledNow && predictiveNow && initialOwner == currentOwner) {
                 committed = true
                 back()
             }
         } finally {
             gestureEnd?.invoke(committed)
-            if (!committed && last > 0f && enabledNow && predictiveNow) {
+            if (!committed && last > 0f && enabledNow && predictiveNow && initialOwner == currentOwner && android.animation.ValueAnimator.areAnimatorsEnabled()) {
                 // Like CurrentMusicX: recover the original layer smoothly on a cancelled swipe.
                 settling = scope.launch {
                     Animatable(last).animateTo(0f, tween(180)) { progress(value) }
@@ -68,6 +71,10 @@ internal fun NLBackHandler(
                 }
             } else if (!committed || resetCommit) progress(0f)
         }
+    }
+    LaunchedEffect(ownerKey) {
+        settling?.cancel()
+        if (resetCommit) progress(0f)
     }
     LaunchedEffect(enabled, predictive) {
         if (!predictive || !enabled && resetCommit) {

@@ -14,6 +14,7 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import androidx.core.app.ServiceCompat
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -43,19 +44,41 @@ class MediaPlaybackService : Service() {
     private var lyricJob: Job? = null
     private var art: Bitmap? = null
     private var requestedLyricTrack = ""
+    private var serviceLyrics: List<LyricLine> = emptyList()
+    private var serviceLyricRevision = 0
+    private fun replaceServiceLyrics(lines: List<LyricLine>) {
+        serviceLyrics = lines
+        serviceLyricRevision++
+    }
+    private var pushJob: Job? = null
+    private var lyricLoadAt = 0L
+    private var pushDocumentKey = ""
+    private var pushDocument: PushDocument? = null
+    private var pushInfo = ""
+    private var pushLrc = ""
+    private var lastExtrasIdentity = ""
+    private lateinit var externalLyrics: ExternalLyricPublisher
     private var currentBluetoothLine = ""
     private var artRevision = 0
     private var metadataIdentity = ""
     private var notificationIdentity = ""
+    private var lastPushClock = 0L
     private val progressTicker = object : Runnable {
         override fun run() {
             if (!::player.isInitialized) return
             player.refreshProgress()
             val track = player.track
-            val next = if (MusicRuntime.user(applicationContext).settings.bluetoothFullLyrics && track != null)
+            val settings = MusicRuntime.user(applicationContext).settings
+            if (settings.bluetoothFullLyrics || settings.lyricPush.protocol != LyricPushProtocol.NONE)
+                requestBluetoothLyrics(track)
+            val next = if (settings.bluetoothFullLyrics && track != null)
                 bluetoothLine(track) else ""
             if (next != currentBluetoothLine) {
                 currentBluetoothLine = next
+                publish()
+            } else if (settings.lyricPush.protocol != LyricPushProtocol.NONE && SystemClock.elapsedRealtime() - lastPushClock >= 1_200L) {
+                // Also retry a temporarily unavailable document/receiver and refresh clock
+                // after pause/resume, source changes, or a new local offset.
                 publish()
             }
             // Single authoritative progress tick: keep the UI responsive while visible,
@@ -66,7 +89,8 @@ class MediaPlaybackService : Service() {
 
     private fun bluetoothLine(track: MusicTrack): String {
         val settings = MusicRuntime.user(applicationContext).settings
-        val lines = LyricRepository.cached(track, settings.lyricSource, settings.playerLyrics.publicMetadata) ?: return ""
+        val raw = serviceLyrics.ifEmpty { LyricRepository.cached(track, settings.lyricSource, settings.playerLyrics.publicMetadata).orEmpty() }
+        val (lines, _) = previewLyrics(track, player.duration.toLong(), player.buffering, raw, "")
         val offset = MusicRuntime.user(applicationContext).lyricOffset(track, player.queueOriginTrack)
         val index = LyricsParser.activeIndex(lines, player.position.toLong() - offset)
         val activeLine = lines.getOrNull(index) ?: return ""
@@ -81,22 +105,35 @@ class MediaPlaybackService : Service() {
 
     private fun requestBluetoothLyrics(track: MusicTrack?) {
         val settings = MusicRuntime.user(applicationContext).settings
-        if (track == null || !settings.bluetoothFullLyrics) {
+        if (track == null || (!settings.bluetoothFullLyrics && settings.lyricPush.protocol == LyricPushProtocol.NONE)) {
             lyricJob?.cancel()
             requestedLyricTrack = ""
+            if (serviceLyrics.isNotEmpty()) replaceServiceLyrics(emptyList())
             return
         }
-        val trackKey = "${track.platform.key}:${track.id}:${settings.lyricSource}"
-        if (trackKey == requestedLyricTrack) return
+        val trackKey = "${track.libraryKey}:${track.duration}:${settings.lyricSource}:${settings.playerLyrics.publicMetadata}"
+        val same = trackKey == requestedLyricTrack
+        if (same && (serviceLyrics.isNotEmpty() || lyricJob?.isActive == true ||
+            SystemClock.elapsedRealtime() - lyricLoadAt < 30_000L)) return
+        if (!same) replaceServiceLyrics(emptyList())
         requestedLyricTrack = trackKey
+        lyricLoadAt = SystemClock.elapsedRealtime()
         lyricJob?.cancel()
+        val cached = LyricRepository.cached(track, settings.lyricSource, settings.playerLyrics.publicMetadata)
+        if (!cached.isNullOrEmpty()) {
+            replaceServiceLyrics(cached)
+            return
+        }
         lyricJob = scope.launch {
-            try { LyricRepository.get(applicationContext, track) }
+            val result = try { LyricRepository.get(applicationContext, track) }
             catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { /* Missing lyrics do not affect normal media metadata. */ }
+            catch (_: Exception) { emptyList() }
             withContext(Dispatchers.Main) {
                 if (requestedLyricTrack == trackKey && player.track?.sameSong(track) == true &&
-                    active === this@MediaPlaybackService) publish()
+                    active === this@MediaPlaybackService) {
+                    replaceServiceLyrics(result)
+                    publish()
+                }
             }
         }
     }
@@ -104,6 +141,7 @@ class MediaPlaybackService : Service() {
     override fun onCreate() {
         super.onCreate()
         player = MusicRuntime.player(this)
+        externalLyrics = ExternalLyricPublisher(applicationContext)
         notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         notificationManager.createNotificationChannel(NotificationChannel(
             CHANNEL, "音乐播放", NotificationManager.IMPORTANCE_LOW).apply {
@@ -168,11 +206,12 @@ class MediaPlaybackService : Service() {
         val controls = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
             PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SEEK_TO or
             PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
-        session.setPlaybackState(PlaybackState.Builder()
+        val playbackState = PlaybackState.Builder()
             .setActions(controls)
-            .setState(state, player.position.toLong(), if (player.playing) 1f else 0f,
+            .setState(state, player.position.toLong(), if (player.playing) player.playbackSpeed else 0f,
                 SystemClock.elapsedRealtime())
-            .build())
+            .build()
+        session.setPlaybackState(playbackState)
 
         val albumArtKey = track?.let { "${it.platform.key}:${it.id}:${it.cover}" }.orEmpty()
         val coverChanged = albumArtKey != currentCover
@@ -187,13 +226,65 @@ class MediaPlaybackService : Service() {
         if (!bluetoothEnabled) currentBluetoothLine = ""
         requestBluetoothLyrics(track)
         val lyricText = if (bluetoothEnabled && track != null) bluetoothLine(track) else ""
+        val user = MusicRuntime.user(applicationContext)
+        val push = user.settings.lyricPush
+        val offset = track?.let { user.lyricOffset(it, player.queueOriginTrack) } ?: 0
+        val docKey = if (track == null || push.protocol == LyricPushProtocol.NONE || serviceLyrics.isEmpty()) ""
+            else listOf(requestedLyricTrack, player.duration, player.buffering, offset,
+                user.lyricOffsetGeneration, push, serviceLyricRevision).joinToString(":")
+        if (docKey != pushDocumentKey) {
+            pushDocumentKey = docKey
+            pushJob?.cancel()
+            // Clear the preceding song immediately. Build/format the new document on IO,
+            // then publish only if this exact generation is still current.
+            pushDocument = null; pushInfo = ""; pushLrc = ""
+            if (docKey.isNotBlank() && track != null) {
+                val raw = serviceLyrics
+                val duration = player.duration.toLong()
+                val buffering = player.buffering
+                pushJob = scope.launch {
+                    val doc = runCatching {
+                        val (lines, _) = previewLyrics(track, duration, buffering, raw, "")
+                        LyricPushDocument.build(track, duration, lines, offset, push,
+                            "${track.libraryKey}:${docKey.hashCode()}")
+                    }.getOrNull()
+                    val info = if (push.protocol == LyricPushProtocol.LYRIC_INFO && doc != null)
+                        runCatching { LyricPushDocument.info(doc, push.colorOs).takeIf { it.length <= 90_000 }.orEmpty() }.getOrDefault("")
+                        else ""
+                    val lrc = if (info.isNotBlank() && doc != null)
+                        LyricPushDocument.lrc(doc).takeIf { it.length <= 50_000 }.orEmpty() else ""
+                    withContext(Dispatchers.Main) {
+                        if (active === this@MediaPlaybackService && pushDocumentKey == docKey) {
+                            pushDocument = doc; pushInfo = info; pushLrc = lrc
+                            publish()
+                        }
+                    }
+                }
+            }
+        }
+        lastPushClock = SystemClock.elapsedRealtime()
+        externalLyrics.update(push, pushDocument, playbackState)
+        if (lastExtrasIdentity != pushInfo) {
+            lastExtrasIdentity = pushInfo
+            // Framework session extras + custom metadata string cover receivers that
+            // consume either MediaController.extras or MediaMetadata.
+            session.setExtras(Bundle().apply {
+                if (pushInfo.isNotBlank()) {
+                    putString("lyricInfo", pushInfo)
+                    if (push.colorOs && pushLrc.isNotBlank()) {
+                        putString("ucar.media.metadata.LYRICS_WHOLE", pushLrc)
+                        putLong("ucar.media.metadata.LYRICS_STATUS", 0L)
+                    }
+                }
+            })
+        }
 
         // MediaSession metadata/notification contents do not change with every seek
         // or progress sample. Avoid re-uploading album bitmaps through binder and
         // rebuilding the notification for every slider gesture.
         val metadataKey = listOf(albumArtKey, track?.title.orEmpty(), track?.artist.orEmpty(),
             player.duration.toString(), lyricText, bluetoothEnabled.toString(),
-            artRevision.toString()).joinToString("\u0000")
+            artRevision.toString(), pushDocumentKey, pushInfo.isNotBlank().toString()).joinToString("\u0000")
         if (metadataIdentity != metadataKey) {
             metadataIdentity = metadataKey
             session.setMetadata(MediaMetadata.Builder().apply {
@@ -204,6 +295,9 @@ class MediaPlaybackService : Service() {
                 putString(MediaMetadata.METADATA_KEY_ALBUM, track?.title.orEmpty())
                 putString(MediaMetadata.METADATA_KEY_ARTIST, track?.artist.orEmpty())
                 putLong(MediaMetadata.METADATA_KEY_DURATION, player.duration.toLong())
+                putString(MediaMetadata.METADATA_KEY_MEDIA_ID, track?.libraryKey.orEmpty())
+                if (pushInfo.isNotBlank()) putString("lyricInfo", pushInfo)
+                if (push.colorOs && pushLrc.isNotBlank()) putString("ucar.media.metadata.LYRICS_WHOLE", pushLrc)
                 art?.let { cover ->
                     putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cover)
                     putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, cover)
@@ -286,6 +380,8 @@ class MediaPlaybackService : Service() {
         handler.removeCallbacks(progressTicker)
         active = null
         scope.cancel()
+        if (::externalLyrics.isInitialized) externalLyrics.close()
+        session.setExtras(Bundle())
         session.isActive = false
         session.release()
         player.release()

@@ -1,0 +1,39 @@
+NLmusic Build60 — 比对上传原始 Build59 工程（逐文件 SHA-256）
+M 修改；A 新增；D 删除。
+原有文件未修改：1901；修改：23；新增：12；删除：0。
+
+M .github/workflows/build.yml
+M README.md
+M THIRD_PARTY_NOTICES.md
+M app/build.gradle.kts
+M app/proguard-rules.pro
+M app/src/androidTest/java/com/apple/android/music/Build59InteractionTest.kt
+M app/src/main/AndroidManifest.xml
+M app/src/main/java/com/apple/android/music/AudioPlayer.kt
+M app/src/main/java/com/apple/android/music/BackupPersonalization.kt
+M app/src/main/java/com/apple/android/music/BrushLyrics.kt
+M app/src/main/java/com/apple/android/music/ColorOsUi.kt
+M app/src/main/java/com/apple/android/music/DesktopLyricsSettings.kt
+M app/src/main/java/com/apple/android/music/FullPlayer.kt
+M app/src/main/java/com/apple/android/music/KugouAccountAdapter.kt
+M app/src/main/java/com/apple/android/music/MainActivity.kt
+M app/src/main/java/com/apple/android/music/MediaPlaybackService.kt
+M app/src/main/java/com/apple/android/music/MusicAccounts.kt
+M app/src/main/java/com/apple/android/music/MusicModels.kt
+M app/src/main/java/com/apple/android/music/NLBackHandler.kt
+M app/src/main/java/com/apple/android/music/Screens.kt
+M app/src/main/java/com/apple/android/music/SettingsSearch.kt
+M app/src/main/java/com/apple/android/music/SupportNLMusicCard.kt
+M settings.gradle.kts
+A app/src/androidTest/java/com/apple/android/music/Build60FeatureTest.kt
+A app/src/main/java/com/apple/android/music/KugouVipReceiptPolicy.java
+A app/src/main/java/com/apple/android/music/KugouVipWelfare.kt
+A app/src/main/java/com/apple/android/music/LyricOffsetLookup.java
+A app/src/main/java/com/apple/android/music/LyricPush.kt
+A app/src/main/res/values/lyric_push_arrays.xml
+A docs/NLMUSIC_BUILD60_CHANGED_FILES.txt
+A docs/NLMUSIC_BUILD60_DELIVERY.zh-CN.md
+A docs/NLMUSIC_BUILD60_TEST_LOG.txt
+A tests/Build60PolicySelfTest.java
+A tests/check_build60_targeted.py
+A tests/check_build60_targeted.sh

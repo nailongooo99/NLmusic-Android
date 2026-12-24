@@ -705,12 +705,14 @@ internal fun AccountSettingsScreen(
     state: LazyListState,
     padding: androidx.compose.foundation.layout.PaddingValues,
     collapse: () -> Float,
+    kugouVip: KugouVipController,
     onNeteaseTasks: () -> Unit,
 ) {
     var loginProvider by remember { mutableStateOf<MusicAccountProvider?>(null) }
     var loginMethod by remember { mutableStateOf("扫码") }
     var removeSaved by remember { mutableStateOf<Pair<MusicAccountProvider, NeteaseAccountProfile>?>(null) }
     var qishuiSignerChoice by remember { mutableStateOf<Boolean?>(null) }
+    var kugouVipOwner by remember { mutableStateOf<String?>(null) }
     var showWelfare by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
     var removeProvider by remember { mutableStateOf<MusicAccountProvider?>(null) }
@@ -779,8 +781,10 @@ internal fun AccountSettingsScreen(
                 MusicAccountProvider.QQ -> Platform.QQ
                 MusicAccountProvider.KUGOU -> Platform.KUGOU
             }
+            val liveKugou = kugouVip.state.takeIf { account.provider == MusicAccountProvider.KUGOU &&
+                account.enabled && it.owner == profile?.id && it.refreshed > 0 }
             val accountInfo = profile?.let {
-                "${it.nickname} · " + membershipDisplay(it, account.provider.title)
+                "${it.nickname} · " + (liveKugou?.membership ?: membershipDisplay(it, account.provider.title))
             } ?: if (account.hasSession) "已保存登录态，待验证" else "尚未登录"
             AppGroupedList {
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -843,6 +847,12 @@ internal fun AccountSettingsScreen(
                                     size = 40.dp, sampleBackdrop = false) { AppIcon("trash", "删除已保存账号", size = 18.dp) }
                             }
                         }, showDisclosure = false)
+                }
+                if (account.provider == MusicAccountProvider.KUGOU && profile != null && account.enabled) {
+                    val vip = kugouVip.state.takeIf { it.owner == profile.id }
+                    AppListRow("每日 VIP 福利签到",
+                        subtitle = vip?.let { "${it.membership.ifBlank { "待核验" }} · ${it.status}" } ?: "查询会员、签到及领取记录",
+                        onClick = { kugouVipOwner = profile.id })
                 }
                 if (account.provider == MusicAccountProvider.NETEASE) {
                     AppListRow("网易云任务", subtitle = "日常、云贝、会员、音乐人签到及任务进度",
@@ -921,6 +931,11 @@ internal fun AccountSettingsScreen(
             }) { Text("确认删除") }
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = { removeSaved = null }) { Text("取消") }
         }
+    }
+    kugouVipOwner?.let { owner ->
+        if (accounts.any { it.provider == MusicAccountProvider.KUGOU && it.enabled && it.neteaseProfile?.id == owner })
+            KugouVipWelfareDialog(kugouVip, owner) { kugouVipOwner = null }
+        else LaunchedEffect(owner) { kugouVipOwner = null }
     }
     if (showWelfare) QishuiWelfareDialog { showWelfare = false }
     if (showSignerInfo) {

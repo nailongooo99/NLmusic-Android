@@ -128,4 +128,25 @@ class Build59InteractionTest {
         rule.waitForIdle()
         rule.runOnIdle { dispatcher.onBackPressed(); assertEquals(2, commits) }
     }
+
+    @Test fun changedBackOwnerNeverCommitsNewPage() {
+        if (Build.VERSION.SDK_INT < 34) return
+        val owner = mutableStateOf("detail")
+        val progress = mutableFloatStateOf(0f)
+        var commits = 0
+        rule.setContent {
+            NLBackHandler(ownerKey = owner.value, onProgress = { progress.floatValue = it }) { commits++ }
+        }
+        val dispatcher = rule.activity.onBackPressedDispatcher
+        rule.runOnIdle {
+            dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 0f, 0f, BackEventCompat.EDGE_LEFT))
+            dispatcher.dispatchOnBackProgressed(BackEventCompat(25f, 0f, .45f, BackEventCompat.EDGE_LEFT))
+        }
+        rule.waitForIdle()
+        rule.runOnIdle { owner.value = "other-page" }
+        rule.waitForIdle()
+        rule.runOnIdle { dispatcher.onBackPressed() }
+        rule.waitForIdle()
+        rule.runOnIdle { assertEquals(0, commits); assertEquals(0f, progress.floatValue, .001f) }
+    }
 }

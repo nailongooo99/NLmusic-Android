@@ -29,8 +29,10 @@ internal fun BrushLyrics(player: AudioPlayer, user: UserData, song: MusicTrack,
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { note = "歌词加载失败，点击重试" }
     }
-    val resolved = player.track?.takeIf { it.sameSong(song) } ?: song
-    val offset = user.lyricOffset(resolved, player.queueOriginTrack)
+    val origin = player.queueOriginTrack?.takeIf { it.sameSong(song) }
+    val resolved = player.track?.takeIf { it.sameSong(song) || origin != null } ?: song
+    // Never attach an unrelated queue identity to an off-screen card.
+    val offset = user.lyricOffset(resolved, origin)
     val (displayLines, displayNote) = remember(resolved, player.duration, player.buffering, lines, note, offset) {
         val (raw, message) = previewLyrics(resolved, player.duration.toLong(), player.buffering, lines, note)
         shiftedLyrics(raw, offset) to message

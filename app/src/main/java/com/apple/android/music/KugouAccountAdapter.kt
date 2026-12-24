@@ -157,19 +157,7 @@ internal object KugouAccountAdapter {
     }
     /** CurrentMusicX's live VIP/SVIP verification, with this client's verified user session. */
     fun effectExpiry(raw: String, privilege: Int): Long {
-        val f = fields(normalize(raw))
-        val id = f.getValue("userid")
-        val token = f.getValue("token")
-        val params = common(f) + mapOf("clientappid" to APP_ID, "clienttoken" to token,
-            "kugouid" to id, "infotype" to "1", "level_flag" to "1", "tone_flag" to "1",
-            "tone_packet" to "1", "nameplate_flag" to "1", "fancy_flag" to "1",
-            "userid" to id, "token" to token)
-        val root = call("https://gateway.kugou.com/vipos/v1/vip_info/detail/query", params, f,
-            extraHeaders = mapOf("KG-TID" to "524"))
-        require(root.optInt("status", 1) != 0 && root.optInt("error_code", 0) == 0) { "酷狗会员权益校验失败" }
-        val data = root.optJSONObject("data") ?: throw IOException("酷狗会员权益未返回")
-        val reported = data.optString("userid", data.optString("kugouid"))
-        require(reported.isBlank() || reported == id) { "酷狗会员权益身份不匹配" }
+        val data = vipDetail(raw)
         val list = data.optJSONArray("busi_vip") ?: org.json.JSONArray()
         val active = (0 until list.length()).mapNotNull { list.optJSONObject(it) }.filter { it.optInt("is_vip") == 1 }
         val svip = active.any { it.optString("product_type").equals("svip", true) ||
@@ -188,6 +176,45 @@ internal object KugouAccountAdapter {
         require(expiry == null || expiry > now) { "酷狗会员权益已过期" }
         // Missing/ambiguous expiration must not become an indefinite grant.
         return minOf(expiry ?: (now + 5 * 60_000L), now + 24 * 60 * 60_000L)
+    }
+
+    /** Live membership, including separate business lines, using the existing first-party session. */
+    fun vipDetail(raw: String): JSONObject {
+        val f = fields(normalize(raw))
+        val id = f.getValue("userid")
+        val token = f.getValue("token")
+        val params = common(f) + mapOf("clientappid" to APP_ID, "clienttoken" to token,
+            "kugouid" to id, "infotype" to "1", "level_flag" to "1", "tone_flag" to "1",
+            "tone_packet" to "1", "nameplate_flag" to "1", "fancy_flag" to "1",
+            "userid" to id, "token" to token)
+        val root = call("https://gateway.kugou.com/vipos/v1/vip_info/detail/query", params, f,
+            extraHeaders = mapOf("KG-TID" to "524"))
+        require(root.optInt("status", 1) != 0 && root.optInt("error_code", 0) == 0) { "酷狗会员权益校验失败" }
+        val data = root.optJSONObject("data") ?: throw IOException("酷狗会员权益未返回")
+        val reported = data.optString("userid", data.optString("kugouid"))
+        require(reported.isBlank() || reported == id) { "酷狗会员权益身份不匹配" }
+        return data
+    }
+
+    // Direct official gateway mapping from the authorized reference's youth API modules.
+    // Never send NLmusic's account cookie to the reference project's third-party API server.
+    fun vipHistory(raw: String): JSONObject {
+        val f = effectFields(raw)
+        return call("https://gateway.kugou.com/youth/v1/activity/get_month_vip_record",
+            effectParams(f) + mapOf("latest_limit" to "100"), f)
+    }
+    fun claimDailyVip(raw: String, day: String): JSONObject {
+        require(day.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")))
+        val f = effectFields(raw)
+        return call("https://gateway.kugou.com/youth/v1/recharge/receive_vip_listen_song",
+            effectParams(f) + mapOf("source_id" to "90139", "receive_day" to day), f,
+            JSONObject().put("receive_day", day).toString().toByteArray())
+    }
+    fun upgradeDailyVip(raw: String): JSONObject {
+        val f = effectFields(raw)
+        return call("https://gateway.kugou.com/youth/v1/listen_song/upgrade_vip_reward",
+            effectParams(f) + mapOf("kugouid" to f.getValue("userid"), "ad_type" to "1"), f,
+            byteArrayOf())
     }
 
     private fun effectFields(raw: String): Map<String,String> = fields(normalize(raw))

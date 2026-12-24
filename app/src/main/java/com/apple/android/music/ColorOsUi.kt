@@ -802,6 +802,7 @@ private fun ColorOsNavigationItem(
 @Composable
 internal fun ColorOsSearchHost(
     active: Boolean,
+    handleBack: Boolean,
     query: String,
     onQueryChange: (String) -> Unit,
     onSearch: (String) -> Unit,
@@ -822,10 +823,11 @@ internal fun ColorOsSearchHost(
     val imeVisible = imeBottom > 0
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    var clearOnClose by remember { mutableStateOf(false) }
     val dismissSearch = {
         focus.clearFocus()
         keyboard?.hide()
-        onQueryChange("")
+        clearOnClose = true
         onDismiss()
     }
     LaunchedEffect(active, searchState) {
@@ -833,10 +835,15 @@ internal fun ColorOsSearchHost(
     }
     var gestureProgress by remember { mutableFloatStateOf(0f) }
     val searchVisible by remember(progress) { derivedStateOf { progress.value > .001f } }
-    LaunchedEffect(active) { if (active) gestureProgress = 0f }
-    LaunchedEffect(searchVisible) { if (!searchVisible) gestureProgress = 0f }
-    BackHandler(enabled = !active && searchVisible) { /* retain search ownership until closed */ }
-    NLBackHandler(enabled = active && !imeVisible, resetOnCommit = false,
+    LaunchedEffect(active) { if (active) { gestureProgress = 0f; clearOnClose = false } }
+    LaunchedEffect(active, searchVisible) {
+        if (!active && !searchVisible) {
+            gestureProgress = 0f
+            if (clearOnClose) { clearOnClose = false; onQueryChange("") }
+        }
+    }
+    BackHandler(enabled = handleBack && !active && searchVisible) { /* retain search ownership until closed */ }
+    NLBackHandler(enabled = active && handleBack && !imeVisible, resetOnCommit = false,
         onProgress = { gestureProgress = it }, onBack = dismissSearch)
     val viewBackdrop = rememberColorOsViewBackdrop(backdrop)
     // COUI ToolbarSearch.kt supplies the horizontal circle-to-capsule spring,
@@ -924,6 +931,7 @@ internal fun AppFloatingSearch(
     if (LocalColorOsFluidStyle.current) {
         ColorOsSearchHost(
             active = active,
+            handleBack = handleBack,
             query = query.text,
             onQueryChange = { onQueryChange(androidx.compose.ui.text.input.TextFieldValue(it)) },
             onSearch = onSearch,
@@ -947,21 +955,34 @@ internal fun AppFloatingSearch(
         val scope = rememberCoroutineScope()
         val isActive by rememberUpdatedState(active)
         val searchVisible by remember(transition) { derivedStateOf { (transition?.progress ?: 0f) > .001f } }
-        BackHandler(enabled = !active && searchVisible) { /* retain search ownership until closed */ }
-        NLBackHandler(enabled = active && handleBack && !imeVisible,
+        var clearOnClose by remember { mutableStateOf(false) }
+        val dismiss = {
+            focus.clearFocus(); keyboard?.hide()
+            clearOnClose = true
+            onDismiss()
+        }
+        LaunchedEffect(active, searchVisible) {
+            if (active) clearOnClose = false
+            if (!active && !searchVisible) {
+                gestureProgress = 0f
+                if (clearOnClose) { clearOnClose = false; onQueryChange(androidx.compose.ui.text.input.TextFieldValue("")) }
+            }
+        }
+        BackHandler(enabled = handleBack && !active && searchVisible) { /* retain search ownership until closed */ }
+        NLBackHandler(enabled = active && handleBack && !imeVisible, resetOnCommit = false,
             onProgress = { gestureProgress = it },
             onEvent = { event -> transition?.seekTo(1f - event.progress.coerceIn(0f, 1f)) },
             onGestureEnd = { committed ->
                 if (!committed && isActive) scope.launch { transition?.restoreOpen() }
             }) {
-            focus.clearFocus(); keyboard?.hide(); onQueryChange(androidx.compose.ui.text.input.TextFieldValue("")); onDismiss()
+            dismiss()
         }
         GlasmioFloatingSearch(
             active = active,
             query = query,
             onQueryChange = onQueryChange,
             onSearch = onSearch,
-            onDismiss = onDismiss,
+            onDismiss = dismiss,
             placeholder = placeholder,
             cancelLabel = cancelLabel,
             extraBottomSpacing = extraBottomSpacing,

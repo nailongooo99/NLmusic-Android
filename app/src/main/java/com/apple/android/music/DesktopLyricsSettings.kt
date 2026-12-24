@@ -23,6 +23,7 @@ import io.github.neoruaa.glasmio.core.*
 import io.github.neoruaa.glasmio.preference.*
 import io.github.neoruaa.glasmio.ui.*
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 /** In-player LX desktop lyric controls, using the upstream Glasmio group/switch/slider/dialog. */
 @Composable
@@ -203,8 +204,15 @@ internal fun lyricColor(value: String, fallback: Color): Color {
  * Draft settings are committed together; dismissal never changes the user's saved preferences. */
 @Composable
 internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null, recordingOrigin: MusicTrack? = null, expandOffsetInitially: Boolean = false, onClose: () -> Unit) {
-    var offsetText by remember(song?.libraryKey, recordingOrigin?.libraryKey) { mutableStateOf((song?.let { user.lyricOffset(it, recordingOrigin) } ?: 0).toString()) }
-    var offsetExpanded by remember(song?.libraryKey) { mutableStateOf(expandOffsetInitially) }
+    // Keep a fixed recording target for the lifetime of this dialog, even if playback advances.
+    val target = remember { song }
+    val targetOrigin = remember { recordingOrigin }
+    val savedOffset = remember { target?.let { user.lyricOffset(it, targetOrigin) } ?: 0 }
+    var offsetText by remember { mutableStateOf(savedOffset.toString()) }
+    var saving by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    var offsetExpanded by remember(target?.libraryKey) { mutableStateOf(expandOffsetInitially) }
     val offsetValue = offsetText.toIntOrNull()?.takeIf { it in -60000..60000 }
     var draft by remember { mutableStateOf(user.settings.playerLyrics.normalized()) }
     var fontText by remember { mutableStateOf(draft.fontSize.toString()) }
@@ -212,28 +220,43 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
     val size = fontText.toIntOrNull()?.takeIf { it in 1..200 }
     fun save() {
         val valid = fontText.toIntOrNull()?.takeIf { it in 1..200 } ?: return
-        if (song != null) user.setLyricOffset(song, offsetValue ?: return, recordingOrigin)
-        user.updateSettings(user.settings.copy(playerLyrics = draft.copy(fontSize = valid).normalized()))
-        onClose()
+        if (saving) return
+        val value = offsetValue
+        if (target != null && value == null) return
+        val appearance = draft.copy(fontSize = valid).normalized()
+        saving = true
+        saveError = ""
+        scope.launch {
+            try {
+                if (target != null && value != null && value != savedOffset &&
+                    !user.setLyricOffset(target, value, targetOrigin)) {
+                    saveError = "时间偏移保存失败，请重试"
+                    return@launch
+                }
+                user.updateSettings(user.settings.copy(playerLyrics = appearance))
+                onClose()
+            } finally { saving = false }
+        }
     }
-    if (colorTarget == null) AppAlertDialog(onDismissRequest = onClose, title = "歌词设置",
+    if (colorTarget == null) AppAlertDialog(onDismissRequest = { if (!saving) onClose() }, title = "歌词设置",
         titleContent = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("歌词设置", style = AppTypography.headline, modifier = Modifier.weight(1f))
-                AppButton(onClick = ::save, enabled = size != null && (song == null || offsetValue != null), size = GlasmioButtonSize.Small,
+                AppButton(onClick = ::save, enabled = !saving && size != null && (target == null || offsetValue != null), size = GlasmioButtonSize.Small,
                     sampleBackdrop = false) { Text("保存") }
             }
         }, fixedHeader = true) {
         Column(Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (song == null && expandOffsetInitially) InfoNote("请先播放一首歌曲，再设置该录音版本的时间偏移。")
-            if (song != null) {
+            if (saveError.isNotBlank()) InfoNote(saveError)
+            if (target == null && expandOffsetInitially) InfoNote("请先播放一首歌曲，再设置该录音版本的时间偏移。")
+            if (target != null) {
                 AppListRow("时间偏移（仅此歌曲）", detail = if (offsetExpanded) "收起" else "展开",
                     showTopSeparator = false, onClick = { offsetExpanded = !offsetExpanded },
                     trailing = { AppIcon(if (offsetExpanded) "chevron.up" else "chevron.down", null, size = 14.dp) })
                 if (offsetExpanded) {
-                InfoNote("歌词显示过早时选「延后」，显示过晚时选「提前」。")
+                InfoNote("当前调整：${target.title} · ${target.artist}。歌词显示过早时选「延后」，显示过晚时选「提前」。")
                 if (offsetValue != null) InfoNote(lyricOffsetDescription(offsetValue))
                 AppTextField(offsetText, { offsetText = it.take(7) }, Modifier.fillMaxWidth(),
                     placeholder = "精确调整（毫秒，-60000 至 60000）")

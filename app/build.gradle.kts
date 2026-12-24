@@ -135,6 +135,9 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.11.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("io.github.proify.lyricon:provider:0.1.70")
+    implementation("io.github.proify.lyricon.lyric:model:0.1.70")
+    implementation("com.github.HChenX:SuperLyricApi:4.0")
     implementation("com.google.zxing:core:3.5.3")
     // Latest supplied COUI-Kit core, independent of the legacy COUI package.
     implementation(project(":coui-kit"))

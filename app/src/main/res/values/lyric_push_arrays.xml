@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="nlmusic_lyricon_tags">
+        <item>$syllable</item>
+        <item>$translation</item>
+    </string-array>
+</resources>

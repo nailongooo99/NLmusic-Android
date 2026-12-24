@@ -48,3 +48,7 @@
 -keep class com.netease.cloudmusic.core.mnn.** { *; }
 -keep class io.github.currencortex.music.core.media.KugouPcmBridge { *; }
 -keep class io.github.currencortex.music.core.media.NeteasePcmBridge { *; }
+
+# Lyrics receiver SDK binder contracts (R8 Full remains enabled).
+-keep class com.hchen.superlyricapi.** { *; }
+-keep class io.github.proify.lyricon.** { *; }

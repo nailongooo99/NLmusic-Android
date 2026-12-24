@@ -101,3 +101,7 @@ The supplied GPL-3.0 license is retained in `licenses/CurrentMusicX-GPL-3.0.txt`
 ## CurrentMusicX 1.3.8-ci.364 (Bilibili / adaptive audio)
 
 本次依据用户提供的授权参考包移植 Bilibili 接口与音频 DSP、动态 EQ、虚拟低频、节拍识别和马达驱动。上游为 GPL-3.0，副本位于 `licenses/CurrentMusicX-GPL-3.0.txt`。上游 BiliWbi 注明其算法参考 Bilight (MIT)。发布前应确认授权范围及 GPL 衍生作品的整体分发义务；不能仅凭本次移植推定另有专有授权。原项目的 LICENSE 未擅自更改。
+
+## Build60 lyric receiver interoperability
+
+The optional Lyricon provider/model artifacts (io.github.proify.lyricon 0.1.70) and HChenX SuperLyricApi 4.0 are retained as external, version-pinned dependencies. The integration uses the APIs and protocol examples in the user-authorized md3Music 6.5.0 reference; no independent system service implementation is included. Upstream artifact license/notice terms apply to their distribution. The Kugou VIP workflow was adapted from the user-authorized kgka_Music_hl 4.0.0 and direct youth route mappings from md3Music. No proprietary reference UI artwork was imported.

@@ -265,7 +265,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     LaunchedEffect(showLyrics, pureLyrics, visible) {
         if (visible) { backProgress = 0f; onBackProgress(0f) }
     }
-    NLBackHandler(enabled = visible, resetOnCommit = false, onProgress = {
+    NLBackHandler(enabled = visible, resetOnCommit = false, ownerKey = Triple(song.libraryKey, showLyrics, pureLyrics), onProgress = {
         backProgress = if (modal) 0f else it
         onBackProgress(if (modal || returnsToCover) 0f else it)
     }) {

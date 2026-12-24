@@ -828,6 +828,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         overlap?.outgoing?.setPlaybackSpeed(speed)
         lyricClockRevision++
         RuntimeLog.event("playback.speed", "speed=$speed")
+        MediaPlaybackService.notifyPlayerChanged()
     }
 
     var playing by mutableStateOf(false)

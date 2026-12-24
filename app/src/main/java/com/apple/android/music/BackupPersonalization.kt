@@ -12,6 +12,11 @@ internal object BackupPersonalization {
         "analyticsEnabled" to "Boolean",
         "autoSelectCurrentService" to "Boolean",
         "bluetoothFullLyrics" to "Boolean",
+        "lyricPush.protocol" to "String",
+        "lyricPush.colorOs" to "Boolean",
+        "lyricPush.translation" to "Boolean",
+        "lyricPush.romanization" to "Boolean",
+        "lyricPush.preferTranslation" to "Boolean",
         "columns" to "Int",
         "couiBlurEnabled" to "Boolean",
         "customAccent" to "String",
@@ -114,7 +119,7 @@ internal object BackupPersonalization {
     private fun offsetType(key: String): String? = when {
         key.length > 2300 -> null
         key.startsWith("alias:") || key.startsWith("recording:") -> "String"
-        key.startsWith("offset:") || key.matches(Regex("(tx|wy|kg|kw|mg|qs):[^\\s]{1,2048}")) -> "Int"
+        key.startsWith("offset:") || key.matches(Regex("(tx|wy|kg|kw|mg|qs|bili):[^\\s]{1,2048}")) -> "Int"
         else -> null
     }
     private fun valid(key: String, value: Any?, type: String?, offset: Boolean): Any? {

@@ -33,6 +33,7 @@ internal val settingSearchEntries = listOf(
     SettingSearchEntry("启动软件时自动播放", "settings:playback"),
     SettingSearchEntry("允许播放试听片段", "settings:playback"),
     SettingSearchEntry("显示桌面歌词", "settings:playback"),
+    SettingSearchEntry("歌词推送", "settings:playback"),
     SettingSearchEntry("显示歌词翻译", "settings:playback"),
     SettingSearchEntry("显示歌词罗马音", "settings:playback"),
     SettingSearchEntry("显示蓝牙歌词（完整）", "settings:playback"),

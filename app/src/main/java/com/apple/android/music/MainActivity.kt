@@ -661,6 +661,18 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         onPlay = { MusicRuntime.playOrResolve(context.applicationContext,it) },
         onClose = { recognitionVisible=false })
     val accountSummaries = accountVault.accounts()
+    val kugouVip = remember(accountVault) { KugouVipController(context.applicationContext) }
+    val kugouOwner = accountSummaries.firstOrNull { it.provider == MusicAccountProvider.KUGOU &&
+        it.enabled && it.hasSession }?.neteaseProfile?.id.orEmpty()
+    val kugouCookie = if (kugouOwner.isNotBlank()) accountVault.sessionCookie(MusicAccountProvider.KUGOU) else null
+    LaunchedEffect(kugouOwner, kugouCookie, MusicRuntime.isForeground) {
+        kugouVip.select(kugouOwner)
+        if (kugouCookie == null || !MusicRuntime.isForeground) return@LaunchedEffect
+        while (true) {
+            kugouVip.refresh(kugouOwner, kugouCookie, automatic = true)
+            delay(300_000)
+        }
+    }
     val qqAccountCookie = accountSummaries.firstOrNull {
         it.provider == MusicAccountProvider.QQ && it.enabled && it.neteaseProfile != null
     }?.let { accountVault.sessionCookie(MusicAccountProvider.QQ) }
@@ -1033,14 +1045,18 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     val pageSeek = remember { SeekableTransitionState(destination) }
     val pageTransition = rememberTransition(pageSeek, label = "ios-page-navigation")
     var previewTarget by remember { mutableStateOf<MusicPageDestination?>(null) }
-    LaunchedEffect(destination, previewTarget) {
-        if (previewTarget != null) return@LaunchedEffect
+    var previewGestureActive by remember { mutableStateOf(false) }
+    // Keep the same pair of scenes and the same transition spec through the entire
+    // gesture AND settlement. Clearing the target at finger-up used to swap specs
+    // mid-animation, causing an apparent snap or an incorrect outgoing page.
+    LaunchedEffect(destination, previewTarget, previewGestureActive) {
+        if (previewGestureActive) return@LaunchedEffect
+        val preview = previewTarget
         if (pageSeek.currentState == destination && pageSeek.targetState != destination) {
-            // Cancellation: rewind the same transition, then dispose the preview page.
             val settling = Animatable(pageSeek.fraction)
             coroutineScope {
                 val seek = launch {
-                    snapshotFlow { settling.value }.collectLatest { pageSeek.seekTo(it.coerceIn(0f, 1f)) }
+                    snapshotFlow { settling.value }.collect { pageSeek.seekTo(it.coerceIn(0f, 1f)) }
                 }
                 settling.animateTo(0f, tween(180))
                 seek.cancel()
@@ -1049,6 +1065,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         } else if (pageSeek.currentState != destination || pageSeek.targetState != destination) {
             pageSeek.animateTo(destination)
         }
+        if (previewTarget == preview) previewTarget = null
     }
     LaunchedEffect(pageTransition, launchOverlayVisible) {
         try { snapshotFlow { pageTransition.isRunning || previewTarget != null || launchOverlayVisible }.collect { InteractionNetworkGate.setPageAnimating(it) } }
@@ -1390,20 +1407,25 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     var backGestureProgress by remember { mutableFloatStateOf(0f) }
     var backGestureDirection by remember { mutableFloatStateOf(1f) }
     var playerBackGestureProgress by remember { mutableFloatStateOf(0f) }
-    val canSeekPage = parentPage != null && !pageTransition.isRunning &&
+    val canSeekPage = parentPage != null && previewTarget == null && !pageTransition.isRunning &&
         pageSeek.currentState == destination && pageSeek.targetState == destination
     NLBackHandler(
         enabled = !searchActive && !playerExpanded && !launchOverlayVisible &&
             (canPopPage || (!predictiveEnabled && activity != null)),
+        ownerKey = destination.key,
         onProgress = { backGestureProgress = it },
         onEvent = { event ->
             backGestureDirection = if (event.swipeEdge == androidx.activity.BackEventCompat.EDGE_RIGHT) -1f else 1f
             if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
-                if (previewTarget == null && canSeekPage) previewTarget = parentPage
-                previewTarget?.let { pageSeek.seekTo(event.progress.coerceIn(0f, 1f), it) }
+                if (previewTarget == null && canSeekPage) {
+                    previewGestureActive = true
+                    previewTarget = parentPage
+                }
+                if (previewGestureActive)
+                    previewTarget?.let { pageSeek.seekTo(event.progress.coerceIn(0f, 1f), it) }
             }
         },
-        onGestureEnd = { previewTarget = null },
+        onGestureEnd = { previewGestureActive = false },
     ) {
         if (!canPopPage) activity?.finish()
         else backPage()
@@ -1548,7 +1570,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         colorOsSearchState = colorOsSearchState,
         colorOsSearchProgress = colorOsSearchProgress,
         colorOsSourceBounds = couiSearchEntryBounds,
-        handleBack = true,
+        handleBack = !playerExpanded && !launchOverlayVisible,
         sourceBoundsInWindow = searchEntryBounds ?: searchBounds,
         extraBottomSpacing = if (showSearchNav && !landscape) 80.dp else 0.dp,
         results = { padding ->
@@ -1900,7 +1922,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                             screen.secondary == "license" -> LicenseScreen(licenseState, padding, collapse)
                             screen.secondary == "privacy" -> PrivacyScreen(user, privacyState, padding, collapse)
                             screen.secondary == "network" -> NetworkSettingsScreen(user, networkState, padding, collapse)
-                            screen.secondary == "accounts" -> AccountSettingsScreen(accountVault, accountState, padding, collapse,
+                            screen.secondary == "accounts" -> AccountSettingsScreen(accountVault, accountState, padding, collapse, kugouVip,
                                 onNeteaseTasks = { secondary = "neteaseTasks"; navScroll.expand() })
                             screen.secondary == "neteaseTasks" -> NeteaseTasksScreen(neteaseTasks, neteaseOwnerId,
                                 neteaseTasksState, padding, collapse, active && !searchActive && !playerExpanded && MusicRuntime.isForeground)

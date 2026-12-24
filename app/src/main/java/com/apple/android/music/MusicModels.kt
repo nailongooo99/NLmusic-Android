@@ -256,6 +256,7 @@ data class Preferences(
     val lyricTranslation: Boolean = true,
     val lyricRomanization: Boolean = true,
     val bluetoothFullLyrics: Boolean = false,
+    val lyricPush: LyricPushPreferences = LyricPushPreferences(),
     val desktop: DesktopLyricPreferences = DesktopLyricPreferences(),
     val quality: String = "FLAC", // legacy preference retained for backup migration
     val wifiQuality: String = "flac",
@@ -300,38 +301,61 @@ class UserData(context: Context) {
     private fun verifiedRecording(a: MusicTrack, b: MusicTrack): Boolean =
         a.sameSong(b) || (a.duration > 0 && b.duration > 0 &&
             kotlin.math.abs(a.duration - b.duration) <= 1500L && MusicRuntime.verifiedVersionMatch(a, b))
-    private fun recordingOffsetKey(song: MusicTrack, origin: MusicTrack?): String {
-        fun alias(t: MusicTrack) = runCatching { lyricOffsetPrefs.getString("alias:${t.libraryKey}", null) }.getOrNull()
-        val source = origin?.takeIf { verifiedRecording(it, song) } ?: song
-        alias(source)?.let { return it }
-        alias(song)?.let { return it }
-        val matches = lyricOffsetPrefs.all.mapNotNull { (key, raw) ->
+    // A known ID (including the resolved playback ID) wins over fuzzy metadata.
+    // An alias is useful only if its target actually contains a saved value.
+    // origin is AudioPlayer.queueOriginTrack, the stable queue slot chosen by the user;
+    // the resolver may change the playable provider/metadata underneath that slot.
+    // Matching unrelated tracks in the store still requires verifiedRecording.
+    private fun recordingOffsetKey(song: MusicTrack, origin: MusicTrack?, values: Map<String, *>): String {
+        val source = origin ?: song
+        fun hasValue(key: String) = LyricOffsetLookup.hasValue(values, key)
+        LyricOffsetLookup.exactKey(values, song.libraryKey, source.libraryKey)?.let { return it }
+        val matches = values.mapNotNull { (key, raw) ->
             if (!key.startsWith("recording:") || raw !is String) return@mapNotNull null
+            val id = key.removePrefix("recording:")
+            if (!hasValue(id)) return@mapNotNull null
             val stored = runCatching { MusicTrack.fromJson(JSONObject(raw)) }.getOrNull() ?: return@mapNotNull null
-            key.removePrefix("recording:").takeIf { verifiedRecording(stored, source) || verifiedRecording(stored, song) }
+            id.takeIf { verifiedRecording(stored, source) || verifiedRecording(stored, song) }
         }.distinct()
         return matches.singleOrNull() ?: source.libraryKey
     }
+    private var lastOffsetLookup: Triple<MusicTrack, MusicTrack?, Int>? = null
+    private var lastOffsetValue = 0
     internal fun lyricOffset(song: MusicTrack, origin: MusicTrack? = null): Int {
-        @Suppress("UNUSED_VARIABLE") val revision = lyricOffsetRevision
-        val key = recordingOffsetKey(song, origin)
-        // Read each legacy key independently; a wrong-typed old key must not hide the new value.
+        val lookup = Triple(song, origin, lyricOffsetRevision)
+        if (lastOffsetLookup == lookup) return lastOffsetValue
         val values = lyricOffsetPrefs.all
-        return (sequenceOf("offset:$key", key, song.libraryKey)
-            .mapNotNull { values[it] as? Int }.firstOrNull() ?: 0).coerceIn(-60000, 60000)
+        val key = recordingOffsetKey(song, origin, values)
+        val value = LyricOffsetLookup.value(values, key, song.libraryKey)
+        lastOffsetValue = value
+        lastOffsetLookup = lookup
+        return value
     }
-    internal fun setLyricOffset(song: MusicTrack, ms: Int, origin: MusicTrack? = null) {
-        val value = ms.coerceIn(-60000, 60000)
-        val source = origin?.takeIf { verifiedRecording(it, song) } ?: song
-        val key = recordingOffsetKey(song, source)
-        lyricOffsetPrefs.edit()
-            .putString("recording:$key", source.copy(playableUri = "").toJson().toString())
-            .putString("alias:${source.libraryKey}", key)
-            .putString("alias:${song.libraryKey}", key)
-            .putInt("offset:$key", value)
-            .apply()
+    internal suspend fun setLyricOffset(song: MusicTrack, ms: Int, origin: MusicTrack? = null): Boolean =
+        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main.immediate) {
+        if (!libraryMutationAllowed()) return@withContext false
+        val saved = libraryMutationMutex.withLock {
+            if (!libraryMutationAllowed()) return@withLock false
+            val value = ms.coerceIn(-60000, 60000)
+            val source = origin ?: song
+            val key = recordingOffsetKey(song, source, lyricOffsetPrefs.all)
+            // Store only identity fields needed to match a recording, never URLs/tokens.
+            val album = runCatching { JSONObject(source.extra).optString("albumName") }.getOrDefault("")
+            withContext(Dispatchers.IO) {
+                lyricOffsetPrefs.edit()
+                    .putString("recording:$key", source.copy(playableUri = "", cover = "",
+                        extra = JSONObject().put("albumName", album).toString()).toJson().toString())
+                    .putString("alias:${source.libraryKey}", key)
+                    .putString("alias:${song.libraryKey}", key)
+                    .putInt("offset:$key", value)
+                    .commit()
+            }
+        }
+        // SharedPreferences may update memory even on disk failure; always invalidate.
         lyricOffsetRevision++
-        globalBackup.markDirty()
+        if (saved) globalBackup.markDirty()
+        MediaPlaybackService.notifyPlayerChanged()
+        saved
     }
     private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     // Download settings are unrelated to the first screen. Delay filename validation
@@ -490,6 +514,13 @@ class UserData(context: Context) {
                 animationColors = LyricStageSettingsCodec.decode(stringPreference("playerLyric.animationColors", "{}")),
             ).normalized(),
             bluetoothFullLyrics = boolPreference("bluetoothFullLyrics", false),
+            lyricPush = LyricPushPreferences(
+                protocol = LyricPushProtocol.fromStored(stringPreference("lyricPush.protocol", "LYRIC_INFO")),
+                colorOs = boolPreference("lyricPush.colorOs", true),
+                translation = boolPreference("lyricPush.translation", true),
+                romanization = boolPreference("lyricPush.romanization", false),
+                preferTranslation = boolPreference("lyricPush.preferTranslation", false)),
+
             desktop = DesktopLyricPreferences(
                 enabled = boolPreference("desktopLyric.enabled", false),
                 locked = boolPreference("desktopLyric.locked", true),
@@ -652,6 +683,11 @@ class UserData(context: Context) {
             .putString("playerLyric.stageSettings", LyricStageSettingsCodec.encode(next.playerLyrics.stageSettings))
             .putString("playerLyric.animationColors", LyricStageSettingsCodec.encode(next.playerLyrics.normalized().animationColors))
             .putBoolean("bluetoothFullLyrics", next.bluetoothFullLyrics)
+            .putString("lyricPush.protocol", next.lyricPush.protocol.name)
+            .putBoolean("lyricPush.colorOs", next.lyricPush.colorOs)
+            .putBoolean("lyricPush.translation", next.lyricPush.translation)
+            .putBoolean("lyricPush.romanization", next.lyricPush.romanization)
+            .putBoolean("lyricPush.preferTranslation", next.lyricPush.preferTranslation)
             .putBoolean("desktopLyric.enabled", next.desktop.enabled)
             .putBoolean("desktopLyric.locked", next.desktop.locked)
             .putBoolean("desktopLyric.animate", next.desktop.animate)
@@ -741,7 +777,7 @@ class UserData(context: Context) {
              previous.otherQuality != next.otherQuality || previous.preferAtmos != next.preferAtmos)
             MusicRuntime.onNextTrackSettingsChanged()
         if (previous.allowPreviewPlayback != next.allowPreviewPlayback) MusicRuntime.onPreviewPreferenceChanged()
-        if (previous.bluetoothFullLyrics != next.bluetoothFullLyrics || previous.lyricSource != next.lyricSource ||
+        if (previous.lyricPush != next.lyricPush || previous.bluetoothFullLyrics != next.bluetoothFullLyrics || previous.lyricSource != next.lyricSource ||
             previous.playerLyrics.publicMetadata != next.playerLyrics.publicMetadata)
             MediaPlaybackService.notifyPlayerChanged()
         if (!next.searchHistory) {

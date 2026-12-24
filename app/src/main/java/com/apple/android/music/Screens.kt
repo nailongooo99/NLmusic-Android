@@ -1913,6 +1913,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
     var experimentalStyleWarning by remember { mutableStateOf(false) }
     var desktopLyricsDialog by remember { mutableStateOf(false) }
     var playerLyricsDialog by remember { mutableStateOf(false) }
+    var lyricPushDialog by remember { mutableStateOf(false) }
     val searchFocus = LocalSettingSearchFocus.current
     LaunchedEffect(searchFocus) {
         if (section == "playback" && searchFocus?.title in setOf("歌词动画", "时间偏移（仅此歌曲）")) playerLyricsDialog = true
@@ -2137,6 +2138,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
             AppGroupedList {
                 AppListRow("歌词设置", detail = s.playerLyrics.animation.label,
                     onClick = { playerLyricsDialog = true })
+                AppListRow("歌词推送", detail = s.lyricPush.protocol.label, onClick = { lyricPushDialog = true })
                 AppListRow("显示桌面歌词", detail = if (s.desktop.enabled) "已开启" else "已关闭",
                     onClick = { desktopLyricsDialog = true },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
@@ -2265,6 +2267,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
     }
     } // Compact settings rows
     } // Settings list
+    if (lyricPushDialog) LyricPushSettingsDialog(user) { lyricPushDialog = false }
     if (playerLyricsDialog) {
         val player = MusicRuntime.player(context)
         PlayerLyricsSettingsDialog(user, player.track, player.queueOriginTrack,

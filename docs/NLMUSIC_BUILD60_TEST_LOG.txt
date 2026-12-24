@@ -1,0 +1,272 @@
+Build60 local test evidence (not Android compile/device evidence)
+Local host: Java 21 runtime with javac module; TMPDIR and java.io.tmpdir were pointed at writable workspace.
+
+==== ../build60-new-tests.log ====
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/7cada5604562/project/../tmp
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/7cada5604562/project/../tmp
+PASS verified alias keeps offset across resolved providers
+PASS offset is read from canonical persisted key
+PASS dangling alias does not hide direct setting
+PASS bad typed key falls back to valid legacy integer
+PASS explicit reset to zero is respected over old setting
+PASS negative offsets bounded
+PASS positive offsets bounded
+PASS unrelated recording cannot inherit unverified offset
+PASS unclaimed day requests basic benefit
+PASS basic benefit only requests upgrade
+PASS received upgraded day never repeats claim
+PASS unknown receipt type does not claim twice
+PASS server basic success permits upgrade
+PASS already-received basic may upgrade
+PASS verification challenge is not bypassed
+PASS failed upgrade is not success
+PASS already upgraded requires history recheck
+PASS null receipt is not confirmed membership
+PASS basic receipt alone is not upgraded
+PASS unclaimed receipt type does not grant access
+PASS provider history confirms upgrade record
+PASS 21 Build60 executable host policy assertions
+PASS offset writes are atomic and awaited
+PASS offset write uses verified recording identity and rejects restore race
+PASS dialog freezes target and prevents false success
+PASS offset invalidates rendering and active media session
+PASS QR app-private atomic cache and bounded response
+PASS QR only replaces decoded success and uses no redirect
+PASS QR reconnect, validated-route wake, nonvalidated regional fallback
+PASS VIP uses first-party authenticated endpoint
+PASS VIP histories before claim and after upgrade
+PASS VIP session ownership checks and per-account completion
+PASS VIP opt-in auto foreground and periodically recheck
+PASS VIP does not assert a concept entitlement without live detail
+PASS preview transition retains target through settle
+PASS back disabled/changed owners do not commit stale gestures
+PASS overlay priority and search retained until collapse
+PASS push defaults exact and persisted
+PASS push three reference SDK protocols and disabled state
+PASS LyricInfo standard and ColorOS payloads
+PASS document job generation guards and empty clears
+PASS timestamped framework state actual speed
+PASS UI settings placed in playback lyrics section and uses wrappers
+PASS R8 Full mode and existing app identity remain
+PASS predictive opt-in retained
+PASS 23 Build60 source integration checks (not Android execution)
+
+==== ../build60-build59-tests.log ====
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/7cada5604562/project/../tmp
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/7cada5604562/project/../tmp
+PASS different quality copy never inherits selection
+PASS identity is scoped to the actual song
+PASS exact copy equality
+PASS refresh preserves only visible exact copies
+PASS select all
+PASS clear all
+PASS empty list
+PASS protect even paused current copy
+PASS different quality copy remains deletable
+PASS no current track
+PASS batch action only for downloads, not ListenSave
+PASS selection retained by exact committed copy
+PASS batch confirmation uses only selected visible snapshot
+PASS exact URI and identity guard
+PASS single invalidation per batch + concurrent replacement preserved
+PASS skip active file on main looper, continue after failure
+PASS batch selection exits before navigating
+PASS no Current account, authenticated connector or reporting in runtime
+PASS public Current services and LX fallback remain
+PASS retired private vault only
+PASS ColorOS direct motion ignores echoes while pressed, snaps to finger
+PASS ColorOS releases without fling, has compatibility path
+PASS COUI stationary coordinates, cancellation and throttled haptics
+PASS Glasmio single recognizer, vertical scroll and 48dp touch target
+PASS background blur preview debounces; persistence on release
+PASS platform API34 progress with Android13 completion fallback
+PASS predictive completion guarded and cancel restores
+PASS page preview seeks actual parent; cancel rewinds
+PASS search uses actual morph and IME gate
+PASS player and dialogs retain back precedence
+PASS Android manifest opt-in present
+PASS package/API33 & R8 Full preserved
+PASS 22 Build59 source integration checks (not Android execution)
+
+==== ../build60-735-tests.log ====
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/7cada5604562/project/../tmp
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/7cada5604562/project/../tmp
+PASS update deferral counter: 3 skips, fourth blocked, corrupt bounds
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/7cada5604562/project/../tmp
+PASS system mix overlap, resampling and cleanup
+PASS source wiring: deferral persistence
+PASS source wiring: lyric offset main
+PASS source wiring: lyric offset brush
+PASS source wiring: lyric offset desktop
+PASS source wiring: predictive cancel
+PASS source wiring: recognition modes
+PASS source wiring: capture cleanup
+PASS source wiring: membership details
+PASS source wiring: sleep boundary
+PASS source wiring: artist split
+PASS source wiring: archive extension
+PASS source wiring: download verification
+PASS source wiring: timestamps
+PASS source wiring: avatar picker
+PASS source wiring: transparent controls
+PASS source wiring: scale reset
+PASS MV removal, passive brush, manifest XML, R8 and minSdk
+
+==== ../build60-73517-tests.log ====
+PASS normalized background slider
+PASS shared row playback/download state
+PASS natural lyric offset
+PASS favorite preserves recent
+PASS search playlist append
+PASS removed account-bound Kugou resolver; public Current remains
+PASS removed Current login and listening report service
+PASS download deletion exact uri
+PASS selectable concept player
+PASS compact settings
+PASS favorite sorting
+PASS sort details and unknown handling
+PASS transparent list surfaces
+PASS top account notice
+PASS predictive back cancel/commit
+PASS smart transition defaults
+PASS voluntary support and requested URL
+PASS 17 source integration checks (not Android runtime tests)
+
+==== ../build60-backup-tests.log ====
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/7cada5604562/project/../tmp
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/7cada5604562/project/../tmp
+PASS SHA-256 known vector
+PASS strict immutable version naming
+PASS version metadata roundtrip
+PASS intact snapshot validates
+PASS partial snapshot rejected
+PASS corrupted snapshot rejected
+PASS unrelated paths not treated as backups
+PASS pruning never removes newest, foreign or arbitrary documents
+PASS retain twelve recent plus six older representative days
+PASS seven distinct daily representatives retained
+PASS reinstall with old versions requires explicit decision
+PASS empty or approved folder can sync
+PASS library changes are due after two seconds
+PASS rapid edits coalesced
+PASS statistics use thirty-second interval
+PASS unapproved history blocks automatic writes
+PASS unchanged library does not generate versions
+PASS interrupted restore only permits explicit replay
+PASS simulated interrupted new write leaves previous file recoverable
+19 Actions20 backup policy checks passed.
+PASS explicit backup intent, scoped MediaStore or granted custom directory
+PASS backup switch JVM setter does not clash with explicit API
+PASS no all-files access permission
+PASS library prefs and both databases tracked
+PASS new file verified before pruning
+PASS reinstall gate and pending journal protect previous versions
+PASS private checkpoint and explicit rollback
+PASS main snapshots, IO serialization, full statistics
+PASS UI native components and lifecycle
+PASS brush seek and navigation retained
+PASS R8 full release
+
+==== ../build60-coui-tests.log ====
+PASS 181 source/resource hashes (4 archived Nav3, 2 pinned NLmusic slider fixes)
+PASS Navigation3 isolation, original Glasmio provider and direct Activity dependency
+PASS core module pinned locally
+PASS independent Glasmio publication
+PASS native theme uses existing app scheme
+PASS native button with existing fallback
+PASS switch retains app haptic setting
+PASS slider uses fixed direct Canvas path, including safe compatibility mode
+PASS segment guards specialized cases
+PASS mini-player new progress is read-only, no conic shader
+PASS icon keeps Glasmio fallback
+PASS legacy navigation and search preserved
+PASS MPL notices retained
+PASS Android 13 and signing/R8 preserved
+PASS both SDK minors are installed in CI
+PASS required README prompt
+14 integration source checks passed; Android compilation and device rendering not tested.
+
+==== Gradle Wrapper compile attempt ====
+Downloading https://services.gradle.org/distributions/gradle-9.6.0-bin.zip
+
+Exception in thread "main" java.net.SocketException: Network is unreachable
+	at java.base/sun.nio.ch.Net.connect0(Native Method)
+	at java.base/sun.nio.ch.Net.connect(Net.java:601)
+	at java.base/sun.nio.ch.Net.connect(Net.java:590)
+	at java.base/sun.nio.ch.NioSocketImpl.connect(NioSocketImpl.java:583)
+	at java.base/java.net.Socket.connect(Socket.java:751)
+	at java.base/sun.net.NetworkClient.doConnect(NetworkClient.java:178)
+	at java.base/sun.net.www.http.HttpClient.openServer(HttpClient.java:539)
+	at java.base/sun.net.www.http.HttpClient$1.run(HttpClient.java:598)
+	at java.base/sun.net.www.http.HttpClient$1.run(HttpClient.java:596)
+	at java.base/java.security.AccessController.doPrivileged(AccessController.java:571)
+	at java.base/sun.net.www.http.HttpClient.privilegedOpenServer(HttpClient.java:595)
+	at java.base/sun.net.www.http.HttpClient.openServer(HttpClient.java:639)
+	at java.base/sun.net.www.protocol.https.HttpsClient.<init>(HttpsClient.java:265)
+	at java.base/sun.net.www.protocol.https.HttpsClient.New(HttpsClient.java:378)
+	at java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.getNewHttpClient(AbstractDelegateHttpsURLConnection.java:205)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.plainConnect0(HttpURLConnection.java:1281)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.plainConnect(HttpURLConnection.java:1146)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.connect(HttpURLConnection.java:1075)
+	at java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.connect(AbstractDelegateHttpsURLConnection.java:181)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream0(HttpURLConnection.java:1707)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream(HttpURLConnection.java:1632)
+	at java.base/sun.net.www.protocol.https.HttpsURLConnectionImpl.getInputStream(HttpsURLConnectionImpl.java:223)
+	at org.gradle.wrapper.Download.downloadInternal(Download.java:87)
+	at org.gradle.wrapper.Download.download(Download.java:67)
+	at org.gradle.wrapper.Install$1.call(Install.java:68)
+	at org.gradle.wrapper.Install$1.call(Install.java:48)
+	at org.gradle.wrapper.ExclusiveFileAccessManager.access(ExclusiveFileAccessManager.java:69)
+	at org.gradle.wrapper.Install.createDist(Install.java:48)
+	at org.gradle.wrapper.WrapperExecutor.execute(WrapperExecutor.java:107)
+	at org.gradle.wrapper.GradleWrapperMain.main(GradleWrapperMain.java:63)
+
+==== Final targeted rerun ====
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/7cada5604562/project/../tmp
+Picked up JAVA_TOOL_OPTIONS: -Djava.io.tmpdir=/workspace/scratch/7cada5604562/project/../tmp
+PASS verified alias keeps offset across resolved providers
+PASS offset is read from canonical persisted key
+PASS dangling alias does not hide direct setting
+PASS bad typed key falls back to valid legacy integer
+PASS explicit reset to zero is respected over old setting
+PASS negative offsets bounded
+PASS positive offsets bounded
+PASS unrelated recording cannot inherit unverified offset
+PASS unclaimed day requests basic benefit
+PASS basic benefit only requests upgrade
+PASS received upgraded day never repeats claim
+PASS unknown receipt type does not claim twice
+PASS server basic success permits upgrade
+PASS already-received basic may upgrade
+PASS verification challenge is not bypassed
+PASS failed upgrade is not success
+PASS already upgraded requires history recheck
+PASS null receipt is not confirmed membership
+PASS basic receipt alone is not upgraded
+PASS unclaimed receipt type does not grant access
+PASS provider history confirms upgrade record
+PASS 21 Build60 executable host policy assertions
+PASS offset writes are atomic and awaited
+PASS offset write uses verified recording identity and rejects restore race
+PASS dialog freezes target and prevents false success
+PASS offset invalidates rendering and active media session
+PASS QR app-private atomic cache and bounded response
+PASS QR only replaces decoded success and uses no redirect
+PASS QR reconnect, validated-route wake, nonvalidated regional fallback
+PASS VIP uses first-party authenticated endpoint
+PASS VIP histories before claim and after upgrade
+PASS VIP session ownership checks and per-account completion
+PASS VIP opt-in auto foreground and periodically recheck
+PASS VIP does not assert a concept entitlement without live detail
+PASS preview transition retains target through settle
+PASS back disabled/changed owners do not commit stale gestures
+PASS overlay priority and search retained until collapse
+PASS push defaults exact and persisted
+PASS push three reference SDK protocols and disabled state
+PASS LyricInfo standard and ColorOS payloads
+PASS document job generation guards and empty clears
+PASS timestamped framework state actual speed
+PASS UI settings placed in playback lyrics section and uses wrappers
+PASS R8 Full mode and existing app identity remain
+PASS predictive opt-in retained
+PASS 23 Build60 source integration checks (not Android execution)
