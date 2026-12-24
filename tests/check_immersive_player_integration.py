@@ -17,6 +17,9 @@ keys = ("immersivePalette","immersiveMotion","immersiveSeekGlow","immersiveChoru
 cover_code = screen.split('if (more) AppAlertDialog',1)[0]
 more = screen.split('if (more) AppAlertDialog',1)[1].split('/** Equal-width',1)[0]
 mine = settings.split('internal fun MineScreen(',1)[1].split('internal fun SettingsScreen(',1)[0]
+# Restrict these assertions to the active vertical-mode playback effect,
+# not similarly named code in the list or player controls.
+brush_autoplay = brush.split('LaunchedEffect(pager, verticalMode, pageActive, foreground) {', 1)[1].split('val stageMode =', 1)[0]
 checks = {
  "all adjustable immersive settings have defaults, read/write, and UI": all(
      f"val {k}: Boolean = true" in model and f'boolPreference("{k}", true)' in model
@@ -67,8 +70,20 @@ checks = {
      and 'ActivityResultContracts.OpenDocument()' in main and 'ActivityResultContracts.OpenDocumentTree()' in main
      and 'localImportBusy = libraryScanJob != null || duplicateReview != null || folderScanning' in main,
  "list browsing and explicit vertical brush / feed / navigation": all(x in brush for x in
-     ['VerticalPager(', 'snapshotFlow { pager.settledPage to', 'user.brushFeedMemory', 'onOpenArtist', 'onOpenAlbum',
+     ['VerticalPager(', 'user.brushFeedMemory', 'onOpenArtist', 'onOpenAlbum',
       'onPlay = {', 'player.setQueue(latestTracks)', 'player.requestTrack(track)'])
+     # Build65 observes the page, motion/layout readiness AND the track identity.
+     # The identity is essential when an initially empty async feed fills while
+     # the settled page index remains unchanged. Do not reinstate the old Pair.
+     and all(x in brush_autoplay for x in [
+         'snapshotFlow {', 'Triple(pager.settledPage,',
+         'pager.isScrollInProgress || pager.layoutInfo.visiblePagesInfo.isEmpty()',
+         'latestTracks.getOrNull(pager.settledPage)?.libraryKey',
+         '.collect { (index, moving) ->',
+         'if (!moving) latestTracks.getOrNull(index)?.let { track ->',
+         'user.brushFeedMemory.select(feedKey, track)',
+         'if (player.queueOriginTrack?.sameSong(track) != true)',
+         'player.setQueue(latestTracks)', 'player.requestTrack(track)'])
      and 'if (verticalMode && pageActive && foreground) player.enterBrushOrder' in brush
      and 'if (!verticalMode || !pageActive || !foreground) return@LaunchedEffect' in brush
      and 'mutableStateOf(false)' in brush
