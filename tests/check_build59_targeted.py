@@ -34,7 +34,7 @@ checks={
  'predictive completion guarded and cancel restores': 'events.collect' in back and 'committed = true' in back and 'gestureEnd?.invoke(committed)' in back and 'Animatable(last).animateTo(0f' in back,
  'page preview seeks actual parent; cancel rewinds': 'SeekableTransitionState(destination)' in main and 'pageSeek.seekTo(event.progress' in main and 'pageSeek.snapTo(destination)' in main and 'musicBackSecondary(secondary)' in main and 'EDGE_RIGHT' in main,
  'search uses actual morph and IME gate': 'transition?.seekTo(1f - event.progress' in read('ColorOsUi.kt') and 'transition?.restoreOpen()' in read('ColorOsUi.kt') and '!imeVisible' in read('ColorOsUi.kt'),
- 'player and dialogs retain back precedence': 'resetOnCommit = false' in read('FullPlayer.kt') and 'BackHandler(enabled = !visible && visibilityState.currentState)' in read('FullPlayer.kt'),
+ 'player and dialogs retain back precedence': 'resetOnCommit = false' in read('FullPlayer.kt') and 'BackHandler(enabled = !target && present)' in read('FullPlayer.kt'),
  'Android manifest opt-in present': ET.parse(root/'app/src/main/AndroidManifest.xml').getroot().find('application').attrib.get('{http://schemas.android.com/apk/res/android}enableOnBackInvokedCallback')=='true',
  'package/API33 & R8 Full preserved': 'applicationId = "com.apple.android.music"' in (root/'app/build.gradle.kts').read_text() and 'minSdk = 33' in (root/'app/build.gradle.kts').read_text() and 'android.enableR8.fullMode=true' in (root/'gradle.properties').read_text(),
 }

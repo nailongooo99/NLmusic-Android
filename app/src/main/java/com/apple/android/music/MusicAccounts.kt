@@ -719,6 +719,9 @@ internal fun AccountSettingsScreen(
     var confirmDeviceReset by remember { mutableStateOf(false) }
     var qishuiReportEnabled by remember(vault) { mutableStateOf(vault.qishuiReportingEnabled()) }
     var confirmReporting by remember { mutableStateOf(false) }
+    val reportContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    var reportRevision by remember { mutableIntStateOf(0) }
+    var confirmPlatformReport by remember { mutableStateOf<MusicAccountProvider?>(null) }
     var showSignerInfo by remember { mutableStateOf(false) }
     var signerEndpoint by remember { mutableStateOf(vault.signerEndpoint()) }
     var signerToken by remember { mutableStateOf("") }
@@ -784,7 +787,7 @@ internal fun AccountSettingsScreen(
             val liveKugou = kugouVip.state.takeIf { account.provider == MusicAccountProvider.KUGOU &&
                 account.enabled && it.owner == profile?.id && it.refreshed > 0 }
             val accountInfo = profile?.let {
-                "${it.nickname} · " + (liveKugou?.membership ?: membershipDisplay(it, account.provider.title))
+                "${it.nickname} · " + (liveKugou?.let { live -> live.membership + if (live.expiry != "未返回" && live.expiry.isNotBlank()) " · 到期 ${live.expiry}" else "" } ?: membershipDisplay(it, account.provider.title))
             } ?: if (account.hasSession) "已保存登录态，待验证" else "尚未登录"
             AppGroupedList {
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -825,6 +828,18 @@ internal fun AccountSettingsScreen(
                 AppSwitchPreference(title = { Text("启用${account.provider.title}账号", softWrap = true) },
                     checked = account.enabled, isEnabled = account.hasSession,
                     onCheckedChange = { vault.setEnabled(account.provider, it) })
+                if (account.provider in setOf(MusicAccountProvider.NETEASE, MusicAccountProvider.QQ)) {
+                    val reportEnabled = remember(account.provider, reportRevision) {
+                        PlatformPlaybackReporter.enabled(reportContext, account.provider)
+                    }
+                    AppSwitchPreference(title = { Text("同步播放记录") },
+                        description = "仅向当前平台发送实际收听记录，是否入账由平台决定",
+                        checked = reportEnabled, isEnabled = account.hasSession && account.enabled,
+                        onCheckedChange = { checked ->
+                            if (checked) confirmPlatformReport = account.provider
+                            else { PlatformPlaybackReporter.setEnabled(reportContext, account.provider, false); reportRevision++ }
+                        })
+                }
                 if (profile != null && account.provider != MusicAccountProvider.KUGOU) AppListRow("上次成功同步", subtitle=vault.lastSync(account.provider), showDisclosure=false)
                 if (profile != null) AppListRow("当前账号",
                     subtitle = "${profile.nickname} · ID 尾号 ${profile.id.takeLast(4)}",
@@ -975,6 +990,17 @@ internal fun AccountSettingsScreen(
                     signerToken = ""; showSignerInfo = false
                 }) { Text("取消") }
             }
+        }
+    }
+    confirmPlatformReport?.let { provider ->
+        AppAlertDialog(onDismissRequest = { confirmPlatformReport = null }, title = "同步${provider.title}播放记录",
+            message = "同意后向该平台发送歌曲标识、账号标识及实际收听时长。平台统计接口可能调整，不保证推荐或听歌排行入账。可随时关闭。") {
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                PlatformPlaybackReporter.setEnabled(reportContext, provider, true)
+                reportRevision++
+                confirmPlatformReport = null
+            }) { Text("同意并启用") }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { confirmPlatformReport = null }) { Text("取消") }
         }
     }
     if (confirmReporting) {

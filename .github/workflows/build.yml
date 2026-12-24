@@ -30,6 +30,8 @@ jobs:
         run: bash tests/check_build59_targeted.sh
       - name: NLmusic Build60 lyric offset, QR, VIP, back and lyric push regressions
         run: bash tests/check_build60_targeted.sh
+      - name: Build63 playback reporting, lyric and scene contracts
+        run: bash tests/check_build63_candidate.sh
       - name: LX JavaScript bridge regression tests
         run: |
           node tests/check_user_api_bridge.js

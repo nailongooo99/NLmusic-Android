@@ -46,6 +46,7 @@ class DesktopLyricsOverlay(private val context: Context) {
     private var lines: List<LyricLine> = emptyList()
     private var rendered = ""
     private var lastIndex = -2
+    private var lyricSelection = ""
     private var prefs = DesktopLyricPreferences()
     private var lastWindowWidth = -1
     private var lastWindowHeight = -1
@@ -97,6 +98,8 @@ class DesktopLyricsOverlay(private val context: Context) {
             lastWindowCheck = now
             val bounds = window.currentWindowMetrics.bounds
             if (bounds.width() != lastWindowWidth || bounds.height() != lastWindowHeight) applySettings(prefs)
+            val current = MusicRuntime.player(context).track
+            if (current != null && selectionKey(current) != lyricSelection) onTrackChanged(current)
             view?.let { widget ->
                 val rate = MusicRuntime.user(context).settings.refreshRateHz
                 val active = MusicRuntime.player(context).playing
@@ -114,15 +117,21 @@ class DesktopLyricsOverlay(private val context: Context) {
         val position = player.positionForLyrics()
         render(position)
         if (view == null) return
-        if (player.playing && lines.getOrNull(lastIndex)?.hasTimedWords == true) {
+        if (player.playing && previewLines.getOrNull(lastIndex)?.hasTimedWords == true) {
             Choreographer.getInstance().postFrameCallback(frameTicker)
         } else main.postDelayed(idleTicker, 90L)
     }
 
+    private fun selectionKey(track: MusicTrack): String {
+        val user = MusicRuntime.user(context)
+        return "${track.libraryKey}:${user.settings.lyricSource}:${user.settings.playerLyrics.publicMetadata}:${user.libraryLyricSource(track)?.libraryKey}"
+    }
     fun onTrackChanged(track: MusicTrack?) {
-        if (track?.sameSong(song ?: track) == true && song != null &&
+        val selection = track?.let(::selectionKey).orEmpty()
+        if (track == song && song != null && lyricSelection == selection &&
             (lines.isNotEmpty() || lyricJob?.isActive == true)) return
         song = track
+        lyricSelection = selection
         lines = emptyList()
         rendered = ""
         lastIndex = -2
@@ -273,6 +282,9 @@ class DesktopLyricsOverlay(private val context: Context) {
 
     private var offsetCacheKey: Triple<String?, String?, Int>? = null
     private var offsetCacheValue = 0
+    private var lastPreviewKey: Triple<List<LyricLine>, Int, Boolean>? = null
+    private var lastPreviewTrack: MusicTrack? = null
+    private var previewLines: List<LyricLine> = emptyList()
     private fun render(rawPosition: Int) {
         val player = MusicRuntime.player(context)
         val user = MusicRuntime.user(context)
@@ -282,18 +294,27 @@ class DesktopLyricsOverlay(private val context: Context) {
             offsetCacheValue = song?.let { user.lyricOffset(it, player.queueOriginTrack) } ?: 0
         }
         val offset = offsetCacheValue
-        val position = (rawPosition.toLong() - offset).coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
+        val position = lyricTimelinePosition(rawPosition.toLong(), offset)
         val widget = view ?: return
-        val index = LyricsParser.activeIndex(lines, position.toLong())
+        val raw = lines
+        val previewKey = Triple(raw, player.duration, player.buffering)
+        if (previewKey != lastPreviewKey || song != lastPreviewTrack) {
+            lastPreviewKey = previewKey
+            lastPreviewTrack = song
+            previewLines = song?.let { previewLyrics(it, player.duration.toLong(), player.buffering, raw, "").first }.orEmpty()
+            lastIndex = -2
+        }
+        val lines = previewLines
+        val index = LyricsParser.activeIndex(lines, position)
         if (index == lastIndex && rendered.isNotEmpty()) {
             widget.updateClock(position.toLong())
             return
         }
-        val line = lines.getOrNull(index) ?: lines.firstOrNull()
+        val line = lines.getOrNull(index)
         // Never fall back to the track title. If the endpoint has no genuine timed
         // lyric, show an honest status rather than pretending the title is karaoke.
         val primary = line?.text?.takeIf { it.isNotBlank() }
-            ?: if (lyricJob?.isActive == true) "正在加载歌词…" else "暂无可用逐字歌词"
+            ?: if (lyricJob?.isActive == true) "正在加载歌词…" else if (lines.isNotEmpty()) "等待歌词开始" else "暂无可用逐字歌词"
         val allowed = if (prefs.singleLine) 1 else prefs.maxLines.coerceIn(1, 5)
         val following = if (allowed > 1 && index >= 0) (1 until allowed).mapNotNull { offset ->
             lines.getOrNull(index + offset)?.takeIf { it.text.isNotBlank() }

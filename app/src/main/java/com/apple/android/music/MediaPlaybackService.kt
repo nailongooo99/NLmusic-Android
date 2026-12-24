@@ -63,6 +63,23 @@ class MediaPlaybackService : Service() {
     private var metadataIdentity = ""
     private var notificationIdentity = ""
     private var lastPushClock = 0L
+    private var lastPlaybackState: PlaybackState? = null
+    private var lastClockTrack = ""
+    private var lastClockRevision = -1L
+    private var foregroundPromoted = false
+    private fun colorOsEnabled(push: LyricPushPreferences) =
+        push.protocol == LyricPushProtocol.LYRIC_INFO && push.colorOs
+    private fun negativeLyricInfo(track: MusicTrack?): String = org.json.JSONObject().apply {
+        put("songName", track?.title.orEmpty())
+        put("artist", track?.artist.orEmpty())
+        put("songId", track?.id.orEmpty())
+        put("lyricType", 0)
+        put("noLyric", true)
+        put("provider", packageName)
+        put("source", "nlmusic-oplus-lyrics")
+        put("trackKey", track?.libraryKey.orEmpty())
+        put("sessionGeneration", serviceLyricRevision.toLong())
+    }.toString()
     private val progressTicker = object : Runnable {
         override fun run() {
             if (!::player.isInitialized) return
@@ -83,16 +100,16 @@ class MediaPlaybackService : Service() {
             }
             // Single authoritative progress tick: keep the UI responsive while visible,
             // then reduce work when only the background media session is active.
-            handler.postDelayed(this, if (MusicRuntime.isForeground) 350L else 1_200L)
+            handler.postDelayed(this, if (MusicRuntime.isForeground) 350L else if (player.playing || player.buffering) 1_200L else 3_000L)
         }
     }
 
     private fun bluetoothLine(track: MusicTrack): String {
         val settings = MusicRuntime.user(applicationContext).settings
-        val raw = serviceLyrics.ifEmpty { LyricRepository.cached(track, settings.lyricSource, settings.playerLyrics.publicMetadata).orEmpty() }
+        val raw = serviceLyrics
         val (lines, _) = previewLyrics(track, player.duration.toLong(), player.buffering, raw, "")
         val offset = MusicRuntime.user(applicationContext).lyricOffset(track, player.queueOriginTrack)
-        val index = LyricsParser.activeIndex(lines, player.position.toLong() - offset)
+        val index = LyricsParser.activeIndex(lines, lyricTimelinePosition(player.positionForLyrics().toLong(), offset))
         val activeLine = lines.getOrNull(index) ?: return ""
         return buildList {
             add(activeLine.text)
@@ -111,7 +128,8 @@ class MediaPlaybackService : Service() {
             if (serviceLyrics.isNotEmpty()) replaceServiceLyrics(emptyList())
             return
         }
-        val trackKey = "${track.libraryKey}:${track.duration}:${settings.lyricSource}:${settings.playerLyrics.publicMetadata}"
+        val alternate = MusicRuntime.user(applicationContext).libraryLyricSource(track)?.libraryKey
+        val trackKey = "${track.libraryKey}:${track.duration}:${settings.lyricSource}:${settings.playerLyrics.publicMetadata}:$alternate"
         val same = trackKey == requestedLyricTrack
         if (same && (serviceLyrics.isNotEmpty() || lyricJob?.isActive == true ||
             SystemClock.elapsedRealtime() - lyricLoadAt < 30_000L)) return
@@ -119,7 +137,7 @@ class MediaPlaybackService : Service() {
         requestedLyricTrack = trackKey
         lyricLoadAt = SystemClock.elapsedRealtime()
         lyricJob?.cancel()
-        val cached = LyricRepository.cached(track, settings.lyricSource, settings.playerLyrics.publicMetadata)
+        val cached = LyricRepository.cached(track, settings.lyricSource, settings.playerLyrics.publicMetadata, alternate)
         if (!cached.isNullOrEmpty()) {
             replaceServiceLyrics(cached)
             return
@@ -186,6 +204,7 @@ class MediaPlaybackService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        foregroundPromoted = true
         when (intent?.action) {
             ACTION_TOGGLE -> player.toggle()
             ACTION_NEXT -> player.skip(1)
@@ -200,6 +219,7 @@ class MediaPlaybackService : Service() {
         val track = player.track
         val state = when {
             track == null -> PlaybackState.STATE_STOPPED
+            player.buffering -> PlaybackState.STATE_BUFFERING
             player.playing -> PlaybackState.STATE_PLAYING
             else -> PlaybackState.STATE_PAUSED
         }
@@ -208,10 +228,23 @@ class MediaPlaybackService : Service() {
             PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
         val playbackState = PlaybackState.Builder()
             .setActions(controls)
-            .setState(state, player.position.toLong(), if (player.playing) player.playbackSpeed else 0f,
+            .setState(state, player.positionForLyrics().toLong(), if (state == PlaybackState.STATE_PLAYING) player.playbackSpeed else 0f,
                 SystemClock.elapsedRealtime())
             .build()
-        session.setPlaybackState(playbackState)
+        val oldState = lastPlaybackState
+        val now = playbackState.lastPositionUpdateTime
+        val projected = oldState?.let {
+            it.position + ((now - it.lastPositionUpdateTime).coerceAtLeast(0L) * it.playbackSpeed).toLong()
+        }
+        if (oldState == null || oldState.state != playbackState.state ||
+            oldState.playbackSpeed != playbackState.playbackSpeed ||
+            projected == null || kotlin.math.abs(projected - playbackState.position) > 500L ||
+            track?.libraryKey.orEmpty() != lastClockTrack || lastClockRevision != player.lyricClockRevision) {
+            session.setPlaybackState(playbackState)
+            lastPlaybackState = playbackState
+            lastClockTrack = track?.libraryKey.orEmpty()
+            lastClockRevision = player.lyricClockRevision
+        }
 
         val albumArtKey = track?.let { "${it.platform.key}:${it.id}:${it.cover}" }.orEmpty()
         val coverChanged = albumArtKey != currentCover
@@ -242,11 +275,12 @@ class MediaPlaybackService : Service() {
                 val raw = serviceLyrics
                 val duration = player.duration.toLong()
                 val buffering = player.buffering
+                val generation = serviceLyricRevision.toLong()
                 pushJob = scope.launch {
                     val doc = runCatching {
                         val (lines, _) = previewLyrics(track, duration, buffering, raw, "")
                         LyricPushDocument.build(track, duration, lines, offset, push,
-                            "${track.libraryKey}:${docKey.hashCode()}")
+                            "${track.libraryKey}:${docKey.hashCode()}", generation)
                     }.getOrNull()
                     val info = if (push.protocol == LyricPushProtocol.LYRIC_INFO && doc != null)
                         runCatching { LyricPushDocument.info(doc, push.colorOs).takeIf { it.length <= 90_000 }.orEmpty() }.getOrDefault("")
@@ -264,17 +298,20 @@ class MediaPlaybackService : Service() {
         }
         lastPushClock = SystemClock.elapsedRealtime()
         externalLyrics.update(push, pushDocument, playbackState)
-        if (lastExtrasIdentity != pushInfo) {
-            lastExtrasIdentity = pushInfo
+        val colorOs = colorOsEnabled(push)
+        val hasLyrics = pushInfo.isNotBlank() && pushLrc.isNotBlank()
+        val publishedInfo = if (colorOs && !hasLyrics) negativeLyricInfo(track) else pushInfo
+        val extrasIdentity = "$colorOs:$publishedInfo"
+        if (lastExtrasIdentity != extrasIdentity) {
+            lastExtrasIdentity = extrasIdentity
             // Framework session extras + custom metadata string cover receivers that
             // consume either MediaController.extras or MediaMetadata.
             session.setExtras(Bundle().apply {
-                if (pushInfo.isNotBlank()) {
-                    putString("lyricInfo", pushInfo)
-                    if (push.colorOs && pushLrc.isNotBlank()) {
-                        putString("ucar.media.metadata.LYRICS_WHOLE", pushLrc)
-                        putLong("ucar.media.metadata.LYRICS_STATUS", 0L)
-                    }
+                if (publishedInfo.isNotBlank()) putString("lyricInfo", publishedInfo)
+                if (colorOs) {
+                    putString("oplus.media.config", "1")
+                    putString("ucar.media.metadata.LYRICS_WHOLE", if (hasLyrics) pushLrc else "")
+                    putLong("ucar.media.metadata.LYRICS_STATUS", if (hasLyrics) 101L else 102L)
                 }
             })
         }
@@ -284,7 +321,7 @@ class MediaPlaybackService : Service() {
         // rebuilding the notification for every slider gesture.
         val metadataKey = listOf(albumArtKey, track?.title.orEmpty(), track?.artist.orEmpty(),
             player.duration.toString(), lyricText, bluetoothEnabled.toString(),
-            artRevision.toString(), pushDocumentKey, pushInfo.isNotBlank().toString()).joinToString("\u0000")
+            artRevision.toString(), pushDocumentKey, colorOs.toString(), publishedInfo).joinToString("\u0000")
         if (metadataIdentity != metadataKey) {
             metadataIdentity = metadataKey
             session.setMetadata(MediaMetadata.Builder().apply {
@@ -296,8 +333,12 @@ class MediaPlaybackService : Service() {
                 putString(MediaMetadata.METADATA_KEY_ARTIST, track?.artist.orEmpty())
                 putLong(MediaMetadata.METADATA_KEY_DURATION, player.duration.toLong())
                 putString(MediaMetadata.METADATA_KEY_MEDIA_ID, track?.libraryKey.orEmpty())
-                if (pushInfo.isNotBlank()) putString("lyricInfo", pushInfo)
-                if (push.colorOs && pushLrc.isNotBlank()) putString("ucar.media.metadata.LYRICS_WHOLE", pushLrc)
+                if (publishedInfo.isNotBlank()) putString("lyricInfo", publishedInfo)
+                if (colorOs) {
+                    putString("oplus.media.config", "1")
+                    putString("ucar.media.metadata.LYRICS_WHOLE", if (hasLyrics) pushLrc else "")
+                    putLong("ucar.media.metadata.LYRICS_STATUS", if (hasLyrics) 101L else 102L)
+                }
                 art?.let { cover ->
                     putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cover)
                     putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, cover)
@@ -309,7 +350,7 @@ class MediaPlaybackService : Service() {
             .joinToString("\u0000")
         if (notificationIdentity != notificationKey) {
             notificationIdentity = notificationKey
-            updateMediaNotification()
+            if (foregroundPromoted) updateMediaNotification()
         }
         if (coverChanged && track != null) {
             // Use the same LX-based artwork fallback as visible song rows.
@@ -384,7 +425,10 @@ class MediaPlaybackService : Service() {
         session.setExtras(Bundle())
         session.isActive = false
         session.release()
-        player.release()
+        // The runtime and any open activity share this process-owned player.
+        // Releasing it here leaves a dead singleton after a service-only stop.
+        // Pause, preserve position and let explicit playback legally restore FGS.
+        player.pause()
         super.onDestroy()
     }
 
@@ -399,12 +443,13 @@ class MediaPlaybackService : Service() {
         private const val ACTION_STOP = "com.apple.android.music.STOP"
         @Volatile private var active: MediaPlaybackService? = null
 
-        fun start(context: Context) {
-            if (active != null) { active?.publish(); return }
-            runCatching {
+        fun start(context: Context): Boolean {
+            if (active != null) { active?.publish(); return true }
+            return runCatching {
                 context.applicationContext.startForegroundService(Intent(context,
                     MediaPlaybackService::class.java))
-            }
+                true
+            }.getOrDefault(false)
         }
         fun notifyPlayerChanged() { active?.publish() }
     }

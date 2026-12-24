@@ -104,6 +104,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
     internal val lyricRhythmAnalyzer = com.github.mytv.music.playback.RhythmAnalyzer()
     private var lyricRhythmSource = com.github.mytv.music.playback.SOURCE_PRIMARY
+    private val platformReporter = PlatformPlaybackReporter(context.applicationContext)
     private val qishuiReporter = QishuiPlaybackReporter(context.applicationContext)
     // LX playerEvent.ts starts a 25-second loading watchdog; HTTP read timeouts alone
     // do not catch a server that connects but keeps the player buffering indefinitely.
@@ -755,6 +756,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     private fun promoteIncoming(fade: Overlap) {
         if (fade.promoted) return
         fade.promoted = true
+        platformReporter.finish("change_queue")
         qishuiReporter.finish("change_queue")
         library.statistics.finish()
         library.statistics.restartSession()
@@ -777,6 +779,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             ListenSave.onPlaying(context, next.song, library)
             preloadSourceInspection(context, next.song, library)
         }
+        platformReporter.observe(next.song, playing, duration.toLong())
         qishuiReporter.observe(next.song, playing, position.toLong(), duration.toLong())
         buffering = false
         message = ""
@@ -1046,6 +1049,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                             }
                         }
                         Player.STATE_ENDED -> {
+                            platformReporter.finish("finished")
                             qishuiReporter.finish("finished")
                             if (overlap != null) { completeFade(); return }
                             if (playing) library.statistics.observe(track, true, duration.toLong())
@@ -1089,6 +1093,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                     }
                     playing = isPlaying
                     RuntimeLog.event("playback.media3", "platform=${song.platform.key} isPlaying=$isPlaying")
+                    platformReporter.observe(song, isPlaying, player.duration.takeIf { it > 0 } ?: duration.toLong())
                     qishuiReporter.observe(song, isPlaying, player.currentPosition.coerceAtLeast(0L),
                         player.duration.takeIf { it > 0L } ?: duration.toLong())
                     if (!isPlaying && overlap != null) staged?.player?.pause()
@@ -1102,6 +1107,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
 
                 override fun onPlayerError(error: PlaybackException) {
                     if (engine !== player) return
+                    platformReporter.finish("change_queue")
                     qishuiReporter.finish("change_queue")
                     playing = false
                     buffering = false
@@ -1188,7 +1194,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             attachActiveListener(player, song, savedPosition)
             val item = mediaItem(song)
             player.setMediaItem(item)
-            MediaPlaybackService.start(context)
+            check(MediaPlaybackService.start(context)) { "系统限制后台媒体服务，请返回应用后重试" }
             player.prepare()
             player.playWhenReady = true
             library.addRecent(song)
@@ -1253,6 +1259,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         }
         onPreviewInterrupted?.invoke()
         val player = engine ?: return
+        if (!MediaPlaybackService.start(context)) { showMessage("系统限制后台媒体服务，请返回应用后重试"); return }
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
         if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
         player.play()
@@ -1277,6 +1284,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         persistExitProgress()
         library.statistics.finish()
         engine?.pause()
+        platformReporter.finish("pause")
         if (overlap != null) {
             overlap?.outgoing?.pause()
             staged?.player?.pause()
@@ -1308,6 +1316,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             }
         }
         library.statistics.observe(track, engine?.isPlaying == true, duration.toLong())
+        platformReporter.observe(track, engine?.isPlaying == true, duration.toLong())
         qishuiReporter.observe(track, engine?.isPlaying == true, position.toLong(), duration.toLong())
         val now = android.os.SystemClock.elapsedRealtime()
         if (track != null && now - lastProgressWrite >= 15_000L) {
@@ -1403,6 +1412,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     private fun releaseEngine() {
+        platformReporter.finish("change_queue")
         qishuiReporter.finish("change_queue")
         clearPreload()
         discardStage()

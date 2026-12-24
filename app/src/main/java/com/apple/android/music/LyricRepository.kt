@@ -37,13 +37,13 @@ internal object LyricRepository {
 
     // Versioned keys also let the player and media session share the selected source
     // without a late response from a different source overwriting the selection.
-    private fun key(song: MusicTrack, source: String, publicMetadata: Boolean) = "${if (song.playableUri.startsWith("content://") || song.playableUri.startsWith("file://")) "local-v2" else "complete-v5"}:${song.platform.key}:${song.id}:${song.duration}:$source:public=$publicMetadata"
+    private fun key(song: MusicTrack, source: String, publicMetadata: Boolean, alternate: String?) = "${if (song.playableUri.startsWith("content://") || song.playableUri.startsWith("file://")) "local-v2" else "complete-v6"}:${song.platform.key}:${song.id}:${song.duration}:$source:public=$publicMetadata:alternate=${alternate.orEmpty()}"
 
-    @Synchronized private fun cachedMatch(song: MusicTrack, source: String, publicMetadata: Boolean): Match? =
-        memory[key(song, source, publicMetadata)]?.takeIf { System.currentTimeMillis() - it.loadedAt in 0..LYRIC_TTL }?.match
+    @Synchronized private fun cachedMatch(song: MusicTrack, source: String, publicMetadata: Boolean, alternate: String?): Match? =
+        memory[key(song, source, publicMetadata, alternate)]?.takeIf { System.currentTimeMillis() - it.loadedAt in 0..LYRIC_TTL }?.match
 
-    fun cached(song: MusicTrack, source: String, publicMetadata: Boolean): List<LyricLine>? =
-        cachedMatch(song, source, publicMetadata)?.lines
+    fun cached(song: MusicTrack, source: String, publicMetadata: Boolean, alternate: String? = null): List<LyricLine>? =
+        cachedMatch(song, source, publicMetadata, alternate)?.lines
 
     suspend fun get(context: Context, song: MusicTrack): List<LyricLine> {
         if (song.playableUri.startsWith("content://")) {
@@ -68,17 +68,19 @@ internal object LyricRepository {
                                alternatives: suspend () -> List<MusicTrack>): Match {
         if (song.platform == Platform.BILIBILI) return Match(kotlinx.coroutines.runInterruptible(Dispatchers.IO) { BilibiliProvider.lyrics(context, song) })
         val publicMetadata = MusicRuntime.user(context).settings.playerLyrics.publicMetadata
-        val cacheKey = key(song, source, publicMetadata)
-        cachedMatch(song, source, publicMetadata)?.let { return it }
+        val selectedAlternate = MusicRuntime.user(context).libraryLyricSource(song)
+        val alternate = selectedAlternate?.libraryKey
+        val cacheKey = key(song, source, publicMetadata, alternate)
+        cachedMatch(song, source, publicMetadata, alternate)?.let { return it }
         // [PERF-P0-4] The mutex only protects the map. Registration is O(1); no disk,
         // network or JSON encoding is performed while it is held.
         val (hit, deferred) = registryMutex.withLock {
-            val cached = cachedMatch(song, source, publicMetadata)
+            val cached = cachedMatch(song, source, publicMetadata, alternate)
             if (cached != null) Pair(cached, null)
             else {
                 val flight = (inFlight[cacheKey] ?: Flight(scope.async(start = CoroutineStart.LAZY) {
                     withTimeoutOrNull(TOTAL_TIMEOUT_MS) {
-                        loadMatch(context.applicationContext, song, source, knownAlternates, alternatives, cacheKey, publicMetadata)
+                        loadMatch(context.applicationContext, song, source, knownAlternates, alternatives, cacheKey, publicMetadata, selectedAlternate)
                     } ?: Match(emptyList())
                 }).also { inFlight[cacheKey] = it }).also { it.waiters++ }
                 Pair(null, flight)
@@ -106,7 +108,7 @@ internal object LyricRepository {
     private suspend fun loadMatch(context: Context, song: MusicTrack, source: String,
                                   knownAlternates: List<MusicTrack>,
                                   alternatives: suspend () -> List<MusicTrack>,
-                                  cacheKey: String, publicMetadata: Boolean): Match {
+                                  cacheKey: String, publicMetadata: Boolean, selectedAlternate: MusicTrack?): Match {
         val disk = MusicResourceCache.read(context, "lyrics", cacheKey)?.let { data ->
             runCatching {
                 val stored = JSONObject(data.toString(Charsets.UTF_8))
@@ -131,7 +133,7 @@ internal object LyricRepository {
             }.getOrNull()
         }
         if (disk != null) MusicResourceCache.label(context, "lyrics", cacheKey, "${song.title} · ${song.artist} · ${song.platform.title}")
-        val match = disk ?: fetchBest(context, song, source, knownAlternates, alternatives, publicMetadata).also { result ->
+        val match = disk ?: fetchBest(context, song, source, knownAlternates, alternatives, publicMetadata, selectedAlternate).also { result ->
             if (result.lines.isNotEmpty()) {
                 val json = JSONArray().apply { result.lines.forEach { line ->
                     put(JSONObject().put("start", line.startMs).put("text", line.text)
@@ -162,7 +164,7 @@ internal object LyricRepository {
 
     private suspend fun fetchBest(context: Context, song: MusicTrack, source: String,
                                   knownAlternates: List<MusicTrack>,
-                                  alternatives: suspend () -> List<MusicTrack>, publicMetadata: Boolean): Match {
+                                  alternatives: suspend () -> List<MusicTrack>, publicMetadata: Boolean, selectedAlternate: MusicTrack?): Match {
         if (song.playableUri.startsWith("content://") || song.playableUri.startsWith("file://"))
             return Match(validated(song, LocalAudioMetadata.lyrics(context, song)))
         suspend fun native(track: MusicTrack) = withTimeoutOrNull(12_000L) {
@@ -193,7 +195,7 @@ internal object LyricRepository {
             val same = validated(song, withTimeoutOrNull(3_000L) { current(song) }.orEmpty())
             if (same.isNotEmpty()) return Match(same)
         }
-        val saved = MusicRuntime.user(context).libraryLyricSource(song)
+        val saved = selectedAlternate
             ?.takeIf { MusicRuntime.verifiedVersionMatch(song, it) }
         val tried = mutableSetOf<String>()
         suspend fun lookup(tracks: List<MusicTrack>): Match? {

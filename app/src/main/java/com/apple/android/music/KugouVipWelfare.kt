@@ -89,34 +89,11 @@ internal class KugouVipController(context: Context) {
         }.sortedByDescending { it.day }
         return day to records
     }
-    private fun expiry(raw: String): String {
-        if (raw.isBlank() || raw == "null" || raw == "0") return "未返回"
-        val number = raw.toLongOrNull()
-        return if (number != null && number > 0) runCatching {
-            dateTime.format(Instant.ofEpochMilli(if (number < 10_000_000_000L) number * 1000 else number))
-        }.getOrDefault("未返回") else raw.take(60)
-    }
     private fun details(d: JSONObject): Triple<String, String, List<KugouVipLine>> {
-        val rows = d.optJSONArray("busi_vip")
-        val entries = (0 until minOf(rows?.length() ?: 0, 100)).mapNotNull { i ->
-            rows?.optJSONObject(i)
-        }
-        val lines = entries.map {
-            val type = it.optString("busi_type")
-            val product = it.optString("product_type")
-            val name = when {
-                product == "svip" -> "豪华 VIP"
-                type == "concept" -> "概念版 VIP"
-                product == "tvip" -> "畅听 VIP"
-                else -> listOf(type, product).filter { v -> v.isNotBlank() }.joinToString(" / ").ifBlank { "业务线 VIP" }
-            }
-            KugouVipLine(name, it.optInt("is_vip") == 1, expiry(it.optString("vip_end_time")))
-        }
-        val active = lines.filter { it.active }
-        val primary = active.firstOrNull { it.name == "豪华 VIP" } ?:
-            active.firstOrNull { it.name == "概念版 VIP" } ?: active.firstOrNull()
-        val label = primary?.name ?: if (d.optInt("is_vip") == 1 || d.optInt("m_is_vip") == 1) "酷狗 VIP" else "暂未开通 VIP"
-        return Triple(label, primary?.expires ?: expiry(d.optString("vip_end_time", d.optString("m_end_time"))), lines)
+        val result = KugouMembership.parse(d)
+        return Triple(result.label, KugouMembership.format(result.expires), result.rights.map {
+            KugouVipLine(it.label, it.active, KugouMembership.format(it.expiryMs))
+        })
     }
 
     suspend fun refresh(owner: String, cookie: String, claim: Boolean = false, automatic: Boolean = false) {
@@ -127,6 +104,12 @@ internal class KugouVipController(context: Context) {
         try {
             if (!current()) return
             state = state.copy(busy = true, status = if (claim) "正在查询今日权益…" else "正在刷新…")
+            val (initialLabel, initialExpiry, initialLines) = withContext(Dispatchers.IO) {
+                details(KugouAccountAdapter.vipDetail(cookie))
+            }
+            if (!current()) return
+            state = state.copy(membership = initialLabel, expiry = initialExpiry, lines = initialLines,
+                refreshed = System.currentTimeMillis())
             val (day, initial) = withContext(Dispatchers.IO) { parseHistory(KugouAccountAdapter.vipHistory(cookie)) }
             if (!current()) return
             state = state.copy(history = initial, today = day)

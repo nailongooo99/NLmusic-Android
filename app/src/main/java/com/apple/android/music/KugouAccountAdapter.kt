@@ -145,15 +145,10 @@ internal object KugouAccountAdapter {
         val nickname = sequenceOf("nickname","username","user_name","nick_name").map(d::optString)
             .firstOrNull { it.isNotBlank() } ?: throw IOException("酷狗未返回认证资料")
         val avatar = sequenceOf("pic","user_pic","userpic","avatar").map(d::optString).firstOrNull { it.isNotBlank() }.orEmpty()
-        val vip = d.optInt("vip_type", d.optInt("is_vip", -1))
-        val label = when {
-            vip == 6 -> "酷狗 SVIP"
-            vip > 0 -> "酷狗 VIP（类型码 $vip）"
-            vip == 0 -> "普通账号"
-            else -> ""
-        }
-        val expiry = parseEffectExpiry(d.optString(if (vip == 6) "su_vip_end_time" else "vip_end_time")) ?: 0L
-        return NeteaseAccountProfile(id,nickname,MusicApi.artworkUrl(avatar),vip,label,expiry)
+        // Profile's vip_type is not the authoritative business-line entitlement.
+        val membership = runCatching { KugouMembership.parse(vipDetail(normalized)) }.getOrNull()
+        return NeteaseAccountProfile(id, nickname, MusicApi.artworkUrl(avatar),
+            membership?.vipType ?: -1, membership?.label ?: "会员状态待核验", membership?.expires ?: 0L)
     }
     /** CurrentMusicX's live VIP/SVIP verification, with this client's verified user session. */
     fun effectExpiry(raw: String, privilege: Int): Long {

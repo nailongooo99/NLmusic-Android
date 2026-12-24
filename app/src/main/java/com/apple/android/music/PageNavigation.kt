@@ -1,5 +1,9 @@
 package com.apple.android.music
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+
 /**
  * iOS-style navigation order for the three existing Glasmio tabs and their drill-down pages.
  * A detail page is pushed from its owning tab; About -> legal documents is a second push.
@@ -74,4 +78,30 @@ internal fun musicBackSecondary(secondary: String?): String? = when (secondary) 
     "neteaseTasks" -> "accounts"
     "backup", "storage", "networkUsage", "downloads", "about" -> "settings:data"
     else -> null
+}
+
+/** Committed scene history. Gesture preview never mutates this stack.
+ * Existing route setters are observed at the composition commit boundary. */
+internal class MusicSceneStack(initial: MusicPageDestination) {
+    private var stack by mutableStateOf(seed(initial))
+    private fun root(page: MusicPageDestination) = page.secondary == null && page.collection == null
+    private fun seed(page: MusicPageDestination): List<MusicPageDestination> {
+        val home = musicDestination("home", null, null)
+        val tab = musicDestination(page.tab, null, null)
+        val parents = if (tab.key == home.key) listOf(home) else listOf(home, tab)
+        if (root(page)) return parents
+        val secondaryParent = musicBackSecondary(page.secondary)
+        return parents + listOfNotNull(secondaryParent?.let { musicDestination(page.tab, it, null) }, page)
+    }
+    fun record(page: MusicPageDestination) {
+        val previous = stack.last()
+        if (previous.key == page.key) { stack = stack.dropLast(1) + page; return }
+        if (root(page) || previous.tab != page.tab) { stack = seed(page); return }
+        val existing = stack.indexOfLast { it.key == page.key }
+        stack = if (existing >= 0) stack.take(existing) + page else stack + page
+        if (stack.size > 64) stack = stack.take(1) + stack.takeLast(63)
+    }
+    fun parentOf(page: MusicPageDestination): MusicPageDestination? =
+        if (stack.last().key == page.key) stack.getOrNull(stack.lastIndex - 1)
+        else null
 }

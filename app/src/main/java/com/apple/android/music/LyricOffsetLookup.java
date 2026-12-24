@@ -10,7 +10,7 @@ final class LyricOffsetLookup {
             (values.get("offset:" + key) instanceof Integer || values.get(key) instanceof Integer);
     }
     static String exactKey(Map<String, ?> values, String song, String origin) {
-        for (String id : new String[]{song, origin}) {
+        for (String id : new String[]{origin, song}) {
             if (id == null || id.isEmpty()) continue;
             Object alias = values.get("alias:" + id);
             if (alias instanceof String && hasValue(values, (String) alias)) return (String) alias;

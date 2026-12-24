@@ -719,7 +719,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     var searchActive by remember { mutableStateOf(false) }
     val searchReturns = remember { mutableStateListOf<SearchPlaylistReturn>() }
     var playerExpanded by rememberSaveable { mutableStateOf(false) }
-    val fullPlayerVisibility = remember { MutableTransitionState(false) }
+    var playerSheetExpansion by remember { mutableFloatStateOf(0f) }
+    val miniPlayerBounds = remember { mutableStateOf<Rect?>(null) }
     var secondary by rememberSaveable { mutableStateOf<String?>(null) }
     val brushFullPage = tab == "brush" && collection == null && secondary == null && !searchActive
     var artistAnchor by remember { mutableStateOf<MusicTrack?>(null) }
@@ -822,7 +823,13 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     LaunchedEffect(secondary, tab, searchActive) {
         if (!searchActive && settingSearchFocus?.entry?.destination != secondary) settingSearchFocus = null
     }
-    val detailState = rememberLazyListState()
+    val detailListStates = remember { mutableMapOf<String, androidx.compose.foundation.lazy.LazyListState>() }
+    fun detailListState(item: MusicCollection): androidx.compose.foundation.lazy.LazyListState =
+        detailListStates.getOrPut("${item.platform.key}:${item.kind}:${item.id}") {
+            androidx.compose.foundation.lazy.LazyListState()
+        }
+    val unusedDetailState = rememberLazyListState()
+    val detailState = collection?.let(::detailListState) ?: unusedDetailState
     val myDownloadsState = rememberLazyListState()
     val listenSaveState = rememberLazyListState()
     val settingsDetailState = rememberLazyListState()
@@ -978,7 +985,13 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         }
         accountVault.syncBilibiliLibrary()
     }
-    var detailTracks by remember(collection, collectionRefreshGeneration) { mutableStateOf(ResultPage<MusicTrack>(emptyList(), "正在加载…", false)) }
+    val retainedDetailTracks = remember { mutableStateMapOf<String, ResultPage<MusicTrack>>() }
+    fun detailKey(item: MusicCollection) = "${item.platform.key}:${item.kind}:${item.id}"
+    var detailTracks by remember(collection, collectionRefreshGeneration) {
+        mutableStateOf(collection?.let { retainedDetailTracks[detailKey(it)] }
+            ?: ResultPage<MusicTrack>(emptyList(), "正在加载…", false))
+    }
+    SideEffect { collection?.let { retainedDetailTracks[detailKey(it)] = detailTracks } }
     var searchResults by remember { mutableStateOf(ResultPage<MusicTrack>(emptyList())) }
     var playlistSearchItems by remember(collection, searchActive, inPlaylistSearch, biliSessionGeneration) { mutableStateOf<ResultPage<MusicTrack>?>(null) }
     LaunchedEffect(collection, searchActive, inPlaylistSearch, online, biliSessionGeneration) {
@@ -1040,6 +1053,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         playScope.launch { albumState.scrollToItem(0) }
     }
     val destination = musicDestination(tab, secondary, collection)
+    val sceneHistory = remember { MusicSceneStack(destination) }
+    SideEffect { sceneHistory.record(destination) }
     // Reuse the existing Glasmio/COUI AnimatedContent; seek it instead of navigating
     // ahead of the user's finger. The real destination is still the single source of truth.
     val pageSeek = remember { SeekableTransitionState(destination) }
@@ -1058,7 +1073,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                 val seek = launch {
                     snapshotFlow { settling.value }.collect { pageSeek.seekTo(it.coerceIn(0f, 1f)) }
                 }
-                settling.animateTo(0f, tween(180))
+                settling.animateTo(0f, spring(dampingRatio = 1f, stiffness = 500f))
                 seek.cancel()
             }
             pageSeek.snapTo(destination)
@@ -1379,6 +1394,12 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                 searchQuery = previous.query
                 searchActive = true
             }
+            sceneHistory.parentOf(destination) != null -> {
+                val previous = requireNotNull(sceneHistory.parentOf(destination))
+                tab = previous.tab
+                secondary = previous.secondary
+                collection = previous.collection
+            }
             collection != null -> collection = null
             secondary == "album" -> secondary = if (albumReturnToArtist) "artist" else null
             secondary != null -> secondary = musicBackSecondary(secondary)
@@ -1397,7 +1418,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     val returnsToSearch = (collection != null || secondary == "artist" || secondary == "album" && !albumReturnToArtist) &&
         searchReturns.isNotEmpty()
     val parentPage = when {
-        returnsToSearch -> null // Search is restored only on commit, using its retained context.
+        returnsToSearch -> searchReturns.lastOrNull()?.parent
+        sceneHistory.parentOf(destination) != null -> sceneHistory.parentOf(destination)
         collection != null -> musicDestination(tab, secondary, null)
         secondary == "album" -> musicDestination(tab, if (albumReturnToArtist) "artist" else null, null)
         secondary != null -> musicDestination(tab, musicBackSecondary(secondary), null)
@@ -1427,6 +1449,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         },
         onGestureEnd = { previewGestureActive = false },
     ) {
+        if (previewTarget != null && !previewGestureActive) return@NLBackHandler
         if (!canPopPage) activity?.finish()
         else backPage()
     }
@@ -1525,6 +1548,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         }
     }
     CompositionLocalProvider(
+        LocalMiniPlayerBounds provides { bounds -> miniPlayerBounds.value = bounds },
         LocalGlassAppearance provides pageAppearance,
         LocalCouiBlurEnabled provides pageCouiBlur,
         io.github.suqi8.coui.kmp.effect.LocalCOUIMaterialEffectEnabled provides pageCouiBlur,
@@ -1534,15 +1558,13 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     FoldMainLayout(Modifier.fillMaxSize().graphicsLayer {
         // Only use a small fallback transform if the parent is a search overlay or
         // the current transition cannot safely be sought (e.g. a second rapid Back).
-        val progress = if (previewTarget == null && pageSeek.targetState == pageSeek.currentState &&
-            android.animation.ValueAnimator.areAnimatorsEnabled()) backGestureProgress else 0f
+        val progress = 0f // No parent scene means no simulated preview.
         scaleX = 1f - .06f * progress
         scaleY = scaleX
         translationX = size.width * .04f * progress * backGestureDirection
         translationY = size.height * .012f * progress
     }.drawWithContent {
-        val covered = playerExpanded && fullPlayerVisibility.currentState &&
-            fullPlayerVisibility.targetState && fullPlayerVisibility.isIdle && playerBackGestureProgress <= 0f
+        val covered = playerExpanded && playerSheetExpansion >= .999f && playerBackGestureProgress <= 0f
         if (!covered) drawContent()
     }, secondary = {
         if (!playerExpanded) FoldCompanionPane(player,user,onExpand={playerExpanded=true})
@@ -1702,11 +1724,10 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                         if (previewTarget?.key == targetState.key) {
                             // Glasmio's parallax pop and COUI's directional Back transform:
                             // the parent stays behind the departing page and tracks the system clock.
-                            val direction = backGestureDirection.toInt()
-                            val duration = if (colorOsStyle) 300 else 370
-                            ((slideInHorizontally(tween(duration, easing = LinearEasing)) { -it * direction / 4 } +
-                                fadeIn(tween(duration, easing = LinearEasing), initialAlpha = .75f)) togetherWith
-                                slideOutHorizontally(tween(duration, easing = LinearEasing)) { it * direction })
+                            // Keep both scenes alive; their geometry uses the same seek
+                            // fraction, not a second independent enter/exit animation.
+                            (fadeIn(tween(300, easing = LinearEasing), initialAlpha = 1f) togetherWith
+                                fadeOut(tween(300, easing = LinearEasing), targetAlpha = 1f))
                                 .apply { targetContentZIndex = -1f }
                         } else if (colorOsStyle && !tabSwitch) {
                             // COUI detail transitions remain unchanged; tab switches use Glasmio motion.
@@ -1722,11 +1743,11 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                 ) { screen ->
                     val active = screen.key == destination.key
                     val screenTracks = if (screen.collection != null) {
-                        val outgoingTracks = remember(screen.key) { mutableStateOf(detailTracks) }
-                        if (active) detailTracks.also { SideEffect { outgoingTracks.value = it } } else outgoingTracks.value
+                        if (active) detailTracks else retainedDetailTracks[detailKey(screen.collection)]
+                            ?: ResultPage<MusicTrack>(emptyList(), "正在加载…", false)
                     } else null
                     val screenState = when {
-                        screen.collection != null -> detailState
+                        screen.collection != null -> detailListState(screen.collection)
                         screen.secondary == "backup" -> backupState
                         screen.secondary == "storage" -> storageState
                         screen.secondary == "networkUsage" -> networkUsageState
@@ -1767,7 +1788,25 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                         title = screen.title,
                         sharedCouiBackdrop = couiBackdrop,
                         captureCouiBackdrop = screen.key == destination.key && showMainNavigation && couiBackdrop != null,
-                        modifier = Modifier,
+                        modifier = Modifier.graphicsLayer {
+                            val target = previewTarget
+                            if (target != null) {
+                                val p = pageSeek.fraction.coerceIn(0f, 1f)
+                                if (screen.key == target.key) {
+                                    scaleX = .94f + .06f * p
+                                    scaleY = scaleX
+                                    translationX = -size.width * .035f * (1f - p) * backGestureDirection
+                                } else {
+                                    scaleX = 1f - .12f * p
+                                    scaleY = scaleX
+                                    translationX = size.width * .27f * p * backGestureDirection
+                                    translationY = size.height * .025f * p
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp * p)
+                                    clip = p > 0f
+                                    alpha = 1f - .2f * p
+                                }
+                            }
+                        },
                         bottomPadding = if (landscape) 100.dp
                             else if (screen.tab == "brush" && screen.collection == null && screen.secondary == null) 88.dp
                             else 172.dp,
@@ -1863,7 +1902,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 hideTitle = screen.tab == "home" && screen.secondary == null && launchOverlayVisible,
                                 homeTitleAlpha = { launchHandoff.floatValue })
                         } else when {
-                            screen.collection != null -> CollectionScreen(screen.title, requireNotNull(screenTracks), detailState, padding, collapse,
+                            screen.collection != null -> CollectionScreen(screen.title, requireNotNull(screenTracks), screenState, padding, collapse,
                                 onSong = onSong, user = user, player = player,
                                 onSortedSong = { song, sorted, sort, allowMore ->
                                     player.setQueue(sorted)
@@ -2309,9 +2348,11 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     } // Page material policy must not leak into the independent full player or dialogs.
     FullPlayerSheet(player, user, playerExpanded, onDismiss = { playerExpanded = false },
         onArtistClick = ::chooseArtist,
-        visibilityState = fullPlayerVisibility,
+        dockBounds = miniPlayerBounds,
+        onReopen = { playerExpanded = true },
+        onExpansionChanged = { playerSheetExpansion = it },
         onBackProgress = { playerBackGestureProgress = it },
-        artworkTransitionActive = sharedArtworkFlightActive,
+        artworkTransitionActive = false,
         onArtworkBoundsChanged = { bounds -> playerArtworkBounds.value = bounds })
     DownloadConfirmations.Host(user)
     if (user.globalBackup.restoring) {
@@ -2331,9 +2372,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             }
         }
     }
-    if (fold?.separating != true) PlayerArtworkFlight(player.track, playerExpanded, miniArtworkBounds, playerArtworkBounds,
-        onActiveChanged = { sharedArtworkFlightActive = it })
-    else SideEffect { sharedArtworkFlightActive = false }
+    // The dock sheet has one expansion clock; do not launch a second artwork animation.
+    SideEffect { sharedArtworkFlightActive = false }
     if (tab == "mine" && collection == null && secondary == null && !searchActive && !playerExpanded && !importDialog) {
         duplicateReview?.let { scan ->
             LibraryDuplicateDialog(scan.duplicates, onDismiss = { duplicateReview = null }, onConfirm = {

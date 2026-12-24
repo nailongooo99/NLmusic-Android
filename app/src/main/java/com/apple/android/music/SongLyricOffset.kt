@@ -14,3 +14,9 @@ internal fun shiftedLyrics(lines: List<LyricLine>, offsetMs: Int): List<LyricLin
             words = line.words.map { word -> word.copy(startMs = word.startMs + delta) })
     }
 }
+
+
+/** Same signed offset as shiftedLyrics, expressed on the clock for hot render paths.
+ * Do not use this with already shifted lyrics. */
+internal fun lyricTimelinePosition(positionMs: Long, offsetMs: Int): Long =
+    positionMs.coerceIn(0L, Int.MAX_VALUE.toLong()) - offsetMs.coerceIn(-60000, 60000)

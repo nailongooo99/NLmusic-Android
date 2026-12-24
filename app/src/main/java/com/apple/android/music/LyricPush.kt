@@ -27,7 +27,7 @@ import java.util.concurrent.Executors
 
 /** One consumer protocol at a time; Android MediaSession remains the playback clock. */
 enum class LyricPushProtocol(val label: String) {
-    NONE("关闭"), LYRICON("Lyricon 词木"), SUPER_LYRIC("SuperLyric"), LYRIC_INFO("LyricInfo");
+    NONE("关闭"), LYRICON("Lyricon 词幕"), SUPER_LYRIC("SuperLyric"), LYRIC_INFO("LyricInfo");
     companion object {
         fun fromStored(value: String): LyricPushProtocol = entries.firstOrNull { it.name == value }
             ?: LYRIC_INFO
@@ -45,20 +45,25 @@ internal data class PushWord(val text: String, val begin: Long, val end: Long)
 internal data class PushLine(val text: String, val begin: Long, val end: Long,
     val translation: String?, val roma: String?, val words: List<PushWord>)
 internal data class PushDocument(val id: String, val title: String, val artist: String,
-    val album: String, val duration: Long, val lines: List<PushLine>)
+    val album: String, val duration: Long, val lines: List<PushLine>, val songId: String, val trackKey: String, val generation: Long)
 
 /** Convert the exact selected repository result, applying the saved offset once.
  * Nonnegative, monotone timestamps; malformed word lanes fall back to line timing.
  */
 internal object LyricPushDocument {
     fun build(song: MusicTrack, duration: Long, raw: List<LyricLine>, offset: Int,
-              prefs: LyricPushPreferences, id: String): PushDocument? {
+              prefs: LyricPushPreferences, id: String, generation: Long = 0L): PushDocument? {
         if (song.title.isBlank() || raw.isEmpty()) return null
         val safeRaw = raw.filter { it.startMs in 0L..86_400_000L }.map { line ->
             if (line.words.any { it.startMs !in 0L..86_400_000L || it.durationMs !in 0L..86_400_000L })
                 line.copy(words = emptyList()) else line
         }
-        val lines = shiftedLyrics(safeRaw, offset).filter { it.text.isNotBlank() }.sortedBy { it.startMs }
+        val adjusted = shiftedLyrics(safeRaw, offset).filter { it.text.isNotBlank() }.sortedBy { it.startMs }
+        // The last line before zero is the only one that can be active at zero.
+        // Avoid publishing multiple clamped timestamps for already elapsed lines.
+        val lines = listOfNotNull(adjusted.lastOrNull { it.startMs < 0L }?.takeIf {
+            adjusted.none { line -> line.startMs == 0L }
+        }) + adjusted.filter { it.startMs >= 0L }
         // Bound all three transports, including parcelable SDK documents. Reject an
         // oversized song rather than sending a partial document with false timings.
         if (lines.size > 1600 || lines.sumOf { line ->
@@ -89,7 +94,7 @@ internal object LyricPushDocument {
         }
         if (output.isEmpty()) return null
         val album = runCatching { JSONObject(song.extra).optString("albumName") }.getOrDefault("")
-        return PushDocument(id, song.title, song.artist, album, duration.coerceAtLeast(0), output)
+        return PushDocument(id, song.title, song.artist, album, duration.coerceAtLeast(0), output, song.id, song.libraryKey, generation)
     }
     private fun time(ms: Long): String = String.format(Locale.ROOT, "%02d:%02d.%03d",
         ms / 60_000, ms / 1_000 % 60, ms % 1_000)
@@ -110,10 +115,10 @@ internal object LyricPushDocument {
         val translation = lane(doc) { it.translation }
         val roma = lane(doc) { it.roma }
         return JSONObject().apply {
-            put("songName", doc.title); put("artist", doc.artist); put("songId", doc.id)
+            put("songName", doc.title); put("artist", doc.artist); put("songId", doc.songId)
             if (doc.album.isNotBlank()) put("album", doc.album)
             put("lyric", plain)
-            if (colorOs || doc.lines.any { it.words.isNotEmpty() }) put("rawLyric", raw)
+            if (doc.lines.any { it.words.isNotEmpty() }) put("rawLyric", raw)
             if (translation.isNotBlank()) put(if (colorOs) "translationLyric" else "translation", translation)
             if (roma.isNotBlank()) {
                 put("roma", roma)
@@ -122,8 +127,9 @@ internal object LyricPushDocument {
             if (colorOs) {
                 put("lyricType", 0); put("noLyric", false)
                 put("provider", "com.apple.android.music")
-                put("source", "com.apple.android.music")
-                put("trackKey", doc.id)
+                put("source", "nlmusic-oplus-lyrics")
+                put("trackKey", doc.trackKey)
+                put("sessionGeneration", doc.generation)
             }
         }.toString()
     }

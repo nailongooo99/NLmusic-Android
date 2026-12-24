@@ -167,7 +167,9 @@ fun FullPlayerSheet(player: AudioPlayer, user: UserData, visible: Boolean, onDis
                     onArtistClick: (MusicTrack) -> Unit = {},
                     artworkTransitionActive: Boolean = false,
                     onArtworkBoundsChanged: (Rect?) -> Unit = {},
-                    visibilityState: MutableTransitionState<Boolean> = remember { MutableTransitionState(false) },
+                    dockBounds: State<Rect?>? = null,
+                    onReopen: () -> Unit = {},
+                    onExpansionChanged: (Float) -> Unit = {},
                     onBackProgress: (Float) -> Unit = {}) {
     val song = player.track?.let(user::withLibraryCover)
     val view = LocalView.current
@@ -177,23 +179,73 @@ fun FullPlayerSheet(player: AudioPlayer, user: UserData, visible: Boolean, onDis
         if (keep) view.keepScreenOn = true
         onDispose { if (keep) view.keepScreenOn = previous }
     }
-    val clickBlocker = remember { MutableInteractionSource() }
-    BackHandler(enabled = !visible && visibilityState.currentState) { /* wait for dock exit */ }
-    LaunchedEffect(visible, visibilityState.currentState) {
-        if (!visible && !visibilityState.currentState) onBackProgress(0f)
+    // A single expansion timeline is shared by open, interactive Back, cancellation,
+    // and close. Interruption starts from the last displayed frame.
+    val expansion = remember { Animatable(0f) }
+    var drag by remember { mutableFloatStateOf(0f) }
+    var viewport by remember { mutableStateOf<Rect?>(null) }
+    val effective = (expansion.value * (1f - drag)).coerceIn(0f, 1f)
+    val target = visible && song != null
+    val present = target || effective > .001f
+    val colorOs = LocalColorOsFluidStyle.current
+    val expansionChanged by rememberUpdatedState(onExpansionChanged)
+    val backChanged by rememberUpdatedState(onBackProgress)
+    SideEffect { expansionChanged(effective) }
+    LaunchedEffect(target) {
+        val start = (expansion.value * (1f - drag)).coerceIn(0f, 1f)
+        expansion.snapTo(start)
+        drag = 0f
+        backChanged(0f)
+        val end = if (target) 1f else 0f
+        if (android.animation.ValueAnimator.areAnimatorsEnabled())
+            expansion.animateTo(end, spring(dampingRatio = 1f, stiffness = 500f))
+        else expansion.snapTo(end)
     }
-    visibilityState.targetState = visible && song != null
-    AnimatedVisibility(visibleState = visibilityState,
-        modifier = Modifier.fillMaxSize().appFrameRate(LocalAppFrameRate.current).zIndex(50f)
-            .clickable(interactionSource = clickBlocker, indication = null) { },
-        enter = slideInVertically(tween(340)) { it } + fadeIn(tween(180)),
-        exit = slideOutVertically(tween(270)) { it } + fadeOut(tween(220))) {
-        MusicPageRenderScope(active = visible && MusicRuntime.isForeground, transitioning = !visible && MusicRuntime.isForeground, motionAllowed = !DebugRender.pauseDecoration) {
+    BackHandler(enabled = !target && present) { /* docking owns Back until it settles */ }
+    if (!present || song == null) return
+    val clickBlocker = remember { MutableInteractionSource() }
+    Box(Modifier.fillMaxSize().appFrameRate(LocalAppFrameRate.current).zIndex(50f)
+        .onGloballyPositioned { viewport = it.boundsInRoot() }
+        .graphicsLayer {
+            val p = effective
+            val full = viewport
+            val dock = dockBounds?.value
+            if (full != null && dock != null && full.width > 0f && full.height > 0f && dock.width > 0f && dock.height > 0f) {
+                val dockWidth = dock.width.coerceIn(1f, size.width)
+                val dockHeight = dock.height.coerceIn(1f, size.height)
+                val width = dockWidth + (size.width - dockWidth) * p
+                val height = dockHeight + (size.height - dockHeight) * p
+                scaleX = width / size.width.coerceAtLeast(1f)
+                scaleY = height / size.height.coerceAtLeast(1f)
+                translationX = (dock.center.x - full.center.x) * (1f - p)
+                translationY = (dock.center.y - full.center.y) * (1f - p)
+                shape = RoundedCornerShape((if (colorOs) 32.dp else 26.dp) * (1f - p))
+                clip = p < .999f
+            } else {
+                translationY = size.height * (1f - p)
+            }
+            // Reveal the real dock, not a screenshot of the player at its endpoint.
+            alpha = (p / .25f).coerceIn(0f, 1f)
+        }.clickable(interactionSource = clickBlocker, indication = null) { }) {
+        MusicPageRenderScope(active = target && MusicRuntime.isForeground,
+            transitioning = !target && MusicRuntime.isForeground, motionAllowed = !DebugRender.pauseDecoration) {
             CompositionLocalProvider(LocalTransparentBackgroundControls provides false) {
-                if (song != null) FullPlayerContent(player, user, song, onDismiss, onArtistClick,
-                    artworkTransitionActive, onArtworkBoundsChanged, onBackProgress, visible)
+                FullPlayerContent(player, user, song, onDismiss, onArtistClick,
+                    artworkTransitionActive, onArtworkBoundsChanged,
+                    { progress -> drag = progress; backChanged(progress) }, target)
             }
         }
+    }
+    // A tap on the shrinking dock reverses the same expansion, instead of
+    // constructing another player after the old surface leaves composition.
+    val dock = dockBounds?.value
+    if (!target && dock != null && dock.width > 0f && dock.height > 0f) {
+        val density = LocalDensity.current
+        val origin = viewport?.topLeft ?: Offset.Zero
+        Box(Modifier.zIndex(51f)
+            .offset { androidx.compose.ui.unit.IntOffset((dock.left - origin.x).toInt(), (dock.top - origin.y).toInt()) }
+            .requiredSize(with(density) { dock.width.toDp() }, with(density) { dock.height.toDp() })
+            .clickable(onClick = onReopen))
     }
 }
 
@@ -334,9 +386,9 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
 
     Box(Modifier.fillMaxSize().graphicsLayer {
         val progress = backProgress.coerceIn(0f, 1f)
-        scaleX = 1f - progress * if (returnsToCover) .025f else .14f
+        scaleX = if (returnsToCover) 1f - progress * .025f else 1f
         scaleY = scaleX
-        translationY = size.height * progress * if (returnsToCover) .02f else .42f
+        translationY = if (returnsToCover) size.height * progress * .02f else 0f
     }) {
     if (!showLyrics) {
         CompositionLocalProvider(LocalLyricInk provides Color.White) {

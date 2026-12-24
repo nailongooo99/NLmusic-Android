@@ -209,6 +209,7 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
     val targetOrigin = remember { recordingOrigin }
     val savedOffset = remember { target?.let { user.lyricOffset(it, targetOrigin) } ?: 0 }
     var offsetText by remember { mutableStateOf(savedOffset.toString()) }
+    var offsetTouched by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -228,7 +229,7 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
         saveError = ""
         scope.launch {
             try {
-                if (target != null && value != null && value != savedOffset &&
+                if (target != null && value != null && (value != savedOffset || offsetTouched && value == 0) &&
                     !user.setLyricOffset(target, value, targetOrigin)) {
                     saveError = "时间偏移保存失败，请重试"
                     return@launch
@@ -258,15 +259,22 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
                 if (offsetExpanded) {
                 InfoNote("当前调整：${target.title} · ${target.artist}。歌词显示过早时选「延后」，显示过晚时选「提前」。")
                 if (offsetValue != null) InfoNote(lyricOffsetDescription(offsetValue))
-                AppTextField(offsetText, { offsetText = it.take(7) }, Modifier.fillMaxWidth(),
+                AppTextField(offsetText, { offsetTouched = true; offsetText = it.take(7) }, Modifier.fillMaxWidth(),
                     placeholder = "精确调整（毫秒，-60000 至 60000）")
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AppButton(onClick = { offsetText = ((offsetValue ?: 0) - 100).coerceAtLeast(-60000).toString() },
+                    AppButton(onClick = { offsetTouched = true; offsetText = ((offsetValue ?: 0) - 100).coerceAtLeast(-60000).toString() },
                         modifier = Modifier.weight(1f)) { Text("提前0.1秒") }
-                    AppButton(onClick = { offsetText = "0" }, modifier = Modifier.weight(1f)) { Text("恢复默认") }
-                    AppButton(onClick = { offsetText = ((offsetValue ?: 0) + 100).coerceAtMost(60000).toString() },
+                    AppButton(onClick = { offsetTouched = true; offsetText = "0" }, modifier = Modifier.weight(1f)) { Text("恢复默认") }
+                    AppButton(onClick = { offsetTouched = true; offsetText = ((offsetValue ?: 0) + 100).coerceAtMost(60000).toString() },
                         modifier = Modifier.weight(1f)) { Text("延后0.1秒") }
                 }
+                AppSlider(value = ((offsetValue ?: savedOffset) + 60000) / 120000f,
+                    onValueChange = { ratio ->
+                        offsetTouched = true
+                        offsetText = (kotlin.math.round((ratio * 120000f - 60000f) / 100f).toInt() * 100)
+                            .coerceIn(-60000, 60000).toString()
+                    }, modifier = Modifier.fillMaxWidth())
+                OffsetListeningPreview(target, offsetValue ?: savedOffset)
                 if (offsetValue == null) InfoNote("请输入 -60000 至 60000 的整数")
                 }
             }
@@ -365,4 +373,31 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
                 windowContent = { ApplyDialogRefreshRate() })
         }
     }
+}
+
+@Composable
+private fun OffsetListeningPreview(target: MusicTrack, offset: Int) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val player = remember(context) { MusicRuntime.player(context) }
+    val user = remember(context) { MusicRuntime.user(context) }
+    var raw by remember(target.libraryKey) { mutableStateOf<List<LyricLine>>(emptyList()) }
+    LaunchedEffect(target.libraryKey, user.settings.lyricSource, user.settings.playerLyrics.publicMetadata) {
+        raw = try { LyricRepository.get(context.applicationContext, target) }
+        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (_: Exception) { emptyList() }
+    }
+    var position by remember { mutableStateOf(0L) }
+    LaunchedEffect(player, target.libraryKey) {
+        while (true) {
+            position = player.positionForLyrics().toLong()
+            kotlinx.coroutines.delay(100L)
+        }
+    }
+    val same = player.track?.sameSong(target) == true
+    val lines = remember(raw, offset, player.duration, player.buffering) {
+        shiftedLyrics(previewLyrics(target, player.duration.toLong(), player.buffering, raw, "").first, offset)
+    }
+    val line = lines.getOrNull(LyricsParser.activeIndex(lines, position))
+    InfoNote(if (!same) "试听预览：原歌曲已切换，偏移仍只保存到原歌曲"
+        else "试听预览：" + (line?.text ?: "等待当前歌词"))
 }

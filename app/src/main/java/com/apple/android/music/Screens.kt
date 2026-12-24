@@ -1743,7 +1743,10 @@ internal fun MineScreen(
                     else "$remoteLabel 暂无账号歌单，请检查账号登录状态及同步结果")
             }
             items(filteredRemote, key = { "remote:${it.platform.key}:${it.id}:${it.kind}" }) { list ->
-                CollectionQuickRow(list, { onOpenPlaylist(list) }, saved = user.isCollectionSaved(list),
+                CollectionQuickRow(list.copy(subtitle = list.subtitle.trim().let { caption ->
+                    if (caption.split('·').any { it.trim() == list.platform.title }) caption
+                    else listOf(caption, list.platform.title).filter { it.isNotBlank() }.joinToString(" · ")
+                }), { onOpenPlaylist(list) }, saved = user.isCollectionSaved(list),
                     onSave = { if (user.isCollectionSaved(list)) user.deleteImportedPlaylist(list) else user.saveImportedPlaylist(list) })
             }
         }
@@ -2801,6 +2804,8 @@ internal fun SearchQueuedMiniPlayer(player: AudioPlayer, onExpand: () -> Unit,
     }
 }
 
+internal val LocalMiniPlayerBounds = androidx.compose.runtime.compositionLocalOf<(Rect) -> Unit> { {} }
+
 @Composable
 fun MiniPlayer(player: AudioPlayer, compact: Boolean, onExpand: () -> Unit,
                onPrevious: () -> Unit, onNext: () -> Unit,
@@ -2814,6 +2819,7 @@ fun MiniPlayer(player: AudioPlayer, compact: Boolean, onExpand: () -> Unit,
             onArtworkBoundsChanged, hideArtwork, modifier, colorOsBackdrop = colorOsBackdrop)
         return
     }
+    val reportBounds = LocalMiniPlayerBounds.current
     val song = player.track
     val pointerKey = song?.let { "${it.platform.key}:${it.id}" } ?: "welcome"
     var drag by remember(pointerKey) { mutableFloatStateOf(0f) }
@@ -2823,6 +2829,7 @@ fun MiniPlayer(player: AudioPlayer, compact: Boolean, onExpand: () -> Unit,
     val offset by animateFloatAsState(drag / 6f, animationSpec = spring(), label = "liquidSwipe")
     GlassSurface(
         modifier = modifier
+            .onGloballyPositioned { reportBounds(it.boundsInRoot()) }
             .graphicsLayer {
                 translationX = offset
                 scaleX = 1f + (kotlin.math.abs(offset) / 200f).coerceAtMost(.06f)
@@ -2900,6 +2907,7 @@ internal fun ColorOsMiniPlayer(
     accessoryOnly: Boolean = false,
     colorOsBackdrop: CouiLayerBackdrop? = null,
 ) {
+    val reportBounds = LocalMiniPlayerBounds.current
     val song = player.track
     val pointerKey = song?.let { "${it.platform.key}:${it.id}" } ?: "welcome"
     val fraction = collapseProgress.value.coerceIn(0f, 1f)
@@ -2919,7 +2927,7 @@ internal fun ColorOsMiniPlayer(
     // FloatingNavigationBarCapsule: shape -> sampled background (or opaque bar color).
     // Swipe transforms apply to the whole surface, including its edge and artwork.
     Box(
-        modifier = modifier.graphicsLayer {
+        modifier = modifier.onGloballyPositioned { reportBounds(it.boundsInRoot()) }.graphicsLayer {
             translationX = if (accessoryOnly) 0f else offset
             scaleX = if (accessoryOnly) 1f else 1f + (kotlin.math.abs(offset) / 200f).coerceAtMost(.06f)
         }.pointerInput(pointerKey) {

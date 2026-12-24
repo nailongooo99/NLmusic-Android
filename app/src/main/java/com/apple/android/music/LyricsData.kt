@@ -77,7 +77,9 @@ internal object LyricsParser {
         return if (useful(text)) LyricLine((time + offset).coerceIn(0L, 86_400_000L), text) else null
     }
 
+    private val ttmlRoot = Regex("""<(?:[A-Za-z0-9_-]+:)?tt(?:\s|>)""")
     fun parse(text: String, format: LyricFormat = LyricFormat.LRC): List<LyricLine> {
+        if (ttmlRoot.containsMatchIn(text.take(8192))) return parseTtml(text)
         val input = text.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
         val offset = offsetTag.find(input)?.groupValues?.get(1)?.toLongOrNull()
             ?.coerceIn(-600_000L, 600_000L) ?: 0L
@@ -91,7 +93,8 @@ internal object LyricsParser {
             labels.forEachIndexed { index, label ->
                 val nextStart = labels.getOrNull(index + 1)?.range?.first ?: raw.length
                 val segment = raw.substring(label.range.last + 1, nextStart)
-                val body = cleanBody(segment)
+                val body = if (format == LyricFormat.LRC) cleanBody(segment) else
+                    segment.substring(0, jsonFragment.find(segment)?.range?.first ?: segment.length).trimStart()
                 if (format == LyricFormat.LRC) {
                     val plainBody = angle.replace(body, "").trim()
                     if (useful(plainBody)) {
@@ -123,7 +126,7 @@ internal object LyricsParser {
                     val duration = tag.groupValues[2].toLongOrNull()?.coerceIn(0L, 86_400_000L) ?: 0L
                     val absolute = if (format == LyricFormat.KRC || format == LyricFormat.LRCX)
                         start + time.coerceIn(-86_400_000L, 86_400_000L) else time
-                    if (!useful(value) || duration <= 0L) null else LyricWord(value,
+                    if (!(useful(value) || (value.isNotEmpty() && value.all(Char::isWhitespace))) || duration <= 0L) null else LyricWord(value,
                         (absolute + offset).coerceIn(0L, 86_400_000L), duration)
                 }
                 val plain = tagPattern.replace(body, "")
@@ -148,6 +151,86 @@ internal object LyricsParser {
         // duplicates, NOT all timestamps; the UI uses index-based stable list keys.
         return out.sortedWith(compareBy<LyricLine> { it.startMs }.thenByDescending { it.words.size })
             .distinctBy { it.startMs to it.text }
+    }
+
+    /**
+     * TTML media-clock cues. A paragraph can have no direct text at all: the
+     * actual line is the exact concatenation of its span textContent values,
+     * including whitespace-only spans. No synthetic separators are inserted.
+     * Clock timestamps are absolute; offset expressions (s/ms) are relative to
+     * the enclosing paragraph. Unsupported expressions fall back to line timing.
+     */
+    private fun parseTtml(text: String): List<LyricLine> {
+        if (text.length > 1_500_000 || text.contains("<!DOCTYPE", true) || text.contains("<!ENTITY", true))
+            return emptyList()
+        fun timestamp(raw: String, parent: Long): Long? {
+            val value = raw.trim()
+            val ms = when {
+                value.endsWith("ms") -> value.dropLast(2).toDoubleOrNull()?.let { parent + it }
+                value.endsWith("s") -> value.dropLast(1).toDoubleOrNull()?.let { parent + it * 1000.0 }
+                else -> {
+                    val parts = value.split(':')
+                    if (parts.size !in 2..3) null else {
+                        val numbers = parts.map { it.toDoubleOrNull() ?: return null }
+                        numbers.fold(0.0) { a, b -> a * 60 + b } * 1000.0
+                    }
+                }
+            } ?: return null
+            return ms.takeIf { it.isFinite() && it in 0.0..86_400_000.0 }?.toLong()
+        }
+        return runCatching {
+            val factory = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply {
+                isNamespaceAware = true
+                isExpandEntityReferences = false
+                runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+                runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+                runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+            }
+            val builder = factory.newDocumentBuilder()
+            builder.setEntityResolver { _, _ -> org.xml.sax.InputSource(java.io.StringReader("")) }
+            val xml = builder.parse(org.xml.sax.InputSource(java.io.StringReader(text)))
+            val paragraphs = xml.getElementsByTagNameNS("*", "p")
+            (0 until minOf(paragraphs.length, 4096)).mapNotNull { i ->
+                val p = paragraphs.item(i) as? org.w3c.dom.Element ?: return@mapNotNull null
+                val begin = timestamp(p.getAttribute("begin"), 0L) ?: return@mapNotNull null
+                val main = StringBuilder()
+                val trans = StringBuilder()
+                val roman = StringBuilder()
+                val words = mutableListOf<LyricWord>()
+                var complete = true
+                val children = p.childNodes
+                for (index in 0 until minOf(children.length, 4096)) {
+                    val node = children.item(index)
+                    val content = node.textContent.orEmpty()
+                    if (node is org.w3c.dom.Element && node.localName == "span") {
+                        val role = node.getAttributeNS("http://www.w3.org/ns/ttml#metadata", "role")
+                            .ifBlank { node.getAttribute("role") }.lowercase(java.util.Locale.ROOT)
+                        when {
+                            role.contains("translation") -> trans.append(content)
+                            role.contains("roman") || role.contains("transliteration") -> roman.append(content)
+                            else -> {
+                                main.append(content)
+                                val start = timestamp(node.getAttribute("begin"), begin)
+                                val end = timestamp(node.getAttribute("end"), begin)
+                                if (start != null && end != null && end > start)
+                                    words.add(LyricWord(content, start, end - start))
+                                else if (content.isNotEmpty()) complete = false
+                            }
+                        }
+                    } else if (node.nodeType == org.w3c.dom.Node.TEXT_NODE || node.nodeType == org.w3c.dom.Node.CDATA_SECTION_NODE) {
+                        // Preserve explicitly supplied spaces, but not pretty-printed XML indentation.
+                        if (!content.contains('\n') || content.isNotBlank()) {
+                            main.append(content)
+                            if (content.isNotEmpty()) complete = false
+                        }
+                    }
+                }
+                val line = main.toString()
+                if (!useful(line)) null else LyricLine(begin, line,
+                    words.takeIf { complete && it.joinToString("") { w -> w.text } == line }.orEmpty(),
+                    trans.toString(), roman.toString())
+            }.sortedBy { it.startMs }
+        }.getOrDefault(emptyList())
     }
 
     /** Use the complete regular LRC timeline as a safety net for incomplete word-timed YRC/QRC/MRC. */

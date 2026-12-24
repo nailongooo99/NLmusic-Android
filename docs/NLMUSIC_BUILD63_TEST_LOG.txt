@@ -1,0 +1,146 @@
+NLmusic Build63 host checks (Android tooling unavailable)
+== Build63 executable and source checks ==
+PASS queue origin wins over conflicting historical resolved-source value
+PASS explicit origin reset overrides conflicting alternate
+PASS queue origin historical alias resolves before alternate
+PASS historical canonical value persists
+PASS Build63 source contracts (not Android compilation or runtime)
+== Build59 executable and source checks ==
+PASS different quality copy never inherits selection
+PASS identity is scoped to the actual song
+PASS exact copy equality
+PASS refresh preserves only visible exact copies
+PASS select all
+PASS clear all
+PASS empty list
+PASS protect even paused current copy
+PASS different quality copy remains deletable
+PASS no current track
+PASS batch action only for downloads, not ListenSave
+PASS selection retained by exact committed copy
+PASS batch confirmation uses only selected visible snapshot
+PASS exact URI and identity guard
+PASS single invalidation per batch + concurrent replacement preserved
+PASS skip active file on main looper, continue after failure
+PASS batch selection exits before navigating
+PASS no Current account, authenticated connector or reporting in runtime
+PASS public Current services and LX fallback remain
+PASS retired private vault only
+PASS ColorOS direct motion ignores echoes while pressed, snaps to finger
+PASS ColorOS releases without fling, has compatibility path
+PASS COUI stationary coordinates, cancellation and throttled haptics
+PASS Glasmio single recognizer, vertical scroll and 48dp touch target
+PASS background blur preview debounces; persistence on release
+PASS platform API34 progress with Android13 completion fallback
+PASS predictive completion guarded and cancel restores
+PASS page preview seeks actual parent; cancel rewinds
+PASS search uses actual morph and IME gate
+PASS player and dialogs retain back precedence
+PASS Android manifest opt-in present
+PASS package/API33 & R8 Full preserved
+PASS 22 Build59 source integration checks (not Android execution)
+== Build60 executable and source checks ==
+PASS verified alias keeps offset across resolved providers
+PASS offset is read from canonical persisted key
+PASS dangling alias does not hide direct setting
+PASS bad typed key falls back to valid legacy integer
+PASS explicit reset to zero is respected over old setting
+PASS negative offsets bounded
+PASS positive offsets bounded
+PASS unrelated recording cannot inherit unverified offset
+PASS unclaimed day requests basic benefit
+PASS basic benefit only requests upgrade
+PASS received upgraded day never repeats claim
+PASS unknown receipt type does not claim twice
+PASS server basic success permits upgrade
+PASS already-received basic may upgrade
+PASS verification challenge is not bypassed
+PASS failed upgrade is not success
+PASS already upgraded requires history recheck
+PASS null receipt is not confirmed membership
+PASS basic receipt alone is not upgraded
+PASS unclaimed receipt type does not grant access
+PASS provider history confirms upgrade record
+PASS 21 Build60 executable host policy assertions
+PASS offset writes are atomic and awaited
+PASS offset write uses verified recording identity and rejects restore race
+PASS dialog freezes target and prevents false success
+PASS offset invalidates rendering and active media session
+PASS QR app-private atomic cache and bounded response
+PASS QR only replaces decoded success and uses no redirect
+PASS QR reconnect, validated-route wake, nonvalidated regional fallback
+PASS VIP uses first-party authenticated endpoint
+PASS VIP histories before claim and after upgrade
+PASS VIP session ownership checks and per-account completion
+PASS VIP opt-in auto foreground and periodically recheck
+PASS VIP does not assert a concept entitlement without live detail
+PASS preview transition retains target through settle
+PASS back disabled/changed owners do not commit stale gestures
+PASS overlay priority and search retained until collapse
+PASS push defaults exact and persisted
+PASS push three reference SDK protocols and disabled state
+PASS LyricInfo standard and ColorOS payloads
+PASS document job generation guards and empty clears
+PASS timestamped framework state actual speed
+PASS UI settings placed in playback lyrics section and uses wrappers
+PASS R8 Full mode and existing app identity remain
+PASS SuperLyric runtime-only ServiceManager warning is scoped to one class
+PASS SuperLyric SDK kept and synchronous hidden API failures contained
+PASS release still minified and resource-shrunk with app rules
+PASS predictive opt-in retained
+PASS 26 Build60 source integration checks (not Android execution)
+== Immersive source integration ==
+PASS all adjustable immersive settings have defaults, read/write, and UI
+PASS cover always enabled, old stored preference ignored
+PASS no obsolete cover / seek / comment UI path
+PASS all windows use same cover
+PASS brush cover and full lyrics use same renderer and real track
+PASS return to cover, pure lyrics, and back navigation
+PASS full window stage and tabletop clock preserved
+PASS artwork mask isolated, no stretch, bounded cache
+PASS real direct speed and download, no duplicate more entries
+PASS removed player share and comments
+PASS transparent accessible controls and both icon languages
+PASS lyric chrome and seek adapt to background
+PASS real lyric clock and safe current lines
+PASS guarded source-bound seek and vertical gesture handoff
+PASS one import entry and native SAF choices
+PASS passive brush browsing / feed / navigation
+PASS no new player or clock
+PASS package/min SDK/R8 retained
+PASS 18 source integration checks (not Android compilation)
+== Plugin resolution orchestration simulated tests ==
+PASS retained compiler version, scoped official resolution, preflight hooks, previous R8 fix
+PASS success attempts= 1 exit= 0
+PASS marker attempts= 2 exit= 0
+PASS module attempts= 3 exit= 0
+PASS persistent attempts= 3 exit= 27
+PASS unrelated attempts= 1 exit= 19
+PASS deterministic attempts= 1 exit= 21
+6 simulated preflight cases passed; actual Gradle resolution requires CI.
+== Additional workflow Python checks ==
+PASS check_coui_kit_migration.py
+PASS check_nlmusic_735_17.py
+PASS check_lx_playback_pipeline.py
+PASS check_targeted_update.py
+PASS check_runtime_diagnostics.py
+PASS check_source_refactor.py
+PASS check_release31_requested.py
+PASS check_actions14_candidate.py
+PASS check_actions15_candidate.py
+PASS check_bili_adaptive_integration.py
+PASS check_release37_requested_changes.py
+PASS check_actions17_candidate.py
+PASS check_github_release.py
+== Blocked verification ==
+Gradle wrapper: 9.6.0 distribution network unreachable; SDK and Kotlin compiler unavailable.
+Downloading https://services.gradle.org/distributions/gradle-9.6.0-bin.zip
+
+Exception in thread "main" java.net.SocketException: Network is unreachable
+	at java.base/sun.nio.ch.Net.connect0(Native Method)
+	at java.base/sun.nio.ch.Net.connect(Net.java:601)
+	at java.base/sun.nio.ch.Net.connect(Net.java:590)
+	at java.base/sun.nio.ch.NioSocketImpl.connect(NioSocketImpl.java:583)
+	at java.base/java.net.Socket.connect(Socket.java:751)
+Two older static scripts (check_v3_coloros_search_back.py / check_lyric_display_integration.py) reference absent markers in the original uploaded Build62 and were not repaired in this targeted update.
+Android APK build, Android JUnit/instrumentation, actual gestures/ColorOS lock-screen and platform account behavior NOT RUN.

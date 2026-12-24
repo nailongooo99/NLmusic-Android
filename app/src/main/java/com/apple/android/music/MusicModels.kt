@@ -342,13 +342,30 @@ class UserData(context: Context) {
             // Store only identity fields needed to match a recording, never URLs/tokens.
             val album = runCatching { JSONObject(source.extra).optString("albumName") }.getOrDefault("")
             withContext(Dispatchers.IO) {
-                lyricOffsetPrefs.edit()
+                val previous = lyricOffsetPrefs.all
+                val changed = setOf("recording:$key", "alias:${source.libraryKey}",
+                    "alias:${song.libraryKey}", "offset:$key")
+                val committed = lyricOffsetPrefs.edit()
                     .putString("recording:$key", source.copy(playableUri = "", cover = "",
                         extra = JSONObject().put("albumName", album).toString()).toJson().toString())
                     .putString("alias:${source.libraryKey}", key)
                     .putString("alias:${song.libraryKey}", key)
                     .putInt("offset:$key", value)
                     .commit()
+                if (!committed) {
+                    // SharedPreferences updates its in-memory map even when the disk write
+                    // fails. Restore the prior memory values before invalidating the UI.
+                    val rollback = lyricOffsetPrefs.edit()
+                    changed.forEach { name ->
+                        when (val prior = previous[name]) {
+                            is Int -> rollback.putInt(name, prior)
+                            is String -> rollback.putString(name, prior)
+                            else -> rollback.remove(name)
+                        }
+                    }
+                    rollback.commit()
+                }
+                committed
             }
         }
         // SharedPreferences may update memory even on disk failure; always invalidate.

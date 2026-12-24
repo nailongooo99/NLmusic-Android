@@ -16,21 +16,21 @@ internal fun BrushLyrics(player: AudioPlayer, user: UserData, song: MusicTrack,
                          previewOpen: (() -> Unit)? = null, previewContextInk: Color = ink,
                          previewThreeLines: Boolean = user.settings.immersiveThreeLines) {
     val context = LocalContext.current
-    var lines by remember(song.platform, song.id) { mutableStateOf<List<LyricLine>>(emptyList()) }
-    var note by remember(song.platform, song.id) { mutableStateOf("正在获取歌词…") }
-    var retry by remember(song.platform, song.id) { mutableIntStateOf(0) }
+    val origin = player.queueOriginTrack?.takeIf { it.sameSong(song) }
+    val resolved = player.track?.takeIf { it.sameSong(song) || origin != null } ?: song
+    var lines by remember(resolved.platform, resolved.id) { mutableStateOf<List<LyricLine>>(emptyList()) }
+    var note by remember(resolved.platform, resolved.id) { mutableStateOf("正在获取歌词…") }
+    var retry by remember(resolved.platform, resolved.id) { mutableIntStateOf(0) }
     val preferences = user.settings.playerLyrics
-    LaunchedEffect(song.platform, song.id, retry, user.settings.lyricSource, preferences.publicMetadata) {
+    LaunchedEffect(resolved.platform, resolved.id, retry, user.settings.lyricSource, preferences.publicMetadata, user.libraryLyricSource(resolved)) {
         lines = emptyList()
         note = "正在获取歌词…"
         try {
-            lines = LyricRepository.get(context.applicationContext, song)
+            lines = LyricRepository.get(context.applicationContext, resolved)
             note = if (lines.isEmpty()) "暂无可用歌词" else ""
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { note = "歌词加载失败，点击重试" }
     }
-    val origin = player.queueOriginTrack?.takeIf { it.sameSong(song) }
-    val resolved = player.track?.takeIf { it.sameSong(song) || origin != null } ?: song
     // Never attach an unrelated queue identity to an off-screen card.
     val offset = user.lyricOffset(resolved, origin)
     val (displayLines, displayNote) = remember(resolved, player.duration, player.buffering, lines, note, offset) {
