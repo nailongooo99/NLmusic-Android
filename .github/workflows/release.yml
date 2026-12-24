@@ -41,7 +41,7 @@ jobs:
       - name: Install pinned Android SDK and native toolchain
         run: sdkmanager 'platforms;android-37.1' 'platforms;android-37.2' 'build-tools;36.0.0' 'ndk;30.0.16248370' 'cmake;3.22.1'
       - name: Verify MaterialKolor Release binary classpath
-        run: bash ./gradlew :app:verifyMaterialKolorReleaseClasspath --console=plain --no-configuration-cache
+        run: bash scripts/verify_release_classpath.sh
       - name: Build and verify signed R8 Full Release APK
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}

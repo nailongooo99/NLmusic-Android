@@ -1,4 +1,4 @@
-# NLmusic 7.3.5 · Build61 R8 定向修复候选
+# NLmusic 7.3.5 · Build62 Gradle 插件解析修复候选
 
 **软件所有代码由 ChatGPT 辅助生成。**
 
@@ -6,7 +6,17 @@
 
 请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip、COUI-Kit-main.zip文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
 
-## Build61 Release #58 构建热修复
+## Build62 Release #59 插件解析热修复
+
+用户提供的 Release #59 日志在 `verifyMaterialKolorReleaseClasspath` 配置阶段无法解析 Compose Gradle 插件 marker `org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:2.4.21`。同版本在官方 Gradle Plugin Portal 已发布，Maven Central 有同版本实现，因此不降级 Kotlin/AGP/Compose/Gradle。仅将 Compose 的带版本插件请求映射到 `org.jetbrains.kotlin:compose-compiler-gradle-plugin:$version`，Google 插件仓库排除 Kotlin 的两个精确 group，保留 Maven Central、Google 和 Gradle Plugin Portal；新建的 Glasmio consumer 复用此策略。未更改 app 依赖仓库及业务源码。
+
+Build / Release 的无签名 classpath 预检遇到该 Compose 插件解析失败时最多尝试 3 次，后续尝试刷新依赖元数据；真实失败仍非零退出，不跳过 classpath 校验。Release 仍不缓存签名构建，原签名脚本、R8 Full 与 Build61 `ServiceManager` 规则不变。真实仓库端故障原因无法从现有日志确认，尚未实际完成 R8/APK 构建。详见 [Build62 构建修复说明](docs/NLMUSIC_BUILD62_GRADLE_HOTFIX.zh-CN.md)。
+
+Git 提交描述：`fix(build): 修复 Compose 插件解析并增加依赖预检重试`
+
+---
+
+## Build61 Release #58 历史构建热修复
 
 依据用户提供的 GitHub Actions 真实失败日志，SuperLyricApi 4.0 的 `BinderHub.probe()` 直接引用非公开框架类 `android.os.ServiceManager`，该类不在公开 SDK 的 android.jar 中。仅在 `app/proguard-rules.pro` 添加精确的 `-dontwarn android.os.ServiceManager`；保留 SuperLyric AIDL/Parcelable keep、其他缺失类检查、R8 Full、资源压缩、签名工作流以及 Build60 的全部业务和 UI 代码。不添加框架假类，不扩大整个 android 包的警告豁免，不绕过系统限制。
 

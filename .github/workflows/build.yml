@@ -65,6 +65,8 @@ jobs:
         run: bash tests/check_actions25_targeted.sh
       - name: Unified immersive player interaction and integration tests
         run: bash tests/check_immersive_player_unified.sh
+      - name: Gradle Compose plugin resolution retry regression tests
+        run: python3 -S tests/check_gradle_plugin_resolution.py
       - name: Offline release orchestration regression tests
         run: python3 -S tests/check_github_release.py
       - name: NLmusic playback and QR trace regression tests
@@ -86,7 +88,7 @@ jobs:
       - run: sdkmanager 'platforms;android-37.1' 'platforms;android-37.2' 'build-tools;36.0.0' 'ndk;30.0.16248370' 'cmake;3.22.1'
       - run: chmod +x gradlew
       - name: Verify MaterialKolor Release binary classpath
-        run: bash ./gradlew :app:verifyMaterialKolorReleaseClasspath --console=plain --no-configuration-cache
+        run: bash scripts/verify_release_classpath.sh
       - name: Enforce independent library boundary
         run: '! rg "com\.ljyh\.mei" glasmio-*/src'
       - name: Check Debug and Release duplicate classes

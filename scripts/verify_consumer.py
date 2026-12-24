@@ -15,7 +15,11 @@ if folder.exists():
 folder.mkdir(parents=True)
 version = next(line.split('=', 1)[1] for line in (ROOT / 'gradle.properties').read_text().splitlines() if line.startswith('VERSION_NAME='))
 repository = '' if args.central else 'maven { url = uri("' + (ROOT / 'build/maven').as_uri() + '") }; '
-(folder / 'settings.gradle.kts').write_text('''pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+# Reuse only the root plugin policy, not its dependency repositories or included modules.
+plugin_management, separator, _ = (ROOT / 'settings.gradle.kts').read_text().partition('\ndependencyResolutionManagement {')
+if not separator or not plugin_management.startswith('pluginManagement {'):
+    raise RuntimeError('Cannot isolate the root plugin management policy')
+(folder / 'settings.gradle.kts').write_text(plugin_management + '''
 dependencyResolutionManagement {
     repositories { ''' + repository + '''google(); mavenCentral() }
 }
