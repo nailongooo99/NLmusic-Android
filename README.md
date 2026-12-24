@@ -1,10 +1,18 @@
-# NLmusic 7.3.5 · Build66 功能优化候选版
+# NLmusic 7.3.5 · Build66 Actions68 定向编译修复
 
 **软件所有代码由 ChatGPT 辅助生成。**
 
 ## 固定必看提示词
 
 请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip、coui-2.3.0.zip文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
+
+## Actions #68 编译热修复
+
+本次仅恢复 `MainActivity.kt` 中汽水音乐账号同步所需的 `qishuiProfileId` 声明（Build65 原有代码），并在现有 Build66 回归脚本中补充声明及使用顺序检查。针对 CI 日志的 `Unresolved reference 'qishuiProfileId'` 进行修复，其他业务、UI、版本、签名、构建脚本以及 R8 Full 配置不变。
+
+详见 [Actions68 定向修复与测试记录](docs/NLMUSIC_ACTIONS68_HOTFIX.zh-CN.md)。
+
+Git 提交描述：`fix(ci): 恢复汽水音乐账号同步标识声明，修复 Actions68 Kotlin 编译错误`
 
 ## Build66 本次更新
 

@@ -1,5 +1,6 @@
 """Scope and integration regression checks; these do not replace Android compilation."""
 from pathlib import Path
+import re
 root=Path(__file__).resolve().parents[1]
 base=root/'app/src/main/java/com/apple/android/music'
 read=lambda f:(base/f).read_text()
@@ -24,6 +25,14 @@ m=read('MusicAccounts.kt')
 assert 'show_cloud:${provider.id}:$id", true' in m and 'ownsKugou(owner)' in m
 assert '在我的页面显示云盘' in m and 'biliHistoryEnabled()' in m
 n=read('MainActivity.kt')
+# Actions #68: the Compose sync effect must have a live provider-specific ID
+# declaration in scope, before it is used, to restart when the user switches accounts.
+qishui_id = re.search(
+    r'\bval\s+qishuiProfileId\s*=\s*accountSummaries\.firstOrNull\s*\{\s*it\.provider\s*==\s*MusicAccountProvider\.QISHUI\s*\}\s*\?\.neteaseProfile\?\.id',
+    n,
+)
+qishui_sync = n.index('LaunchedEffect(qishuiAccountCookie != null, qishuiProfileId, accountSyncActive, statsRefresh)')
+assert qishui_id is not None and qishui_id.end() < qishui_sync, 'Qishui sync identity is missing or declared after its use'
 assert '60_000L - (android.os.SystemClock.elapsedRealtime() - started)' in n
 assert 'showNeteaseCloud' in n and 'showKugouCloud' in n and 'KugouCloudScreen' in n
 assert 'lastSearchPlatformKey = searchPlatform.key' in n and 'platform = searchPlatform,' in n

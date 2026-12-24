@@ -871,6 +871,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             }
         }
     }
+    val qishuiProfileId = accountSummaries.firstOrNull { it.provider == MusicAccountProvider.QISHUI }
+        ?.neteaseProfile?.id
     LaunchedEffect(qishuiAccountCookie != null, qishuiProfileId, accountSyncActive, statsRefresh) {
         if (qishuiAccountCookie == null || !accountSyncActive) return@LaunchedEffect
         while (true) {
