@@ -1,10 +1,20 @@
-# NLmusic 7.3.5 · Build63 播放上报、歌词与返回手势源码候选
+# NLmusic 7.3.5 · Build64 CI 回归检查热修复
 
 **软件所有代码由 ChatGPT 辅助生成。**
 
 ## 固定必看提示词
 
 请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip、COUI-Kit-main.zip文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
+
+## Build64 CI 定向修复
+
+GitHub Actions #64 在 `tests/check_nlmusic_735_targeted.py` 的 `lyric offset desktop` 源码检查中失败：原断言要求桌面歌词直接计算 `rawPosition.toLong() - offset`，Build63 已改用统一的 `lyricTimelinePosition(rawPosition.toLong(), offset)`。本次仅更新相关测试断言，并新增统一时间轴边界及符号约定检查；应用源码、依赖、版本、UI、签名、R8 Full 与工作流保持不变。
+
+本地执行 Build 工作流在安装 Android SDK 前的全部 24 个检查步骤，全部退出码为 0。Android 编译、R8 Release、签名与真机验收仍待 GitHub Actions/设备验证。详见 [Build64 修复与测试记录](docs/NLMUSIC_BUILD64_CI_HOTFIX.zh-CN.md)。
+
+Git 提交描述：`fix(ci): 更新桌面歌词时间轴回归断言并验证构建前检查`
+
+---
 
 ## Build63 本次定向优化（待 Release 验证）
 

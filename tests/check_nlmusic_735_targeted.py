@@ -7,7 +7,21 @@ checks = {
     "deferral persistence": ("UpdateManager.kt", ["skipKey(version)", "deferredVersionThisLaunch", ".commit()", "UpdateDeferralPolicy.remaining"]),
     "lyric offset main": ("FullPlayer.kt", ["user.lyricOffset(song, player.queueOriginTrack)", "shiftedLyrics(raw, offset)"]),
     "lyric offset brush": ("BrushLyrics.kt", ["user.lyricOffset", "shiftedLyrics(raw, offset)"]),
-    "lyric offset desktop": ("DesktopLyricsOverlay.kt", ["rawPosition.toLong() - offset"]),
+    # Build63 moved the calculation into a shared, bounded timeline helper.
+    # Keep checking the whole desktop path (generation -> offset -> raw clock -> lookup),
+    # not the old inlined subtraction or a bare helper name.
+    "lyric offset desktop": ("DesktopLyricsOverlay.kt", [
+        "Triple(song?.libraryKey, player.queueOriginTrack?.libraryKey, user.lyricOffsetGeneration)",
+        "user.lyricOffset(it, player.queueOriginTrack)",
+        "val offset = offsetCacheValue",
+        "val position = lyricTimelinePosition(rawPosition.toLong(), offset)",
+        "LyricsParser.activeIndex(lines, position)",
+        "widget.updateClock(position.toLong())",
+    ]),
+    "lyric offset shared clock": ("SongLyricOffset.kt", [
+        "internal fun lyricTimelinePosition(positionMs: Long, offsetMs: Int): Long",
+        "positionMs.coerceIn(0L, Int.MAX_VALUE.toLong()) - offsetMs.coerceIn(-60000, 60000)",
+    ]),
     "predictive cancel": ("NLBackHandler.kt", ["PredictiveBackHandler", "events.collect", "gestureEnd?.invoke(committed)", "Animatable(last).animateTo(0f"]),
     "recognition modes": ("SongRecognition.kt", ['selectMode("mix")', 'selectMode("projection")', 'selectMode("desktop")']),
     "capture cleanup": ("RecognitionCaptureService.kt", ["registerCallback", "releaseProjection()", "recorder.release()", "stopForeground"]),
