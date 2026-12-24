@@ -27,12 +27,12 @@ internal class PlatformPlaybackReporter(private val context: Context) {
     private class Reading(val provider: MusicAccountProvider, val cookie: String,
         val accountRevision: Long, val consentRevision: Long, val id: String, val track: String, val startedAt: Long,
         var duration: Long, var last: Long, var running: Boolean = true, var heard: Long = 0,
-        var started: Boolean = false)
+        var started: Boolean = false, var historySent: Boolean = false)
     private class Delivery(val context: Context, val reading: Reading, val action: String,
         val heard: Long, val duration: Long)
     companion object {
         private fun prefs(context: Context) = context.getSharedPreferences("nlmusic_play_reports_v1", Context.MODE_PRIVATE)
-        fun enabled(context: Context, provider: MusicAccountProvider) = prefs(context).getBoolean(provider.id, false)
+        fun enabled(context: Context, provider: MusicAccountProvider) = prefs(context).getBoolean(provider.id, true)
         fun setEnabled(context: Context, provider: MusicAccountProvider, enabled: Boolean) {
             val p = prefs(context)
             p.edit().putBoolean(provider.id, enabled)
@@ -70,6 +70,11 @@ internal class PlatformPlaybackReporter(private val context: Context) {
             val s = event.reading
             val jar = cookieFields(s.cookie)
             val guid = device(event.context)
+            if (s.provider == MusicAccountProvider.KUGOU) {
+                if (event.action == "history" && valid(event.context, s))
+                    KugouAccountAdapter.uploadHistory(s.cookie, s.id, s.startedAt)
+                return
+            }
             val req = when (s.provider) {
                 MusicAccountProvider.NETEASE -> {
                     val musicU = jar["MUSIC_U"] ?: return
@@ -138,6 +143,7 @@ internal class PlatformPlaybackReporter(private val context: Context) {
         val provider = when (song?.platform) {
             Platform.NETEASE -> MusicAccountProvider.NETEASE
             Platform.QQ -> MusicAccountProvider.QQ
+            Platform.KUGOU -> MusicAccountProvider.KUGOU
             else -> null
         }
         val key = song?.libraryKey
@@ -149,7 +155,7 @@ internal class PlatformPlaybackReporter(private val context: Context) {
         val id = if (provider == MusicAccountProvider.QQ) runCatching {
             val extra = JSONObject(song.extra)
             extra.optString("songId").ifBlank { extra.optString("song_id") }
-        }.getOrDefault("") else song.id
+        }.getOrDefault("") else if (provider == MusicAccountProvider.KUGOU) song.kugouAudioId else song.id
         if (!id.matches(Regex("[0-9]{1,18}"))) return
         val s = current ?: if (playing) Reading(provider, activeCookie,
             MusicAccountVault.sessionRevision, prefs(context).getLong("revision:${provider.id}", 0L), id, song.libraryKey, System.currentTimeMillis() / 1000,
@@ -157,13 +163,19 @@ internal class PlatformPlaybackReporter(private val context: Context) {
         count(s, now)
         s.running = playing
         if (duration > 0) s.duration = duration
-        if (!s.started && s.heard >= 500L) { s.started = true; send(s, "startplay") }
+        if (s.provider == MusicAccountProvider.KUGOU) {
+            if (!s.historySent && s.heard >= 60_000L) { s.historySent = true; send(s, "history") }
+        } else if (!s.started && s.heard >= 500L) { s.started = true; send(s, "startplay") }
     }
     fun finish(reason: String) {
         val s = current ?: return
         current = null
         count(s, SystemClock.elapsedRealtime())
         if (s.heard < 500L || !valid(context, s)) return
+        if (s.provider == MusicAccountProvider.KUGOU) {
+            if (!s.historySent && s.heard >= 5_000L) send(s, "history")
+            return
+        }
         if (!s.started) send(s, "startplay")
         if (s.provider == MusicAccountProvider.QQ || reason == "finished" ||
             s.duration > 0 && s.heard >= s.duration * 4 / 5) send(s, reason)

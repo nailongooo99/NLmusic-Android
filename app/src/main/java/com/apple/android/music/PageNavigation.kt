@@ -25,7 +25,7 @@ internal data class MusicPageDestination(
         }
         val depth = when {
             secondary in setOf("disclaimer", "license", "privacy") -> 3
-            secondary in setOf("backup", "storage", "networkUsage", "downloads", "about", "album", "neteaseTasks") -> 2
+            secondary in setOf("settings:xiaomiIsland", "settings:colorOsIsland", "backup", "storage", "networkUsage", "downloads", "about", "album", "neteaseTasks") -> 2
             secondary != null || collection != null -> 1
             else -> 0
         }
@@ -45,6 +45,8 @@ internal fun musicDestination(
         "settings:theme" -> "主题设置"
         "settings:display" -> "主题设置"
         "settings:playback" -> "播放设置"
+        "settings:xiaomiIsland" -> "小米超级岛歌词"
+        "settings:colorOsIsland" -> "ColorOS锁屏岛歌词"
         "settings:search" -> "搜索设置"
         "settings:data" -> "数据与软件"
         "backup" -> "备份管理"
@@ -60,6 +62,7 @@ internal fun musicDestination(
         "accounts" -> "账号设置"
         "neteaseTasks" -> "网易云任务"
         "neteaseCloud" -> "网易云音乐云盘"
+        "kugouCloud" -> "酷狗音乐云盘"
         "artist" -> "歌手主页"
         "album" -> "专辑详情"
         else -> "设置"
@@ -76,6 +79,7 @@ internal fun musicDestination(
 internal fun musicBackSecondary(secondary: String?): String? = when (secondary) {
     "disclaimer", "license", "privacy" -> "about"
     "neteaseTasks" -> "accounts"
+    "settings:xiaomiIsland", "settings:colorOsIsland" -> "settings:playback"
     "backup", "storage", "networkUsage", "downloads", "about" -> "settings:data"
     else -> null
 }

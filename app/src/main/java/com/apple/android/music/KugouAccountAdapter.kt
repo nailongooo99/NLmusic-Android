@@ -234,6 +234,115 @@ internal object KugouAccountAdapter {
         return result
     }
 
+    /** MD3Music user/cloud: encrypted account-owned metadata listing. No cloud
+     * upload, deletion, download, or sending private file identifiers elsewhere. */
+    fun cloudPage(raw: String, page: Int, size: Int = 50): KugouCloudPage {
+        val f = fields(normalize(raw))
+        require(page in 1..2000 && size in 1..100)
+        val alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+        val random = java.security.SecureRandom()
+        val seed = (1..6).map { alphabet[random.nextInt(alphabet.length)] }.joinToString("")
+        val digest = md5(seed.toByteArray())
+        fun cipher(mode: Int) = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding").apply {
+            init(mode, javax.crypto.spec.SecretKeySpec(digest.take(16).toByteArray(), "AES"),
+                javax.crypto.spec.IvParameterSpec(digest.drop(16).toByteArray()))
+        }
+        val envelope = JSONObject().put("aes", seed).put("uid", f.getValue("userid")).put("token", f.getValue("token"))
+        val pub = KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(PUBLIC_KEY)))
+        val rsa = javax.crypto.Cipher.getInstance("RSA/ECB/PKCS1Padding").apply { init(javax.crypto.Cipher.ENCRYPT_MODE, pub) }
+        val encrypted = rsa.doFinal(envelope.toString().toByteArray()).joinToString("") { "%02X".format(it.toInt() and 255) }
+        val timestamp = (System.currentTimeMillis()/1000L).toString()
+        val params = mapOf("clienttime" to timestamp, "mid" to common(f).getValue("mid"), "appid" to APP_ID,
+            "clientver" to APP_VERSION, "key" to md5((APP_ID + APP_SALT + APP_VERSION + timestamp).toByteArray()), "p" to encrypted)
+        val url = "https://mcloudservice.kugou.com/v1/get_list".toHttpUrl().newBuilder().apply {
+            params.forEach { (k,v) -> addQueryParameter(k,v) }
+        }.build()
+        val body = cipher(javax.crypto.Cipher.ENCRYPT_MODE).doFinal(JSONObject().put("page", page)
+            .put("pagesize", size).put("getkmr", 1).toString().toByteArray())
+        val req = Request.Builder().url(url).header("Cookie", cookie(f)).header("User-Agent", "NLmusic/${BuildConfig.VERSION_NAME}")
+            .post(body.toRequestBody("application/octet-stream".toMediaType())).build()
+        val root = client.newCall(req).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("酷狗云盘请求失败")
+            val source = response.body?.source() ?: throw IOException("酷狗云盘响应空")
+            if (source.request(2L*1024*1024+1)) throw IOException("酷狗云盘响应过大")
+            JSONObject(cipher(javax.crypto.Cipher.DECRYPT_MODE).doFinal(source.readByteArray()).toString(Charsets.UTF_8))
+        }
+        return parseKugouCloud(root, page, size)
+    }
+
+    fun recent(raw: String): List<NeteaseRecentPlay> {
+        val f = fields(normalize(raw))
+        val body = JSONObject().put("token", f.getValue("token")).put("userid", f.getValue("userid").toLong())
+            .put("source_classify", "app").put("to_subdivide_sr", 1)
+        val root = call("https://gateway.kugou.com/playhistory/v1/get_songs", effectParams(f), f, body.toString().toByteArray())
+        return parseKugouHistory(root)
+    }
+
+    fun uploadHistory(raw: String, id: String, seconds: Long) {
+        require(id.matches(Regex("[1-9][0-9]{0,18}")))
+        val f = fields(normalize(raw))
+        val body = JSONObject().put("songs", org.json.JSONArray().put(JSONObject()
+            .put("mxid", id.toLong()).put("op", 1).put("ot", seconds).put("pc", 1)))
+            .put("token", f.getValue("token")).put("userid", f.getValue("userid").toLong())
+        val root = call("https://gateway.kugou.com/playhistory/v1/upload_songs", effectParams(f) + ("plat" to "3"), f,
+            body.toString().toByteArray())
+        check(root.optInt("status", 1) == 1 && root.optInt("error_code", 0) == 0)
+    }
+
+    /** Resolve an officially returned MV identifier, without fabricating web links or
+     * bypassing platform access errors. Only a verified KuGou session is sent. */
+    fun mvQualities(mv: JSONObject): List<Pair<String, String>> {
+        val id = mv.kgField("video_id", "videoid", "mv_id", "mvid", "mvId", "id")
+        val hash = mv.kgField("hash", "mvhash", "mv_hash", "videohash", "video_hash")
+        val f = MusicAccountVault.verifiedSession(MusicAccountProvider.KUGOU)?.let { fields(normalize(it)) } ?: emptyMap()
+        val candidates = mutableListOf<Pair<String, String>>()
+        if (id.isNotBlank()) {
+            val params = common(f)
+            val ts = params.getValue("clienttime")
+            val body = JSONObject().put("appid", APP_ID.toInt()).put("clientver", APP_VERSION.toInt())
+                .put("clienttime", ts.toLong()).put("mid", params.getValue("mid"))
+                .put("dfid", params.getValue("dfid"))
+                .put("uuid", md5((params.getValue("dfid") + params.getValue("mid")).toByteArray()))
+                .put("token", f["token"].orEmpty())
+                .put("key", md5((APP_ID + APP_SALT + APP_VERSION + ts).toByteArray()))
+                .put("show_resolution", 1).put("data", org.json.JSONArray().put(JSONObject().put("video_id", id)))
+            val response = call("https://gateway.kugou.com/v1/video", params, f,
+                body.toString().toByteArray(), router = "kmr.service.kugou.com")
+            check(response.optInt("status", 1) == 1 && response.optInt("err_code", response.optInt("error_code", 0)) == 0) { "酷狗未授权视频详情" }
+            songExtraRows(response.opt("data")).forEach { detail ->
+                songExtraRows(detail.opt("sv") ?: detail.opt("resolution")).forEach { quality ->
+                    val h = quality.kgField("hash", "videohash", "filehash")
+                    if (h.isNotBlank()) candidates += quality.kgField("quality", "definition", "level", "name", "resolution").ifBlank {
+                        quality.kgField("width").let { w -> if (w.isBlank()) "默认清晰度" else "$w × ${quality.kgField("height")}" }
+                    } to h
+                }
+            }
+        }
+        if (hash.isNotBlank()) candidates += "默认清晰度" to hash
+        return candidates.filter { it.second.matches(Regex("[A-Fa-f0-9]{32}")) }.distinctBy { it.second.lowercase() }
+    }
+
+    fun mvPlaybackUrl(hash: String): String {
+        require(hash.matches(Regex("[A-Fa-f0-9]{32}")))
+        val raw = MusicAccountVault.verifiedSession(MusicAccountProvider.KUGOU)
+            ?: throw IOException("请登录酷狗账号以验证观看权限")
+        val f = fields(normalize(raw))
+        val params = effectParams(f)
+        val key = md5((hash + "185672dd44712f60bb1736df5a377e82" + APP_ID +
+            params.getValue("mid") + f.getValue("userid")).toByteArray())
+        val response = call("https://gateway.kugou.com/v2/interface/index", params +
+            mapOf("backupdomain" to "1", "cmd" to "123", "ext" to "mp4", "ismp3" to "0",
+                "hash" to hash, "pid" to "1", "type" to "1", "key" to key), f, router = "trackermv.kugou.com")
+        check(response.optInt("status", 1) == 1 && response.optInt("err_code", response.optInt("error_code", 0)) == 0) { "酷狗未授予 MV 观看权限" }
+        val data = response.optJSONObject("data") ?: throw IOException("酷狗未返回观看地址")
+        val entry = data.optJSONObject(hash.lowercase()) ?: data.optJSONObject(hash.uppercase()) ?: data.optJSONObject(hash)
+            ?: throw IOException("MV 地址与请求不匹配")
+        val rawUrl = entry.kgField("downurl", "backupdownurl")
+        require(isOfficialMvUrl(rawUrl)) { "酷狗未返回可用的官方 MV 地址" }
+        check(MusicAccountVault.verifiedSession(MusicAccountProvider.KUGOU) == raw) { "酷狗账号已变化" }
+        return rawUrl
+    }
+
     // Direct official gateway mapping from the authorized reference's youth API modules.
     // Never send NLmusic's account cookie to the reference project's third-party API server.
     fun vipHistory(raw: String): JSONObject {

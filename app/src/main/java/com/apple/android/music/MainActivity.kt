@@ -684,7 +684,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         it.provider == MusicAccountProvider.QQ && it.enabled && it.neteaseProfile != null
     }?.let { accountVault.sessionCookie(MusicAccountProvider.QQ) }
     val additionalAccountKeys = accountSummaries.filter {
-        it.provider == MusicAccountProvider.QQ && it.enabled && it.neteaseProfile != null
+        it.provider in setOf(MusicAccountProvider.QQ, MusicAccountProvider.KUGOU) && it.enabled && it.neteaseProfile != null
     }.map { "${it.provider.id}:${it.neteaseProfile?.id}" }
     val qishuiAccountCookie = accountSummaries.firstOrNull {
         it.provider == MusicAccountProvider.QISHUI && it.enabled && it.neteaseProfile != null
@@ -774,7 +774,11 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     var searchQuery by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     var searchKind by remember { mutableStateOf(SearchKind.MUSIC) }
     var inPlaylistSearch by remember { mutableStateOf(false) }
-    var searchAllPlatforms by rememberSaveable { mutableStateOf(user.settings.defaultSearchAllPlatforms) }
+    var searchPlatform by remember(user) { mutableStateOf(Platform.entries.firstOrNull { it.key == user.settings.lastSearchPlatformKey } ?: Platform.NETEASE) }
+    var searchAllPlatforms by rememberSaveable { mutableStateOf(user.settings.lastSearchAllPlatforms ?: user.settings.defaultSearchAllPlatforms) }
+    fun rememberSearchSelection() {
+        user.updateSettings(user.settings.copy(lastSearchPlatformKey = searchPlatform.key, lastSearchAllPlatforms = searchAllPlatforms))
+    }
     var searchBounds by remember { mutableStateOf<Rect?>(null) }
     var searchEntryBounds by remember { mutableStateOf<Rect?>(null) }
     var couiSearchBounds by remember { mutableStateOf<Rect?>(null) }
@@ -840,6 +844,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     val myDownloadsState = rememberLazyListState()
     val listenSaveState = rememberLazyListState()
     val settingsDetailState = rememberLazyListState()
+    val xiaomiIslandState = rememberLazyListState()
+    val colorOsIslandState = rememberLazyListState()
     val backupState = rememberLazyListState()
     val storageState = rememberLazyListState()
     val networkUsageState = rememberLazyListState()
@@ -848,37 +854,41 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     var networkUsageRefresh by remember { mutableIntStateOf(0) }
     val neteaseProfileId = accountSummaries.firstOrNull { it.provider == MusicAccountProvider.NETEASE }
         ?.neteaseProfile?.id
-    LaunchedEffect(additionalAccountKeys, tab, secondary, MusicRuntime.isForeground, statsRefresh) {
-        if (additionalAccountKeys.isEmpty() || !MusicRuntime.isForeground ||
-            (tab != "mine" && secondary != "accounts" && secondary != "stats")) return@LaunchedEffect
-        while (true) {
-            try { accountVault.syncAdditionalLibrary(MusicAccountProvider.QQ) }
-            catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { }
-            delay(if (secondary == "stats") 30_000 else 60_000)
+    // Single caller per provider, fixed start-to-start interval while the app
+    // is visible or playing. Android cannot guarantee a 60s wakeup after process death.
+    val accountSyncActive = MusicRuntime.isForeground || player.playing
+    LaunchedEffect(additionalAccountKeys, accountSyncActive, statsRefresh) {
+        if (additionalAccountKeys.isEmpty() || !accountSyncActive) return@LaunchedEffect
+        kotlinx.coroutines.coroutineScope {
+            for (provider in listOf(MusicAccountProvider.QQ, MusicAccountProvider.KUGOU)) launch {
+                while (true) {
+                    val started = android.os.SystemClock.elapsedRealtime()
+                    try { accountVault.syncAdditionalLibrary(provider) }
+                    catch (cancel: CancellationException) { throw cancel }
+                    catch (_: Exception) { }
+                    delay((60_000L - (android.os.SystemClock.elapsedRealtime() - started)).coerceAtLeast(1_000L))
+                }
+            }
         }
     }
-    val qishuiProfileId = accountSummaries.firstOrNull { it.provider == MusicAccountProvider.QISHUI }
-        ?.neteaseProfile?.id
-    LaunchedEffect(qishuiAccountCookie != null, qishuiProfileId, tab, secondary, MusicRuntime.isForeground, statsRefresh) {
-        if (qishuiAccountCookie == null || !MusicRuntime.isForeground ||
-            (tab != "mine" && secondary != "accounts" && secondary != "stats")) return@LaunchedEffect
+    LaunchedEffect(qishuiAccountCookie != null, qishuiProfileId, accountSyncActive, statsRefresh) {
+        if (qishuiAccountCookie == null || !accountSyncActive) return@LaunchedEffect
         while (true) {
+            val started = android.os.SystemClock.elapsedRealtime()
             try { accountVault.syncQishuiLibrary() }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { }
-            delay(if (secondary == "stats") 30_000 else 60_000)
+            delay((60_000L - (android.os.SystemClock.elapsedRealtime() - started)).coerceAtLeast(1_000L))
         }
     }
-    LaunchedEffect(neteaseAccountCookie != null, neteaseProfileId, tab, secondary,
-        MusicRuntime.isForeground, statsRefresh) {
-        if (neteaseAccountCookie == null || !MusicRuntime.isForeground ||
-            (tab != "mine" && secondary != "accounts" && secondary != "stats")) return@LaunchedEffect
+    LaunchedEffect(neteaseAccountCookie != null, neteaseProfileId, accountSyncActive, statsRefresh) {
+        if (neteaseAccountCookie == null || !accountSyncActive) return@LaunchedEffect
         while (true) {
+            val started = android.os.SystemClock.elapsedRealtime()
             try { accountVault.syncNeteaseLibrary() }
             catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { /* Preserve the last successful provider snapshot. */ }
-            delay(if (secondary == "stats") 30_000 else 60_000)
+            catch (_: Exception) { }
+            delay((60_000L - (android.os.SystemClock.elapsedRealtime() - started)).coerceAtLeast(1_000L))
         }
     }
     val downloadState = rememberLazyListState()
@@ -890,6 +900,10 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     val accountState = rememberLazyListState()
     val neteaseTasksState = rememberLazyListState()
     val neteaseCloudState = rememberLazyListState()
+    val kugouCloudState = rememberLazyListState()
+    val kugouOwnerId = accountSummaries.firstOrNull { it.provider == MusicAccountProvider.KUGOU && it.enabled && it.hasSession }?.neteaseProfile?.id
+    val showKugouCloud = accountVault.cloudVisible(MusicAccountProvider.KUGOU)
+    val showNeteaseCloud = accountVault.cloudVisible(MusicAccountProvider.NETEASE)
     val neteaseTasks = remember(accountVault) { NeteaseTaskController(context.applicationContext, accountVault) }
     val neteaseOwnerId = accountSummaries.firstOrNull {
         it.provider == MusicAccountProvider.NETEASE && it.enabled && it.hasSession
@@ -911,6 +925,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         secondary == "stats" -> statsState
         secondary == "myDownloads" -> myDownloadsState
         secondary == "listenSave" -> listenSaveState
+        secondary == "settings:xiaomiIsland" -> xiaomiIslandState
+        secondary == "settings:colorOsIsland" -> colorOsIslandState
         secondary?.startsWith("settings:") == true -> settingsDetailState
         secondary == "downloads" -> downloadState
         secondary == "about" -> aboutState
@@ -920,6 +936,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         secondary == "network" -> networkState
         secondary == "accounts" -> accountState
         secondary == "neteaseTasks" -> neteaseTasksState
+        secondary == "kugouCloud" -> kugouCloudState
         secondary == "neteaseCloud" -> neteaseCloudState
         secondary == "artist" -> artistState
         secondary == "album" -> albumState
@@ -958,6 +975,14 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     }
 
     var charts by remember(platform) { mutableStateOf(ResultPage(MusicApi.baselineCharts(platform), "正在更新封面…", false)) }
+    var searchCharts by remember(searchPlatform) { mutableStateOf(ResultPage(MusicApi.baselineCharts(searchPlatform))) }
+    val searchCookie = when (searchPlatform) {
+        Platform.NETEASE -> neteaseAccountCookie
+        Platform.QISHUI -> qishuiAccountCookie
+        Platform.QQ -> qqAccountCookie
+        else -> null
+    }
+    var searchDaily by remember(searchPlatform, searchCookie) { mutableStateOf(ResultPage<MusicTrack>(emptyList())) }
     val online by OfflineMode.rememberOnline(context)
     val dailyPlatform = platform
     var dailyQishuiMode by remember(user) { mutableStateOf(normalizeQishuiFeedMode(
@@ -990,7 +1015,16 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             recentPlaylists = ResultPage(emptyList(), "正在加载收藏夹…", false)
             featuredPage = 1
         }
-        accountVault.syncBilibiliLibrary()
+    }
+    LaunchedEffect(biliSessionGeneration, accountSyncActive, statsRefresh) {
+        if (!BilibiliProvider.loggedIn) { accountVault.syncBilibiliLibrary(); return@LaunchedEffect }
+        if (!accountSyncActive) return@LaunchedEffect
+        while (true) {
+            val started = android.os.SystemClock.elapsedRealtime()
+            try { accountVault.syncBilibiliLibrary() }
+            catch (c: CancellationException) { throw c } catch (_: Exception) { }
+            delay((60_000L - (android.os.SystemClock.elapsedRealtime() - started)).coerceAtLeast(1_000L))
+        }
     }
     val retainedDetailTracks = remember { mutableStateMapOf<String, ResultPage<MusicTrack>>() }
     fun detailKey(item: MusicCollection) = "${item.platform.key}:${item.kind}:${item.id}"
@@ -1103,7 +1137,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         else -> "tab:$tab"
     }
     val pageGate = remember(pageRequestKey) { PageLoadGate() }
-    val searchRequestGate = remember(searchActive, searchQuery.text, searchKind, platform, searchAllPlatforms, inPlaylistSearch) {
+    val searchRequestGate = remember(searchActive, searchQuery.text, searchKind, searchPlatform, searchAllPlatforms, inPlaylistSearch) {
         PageLoadGate()
     }
     LaunchedEffect(pageGate, pageTransition.currentState, pageTransition.targetState,
@@ -1197,7 +1231,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         if (forceCollectionRefresh == selected) forceCollectionRefresh = null
         pageGate.contentReady = true
     }
-    LaunchedEffect(searchActive, searchQuery.text, searchKind, platform, searchAllPlatforms, inPlaylistSearch, collection, playlistSearchItems,
+    LaunchedEffect(searchActive, searchQuery.text, searchKind, searchPlatform, searchAllPlatforms, inPlaylistSearch, collection, playlistSearchItems,
         MusicRuntime.isForeground, searchGate.ready, online) {
         searchGeneration++
         searchResults = ResultPage(emptyList())
@@ -1219,38 +1253,34 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         if (!searchBusy) { if (!online) searchRequestGate.contentReady=true; return@LaunchedEffect }
         try {
             val requestedKind = searchKind
-            val requestedPlatform = platform
+            val requestedPlatform = searchPlatform
             val requestedAll = searchAllPlatforms
             delay(480)
             if (requestedKind.trackResults) searchResults = if (requestedAll)
                 MusicCatalogAdapters.searchCategoryAll(term, 1, requestedKind)
                 else MusicCatalogAdapters.searchCategory(requestedPlatform, term, 1, requestedKind)
             else searchPlaylists = if (searchAllPlatforms) MusicApi.searchAllPlaylists(term)
-                else MusicApi.searchPlaylists(platform, term)
+                else MusicApi.searchPlaylists(searchPlatform, term)
             searchRequestGate.contentReady = true
         } finally { searchBusy = false }
     }
-    LaunchedEffect(searchActive, platform, user.settings.hotSearch,
+    LaunchedEffect(searchActive, searchPlatform, user.settings.hotSearch,
         MusicRuntime.isForeground, searchGate.ready) {
         hotWords = ResultPage(emptyList())
         if (searchGate.ready && searchActive && MusicRuntime.isForeground && user.settings.hotSearch)
-            hotWords = MusicApi.hotWords(platform)
+            hotWords = MusicApi.hotWords(searchPlatform)
     }
-    LaunchedEffect(searchActive, searchQuery.text.isBlank(), searchGate.ready, dailyAccountKey, platform,
-        MusicRuntime.isForeground) {
+    LaunchedEffect(searchActive, searchQuery.text.isBlank(), searchGate.ready, searchCookie, searchPlatform,
+        MusicRuntime.isForeground, online) {
         if (inPlaylistSearch || !online || !searchActive || searchQuery.text.isNotBlank() || !searchGate.ready || !MusicRuntime.isForeground) return@LaunchedEffect
         kotlinx.coroutines.coroutineScope {
-            launch { charts = MusicApi.charts(platform) }
-            if (!dailyLoaded) launch {
-                daily = MusicApi.dailyRecommendations(dailyPlatform, accountCookie = dailyCookie, qishuiMode = dailyQishuiMode)
-                dailyLoaded = !daily.failed
-                dailyLoadedAccountKey = dailyAccountKey
-            }
+            launch { searchCharts = MusicApi.charts(searchPlatform) }
+            launch { searchDaily = MusicApi.dailyRecommendations(searchPlatform, accountCookie = searchCookie, qishuiMode = dailyQishuiMode) }
         }
     }
     val onSearchMore: () -> Unit = {
         if (!inPlaylistSearch && searchKind != SearchKind.FEATURES && !loadingMore && !searchBusy && searchQuery.text.isNotBlank()) {
-            val expectedPlatform = platform
+            val expectedPlatform = searchPlatform
             val expectedKind = searchKind
             val expectedTerm = searchQuery.text.trim()
             val all = searchAllPlatforms
@@ -1263,14 +1293,14 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                         val nextPage = original.page + 1
                         val next = if (all) MusicCatalogAdapters.searchCategoryAll(expectedTerm, nextPage, expectedKind)
                         else MusicCatalogAdapters.searchCategory(expectedPlatform, expectedTerm, nextPage, expectedKind)
-                        if (generation == searchGeneration && all == searchAllPlatforms && platform == expectedPlatform && searchKind == expectedKind &&
+                        if (generation == searchGeneration && all == searchAllPlatforms && searchPlatform == expectedPlatform && searchKind == expectedKind &&
                             searchQuery.text.trim() == expectedTerm && searchResults === original) {
                             searchResults = original.appendPage(next) { "${it.platform.key}:${it.id}" }
                         }
                     } else {
                         val original = searchPlaylists
                         val next = if (all) MusicApi.searchAllPlaylists(expectedTerm, original.page + 1) else MusicApi.searchPlaylists(expectedPlatform, expectedTerm, original.page + 1)
-                        if (generation == searchGeneration && all == searchAllPlatforms && platform == expectedPlatform && searchKind == expectedKind &&
+                        if (generation == searchGeneration && all == searchAllPlatforms && searchPlatform == expectedPlatform && searchKind == expectedKind &&
                             searchQuery.text.trim() == expectedTerm && searchPlaylists === original) {
                             searchPlaylists = original.appendPage(next) { "${it.platform.key}:${it.id}:${it.kind}" }
                         }
@@ -1395,7 +1425,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                 tab = previous.parent.tab
                 secondary = previous.parent.secondary
                 collection = previous.parent.collection
-                platform = previous.platform
+                searchPlatform = previous.platform
                 searchKind = previous.kind
                 searchAllPlatforms = previous.allPlatforms
                 searchQuery = previous.query
@@ -1536,7 +1566,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         navigationFeedback()
         if (key == "search") {
             if (!searchActive) {
-                searchAllPlatforms = user.settings.defaultSearchAllPlatforms
+                searchPlatform = Platform.entries.firstOrNull { it.key == user.settings.lastSearchPlatformKey } ?: Platform.NETEASE
+                searchAllPlatforms = user.settings.lastSearchAllPlatforms ?: user.settings.defaultSearchAllPlatforms
                 inPlaylistSearch = collection != null
                 if (inPlaylistSearch) searchKind = SearchKind.MUSIC
                 searchEntryBounds = searchBounds
@@ -1620,26 +1651,26 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             } else SearchOverlay(
                 state = searchState,
                 query = searchQuery.text,
-                platform = platform,
-                onPlatform = { platform = it; searchAllPlatforms = false },
+                platform = searchPlatform,
+                onPlatform = { searchPlatform = it; searchAllPlatforms = false; rememberSearchSelection() },
                 playlistScope = collection?.name, inPlaylist = inPlaylistSearch,
                 onPlaylistScope = { inPlaylistSearch = it; if(it) searchKind=SearchKind.MUSIC },
                 allPlatforms = searchAllPlatforms,
-                onAllPlatforms = { searchAllPlatforms = it },
+                onAllPlatforms = { searchAllPlatforms = it; rememberSearchSelection() },
                 kind = searchKind,
                 onKind = { searchKind = it },
                 results = searchResults,
                 playlists = searchPlaylists,
                 hotWords = hotWords,
-                recommended = daily.items,
-                landingCharts = charts.items,
+                recommended = searchDaily.items,
+                landingCharts = searchCharts.items,
                 loading = searchBusy,
                 loadingMore = loadingMore,
                 user = user,
                 contentPadding = padding,
                 onCatalog = { hit ->
                     val previous = SearchPlaylistReturn(musicDestination(tab, secondary, collection), searchQuery,
-                        searchKind, platform, searchAllPlatforms)
+                        searchKind, searchPlatform, searchAllPlatforms)
                     if (searchKind == SearchKind.ALBUM) {
                         hit.albumReference()?.let { openBrushAlbum(it); searchReturns.add(previous) }
                     } else if (searchKind == SearchKind.ARTIST) {
@@ -1655,7 +1686,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                     // Keep the underlying detail and search context; Back returns to the
                     // same result list before dismissing search to its original page.
                     searchReturns.add(SearchPlaylistReturn(
-                        musicDestination(tab, secondary, collection), searchQuery, searchKind, platform, searchAllPlatforms))
+                        musicDestination(tab, secondary, collection), searchQuery, searchKind, searchPlatform, searchAllPlatforms))
                     secondary = null
                     collection = it
                     searchActive = false
@@ -1762,6 +1793,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                         screen.secondary == "stats" -> statsState
                             screen.secondary == "myDownloads" -> myDownloadsState
                         screen.secondary == "listenSave" -> listenSaveState
+                        screen.secondary == "settings:xiaomiIsland" -> xiaomiIslandState
+                        screen.secondary == "settings:colorOsIsland" -> colorOsIslandState
                         screen.secondary?.startsWith("settings:") == true -> settingsDetailState
                             screen.secondary == "downloads" -> downloadState
                         screen.secondary == "about" -> aboutState
@@ -1771,6 +1804,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                         screen.secondary == "network" -> networkState
                         screen.secondary == "accounts" -> accountState
                         screen.secondary == "neteaseTasks" -> neteaseTasksState
+                        screen.secondary == "kugouCloud" -> kugouCloudState
                         screen.secondary == "neteaseCloud" -> neteaseCloudState
                         screen.secondary == "artist" -> artistState
                         screen.secondary == "album" -> albumState
@@ -1973,7 +2007,9 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 onNeteaseTasks = { secondary = "neteaseTasks"; navScroll.expand() })
                             screen.secondary == "neteaseTasks" -> NeteaseTasksScreen(neteaseTasks, neteaseOwnerId,
                                 neteaseTasksState, padding, collapse, active && !searchActive && !playerExpanded && MusicRuntime.isForeground)
-                            screen.secondary == "neteaseCloud" -> NeteaseCloudScreen(accountVault, neteaseOwnerId,
+                            screen.secondary == "kugouCloud" -> KugouCloudScreen(accountVault, kugouOwnerId.takeIf { showKugouCloud },
+                                kugouCloudState, padding, collapse, active && !searchActive && !playerExpanded && MusicRuntime.isForeground)
+                            screen.secondary == "neteaseCloud" -> NeteaseCloudScreen(accountVault, neteaseOwnerId.takeIf { showNeteaseCloud },
                                 neteaseCloudState, padding, collapse, active && !searchActive && !playerExpanded && MusicRuntime.isForeground)
                             screen.secondary == "artist" -> artistAnchor?.let { song ->
                                 val ref = artistReference ?: ArtistReference(song.artist)
@@ -2039,7 +2075,10 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 libraryStatus = libraryStatus, refreshingLibrary = !mergingLibrary && libraryScanJob?.isActive == true,
                                 onStopLibraryRefresh = { libraryScanJob?.cancel() },
                                 remoteLibrary = accountVault.combinedLibrary,
-                                neteaseCloudAvailable = neteaseOwnerId != null,
+                                neteaseCloudAvailable = neteaseOwnerId != null && showNeteaseCloud,
+                                kugouCloudAvailable = kugouOwnerId != null && showKugouCloud,
+                                kugouCloudCount = accountVault.kugouCloudCount,
+                                onOpenKugouCloud = { secondary = "kugouCloud"; navScroll.expand() },
                                 onOpenNeteaseCloud = { secondary = "neteaseCloud"; navScroll.expand() },
                                 localImportBusy = libraryScanJob != null || duplicateReview != null || folderScanning)
                             else -> SettingsScreen(user, screenState, padding, collapse, accountVault = accountVault,

@@ -109,12 +109,43 @@ internal class MusicAccountVault(private val context: Context) {
     private val additionalLibraries = mutableStateMapOf<MusicAccountProvider, NeteaseAccountLibrary>()
     private var biliLibrary by mutableStateOf(NeteaseAccountLibrary())
     private var biliOwner = ""
+    private var cloudRevision by mutableIntStateOf(0)
+    private var biliSyncRevision by mutableIntStateOf(0)
+    fun biliHistoryEnabled(): Boolean {
+        biliSyncRevision
+        val id = BilibiliProvider.accountProfile?.id ?: return false
+        return prefs.getBoolean("bili_history:$id", true)
+    }
+    fun setBiliHistoryEnabled(enabled: Boolean) {
+        val id = BilibiliProvider.accountProfile?.id ?: return
+        prefs.edit().putBoolean("bili_history:$id", enabled).apply()
+        if (!enabled) biliLibrary = biliLibrary.copy(history = emptyList())
+        biliSyncRevision++
+    }
+    fun cloudVisible(provider: MusicAccountProvider): Boolean {
+        cloudRevision // observe changes without exposing a credential
+        val id = state[provider]?.neteaseProfile?.id ?: return false
+        return state[provider]?.enabled == true && prefs.getBoolean("show_cloud:${provider.id}:$id", true)
+    }
+    fun setCloudVisible(provider: MusicAccountProvider, value: Boolean) {
+        val id = records[provider]?.profile?.id ?: return
+        prefs.edit().putBoolean("show_cloud:${provider.id}:$id", value).apply()
+        cloudRevision++
+    }
+    val kugouCloudCount: Int? get() = additionalLibraries[MusicAccountProvider.KUGOU]?.cloudCount
+    internal fun kugouOwner(): NeteaseFeatureOwner? {
+        val record = records[MusicAccountProvider.KUGOU]?.takeIf { it.enabled } ?: return null
+        val id = record.profile?.id ?: return null
+        return NeteaseFeatureOwner(id, record.cookie, record)
+    }
+    internal fun ownsKugou(owner: NeteaseFeatureOwner): Boolean = records[MusicAccountProvider.KUGOU] === owner.token
+
     val combinedLibrary: NeteaseAccountLibrary by derivedStateOf {
             val snapshots = listOf(MusicAccountProvider.NETEASE to neteaseLibrary,
                 MusicAccountProvider.QISHUI to qishuiLibrary) + additionalLibraries.entries.map { it.key to it.value }
             NeteaseAccountLibrary(
                 (snapshots.flatMap { it.second.playlists } + biliLibrary.playlists).distinctBy { "${it.platform.key}:${it.id}" },
-                snapshots.flatMap { it.second.history }.distinctBy {
+                (snapshots.flatMap { it.second.history } + biliLibrary.history).distinctBy {
                     "${it.track.platform.key}:${it.track.id}:${it.playedAtMs}"
                 }.sortedByDescending { it.playedAtMs },
                 snapshots.mapNotNull { (provider, library) ->
@@ -200,8 +231,6 @@ internal class MusicAccountVault(private val context: Context) {
         }
         if (previousId != id) {
             clearLibrary(provider)
-            if (provider == MusicAccountProvider.QISHUI)
-                QishuiProvider.setReportingEnabled(context, false)
             MusicRuntime.onAccountSessionChanged(provider)
         }
     }
@@ -254,8 +283,6 @@ internal class MusicAccountVault(private val context: Context) {
             throw error
         }
         if (!enabled) clearLibrary(provider)
-        if (provider == MusicAccountProvider.QISHUI && !enabled)
-            QishuiProvider.setReportingEnabled(context, false)
         MusicRuntime.onAccountSessionChanged(provider)
     }
 
@@ -270,8 +297,6 @@ internal class MusicAccountVault(private val context: Context) {
             throw error
         }
         clearLibrary(provider)
-        if (provider == MusicAccountProvider.QISHUI)
-            QishuiProvider.setReportingEnabled(context, false)
         MusicRuntime.onAccountSessionChanged(provider)
     }
 
@@ -318,6 +343,13 @@ internal class MusicAccountVault(private val context: Context) {
         }
     }
 
+    fun clearHistorySnapshot(provider: MusicAccountProvider) {
+        when (provider) {
+            MusicAccountProvider.NETEASE -> neteaseLibrary = neteaseLibrary.copy(history = emptyList())
+            MusicAccountProvider.QISHUI -> qishuiLibrary = qishuiLibrary.copy(history = emptyList())
+            else -> additionalLibraries[provider]?.let { additionalLibraries[provider] = it.copy(history = emptyList(), ranks = emptyList()) }
+        }
+    }
     fun qishuiReportingEnabled(): Boolean = QishuiProvider.reportingEnabled(context)
     fun setQishuiReportingEnabled(enabled: Boolean) = QishuiProvider.setReportingEnabled(context, enabled)
 
@@ -354,10 +386,11 @@ internal class MusicAccountVault(private val context: Context) {
         val lists = try { withContext(Dispatchers.IO) { session.playlists(profile) } }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { null }
-        val history = try { withContext(Dispatchers.IO) { session.recent() } }
+        val history = if (!PlatformPlaybackReporter.enabled(context, provider)) emptyList() else try { withContext(Dispatchers.IO) { session.recent() } }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { null }
-        val cloudCount = if (previous.profile?.id == profile.id) try {
+        val showCloud = cloudVisible(provider)
+        val cloudCount = if (showCloud && previous.profile?.id == profile.id) try {
             withContext(Dispatchers.IO) { session.cloudPage(0, 1).total }
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { null } else null
@@ -371,10 +404,10 @@ internal class MusicAccountVault(private val context: Context) {
         if (previous.profile != profile || previous.cookie != cookie) saveNeteaseAccount(cookie, profile)
         RuntimeLog.event("account.sync", "platform=wy playlists=${lists?.size ?: -1} history=${history?.size ?: -1}")
         val old = neteaseLibrary
-        neteaseLibrary = NeteaseAccountLibrary(lists ?: old.playlists, history ?: old.history,
-            if (lists == null || history == null || cloudCount == null) "部分账号数据同步失败，保留上次已验证的数据" else "账号数据已同步",
-            cloudCount = cloudCount ?: old.cloudCount)
-        if (lists != null && history != null && cloudCount != null) markSync(provider)
+        neteaseLibrary = NeteaseAccountLibrary(lists ?: old.playlists, if (PlatformPlaybackReporter.enabled(context, provider)) history ?: old.history else emptyList(),
+            if (lists == null || history == null || (showCloud && cloudCount == null)) "部分账号数据同步失败，保留上次已验证的数据" else "账号数据已同步",
+            cloudCount = if (cloudVisible(provider)) cloudCount ?: old.cloudCount else null)
+        if (lists != null && history != null && (!showCloud || cloudCount != null)) markSync(provider)
     }
 
     fun saveQishuiAccount(cookie: String, profile: NeteaseAccountProfile,
@@ -418,7 +451,7 @@ internal class MusicAccountVault(private val context: Context) {
         val lists = try { withContext(Dispatchers.IO) { QishuiProvider.userPlaylists(previous.cookie) } }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { null }
-        val history = try { withContext(Dispatchers.IO) { QishuiProvider.recent(previous.cookie) } }
+        val history = if (!qishuiReportingEnabled()) emptyList() else try { withContext(Dispatchers.IO) { QishuiProvider.recent(previous.cookie) } }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { null }
         currentCoroutineContext().ensureActive()
@@ -430,7 +463,7 @@ internal class MusicAccountVault(private val context: Context) {
         if (profile != previous.profile) saveQishuiAccount(previous.cookie, profile)
         RuntimeLog.event("account.sync", "platform=qs playlists=${lists?.size ?: -1} history=${history?.size ?: -1}")
         qishuiLibrary = NeteaseAccountLibrary(lists ?: qishuiLibrary.playlists,
-            history ?: qishuiLibrary.history,
+            if (qishuiReportingEnabled()) history ?: qishuiLibrary.history else emptyList(),
             if (lists == null || history == null) "部分数据同步失败，保留已验证快照" else "账号数据已同步")
         if(lists != null && history != null) markSync(provider)
     }
@@ -443,6 +476,23 @@ internal class MusicAccountVault(private val context: Context) {
     }
 
     suspend fun syncAdditionalLibrary(provider: MusicAccountProvider) {
+        if (provider == MusicAccountProvider.KUGOU) {
+            val owner = kugouOwner() ?: return
+            val old = additionalLibraries[provider] ?: NeteaseAccountLibrary()
+            val enabled = PlatformPlaybackReporter.enabled(context, provider)
+            val history = if (enabled) try { withContext(Dispatchers.IO) { KugouAccountAdapter.recent(owner.cookie) } }
+                catch (c: CancellationException) { throw c } catch (_: Exception) { null } else emptyList()
+            val showCloud = cloudVisible(provider)
+            val cloud = if (showCloud) try { withContext(Dispatchers.IO) { KugouAccountAdapter.cloudPage(owner.cookie, 1, 1).total } }
+                catch (c: CancellationException) { throw c } catch (_: Exception) { null } else null
+            currentCoroutineContext().ensureActive()
+            if (!ownsKugou(owner)) return
+            additionalLibraries[provider] = old.copy(history = if (PlatformPlaybackReporter.enabled(context, provider)) history ?: old.history else emptyList(),
+                cloudCount = if (cloudVisible(provider)) cloud ?: old.cloudCount else null,
+                status = if ((enabled && history == null) || (showCloud && cloud == null)) "部分账号数据同步失败，保留已验证快照" else "账号数据已同步")
+            if ((!enabled || history != null) && (!showCloud || cloud != null)) markSync(provider)
+            return
+        }
         if (provider != MusicAccountProvider.QQ) return
         val previous = records[provider]?.takeIf { it.enabled && it.profile != null } ?: return
         RuntimeLog.event("account.sync", "platform=tx validation started")
@@ -462,7 +512,7 @@ internal class MusicAccountVault(private val context: Context) {
             withContext(Dispatchers.IO) { QQAccountData.playlists(previous.cookie) }
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { null }
-        val ranks = try {
+        val ranks = if (!PlatformPlaybackReporter.enabled(context, provider)) emptyList() else try {
             withContext(Dispatchers.IO) { QQAccountData.ranks(previous.cookie) }
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { null }
@@ -474,7 +524,7 @@ internal class MusicAccountVault(private val context: Context) {
         additionalLibraries[provider] = NeteaseAccountLibrary(
             lists ?: old.playlists, old.history,
             if (lists == null || ranks == null) "部分账号数据同步失败，保留已验证快照" else "账号数据已同步",
-            ranks ?: old.ranks)
+            if (PlatformPlaybackReporter.enabled(context, provider)) ranks ?: old.ranks else emptyList())
         if(lists != null && ranks != null) markSync(provider)
     }
 
@@ -494,9 +544,13 @@ internal class MusicAccountVault(private val context: Context) {
             }
             ResultPage(rows.distinctBy {it.id},failed=failed)
         }
+        val history = if (!biliHistoryEnabled()) emptyList() else try {
+            kotlinx.coroutines.runInterruptible(Dispatchers.IO) { BilibiliProvider.recentHistory() }
+        } catch (c: CancellationException) { throw c } catch (_: Exception) { null }
         if (generation != BilibiliProvider.sessionGeneration) return
-        biliLibrary = if (result.failed) biliLibrary.copy(status="哔哩哔哩歌单同步失败，可在账号设置重试")
-            else NeteaseAccountLibrary(playlists=result.items, status="哔哩哔哩歌单已同步："+java.text.DateFormat.getDateTimeInstance().format(java.util.Date()))
+        val retainedHistory = if (biliHistoryEnabled()) history ?: biliLibrary.history else emptyList()
+        biliLibrary = if (result.failed) biliLibrary.copy(history = retainedHistory, status="哔哩哔哩歌单同步失败，可在账号设置重试")
+            else NeteaseAccountLibrary(playlists=result.items, history = retainedHistory, status=if (history == null) "观看历史同步失败，保留上次快照" else "哔哩哔哩账号数据已同步")
 
     }
 
@@ -536,6 +590,7 @@ internal class MusicAccountVault(private val context: Context) {
         syncNeteaseLibrary()
         syncQishuiLibrary()
         syncAdditionalLibrary(MusicAccountProvider.QQ)
+        syncAdditionalLibrary(MusicAccountProvider.KUGOU)
         syncBilibiliLibrary()
     }
 
@@ -828,19 +883,25 @@ internal fun AccountSettingsScreen(
                 AppSwitchPreference(title = { Text("启用${account.provider.title}账号", softWrap = true) },
                     checked = account.enabled, isEnabled = account.hasSession,
                     onCheckedChange = { vault.setEnabled(account.provider, it) })
-                if (account.provider in setOf(MusicAccountProvider.NETEASE, MusicAccountProvider.QQ)) {
-                    val reportEnabled = remember(account.provider, reportRevision) {
+                if (account.provider in setOf(MusicAccountProvider.NETEASE, MusicAccountProvider.QQ, MusicAccountProvider.KUGOU)) {
+                    val reportEnabled = remember(account.provider, profile?.id, reportRevision) {
                         PlatformPlaybackReporter.enabled(reportContext, account.provider)
                     }
                     AppSwitchPreference(title = { Text("同步播放记录") },
-                        description = "仅向当前平台发送实际收听记录，是否入账由平台决定",
+                        description = "默认开启；每 60 秒同步平台记录，实际收听才会上报，可随时关闭",
                         checked = reportEnabled, isEnabled = account.hasSession && account.enabled,
                         onCheckedChange = { checked ->
                             if (checked) confirmPlatformReport = account.provider
-                            else { PlatformPlaybackReporter.setEnabled(reportContext, account.provider, false); reportRevision++ }
+                            else { PlatformPlaybackReporter.setEnabled(reportContext, account.provider, false); vault.clearHistorySnapshot(account.provider); reportRevision++ }
                         })
                 }
-                if (profile != null && account.provider != MusicAccountProvider.KUGOU) AppListRow("上次成功同步", subtitle=vault.lastSync(account.provider), showDisclosure=false)
+                if (profile != null) AppListRow("上次成功同步", subtitle=vault.lastSync(account.provider), showDisclosure=false)
+                if (profile != null && account.provider in setOf(MusicAccountProvider.NETEASE, MusicAccountProvider.KUGOU)) {
+                    AppSwitchPreference(title = { Text("在我的页面显示云盘") },
+                        description = "仅展示此账号的个人云盘文件",
+                        checked = vault.cloudVisible(account.provider), isEnabled = account.enabled,
+                        onCheckedChange = { vault.setCloudVisible(account.provider, it) })
+                }
                 if (profile != null) AppListRow("当前账号",
                     subtitle = "${profile.nickname} · ID 尾号 ${profile.id.takeLast(4)}",
                     detail = if (account.enabled) "使用中" else "已停用", showDisclosure = false)
@@ -891,7 +952,7 @@ internal fun AccountSettingsScreen(
                         checked = qishuiReportEnabled, isEnabled = account.hasSession && account.enabled,
                         onCheckedChange = { enabled ->
                             if (enabled) confirmReporting = true
-                            else { vault.setQishuiReportingEnabled(false); qishuiReportEnabled = false }
+                            else { vault.setQishuiReportingEnabled(false); vault.clearHistorySnapshot(MusicAccountProvider.QISHUI); qishuiReportEnabled = false }
                         })
                     AppListRow("重置登录设备", subtitle = "仅清除本机汽水登录态与设备标识，下次扫码重新生成",
                         onClick = { confirmDeviceReset = true })
@@ -909,6 +970,10 @@ internal fun AccountSettingsScreen(
                         biliProfile.nickname, Modifier.size(44.dp), circular = true)
                         else AppIcon("person.crop.circle", null) },
                     detail = if (BilibiliProvider.loggedIn) biliValidity.ifBlank { "已登录" } else "登录", onClick = { biliDialog = true })
+                AppSwitchPreference(title = { Text("同步播放记录") },
+                    description = "每 60 秒读取已登录账号的观看历史",
+                    checked = vault.biliHistoryEnabled(), isEnabled = BilibiliProvider.loggedIn,
+                    onCheckedChange = { vault.setBiliHistoryEnabled(it) })
                 AppListRow("管理哔哩哔哩账号", subtitle = "扫码、手机号密码登录、多账号管理",
                     onClick = { biliDialog = true })
             }

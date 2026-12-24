@@ -16,7 +16,7 @@ assert 'pushDocumentKey == docKey' in s and 'serviceLyrics = lines' in s
 assert 'Lyricon 词幕' in l and 'Lyricon 词木' not in l
 assert 'trackKey", doc.trackKey' in l and 'sessionGeneration", doc.generation' in l
 assert 'retryOnConnectionFailure(false)' in p and 'verifiedSession(s.provider) == s.cookie' in p
-assert 'consentRevision' in p and 'getBoolean(provider.id, false)' in p
+assert 'consentRevision' in p and 'getBoolean(provider.id, true)' in p
 assert 'platformReporter.observe(song, isPlaying' in a and 'platformReporter.finish("finished")' in a
 assert 'KugouMembership.parse(vipDetail(normalized))' in read("KugouAccountAdapter.kt")
 assert 'maxByOrNull' in read("KugouMembership.kt")

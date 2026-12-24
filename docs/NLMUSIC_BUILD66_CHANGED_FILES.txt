@@ -1,0 +1,35 @@
+Compared by exact bytes against Build65 source zip. No removed source files.
+Modified (21):
+.github/workflows/build.yml
+README.md
+app/src/main/java/com/apple/android/music/BackupPersonalization.kt
+app/src/main/java/com/apple/android/music/BilibiliProvider.kt
+app/src/main/java/com/apple/android/music/IslandLyrics.kt
+app/src/main/java/com/apple/android/music/KugouAccountAdapter.kt
+app/src/main/java/com/apple/android/music/LibraryQuickActions.kt
+app/src/main/java/com/apple/android/music/LyricPush.kt
+app/src/main/java/com/apple/android/music/MainActivity.kt
+app/src/main/java/com/apple/android/music/MusicAccounts.kt
+app/src/main/java/com/apple/android/music/MusicModels.kt
+app/src/main/java/com/apple/android/music/PageNavigation.kt
+app/src/main/java/com/apple/android/music/PlatformPlaybackReporter.kt
+app/src/main/java/com/apple/android/music/QishuiProvider.kt
+app/src/main/java/com/apple/android/music/Screens.kt
+app/src/main/java/com/apple/android/music/SettingsSearch.kt
+app/src/main/java/com/apple/android/music/SettingsSections.kt
+app/src/main/java/com/apple/android/music/SongExtraDialog.kt
+tests/check_actions25_targeted.py
+tests/check_build63_candidate.py
+tests/check_build65_targeted.py
+
+New (10):
+app/src/main/java/com/apple/android/music/IslandTextPolicy.java
+app/src/main/java/com/apple/android/music/IslandTextSettings.kt
+app/src/main/java/com/apple/android/music/KugouCloud.kt
+app/src/main/java/com/apple/android/music/KugouExtraViewer.kt
+docs/NLMUSIC_BUILD66_CHANGED_FILES.txt
+docs/NLMUSIC_BUILD66_DELIVERY.zh-CN.md
+docs/NLMUSIC_BUILD66_TEST_LOG.txt
+tests/IslandTextPolicySelfTest.java
+tests/check_build66_targeted.py
+tests/check_build66_targeted.sh

@@ -49,7 +49,7 @@ internal object QishuiProvider {
 
     internal fun reportingEnabled(context: Context): Boolean =
         context.applicationContext.getSharedPreferences("qishui_play_report_v1", Context.MODE_PRIVATE)
-            .getBoolean("enabled", false)
+            .getBoolean("enabled", true)
 
     internal fun setReportingEnabled(context: Context, enabled: Boolean) {
         context.applicationContext.getSharedPreferences("qishui_play_report_v1", Context.MODE_PRIVATE)

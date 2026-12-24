@@ -25,7 +25,7 @@ assert 'maxByOrNull' in read('KugouMembership.kt')
 assert 'Build65Policy.kugouRightLabel' in read('KugouMembership.kt')
 quick = read('LibraryQuickActions.kt')
 assert 'actions.chunked(4)' in quick
-assert all(x in quick for x in ['收藏','下一曲播放','添加到歌单','MV','评论','成绩单','曲谱','查看歌手','查看专辑','下载歌曲'])
+assert all(x in quick for x in ['下一曲播放','添加到歌单','MV','评论','成绩单','曲谱','查看歌手','查看专辑'])
 screens = read('Screens.kt')
 assert 'onLongClick = { longPress(); quickMenu = true }' in screens
 assert 'AppIcon("ellipsis", "更多' in screens

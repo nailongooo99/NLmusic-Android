@@ -248,6 +248,19 @@ internal object BilibiliProvider {
     fun daily():ResultPage<MusicTrack> = safePage(1) {
         ResultPage(home(1,snapshot()).picks,"哔哩哔哩 · 音乐精选",true)
     }
+    internal fun recentHistory(): List<NeteaseRecentPlay> {
+        val s = snapshot()
+        require(s.mid > 0)
+        val data = api("/x/web-interface/history/cursor?ps=30&type=archive", s)
+        val rows = data.optJSONArray("list") ?: throw IOException("观看历史响应缺失")
+        val history = rows.rows().mapNotNull { row ->
+            val item = track(row) ?: return@mapNotNull null
+            val timestamp = row.optLong("view_at", 0L).coerceIn(0L, 99_999_999_999L)
+            NeteaseRecentPlay(item, timestamp * 1000L)
+        }
+        checkSession(s)
+        return history.distinctBy { it.track.libraryKey to it.playedAtMs }.sortedByDescending { it.playedAtMs }
+    }
     fun playlists(page:Int):ResultPage<MusicCollection> = safePage(page) {
         val s=snapshot()
         if(s.mid<=0) return@safePage ResultPage(emptyList(),"登录后显示个人收藏夹；也可导入公开收藏夹 ID",true,page)

@@ -84,38 +84,19 @@ internal fun SongQuickActions(song: MusicTrack, user: UserData, onPlay: () -> Un
         }
         return
     }
-    var hasMv by remember(song.libraryKey) { mutableStateOf(song.hasKugouMvHint) }
-    LaunchedEffect(song.libraryKey) {
-        if (!hasMv && song.kugouAudioId.isNotBlank()) {
-            try {
-                val mv = kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
-                    KugouAccountAdapter.songExtras(song, "mv")
-                }
-                hasMv = songExtraRows(mv.opt("data")).any { row ->
-                    listOf("video_id", "mv_id", "hash", "mvhash").any { row.optString(it).let { v -> v.isNotBlank() && v != "null" && v != "0" } }
-                }
-            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-            catch (_: Exception) { /* no known MV */ }
-        }
-    }
     val actions = buildList {
-        add(QuickAction(if (user.isFavorite(song)) "取消收藏" else "收藏", if (user.isFavorite(song)) "heart.fill" else "heart") { user.addFavorite(song) })
         add(QuickAction("下一曲播放", "forward.end.fill") { onClose(); player.queueSearchNext(song) })
         add(QuickAction("添加到歌单", "text.badge.plus") { choosingPlaylist = true })
-        if (song.platform == Platform.KUGOU && hasMv) add(QuickAction("MV", "music.note.tv") { details = "MV" })
+        add(QuickAction("MV", "music.note.tv") { details = "MV" })
         if (!song.playableUri.startsWith("content://")) add(QuickAction("评论", "bubble.left") { details = "评论" })
-        if (song.platform == Platform.KUGOU && song.kugouAudioId.isNotBlank()) {
-            add(QuickAction("成绩单", "chart.bar.xaxis") { details = "成绩单" })
-            add(QuickAction("曲谱", "music.note.list") { details = "曲谱" })
-        }
+        add(QuickAction("成绩单", "chart.bar.xaxis") { details = "成绩单" })
+        add(QuickAction("曲谱", "music.note.list") { details = "曲谱" })
         if (artistReferences(song).isNotEmpty()) add(QuickAction("查看歌手", "person.crop.circle") {
             if (navigation != null) { onClose(); navigation.artist(song) } else details = "查看歌手"
         })
         song.albumReference()?.let { album -> add(QuickAction("查看专辑", "opticaldisc") {
             if (navigation != null) { onClose(); navigation.album(album) } else details = "查看专辑"
         }) }
-        if (allowDownload && SongDownloads.canDownload(song))
-            add(QuickAction("下载歌曲", "arrow.down.circle") { onClose(); DownloadConfirmations.song(song, user.downloadSettings) })
         add(QuickAction("立即播放", "play.fill") { onClose(); onPlay() })
         add(QuickAction("加入队列", "music.note.square.stack.fill") { onClose(); player.extendQueue(listOf(song)) })
     }

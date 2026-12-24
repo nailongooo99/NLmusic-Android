@@ -32,8 +32,8 @@ internal val MusicTrack.hasKugouMvHint: Boolean get() {
         data.optString(it).let { value -> value.isNotBlank() && value != "null" && value != "0" }
     } || data.optBoolean("hasMv", false)
 }
-private fun JSONObject.field(vararg keys: String): String =
-    keys.asSequence().map { optString(it) }.firstOrNull { it.isNotBlank() && it != "null" }.orEmpty()
+internal fun JSONObject.kgField(vararg keys: String): String =
+    keys.asSequence().map { optString(it) }.firstOrNull { it.isNotBlank() && it != "null" && it != "0" }.orEmpty()
 
 internal fun songExtraRows(raw: Any?): List<JSONObject> = when (raw) {
     is JSONArray -> (0 until raw.length().coerceAtMost(200)).flatMap { i ->
@@ -46,13 +46,6 @@ internal fun songExtraRows(raw: Any?): List<JSONObject> = when (raw) {
     is JSONObject -> listOf(raw)
     else -> emptyList()
 }.take(200)
-
-private fun openOfficialPage(context: android.content.Context, raw: String): Boolean {
-    val uri = runCatching { Uri.parse(raw) }.getOrNull() ?: return false
-    val host = uri.host?.lowercase(java.util.Locale.ROOT).orEmpty()
-    if (uri.scheme != "https" || uri.userInfo != null || !(host == "kugou.com" || host.endsWith(".kugou.com"))) return false
-    return runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)); true }.getOrDefault(false)
-}
 
 @Composable
 internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onPlay: () -> Unit, onClose: () -> Unit) {
@@ -76,6 +69,10 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
     var historyPage by remember { mutableIntStateOf(1) }
     var historyRetry by remember { mutableIntStateOf(0) }
     var externalError by remember { mutableStateOf("") }
+    var matched by remember(song.libraryKey) { mutableStateOf<MusicTrack?>(null) }
+    var sheetUrl by remember { mutableStateOf<String?>(null) }
+    var mvChoice by remember { mutableStateOf<JSONObject?>(null) }
+
 
     LaunchedEffect(song.libraryKey, kind, instrument, retry, page, hot, artist) {
         loading = true
@@ -95,8 +92,13 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
                 "查看专辑" -> song.albumReference()?.let { songs = ArtistAlbumCatalog.album(it).songs }
                 else -> {
                     root = null
+                    val target = matched ?: resolveKugouExtraTrack(song)?.also { matched = it }
+                    if (target == null) {
+                        status = "未找到可确认的酷狗同版歌曲，请检查歌名、歌手或时长后重试"
+                        return@LaunchedEffect
+                    }
                     root = runInterruptible(Dispatchers.IO) {
-                        KugouAccountAdapter.songExtras(song, when (kind) {
+                        KugouAccountAdapter.songExtras(target, when (kind) {
                             "成绩单" -> "ranking"; "曲谱" -> "sheet"; else -> "mv"
                         }, instrument)
                     }
@@ -107,28 +109,39 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
         finally { loading = false }
     }
 
-    LaunchedEffect(song.libraryKey, expandedPlatform, historyPage, historyRetry) {
+    LaunchedEffect(song.libraryKey, matched, expandedPlatform, historyPage, historyRetry) {
         history = emptyList()
         historyStatus = ""
         if (expandedPlatform.isBlank()) return@LaunchedEffect
+        val target = matched ?: return@LaunchedEffect
         if (MusicAccountVault.verifiedSession(MusicAccountProvider.KUGOU) == null) {
             historyStatus = "登录酷狗账号后查看子榜单历史"
             return@LaunchedEffect
         }
         historyStatus = "正在读取榜单历史…"
         try {
-            val response = runInterruptible(Dispatchers.IO) { KugouAccountAdapter.songExtras(song, "rankingDetail", page = historyPage) }
+            val response = runInterruptible(Dispatchers.IO) { KugouAccountAdapter.songExtras(target, "rankingDetail", page = historyPage) }
             val data = response.optJSONObject("data") ?: response
             history = songExtraRows(data.opt("info") ?: data.opt("list") ?: data.opt("data"))
-                .filter { it.field("platform") == expandedPlatform }
+                .filter { it.kgField("platform") == expandedPlatform }
             historyStatus = if (history.isEmpty()) "本页暂无该平台的历史数据" else ""
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { historyStatus = "榜单历史读取失败" }
     }
 
+    if (sheetUrl != null) {
+        KugouSheetViewer(song.title, requireNotNull(sheetUrl)) { sheetUrl = null }
+        return
+    }
+    if (mvChoice != null) {
+        KugouMvViewer(song, requireNotNull(mvChoice)) { mvChoice = null }
+        return
+    }
     AppAlertDialog(onDismissRequest = onClose, title = "$kind：${song.title}", fixedHeader = true) {
         Column(Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (kind in setOf("MV", "成绩单", "曲谱") && matched != null && song.platform != Platform.KUGOU)
+                InfoNote("酷狗音乐 · ${matched?.title} · ${matched?.artist}")
             if (kind == "曲谱") AppWrappingChoices(listOf(1 to "吉他", 2 to "尤克里里", 3 to "钢琴", 4 to "简谱"),
                 instrument, { instrument = it })
             if (kind == "评论") AppWrappingChoices(listOf(true to "热门", false to "最新"), hot, {
@@ -152,20 +165,20 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
                 }
                 "成绩单" -> {
                     val data = root?.optJSONObject("data") ?: root ?: JSONObject()
-                    val summary = data.field("title2", "title1", "title")
+                    val summary = data.kgField("title2", "title1", "title")
                     if (summary.isNotBlank()) InfoNote(summary)
                     val rows = songExtraRows(data.opt("info"))
                     if (rows.isEmpty()) InfoNote("暂无成绩单数据")
                     rows.forEach { rank ->
-                        val platform = rank.field("platform")
-                        val name = rank.field("platform_name", "platformName").ifBlank { "未知平台" }
+                        val platform = rank.kgField("platform")
+                        val name = rank.kgField("platform_name", "platformName").ifBlank { "未知平台" }
                         val rankNum = rank.optInt("ranking_num", rank.optInt("rankingNum", 0))
-                        val times = rank.field("ranking_times", "rankingTimes").ifBlank { "未知" }
-                        val last = rank.field("last_time", "lastTime").ifBlank { "未知" }
+                        val times = rank.kgField("ranking_times", "rankingTimes").ifBlank { "未知" }
+                        val last = rank.kgField("last_time", "lastTime").ifBlank { "未知" }
                         AppGroupedList {
                             AppListRow(name, subtitle = "累计上榜：$times · 最近上榜：$last",
                                 detail = if (rankNum > 0) "第 $rankNum 名" else "暂无排名", showTopSeparator = false,
-                                leading = { Artwork(MusicApi.artworkUrl(rank.field("platform_logo", "logo_pic", "logo")), Platform.KUGOU, name, Modifier.size(40.dp)) },
+                                leading = { Artwork(MusicApi.artworkUrl(rank.kgField("platform_logo", "logo_pic", "logo")), Platform.KUGOU, name, Modifier.size(40.dp)) },
                                 onClick = if (platform.isBlank()) null else ({
                                     expandedPlatform = if (expandedPlatform == platform) "" else platform
                                     historyPage = 1
@@ -173,9 +186,9 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
                             if (platform.isNotBlank() && expandedPlatform == platform) {
                                 if (historyStatus.isNotBlank()) InfoNote(historyStatus)
                                 history.forEach { entry ->
-                                    AppListRow(entry.field("name").ifBlank { "子榜单" },
-                                        subtitle = "累计上榜：${entry.field("count").ifBlank { "未知" }}",
-                                        detail = entry.field("top_ranking", "topRanking").toIntOrNull()?.takeIf { it > 0 }?.let { "最高第 $it 名" } ?: "暂无排名")
+                                    AppListRow(entry.kgField("name").ifBlank { "子榜单" },
+                                        subtitle = "累计上榜：${entry.kgField("count").ifBlank { "未知" }}",
+                                        detail = entry.kgField("top_ranking", "topRanking").toIntOrNull()?.takeIf { it > 0 }?.let { "最高第 $it 名" } ?: "暂无排名")
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     AppButton(onClick = { historyRetry++ }, modifier = Modifier.weight(1f)) { Text("刷新") }
@@ -188,36 +201,32 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
                 }
                 "曲谱" -> {
                     val data = root?.optJSONObject("data") ?: root ?: JSONObject()
-                    val rows = songExtraRows(data.opt("list")).filter { it.field("opern_id").isNotBlank() }
+                    val rows = songExtraRows(data.opt("list")).filter { it.kgField("opern_id").isNotBlank() }
                     if (rows.isEmpty()) InfoNote("暂无该类型的曲谱")
                     AppGroupedList {
                         rows.forEachIndexed { index, item ->
-                            val tune = item.field("original_tune")
-                            val level = item.field("opern_level")
-                            val subtitle = listOf(item.field("opern_type_name"), item.field("opern_draw_type_name"),
+                            val tune = item.kgField("original_tune")
+                            val level = item.kgField("opern_level")
+                            val subtitle = listOf(item.kgField("opern_type_name"), item.kgField("opern_draw_type_name"),
                                 tune.takeIf { it.isNotBlank() }?.let { "原调 $it" }, level.takeIf { it.isNotBlank() }?.let { "难度 $it" }).filterNotNull().filter { it.isNotBlank() }.joinToString(" · ")
-                            AppListRow(item.field("opern_name", "name").ifBlank { song.title }, subtitle = subtitle,
+                            AppListRow(item.kgField("opern_name", "name").ifBlank { song.title }, subtitle = subtitle,
                                 leading = { AppIcon("music.note.list", null) }, showTopSeparator = index > 0,
-                                onClick = if (item.field("jump_url").isBlank()) null else ({
-                                    if (!openOfficialPage(context, item.field("jump_url"))) externalError = "无法打开该官方谱面"
-                                }))
+                                onClick = {
+                                    sheetUrl = officialSheetUrl(item.kgField("opern_id"), item.kgField("jump_url"))
+                                })
                         }
                     }
                 }
                 "MV" -> {
-                    val rows = songExtraRows(root?.opt("data")).filter { it.field("video_id","mv_id","hash","mvhash").isNotBlank() }
+                    val rows = songExtraRows(root?.opt("data")).filter { it.kgField("video_id","videoid","mv_id","mvid","hash","mvhash","mv_hash","video_hash").isNotBlank() }
                     if (rows.isEmpty()) InfoNote("暂无可用 MV 资料")
                     rows.forEach { mv ->
-                        val title = mv.field("mv_name","video_name","title").ifBlank { song.title }
+                        val title = mv.kgField("mv_name","video_name","title").ifBlank { song.title }
                         AppGroupedList {
-                            Artwork(MusicApi.artworkUrl(mv.field("hdpic","thumb","cover","cover_url")), Platform.KUGOU, title,
+                            Artwork(MusicApi.artworkUrl(mv.kgField("hdpic","thumb","cover","cover_url")), Platform.KUGOU, title,
                                 Modifier.fillMaxWidth().height(166.dp))
                             AppListRow(title, subtitle = song.artist, showTopSeparator = false)
-                            val link = mv.field("jump_url", "share_url", "web_url")
-                            if (link.isNotBlank()) AppButton(onClick = {
-                                if (!openOfficialPage(context, link)) externalError = "官方观看链接不可用"
-                            }, modifier = Modifier.fillMaxWidth()) { Text("在酷狗观看 MV") }
-                            else InfoNote("平台未返回官方观看链接")
+                            AppButton(onClick = { mvChoice = mv }, modifier = Modifier.fillMaxWidth()) { Text("播放 MV") }
                         }
                     }
                 }

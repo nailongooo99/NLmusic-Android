@@ -472,6 +472,15 @@ internal fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> U
                 AppIcon("trash", "删除 ${song.title}", tint = colors.secondaryContent, size = 19.dp)
             }
         }
+        if (favorite && onMoveFavorite == null) AppIconButton(onClick = { user.addFavorite(song) }, size = 44.dp, sampleBackdrop = false) {
+            val saved = user.isFavorite(song)
+            AppIcon(if (saved) "heart.fill" else "heart", if (saved) "取消收藏 ${song.title}" else "收藏 ${song.title}",
+                tint = if (saved) Color(0xFFEA394B) else colors.secondaryContent, size = 21.dp)
+        }
+        if (allowDownload && SongDownloads.canDownload(song)) AppIconButton(
+            onClick = { DownloadConfirmations.song(song, user.downloadSettings) }, size = 44.dp, sampleBackdrop = false) {
+            AppIcon("arrow.down.circle", "下载 ${song.title}", tint = colors.secondaryContent, size = 21.dp)
+        }
         AppIconButton(onClick = { quickMenu = true }, size = 44.dp, sampleBackdrop = false) {
             AppIcon("ellipsis", "更多 ${song.title}", modifier = Modifier.rotate(90f), tint = colors.secondaryContent, size = 22.dp)
         }
@@ -1570,6 +1579,9 @@ internal fun MineScreen(
     localImportBusy: Boolean = false,
     neteaseCloudAvailable: Boolean = false,
     onOpenNeteaseCloud: () -> Unit = {},
+    kugouCloudAvailable: Boolean = false,
+    kugouCloudCount: Int? = null,
+    onOpenKugouCloud: () -> Unit = {},
 ) {
     var playlistsExpanded by remember(user) { mutableStateOf(user.mineSectionExpanded("playlists")) }
     var recentExpanded by remember(user) { mutableStateOf(user.mineSectionExpanded("recent")) }
@@ -1639,6 +1651,12 @@ internal fun MineScreen(
                 AppListRow("边听边存", subtitle = "自动保存的音乐",
                     leading = { AppIcon("externaldrive", null) },
                     onClick = onOpenListenSave, trailing = { AppIcon("chevron.right", null, size = 14.dp) })
+            }
+        }
+        if (kugouCloudAvailable) item(key = "kugou-cloud-library") {
+            AppGroupedList {
+                AppListRow("酷狗音乐云盘", subtitle = kugouCloudCount?.let { "$it 首 · 个人云盘" } ?: "个人云盘 · 点击同步",
+                    leading = { AppIcon("externaldrive", null) }, showTopSeparator = false, onClick = onOpenKugouCloud)
             }
         }
         if (neteaseCloudAvailable) item(key = "netease-cloud-library") {
@@ -1781,7 +1799,7 @@ internal fun MineScreen(
                     BatchDownloadRow(song, key in favoriteKeys) {
                         favoriteKeys = if (key in favoriteKeys) favoriteKeys - key else favoriteKeys + key
                     }
-                } else SongRow(song, user, { player.setQueue(favoriteItems); onSong(it) }, favorite = false, onRemove = { user.removeFavorite(song) }, shortSource = true, sortDetail = playlistSortDetail(song, favoriteSort, favoriteSecondSort, playCounts, favoriteTimes))
+                } else SongRow(song, user, { player.setQueue(favoriteItems); onSong(it) }, favorite = true, shortSource = true, sortDetail = playlistSortDetail(song, favoriteSort, favoriteSecondSort, playCounts, favoriteTimes))
             }
         }
         item(key = "recent-heading") { SectionHeader("试听列表", "${recentItems.size} 首", recentExpanded) { recentExpanded = !recentExpanded; user.saveMineSectionExpanded("recent", recentExpanded) } }
@@ -1792,7 +1810,7 @@ internal fun MineScreen(
             } }
             if (recentItems.isEmpty()) item(key = "recent-empty") { InfoNote("暂无试听记录") }
             items(recentItems.distinctBy { it.libraryKey }, key = { "recent:${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
-                SongRow(song, user, { player.setQueue(recentItems); onSong(it) }, favorite = false, onRemove = { user.removeRecent(song) },
+                SongRow(song, user, { player.setQueue(recentItems); onSong(it) }, favorite = true, onRemove = { user.removeRecent(song) },
                     onMoveFavorite = { user.moveRecentToFavorites(song) }, shortSource = true, sortDetail = playlistSortDetail(song, recentSort, PlaylistSort.DEFAULT, playCounts, recentTimes))
             }
         }
@@ -2106,6 +2124,9 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
             }
         }
         }
+        if (section == "xiaomiIsland" || section == "colorOsIsland") {
+            item { AppGroupedList { IslandLyricSettings(user, xiaomi = section == "xiaomiIsland") } }
+        }
         if (section == "playback") {
         item { AppPreferenceGroupTitle("启动与播放") }
         item {
@@ -2136,7 +2157,10 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                 AppListRow("歌词设置", detail = s.playerLyrics.animation.label,
                     onClick = { playerLyricsDialog = true })
                 AppListRow("歌词推送", detail = s.lyricPush.protocol.label, onClick = { lyricPushDialog = true })
-                IslandLyricSettings(user)
+                AppListRow("小米超级岛歌词", detail = if (s.lyricPush.xiaomiIsland) "已开启" else "已关闭",
+                    onClick = { onSection("xiaomiIsland") })
+                AppListRow("ColorOS锁屏岛歌词", detail = if (s.lyricPush.colorOsLockscreen || (s.lyricPush.protocol == LyricPushProtocol.LYRIC_INFO && s.lyricPush.colorOs)) "已开启" else "已关闭",
+                    onClick = { onSection("colorOsIsland") })
                 AppListRow("显示桌面歌词", detail = if (s.desktop.enabled) "已开启" else "已关闭",
                     onClick = { desktopLyricsDialog = true },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
@@ -2228,9 +2252,9 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                     showTopSeparator = false,
                     onCheckedChange = { user.updateSettings(s.copy(hotSearch = it)) })
                 GlasmioCascadeChoiceRow("默认搜索范围",
-                    if (s.defaultSearchAllPlatforms) "全部平台" else "搜索页右上角选择的音乐平台",
+                    if (s.lastSearchAllPlatforms ?: s.defaultSearchAllPlatforms) "全部平台" else "搜索页右上角选择的音乐平台",
                     listOf("搜索页右上角选择的音乐平台", "全部平台"), showTopSeparator = true) {
-                    user.updateSettings(user.settings.copy(defaultSearchAllPlatforms = it == "全部平台"))
+                    user.updateSettings(user.settings.copy(defaultSearchAllPlatforms = it == "全部平台", lastSearchAllPlatforms = it == "全部平台"))
                 }
                 AppSwitchPreference(searchTitle = "显示历史搜索记录", title = { Text("显示历史搜索记录") },
                     checked = s.searchHistory,

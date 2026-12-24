@@ -266,6 +266,8 @@ data class Preferences(
     val preferAtmos: Boolean = false,
     val hotSearch: Boolean = false,
     val defaultSearchAllPlatforms: Boolean = false,
+    val lastSearchPlatformKey: String = Platform.NETEASE.key,
+    val lastSearchAllPlatforms: Boolean? = null,
     val sourceRunMode: SourceRunMode = SourceRunMode.CLOUD_FIRST,
     val preferHighQuality: Boolean = true,
     val searchHistory: Boolean = true,
@@ -537,8 +539,9 @@ class UserData(context: Context) {
                 translation = boolPreference("lyricPush.translation", true),
                 romanization = boolPreference("lyricPush.romanization", false),
                 preferTranslation = boolPreference("lyricPush.preferTranslation", false),
-                xiaomiIsland = boolPreference("lyricPush.xiaomiIsland", false),
-                colorOsLockscreen = boolPreference("lyricPush.colorOsLockscreen", false)),
+                xiaomiIsland = boolPreference("lyricPush.xiaomiIsland", true),
+                colorOsLockscreen = boolPreference("lyricPush.colorOsLockscreen", false),
+                islandSettings = IslandTextSettings.decode(stringPreference("lyricPush.islandSettings", ""))),
 
             desktop = DesktopLyricPreferences(
                 enabled = boolPreference("desktopLyric.enabled", false),
@@ -564,6 +567,8 @@ class UserData(context: Context) {
             preferAtmos = boolPreference("quality.atmos", false),
             hotSearch = boolPreference("hotSearch", false),
         defaultSearchAllPlatforms = boolPreference("defaultSearchAllPlatforms", false),
+        lastSearchPlatformKey = prefs.getString("lastSearchPlatformKey", Platform.NETEASE.key) ?: Platform.NETEASE.key,
+        lastSearchAllPlatforms = if (prefs.contains("lastSearchAllPlatforms")) boolPreference("lastSearchAllPlatforms", false) else null,
         sourceRunMode = SourceRunMode.CLOUD_FIRST,
          preferHighQuality = boolPreference("preferHighQuality", true),
             searchHistory = boolPreference("searchHistory", true),
@@ -709,6 +714,7 @@ class UserData(context: Context) {
             .putBoolean("lyricPush.preferTranslation", next.lyricPush.preferTranslation)
             .putBoolean("lyricPush.xiaomiIsland", next.lyricPush.xiaomiIsland)
             .putBoolean("lyricPush.colorOsLockscreen", next.lyricPush.colorOsLockscreen)
+            .putString("lyricPush.islandSettings", next.lyricPush.islandSettings.encode())
             .putBoolean("desktopLyric.enabled", next.desktop.enabled)
             .putBoolean("desktopLyric.locked", next.desktop.locked)
             .putBoolean("desktopLyric.animate", next.desktop.animate)
@@ -731,6 +737,8 @@ class UserData(context: Context) {
             .putBoolean("quality.atmos", next.preferAtmos)
             .putBoolean("hotSearch", next.hotSearch)
             .putBoolean("defaultSearchAllPlatforms", next.defaultSearchAllPlatforms)
+            .putString("lastSearchPlatformKey", next.lastSearchPlatformKey)
+            .apply { if (next.lastSearchAllPlatforms != null) putBoolean("lastSearchAllPlatforms", next.lastSearchAllPlatforms) else remove("lastSearchAllPlatforms") }
             .putString("sourceRunMode", next.sourceRunMode.name)
             .putBoolean("preferHighQuality", next.preferHighQuality)
             .putBoolean("searchHistory", next.searchHistory)

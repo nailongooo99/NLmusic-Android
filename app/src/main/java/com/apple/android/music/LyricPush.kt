@@ -39,15 +39,17 @@ data class LyricPushPreferences(
     val translation: Boolean = true,
     val romanization: Boolean = false,
     val preferTranslation: Boolean = false,
-    val xiaomiIsland: Boolean = false,
-    val colorOsLockscreen: Boolean = false
+    val xiaomiIsland: Boolean = true,
+    val colorOsLockscreen: Boolean = false,
+    val islandSettings: IslandTextSettings = IslandTextSettings()
 ) {
     val needsLyrics: Boolean get() = protocol != LyricPushProtocol.NONE || xiaomiIsland || colorOsLockscreen
 }
 
 internal data class PushWord(val text: String, val begin: Long, val end: Long)
 internal data class PushLine(val text: String, val begin: Long, val end: Long,
-    val translation: String?, val roma: String?, val words: List<PushWord>)
+    val translation: String?, val roma: String?, val words: List<PushWord>,
+    val islandOriginal: String = text, val islandTranslation: String? = translation, val islandRoma: String? = roma)
 internal data class PushDocument(val id: String, val title: String, val artist: String,
     val album: String, val duration: Long, val lines: List<PushLine>, val songId: String, val trackKey: String, val generation: Long)
 
@@ -94,7 +96,9 @@ internal object LyricPushDocument {
                 }
             } else emptyList()
             PushLine(if (translated) translation!! else line.text, begin, end,
-                if (translated) null else translation, roma, words)
+                if (translated) null else translation, roma, words,
+                islandOriginal = line.text, islandTranslation = line.translation.takeIf(String::isNotBlank),
+                islandRoma = line.romanization.takeIf(String::isNotBlank))
         }
         if (output.isEmpty()) return null
         val album = runCatching { JSONObject(song.extra).optString("albumName") }.getOrDefault("")
