@@ -1,6 +1,11 @@
 package com.apple.android.music
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
+import io.github.neoruaa.glasmio.core.LocalGlassColors
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -21,11 +26,21 @@ internal fun rememberLibraryLongPress(): () -> Unit {
     return { if (enabled.value) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
 }
 
+internal data class SongActionNavigation(val artist: (MusicTrack) -> Unit, val album: (AlbumReference) -> Unit)
+internal val LocalSongActionNavigation = compositionLocalOf<SongActionNavigation?> { null }
+private data class QuickAction(val label: String, val icon: String, val action: () -> Unit)
+
 @Composable
 internal fun SongQuickActions(song: MusicTrack, user: UserData, onPlay: () -> Unit,
     allowDownload: Boolean, onClose: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val player = MusicRuntime.player(context)
+    val navigation = LocalSongActionNavigation.current
+    var details by remember(song.libraryKey) { mutableStateOf("") }
+    if (details.isNotBlank()) {
+        SongExtraDialog(song, details, user, onPlay = onPlay, onClose = { details = "" })
+        return
+    }
     var choosingPlaylist by remember { mutableStateOf(false) }
     var creatingPlaylist by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
@@ -69,19 +84,73 @@ internal fun SongQuickActions(song: MusicTrack, user: UserData, onPlay: () -> Un
         }
         return
     }
-    AppAlertDialog(onDismissRequest = onClose, title = song.title, message = song.artist) {
+    var hasMv by remember(song.libraryKey) { mutableStateOf(song.hasKugouMvHint) }
+    LaunchedEffect(song.libraryKey) {
+        if (!hasMv && song.kugouAudioId.isNotBlank()) {
+            try {
+                val mv = kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
+                    KugouAccountAdapter.songExtras(song, "mv")
+                }
+                hasMv = songExtraRows(mv.opt("data")).any { row ->
+                    listOf("video_id", "mv_id", "hash", "mvhash").any { row.optString(it).let { v -> v.isNotBlank() && v != "null" && v != "0" } }
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { /* no known MV */ }
+        }
+    }
+    val actions = buildList {
+        add(QuickAction(if (user.isFavorite(song)) "取消收藏" else "收藏", if (user.isFavorite(song)) "heart.fill" else "heart") { user.addFavorite(song) })
+        add(QuickAction("下一曲播放", "forward.end.fill") { onClose(); player.queueSearchNext(song) })
+        add(QuickAction("添加到歌单", "text.badge.plus") { choosingPlaylist = true })
+        if (song.platform == Platform.KUGOU && hasMv) add(QuickAction("MV", "music.note.tv") { details = "MV" })
+        if (!song.playableUri.startsWith("content://")) add(QuickAction("评论", "bubble.left") { details = "评论" })
+        if (song.platform == Platform.KUGOU && song.kugouAudioId.isNotBlank()) {
+            add(QuickAction("成绩单", "chart.bar.xaxis") { details = "成绩单" })
+            add(QuickAction("曲谱", "music.note.list") { details = "曲谱" })
+        }
+        if (artistReferences(song).isNotEmpty()) add(QuickAction("查看歌手", "person.crop.circle") {
+            if (navigation != null) { onClose(); navigation.artist(song) } else details = "查看歌手"
+        })
+        song.albumReference()?.let { album -> add(QuickAction("查看专辑", "opticaldisc") {
+            if (navigation != null) { onClose(); navigation.album(album) } else details = "查看专辑"
+        }) }
+        if (allowDownload && SongDownloads.canDownload(song))
+            add(QuickAction("下载歌曲", "arrow.down.circle") { onClose(); DownloadConfirmations.song(song, user.downloadSettings) })
+        add(QuickAction("立即播放", "play.fill") { onClose(); onPlay() })
+        add(QuickAction("加入队列", "music.note.square.stack.fill") { onClose(); player.extendQueue(listOf(song)) })
+    }
+    AppAlertDialog(onDismissRequest = onClose, title = "更多", fixedHeader = true) {
         Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { onClose(); onPlay() }) { Text("立即播放") }
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { onClose(); player.queueSearchNext(song) }) { Text("下一首播放") }
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { onClose(); player.extendQueue(listOf(song)) }) { Text("加入播放队列") }
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { user.addFavorite(song); onClose() }) {
-                Text(if (user.isFavorite(song)) "取消收藏" else "收藏歌曲")
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val displayed = user.withLibraryCover(song)
+                Artwork(displayed.cover, song.platform, song.title, Modifier.size(64.dp), track = displayed)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(song.title, style = AppTypography.headline, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(song.artist, style = AppTypography.subheadline, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val seconds = song.duration.coerceAtLeast(0L) / 1000
+                    Text(song.platform.title + " · " + if (seconds > 0) "%d:%02d".format(seconds / 60, seconds % 60) else "时长未知",
+                        style = AppTypography.caption1, color = LocalGlassColors.current.secondaryContent)
+                }
             }
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { choosingPlaylist = true }) { Text("添加到歌单") }
-            if (allowDownload && SongDownloads.canDownload(song))
-                AppButton(modifier = Modifier.fillMaxWidth(), onClick = { onClose(); DownloadConfirmations.song(song, user.downloadSettings) }) { Text("下载歌曲") }
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text("取消") }
+            AppGroupedList {
+                actions.chunked(4).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        row.forEach { action ->
+                            Column(Modifier.weight(1f).heightIn(min = 76.dp)
+                                .clickable(onClick = action.action).padding(horizontal = 2.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                                AppIcon(action.icon, null, tint = LocalGlassColors.current.content, size = 23.dp)
+                                Spacer(Modifier.height(5.dp))
+                                Text(action.label, style = AppTypography.caption2, maxLines = 2, textAlign = TextAlign.Center)
+                            }
+                        }
+                        repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text("关闭") }
         }
     }
 }

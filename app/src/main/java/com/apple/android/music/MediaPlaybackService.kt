@@ -58,6 +58,7 @@ class MediaPlaybackService : Service() {
     private var pushLrc = ""
     private var lastExtrasIdentity = ""
     private lateinit var externalLyrics: ExternalLyricPublisher
+    private lateinit var xiaomiIsland: XiaomiIslandPublisher
     private var currentBluetoothLine = ""
     private var artRevision = 0
     private var metadataIdentity = ""
@@ -68,7 +69,7 @@ class MediaPlaybackService : Service() {
     private var lastClockRevision = -1L
     private var foregroundPromoted = false
     private fun colorOsEnabled(push: LyricPushPreferences) =
-        push.protocol == LyricPushProtocol.LYRIC_INFO && push.colorOs
+        push.colorOsLockscreen || (push.protocol == LyricPushProtocol.LYRIC_INFO && push.colorOs)
     private fun negativeLyricInfo(track: MusicTrack?): String = org.json.JSONObject().apply {
         put("songName", track?.title.orEmpty())
         put("artist", track?.artist.orEmpty())
@@ -86,21 +87,21 @@ class MediaPlaybackService : Service() {
             player.refreshProgress()
             val track = player.track
             val settings = MusicRuntime.user(applicationContext).settings
-            if (settings.bluetoothFullLyrics || settings.lyricPush.protocol != LyricPushProtocol.NONE)
+            if (settings.bluetoothFullLyrics || settings.lyricPush.needsLyrics)
                 requestBluetoothLyrics(track)
             val next = if (settings.bluetoothFullLyrics && track != null)
                 bluetoothLine(track) else ""
             if (next != currentBluetoothLine) {
                 currentBluetoothLine = next
                 publish()
-            } else if (settings.lyricPush.protocol != LyricPushProtocol.NONE && SystemClock.elapsedRealtime() - lastPushClock >= 1_200L) {
+            } else if (settings.lyricPush.needsLyrics && SystemClock.elapsedRealtime() - lastPushClock >= (if (settings.lyricPush.xiaomiIsland && player.playing) 700L else 1_200L)) {
                 // Also retry a temporarily unavailable document/receiver and refresh clock
                 // after pause/resume, source changes, or a new local offset.
                 publish()
             }
             // Single authoritative progress tick: keep the UI responsive while visible,
             // then reduce work when only the background media session is active.
-            handler.postDelayed(this, if (MusicRuntime.isForeground) 350L else if (player.playing || player.buffering) 1_200L else 3_000L)
+            handler.postDelayed(this, if (MusicRuntime.isForeground) 350L else if (settings.lyricPush.xiaomiIsland && player.playing) 700L else if (player.playing || player.buffering) 1_200L else 3_000L)
         }
     }
 
@@ -122,7 +123,7 @@ class MediaPlaybackService : Service() {
 
     private fun requestBluetoothLyrics(track: MusicTrack?) {
         val settings = MusicRuntime.user(applicationContext).settings
-        if (track == null || (!settings.bluetoothFullLyrics && settings.lyricPush.protocol == LyricPushProtocol.NONE)) {
+        if (track == null || (!settings.bluetoothFullLyrics && !settings.lyricPush.needsLyrics)) {
             lyricJob?.cancel()
             requestedLyricTrack = ""
             if (serviceLyrics.isNotEmpty()) replaceServiceLyrics(emptyList())
@@ -160,6 +161,7 @@ class MediaPlaybackService : Service() {
         super.onCreate()
         player = MusicRuntime.player(this)
         externalLyrics = ExternalLyricPublisher(applicationContext)
+        xiaomiIsland = XiaomiIslandPublisher(applicationContext)
         notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         notificationManager.createNotificationChannel(NotificationChannel(
             CHANNEL, "音乐播放", NotificationManager.IMPORTANCE_LOW).apply {
@@ -173,12 +175,10 @@ class MediaPlaybackService : Service() {
                 override fun onPause() { player.pause() }
                 override fun onSkipToNext() { player.skip(1) }
                 override fun onSkipToPrevious() { player.skip(-1) }
-                override fun onSeekTo(pos: Long) { player.seekTo(pos.toInt()) }
+                override fun onSeekTo(pos: Long) { player.seekTo(Build65Policy.safeSeekPosition(pos)) }
                 override fun onStop() { player.pause(); stopSelf() }
             }, handler)
-            setSessionActivity(PendingIntent.getActivity(this@MediaPlaybackService, 0,
-                Intent(this@MediaPlaybackService, MainActivity::class.java),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            setSessionActivity(openMainActivity(this@MediaPlaybackService))
             isActive = true
         }
         active = this
@@ -215,6 +215,10 @@ class MediaPlaybackService : Service() {
     }
 
     fun publish() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post { if (active === this@MediaPlaybackService) publish() }
+            return
+        }
         if (!::session.isInitialized) return
         val track = player.track
         val state = when {
@@ -262,7 +266,7 @@ class MediaPlaybackService : Service() {
         val user = MusicRuntime.user(applicationContext)
         val push = user.settings.lyricPush
         val offset = track?.let { user.lyricOffset(it, player.queueOriginTrack) } ?: 0
-        val docKey = if (track == null || push.protocol == LyricPushProtocol.NONE || serviceLyrics.isEmpty()) ""
+        val docKey = if (track == null || !push.needsLyrics || serviceLyrics.isEmpty()) ""
             else listOf(requestedLyricTrack, player.duration, player.buffering, offset,
                 user.lyricOffsetGeneration, push, serviceLyricRevision).joinToString(":")
         if (docKey != pushDocumentKey) {
@@ -282,8 +286,8 @@ class MediaPlaybackService : Service() {
                         LyricPushDocument.build(track, duration, lines, offset, push,
                             "${track.libraryKey}:${docKey.hashCode()}", generation)
                     }.getOrNull()
-                    val info = if (push.protocol == LyricPushProtocol.LYRIC_INFO && doc != null)
-                        runCatching { LyricPushDocument.info(doc, push.colorOs).takeIf { it.length <= 90_000 }.orEmpty() }.getOrDefault("")
+                    val info = if ((push.protocol == LyricPushProtocol.LYRIC_INFO || push.colorOsLockscreen) && doc != null)
+                        runCatching { LyricPushDocument.info(doc, colorOsEnabled(push)).takeIf { it.length <= 90_000 }.orEmpty() }.getOrDefault("")
                         else ""
                     val lrc = if (info.isNotBlank() && doc != null)
                         LyricPushDocument.lrc(doc).takeIf { it.length <= 50_000 }.orEmpty() else ""
@@ -298,6 +302,7 @@ class MediaPlaybackService : Service() {
         }
         lastPushClock = SystemClock.elapsedRealtime()
         externalLyrics.update(push, pushDocument, playbackState)
+        xiaomiIsland.update(push, track, pushDocument, playbackState, art)
         val colorOs = colorOsEnabled(push)
         val hasLyrics = pushInfo.isNotBlank() && pushLrc.isNotBlank()
         val publishedInfo = if (colorOs && !hasLyrics) negativeLyricInfo(track) else pushInfo
@@ -385,9 +390,7 @@ class MediaPlaybackService : Service() {
 
     private fun buildNotification(): Notification {
         val current = player.track
-        val content = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val content = openMainActivity(this)
         val style = Notification.MediaStyle().setMediaSession(session.sessionToken)
             .setShowActionsInCompactView(0, 1, 2)
         return Notification.Builder(this, CHANNEL)
@@ -422,6 +425,7 @@ class MediaPlaybackService : Service() {
         active = null
         scope.cancel()
         if (::externalLyrics.isInitialized) externalLyrics.close()
+        if (::xiaomiIsland.isInitialized) xiaomiIsland.clear()
         session.setExtras(Bundle())
         session.isActive = false
         session.release()

@@ -12,7 +12,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
-internal val LocalPredictiveBack = compositionLocalOf { true }
+internal val LocalPredictiveBack = compositionLocalOf { false }
 internal val LocalTransparentBackgroundControls = compositionLocalOf { false }
 
 /** API 33 only delivers completion; API 34+ delivers the platform's actual gesture stream.

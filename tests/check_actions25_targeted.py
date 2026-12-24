@@ -24,11 +24,11 @@ checks = {
         ["ImmersiveSeekControls(", "ImmersiveTransport(", "返回沉浸式封面", "queueDialog", "foreground = lyricInk"]),
     "single download confirmation host": direct == ["DownloadConfirmations.kt"] and "DownloadConfirmations.Host(user)" in main and "DownloadConfirmations.cancel()" in main,
     "confirmation consumes request before enqueue": "pending === request" in confirm and "cancel()\n                        if (request.accountRevision" in confirm and "request.execute(context)" in confirm,
-    "single batch and retry confirmation": "DownloadConfirmations.song" in ui and "DownloadConfirmations.song" in read("PlayerDownloadAction.kt") and ui.count("DownloadConfirmations.batch(") == 2 and "DownloadConfirmations.retry(" in ui,
+    "single batch and retry confirmation": "DownloadConfirmations.song" in read("LibraryQuickActions.kt") and "DownloadConfirmations.song" in read("PlayerDownloadAction.kt") and ui.count("DownloadConfirmations.batch(") == 2 and "DownloadConfirmations.retry(" in ui,
     "durable COUI guard before enabling": "GlassStartupGuard.arm(couiGuardStore(context))" in main and "recoverCouiSession(applicationContext)" in main and ".remove(GlassStartupGuard.PENDING).commit()" in guard,
     "five-second foreground retry / circuit breaker": "while (eligible())" in main and "delay(CouiRecoveryPolicy.RETRY_DELAY_MS)" in main and "couiRetryBlocked" in main and "resetCouiRecoveryBudget" in model,
     "preference not overridden in compatibility mode": "checked = s.couiBlurEnabled," in ui and "手动重试 COUI 模糊效果" in ui,
-    "same immutable recent/favorite snapshots for keys and rows": all(x in ui for x in ["val recentSnapshot = user.recent.toList()", 'val recentTimes = user.playlistAddedTimes("mine:recent", recentSnapshot)', "val recentItems = sortPlaylist(recentSnapshot, recentSort, playCounts, recentTimes)", "items(recentItems,", "items(favoriteItems,"]) and re.search(r"val\s+favoriteSnapshot\s*=\s*user\.favorites\.toList\(\)", ui) is not None
+    "same immutable recent/favorite snapshots for keys and rows": all(x in ui for x in ["val recentSnapshot = user.recent.toList()", 'val recentTimes = user.playlistAddedTimes("mine:recent", recentSnapshot)', "val recentItems = sortPlaylist(recentSnapshot, recentSort, playCounts, recentTimes)", "items(recentItems.distinctBy", "items(favoriteItems.distinctBy"]) and re.search(r"val\s+favoriteSnapshot\s*=\s*user\.favorites\.toList\(\)", ui) is not None
         and re.search(r"val\s+favoriteItems\s*=\s*sortPlaylist\(\s*sortPlaylist\(\s*favoriteSnapshot\s*,", ui) is not None
         and "items(user.recent," not in ui and "items(user.favorites," not in ui,
     "atomic recent publication": "Snapshot.withMutableSnapshot {\n            recent.clear()" in model,

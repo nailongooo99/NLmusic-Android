@@ -38,8 +38,12 @@ data class LyricPushPreferences(
     val colorOs: Boolean = true,
     val translation: Boolean = true,
     val romanization: Boolean = false,
-    val preferTranslation: Boolean = false
-)
+    val preferTranslation: Boolean = false,
+    val xiaomiIsland: Boolean = false,
+    val colorOsLockscreen: Boolean = false
+) {
+    val needsLyrics: Boolean get() = protocol != LyricPushProtocol.NONE || xiaomiIsland || colorOsLockscreen
+}
 
 internal data class PushWord(val text: String, val begin: Long, val end: Long)
 internal data class PushLine(val text: String, val begin: Long, val end: Long,

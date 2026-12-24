@@ -17,6 +17,8 @@ internal object BackupPersonalization {
         "lyricPush.translation" to "Boolean",
         "lyricPush.romanization" to "Boolean",
         "lyricPush.preferTranslation" to "Boolean",
+        "lyricPush.xiaomiIsland" to "Boolean",
+        "lyricPush.colorOsLockscreen" to "Boolean",
         "columns" to "Int",
         "couiBlurEnabled" to "Boolean",
         "customAccent" to "String",

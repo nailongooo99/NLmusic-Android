@@ -1,5 +1,8 @@
 package com.apple.android.music
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.snapshotFlow
@@ -34,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -47,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.github.mytv.music.ui.player.stage.paintsLatent
@@ -172,8 +177,19 @@ internal fun BrushScreen(
             finally { collectionsLoading = false }
         }
     }
-    val tracks = feed.items
-    androidx.compose.runtime.key(sourceKey, tracks.firstOrNull()?.libraryKey) {
+    var verticalMode by remember(feedKey) { mutableStateOf(false) }
+    var waveOrigin by remember { mutableStateOf<Offset?>(null) }
+    var hostOrigin by remember { mutableStateOf(Offset.Zero) }
+    val transitionAllowed = android.animation.ValueAnimator.areAnimatorsEnabled() && !MusicRuntime.startupCompatibilityFallback
+    val waveProgress = animateFloatAsState(if (verticalMode) 1f else 0f,
+        animationSpec = tween(if (!transitionAllowed) 0 else if (verticalMode) 2400 else 900,
+            easing = CubicBezierEasing(.22f, .8f, .36f, 1f)),
+        label = "brush radial refraction")
+    val listVisible by remember { derivedStateOf { waveProgress.value < .999f } }
+    val playerVisible by remember { derivedStateOf { waveProgress.value > 0f } }
+    val waveComplete by remember { derivedStateOf { waveProgress.value >= .999f } }
+    val tracks = remember(feed.items) { feed.items.distinctBy { it.libraryKey } }
+    androidx.compose.runtime.key(sourceKey) {
         val restoredIndex = tracks.indexOfFirst { player.queueOriginTrack?.sameSong(it) == true }
             .takeIf { it >= 0 } ?: tracks.indexOfFirst {
                 it.libraryKey == user.brushFeedMemory.selected(feedKey)
@@ -181,15 +197,36 @@ internal fun BrushScreen(
         val latestTracks by rememberUpdatedState(tracks)
         val pager = rememberPagerState(initialPage = restoredIndex, pageCount = { latestTracks.size.coerceAtLeast(1) })
         val reportPagerMotion by rememberUpdatedState(onPagerMoving)
-        LaunchedEffect(pager, pageActive, foreground) {
-            if (!pageActive || !foreground) return@LaunchedEffect
+        LaunchedEffect(pager, pageActive, foreground, verticalMode) {
+            if (!pageActive || !foreground || !verticalMode) return@LaunchedEffect
             try {
                 snapshotFlow { pager.isScrollInProgress }.collect { reportPagerMotion(it) }
             } finally { reportPagerMotion(false) }
         }
         var expandedBrushLyrics by remember { mutableStateOf(false) }
-        NLBackHandler(enabled = expandedBrushLyrics && pageActive && foreground) {
-            expandedBrushLyrics = false
+        NLBackHandler(enabled = verticalMode && pageActive && foreground) {
+            if (expandedBrushLyrics) expandedBrushLyrics = false else verticalMode = false
+        }
+        val brushOrderOwner = remember { Any() }
+        DisposableEffect(verticalMode, pageActive, foreground) {
+            if (verticalMode && pageActive && foreground) player.enterBrushOrder(brushOrderOwner)
+            onDispose { player.leaveBrushOrder(brushOrderOwner) }
+        }
+        // Only explicit entry enables auto-play on settled vertical swipes.
+        LaunchedEffect(pager, verticalMode, pageActive, foreground) {
+            if (!verticalMode || !pageActive || !foreground) return@LaunchedEffect
+            snapshotFlow {
+                Triple(pager.settledPage, pager.isScrollInProgress || pager.layoutInfo.visiblePagesInfo.isEmpty(),
+                    latestTracks.getOrNull(pager.settledPage)?.libraryKey)
+            }.collect { (index, moving) ->
+                    if (!moving) latestTracks.getOrNull(index)?.let { track ->
+                        user.brushFeedMemory.select(feedKey, track)
+                        if (player.queueOriginTrack?.sameSong(track) != true) {
+                            player.setQueue(latestTracks)
+                            player.requestTrack(track)
+                        }
+                    }
+                }
         }
         val stageMode = remember(brushAnimation) {
             com.github.mytv.music.ui.player.stage.LyricVisualizers.byId(brushAnimation.upstreamId)
@@ -197,13 +234,106 @@ internal fun BrushScreen(
         var stageBounds by remember { mutableStateOf<Rect?>(null) }
         val settledSong = tracks.getOrNull(pager.settledPage)
         var lyricRail by remember(settledSong?.libraryKey, expandedBrushLyrics) { mutableStateOf<Rect?>(null) }
-        val fullStage = expandedBrushLyrics && brushAnimation != LyricAnimation.CLASSIC && pageActive && foreground &&
+        val fullStage = verticalMode && expandedBrushLyrics && brushAnimation != LyricAnimation.CLASSIC && pageActive && foreground &&
             LocalNLFold.current?.separating != true && !pager.isScrollInProgress &&
             settledSong != null && player.queueOriginTrack?.sameSong(settledSong) == true &&
             (lyricRail?.width ?: 0f) > 0f && (lyricRail?.height ?: 0f) >=
                 with(androidx.compose.ui.platform.LocalDensity.current) { stageMode.minTextHeight.toPx() } && stageBounds != null
         val ownBackdrop = fullStage && (stageMode.paintsLatent || !stageMode.hostBackground)
         val pagerScope = rememberCoroutineScope()
+        val active = pageActive && foreground
+        val nearEnd = tracks.isNotEmpty() && if (verticalMode)
+            pager.settledPage >= (tracks.lastIndex - 2).coerceAtLeast(0)
+        else (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= (tracks.lastIndex - 2).coerceAtLeast(0)
+        LaunchedEffect(nearEnd, tracks.size, moreRetry, active, sourceKey, verticalMode) {
+            if (!active || !nearEnd || !feed.hasMore || loadingMoreFeed) return@LaunchedEffect
+            if (qishuiFeedSession == null && chosen == null) return@LaunchedEffect
+            loadingMoreFeed = true
+            CrashReportStore.phase("brush.feed.page")
+            try {
+                val previous = feed.items
+                val added = if (qishuiFeedSession != null && cookie != null) withContext(Dispatchers.IO) {
+                    QishuiProvider.continueFeed(cookie, qishuiFeedSession,
+                        previous.map { it.id }.toSet(), target = 12, maxRequests = 3)
+                } else chosen?.let { MusicApi.tracks(it, page = feed.page + 1, priority = true) }
+                    ?: return@LaunchedEffect
+                if (qishuiFeedSession != null && MusicAccountVault.qishuiSession() != cookie) return@LaunchedEffect
+                if (added.failed || !added.isLive) {
+                    feed = feed.copy(note = added.note.ifBlank { "推荐分页暂时失败，请重试" })
+                    return@LaunchedEffect
+                }
+                val combined = (previous + added.items).distinctBy { it.libraryKey }
+                val selected = player.queueOriginTrack?.libraryKey ?: latestTracks.getOrNull(pager.settledPage)?.libraryKey
+                val currentIndex = combined.indexOfFirst { it.libraryKey == selected }
+                val drop = if (verticalMode && qishuiFeedSession != null && !pager.isScrollInProgress && pager.settledPage == pager.currentPage)
+                    BrushFeedWindow.dropCount(combined.size, currentIndex) else 0
+                val all = combined.drop(drop)
+                feed = feed.copy(items = all, page = if (qishuiFeedSession != null) feed.page else added.page,
+                    hasMore = added.hasMore && combined.size > previous.size,
+                    note = added.note.ifBlank { feed.note })
+                if (drop > 0 && all.isNotEmpty()) pager.requestScrollToPage((currentIndex - drop).coerceIn(0, all.lastIndex))
+                user.brushFeedMemory.save(feedKey, feed, qishuiFeedSession)
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { feed = feed.copy(note = "推荐分页暂时失败，请重试", hasMore = true) }
+            finally { loadingMoreFeed = false }
+        }
+        Box(Modifier.fillMaxSize().onGloballyPositioned { hostOrigin = it.boundsInRoot().topLeft }) {
+            if (listVisible) {
+                Column(Modifier.fillMaxSize().padding(padding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        AppButton(onClick = { modeDialog = true }, modifier = Modifier.weight(1f), sampleBackdrop = false) {
+                            AppIcon("list.bullet", null, size = 18.dp); Spacer(Modifier.width(6.dp)); Text("刷歌来源")
+                        }
+                        AppIconButton(onClick = { refresh++ }, sampleBackdrop = false) { AppIcon("arrow.clockwise", "刷新推荐") }
+                    }
+                    if (tracks.isEmpty()) {
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                if (loading) LoadingNote("正在获取推荐…") else {
+                                    InfoNote(feed.note.ifBlank { "暂无歌曲" })
+                                    AppButton(onClick = { refresh++ }) { Text("重试") }
+                                    if (source == BrushSource.QISHUI.key) AppButton(onClick = onOpenAccountSettings) { Text("账号设置") }
+                                }
+                            }
+                        }
+                    } else {
+                        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = state,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(tracks, key = { it.libraryKey }) { song ->
+                                SongRow(song, user, { selected ->
+                                    user.brushFeedMemory.select(feedKey, selected)
+                                    player.setQueue(latestTracks)
+                                    onSong(selected)
+                                    latestTracks.indexOfFirst { it.libraryKey == selected.libraryKey }.takeIf { it >= 0 }
+                                        ?.let { pager.requestScrollToPage(it) }
+                                }, player = player)
+                            }
+                            if (feed.hasMore || feed.note.isNotBlank()) item {
+                                if (loadingMoreFeed) LoadingNote("正在获取更多推荐…")
+                                else if (feed.hasMore) AppButton(onClick = { moreRetry++ }) { Text("加载更多") }
+                                if (feed.note.isNotBlank()) InfoNote(feed.note)
+                            }
+                        }
+                    }
+                    AppButton(onClick = {
+                        if (!verticalMode && latestTracks.isNotEmpty()) {
+                            val current = player.queueOriginTrack
+                            val selected = latestTracks.indexOfFirst { current?.sameSong(it) == true }
+                                .takeIf { it >= 0 } ?: pager.settledPage.coerceIn(0, latestTracks.lastIndex)
+                            // requestScrollToPage is non-suspending even before the pager's first layout.
+                            pager.requestScrollToPage(selected)
+                            verticalMode = true
+                        }
+                    }, enabled = tracks.isNotEmpty() && !verticalMode, sampleBackdrop = false,
+                        modifier = Modifier.fillMaxWidth().onGloballyPositioned { waveOrigin = it.boundsInRoot().center }) {
+                        AppIcon("play.fill", null, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("刷歌")
+                    }
+                }
+            }
+            if (verticalMode || playerVisible) Box(Modifier.fillMaxSize().then(
+                brushWaveModifier({ waveProgress.value }, { waveOrigin?.minus(hostOrigin) },
+                    transitionAllowed && !MusicRuntime.glassCompatibilityFallback && !MusicRuntime.couiCompatibilityFallback, LocalGlassColors.current.accent)
+            )) {
         Box(Modifier.fillMaxSize().onGloballyPositioned {
             val bounds = it.boundsInRoot()
             if (stageBounds != bounds) stageBounds = bounds
@@ -229,7 +359,7 @@ internal fun BrushScreen(
             Column(Modifier.fillMaxSize().padding(padding), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.fillMaxWidth().then(if (ownBackdrop) Modifier.background(Color(palette.bottom)) else Modifier),
                     verticalAlignment = Alignment.CenterVertically) {
-                    ImmersiveAction("list.bullet", "刷歌模式选择", chromeInk, 22.dp, onClick = { modeDialog = true })
+                    ImmersiveAction("chevron.left", "返回歌曲列表", chromeInk, 22.dp, onClick = { expandedBrushLyrics = false; verticalMode = false })
                     Text("刷歌", color = chromeInk, style = AppTypography.headline)
                     Spacer(Modifier.weight(1f))
                     ImmersiveAction("gearshape", "刷歌歌词动画设置", chromeInk, 22.dp, onClick = { animationDialog = true })
@@ -237,52 +367,12 @@ internal fun BrushScreen(
                 }
                 if (tracks.isNotEmpty()) {
                     run {
-                        val active by rememberUpdatedState(pageActive && foreground)
-                        val currentTracks by rememberUpdatedState(tracks)
-                        LaunchedEffect(pager, active) {
-                            if (!active) return@LaunchedEffect
-                            snapshotFlow { pager.settledPage }.collect { index ->
-                                currentTracks.getOrNull(index)?.let { user.brushFeedMemory.select(feedKey, it) }
-                            }
-                        }
-                        val nearEnd = pager.settledPage >= (tracks.lastIndex - 2).coerceAtLeast(0)
-                        LaunchedEffect(nearEnd, tracks.size, moreRetry, active, sourceKey) {
-                            if (!active || !nearEnd || !feed.hasMore || loadingMoreFeed) return@LaunchedEffect
-                            if (qishuiFeedSession == null && chosen == null) return@LaunchedEffect
-                            loadingMoreFeed = true
-                            CrashReportStore.phase("brush.feed.page")
-                            try {
-                                val previous = feed.items
-                                val added = if (qishuiFeedSession != null && cookie != null) withContext(Dispatchers.IO) {
-                                    QishuiProvider.continueFeed(cookie, qishuiFeedSession,
-                                        previous.map { it.id }.toSet(), target = 12, maxRequests = 3)
-                                } else chosen?.let { MusicApi.tracks(it, page = feed.page + 1, priority = true) }
-                                    ?: return@LaunchedEffect
-                                if (qishuiFeedSession != null && MusicAccountVault.qishuiSession() != cookie) return@LaunchedEffect
-                                if (added.failed || !added.isLive) {
-                                    feed = feed.copy(note = added.note.ifBlank { "推荐分页暂时失败，请重试" })
-                                    return@LaunchedEffect
-                                }
-                                val combined = (previous + added.items).distinctBy { it.libraryKey }
-                                val selected = player.queueOriginTrack?.libraryKey ?: latestTracks.getOrNull(pager.settledPage)?.libraryKey
-                                val currentIndex = combined.indexOfFirst { it.libraryKey == selected }
-                                val drop = if (qishuiFeedSession != null && !pager.isScrollInProgress)
-                                    BrushFeedWindow.dropCount(combined.size, currentIndex) else 0
-                                val all = combined.drop(drop)
-                                feed = feed.copy(items = all, page = if (qishuiFeedSession != null) feed.page else added.page,
-                                    hasMore = added.hasMore && combined.size > previous.size,
-                                    note = added.note.ifBlank { feed.note })
-                                user.brushFeedMemory.save(feedKey, feed, qishuiFeedSession)
-                            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                            catch (_: Exception) { feed = feed.copy(note = "推荐分页暂时失败，请重试", hasMore = true) }
-                            finally { loadingMoreFeed = false }
-                        }
                         VerticalPager(state = pager, modifier = Modifier.fillMaxWidth().weight(1f),
-                            beyondViewportPageCount = 1,
+                            beyondViewportPageCount = 1, userScrollEnabled = verticalMode && waveComplete,
                             key = { index -> latestTracks.getOrNull(index)?.libraryKey ?: "unavailable:$index" }) { index ->
                             val track = latestTracks.getOrNull(index) ?: return@VerticalPager
                             val displayTrack = user.withLibraryCover(track)
-                            val pageSettled = index == pager.settledPage && pageActive && foreground && !pager.isScrollInProgress
+                            val pageSettled = verticalMode && index == pager.settledPage && pageActive && foreground && !pager.isScrollInProgress
                             BrushHero(displayTrack, player, user,
                                 showLyrics = pageSettled, expandedLyrics = expandedBrushLyrics,
                                 onToggleLyrics = { expandedBrushLyrics = !expandedBrushLyrics },
@@ -341,6 +431,8 @@ internal fun BrushScreen(
                 }
             }
         }
+            }
+        }
     }
     if (animationDialog) AppAlertDialog(onDismissRequest = { animationDialog = false }, title = "刷歌歌词动画",
         fixedHeader = true, headerContent = { AppDoneDialogHeader("刷歌歌词动画") { animationDialog = false } }) {
@@ -384,7 +476,7 @@ internal fun BrushScreen(
                 else if (source == BrushSource.PLATFORM.key) availableCollections.items else emptyList()
             if (source == BrushSource.SAVED.key || source == BrushSource.PLATFORM.key) {
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 180.dp)) {
-                    items(collections, key = { "${it.platform.key}:${it.kind}:${it.id}" }) { item ->
+                    items(collections.distinctBy { "${it.platform.key}:${it.kind}:${it.id}" }, key = { "${it.platform.key}:${it.kind}:${it.id}" }) { item ->
                         AppListRow(item.name, detail = if (chosen == item) "已选择" else item.platform.title,
                             showTopSeparator = false, onClick = { chooseCollection(item); modeDialog = false })
                     }
@@ -715,7 +807,7 @@ internal fun ArtistScreen(
         }
         if (artistTab == "albums") {
             item { SectionHeader("已收录专辑") }
-            items(displayedAlbums, key = { "album:${it.platform.key}:${it.id}" }) { album ->
+            items(displayedAlbums.distinctBy { "${it.platform.key}:${it.id}" }, key = { "album:${it.platform.key}:${it.id}" }) { album ->
                 AppGroupedList {
                     AppListRow(album.name, subtitle = album.artist, showTopSeparator = false,
                         leading = { Artwork(album.cover, album.platform, album.name, Modifier.size(44.dp)) }, onClick = { onAlbum(album) })
@@ -727,8 +819,8 @@ internal fun ArtistScreen(
         }
         if (artistTab == "songs") {
         item { SectionHeader("歌曲") }
-        items(songs, key = { it.libraryKey }) { song ->
-            BrushSongRow(song, songs.indexOf(song) + 1, onClick = { player.setQueue(songs); onSong(song) })
+        items(songs.distinctBy { it.libraryKey }, key = { it.libraryKey }) { song ->
+            SongRow(song, user, { player.setQueue(songs); onSong(it) }, player = player)
         }
         if (loading) item { LoadingNote("正在读取歌曲…") }
         if (failed || profileFailed || albumsFailed) item { AppButton(onClick = { retry++ }, enabled = !loading && !saving) { Text("重试读取资料") } }
@@ -783,8 +875,8 @@ internal fun AlbumScreen(ref: AlbumReference, user: UserData, state: LazyListSta
         if (loading) item { LoadingNote("正在读取专辑详情…") }
         if (!loading && result == null) item { AppButton(onClick = { retry++ }) { Text("重试") } }
         item { SectionHeader("专辑曲目") }
-        items(songs, key = { it.libraryKey }) { song ->
-            BrushSongRow(song, songs.indexOf(song) + 1) { player.setQueue(songs); onSong(song) }
+        items(songs.distinctBy { it.libraryKey }, key = { it.libraryKey }) { song ->
+            SongRow(song, user, { player.setQueue(songs); onSong(it) }, player = player)
         }
     }
 }

@@ -107,7 +107,7 @@ internal fun MyDownloadsScreen(user: UserData, player: AudioPlayer, state: LazyL
         else if (current.isEmpty()) item { InfoNote(if (listenSave) "暂无自动保存的歌曲" else "暂无可读取的已下载音乐，请检查下载目录权限。") }
         else {
             item { SectionHeader("已下载歌曲", "${current.size} 首") }
-            items(current, key = { it.libraryKey }) { song ->
+            items(current.distinctBy(::copyKey), key = { "copy:${it.libraryKey}:${it.playableUri}" }) { song ->
                 if (batchMode && !listenSave) {
                     val key = copyKey(song)
                     val checked = key in selectedVisible

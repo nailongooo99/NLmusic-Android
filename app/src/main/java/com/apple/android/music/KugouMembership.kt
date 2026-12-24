@@ -32,25 +32,20 @@ internal object KugouMembership {
             val row = entries?.optJSONObject(i) ?: return@mapNotNull null
             val product = row.optString("product_type", row.optString("productType"))
             val business = row.optString("busi_type", row.optString("busiType"))
-            val name = when {
-                business == "concept" -> "概念版 VIP"
-                product == "svip" -> "豪华 VIP"
-                product == "tvip" -> "畅听 VIP"
-                else -> "业务线 VIP"
-            }
+            val name = Build65Policy.kugouRightLabel(product, business)
             val end = expiry(row.optString("vip_end_time", row.optString("vipEndTime")))
-            Right(name, (row.flag("is_vip") || row.flag("isVip")) && (end == null || end > now), end)
+            Right(name, Build65Policy.activeRight(row.flag("is_vip") || row.flag("isVip"), end, now), end)
         }.groupBy { it.label }.values.map { list ->
             val active = list.filter { it.active }
             (active.ifEmpty { list }).maxByOrNull { it.expiryMs ?: Long.MIN_VALUE }!!
         }
-        val primary = listOf("豪华 VIP", "概念版 VIP", "畅听 VIP", "业务线 VIP")
+        val primary = listOf("概念版 VIP", "畅听 VIP", "业务线 VIP")
             .firstNotNullOfOrNull { name -> rights.firstOrNull { it.label == name && it.active } }
         if (primary != null) return Result(primary.label, primary.expiryMs, rights,
-            if (primary.label == "豪华 VIP") 6 else 1)
+            if (primary.label == "概念版 VIP") 6 else 1)
         val fallback = expiry(d.optString("vip_end_time", d.optString("m_end_time")))
         val known = d.has("is_vip") || d.has("m_is_vip") || d.has("isVip") || entries != null
-        val active = (d.flag("is_vip") || d.flag("m_is_vip") || d.flag("isVip")) &&
+        val active = entries == null && (d.flag("is_vip") || d.flag("m_is_vip") || d.flag("isVip")) &&
             (fallback == null || fallback > now)
         return Result(if (active) "酷狗 VIP" else if (known) "暂未开通 VIP" else "会员状态待核验",
             fallback.takeIf { active }, rights, if (active) 1 else if (known) 0 else -1)

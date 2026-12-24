@@ -267,7 +267,7 @@ internal object MusicCatalogAdapters {
         if (refs.length() == 0 && singerId.all(Char::isDigit) && singerId.isNotBlank() && author.isNotBlank() && !Regex("[、,，/＆&;；|]").containsMatchIn(author))
             refs.put(JSONObject().put("id", singerId).put("name", author))
         extra.put("artistRefs", refs)
-        extra.put("albumAudioId", item.text("album_audio_id", "albumAudioId"))
+        extra.put("albumAudioId", item.text("album_audio_id", "albumAudioId", "mixsongid", "MixSongID").ifBlank { audio.text("album_audio_id", "albumAudioId", "mixsongid") })
         extra.put("mvHash", item.text("mvhash", "MVHash", "mv_hash").ifBlank { audio.text("mvhash", "mv_hash") })
         quality(extra, "128k", item.optLong("filesize", item.optLong("FileSize",
             audio.optLong("filesize", 1L))), hash)

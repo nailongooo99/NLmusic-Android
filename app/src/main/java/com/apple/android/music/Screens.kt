@@ -51,6 +51,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyListScope
@@ -466,22 +467,14 @@ internal fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> U
         if (onMoveFavorite != null) AppIconButton(onClick = onMoveFavorite, size = 44.dp, sampleBackdrop = false) {
             AppIcon(if (user.isFavorite(song)) "heart.fill" else "heart", if (user.isFavorite(song)) "已收藏 ${song.title}" else "收藏 ${song.title}", tint = if (user.isFavorite(song)) Color(0xFFEA394B) else colors.secondaryContent, size = 21.dp)
         }
-        if (allowDownload && !rowState.downloaded && SongDownloads.canDownload(song)) {
-            // Progress updates must not recompose every visible song row.
-            val downloading by remember(song.platform, song.id) {
-                derivedStateOf { SongDownloads.task(song)?.active == true }
-            }
-            AppIconButton(onClick = { DownloadConfirmations.song(song, user.downloadSettings) },
-                enabled = !downloading, size = 44.dp, sampleBackdrop = false) {
-                AppIcon(SfSymbol.Download, if (downloading) "下载中 ${song.title}" else "下载 ${song.title}",
-                    tint = colors.secondaryContent, size = 21.dp)
-            }
-        }
         if (onRemove != null) {
             AppIconButton(onClick = onRemove, size = 44.dp) {
                 AppIcon("trash", "删除 ${song.title}", tint = colors.secondaryContent, size = 19.dp)
             }
-        } else if (favorite) FavoriteButton(song, user)
+        }
+        AppIconButton(onClick = { quickMenu = true }, size = 44.dp, sampleBackdrop = false) {
+            AppIcon("ellipsis", "更多 ${song.title}", modifier = Modifier.rotate(90f), tint = colors.secondaryContent, size = 22.dp)
+        }
     }
     if (quickMenu) SongQuickActions(song, user, { onSong(song) }, allowDownload) { quickMenu = false }
 }
@@ -1424,7 +1417,7 @@ internal fun CollectionScreen(
                 LandscapeCoverFlow(visibleSongs, { "${it.platform.key}:${it.id}" }, { it.title }, { it.artist },
                     { item, modifier -> Artwork(item.cover, item.platform, item.title, modifier, track = item) }, playVisible)
             }
-            if (!landscape || editMode || batchMode || showAlphabetRail) items(visibleSongs, key = { "${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
+            if (!landscape || editMode || batchMode || showAlphabetRail) items(visibleSongs.distinctBy { it.libraryKey }, key = { it.libraryKey }, contentType = { "song" }) { song ->
                 if (batchMode) {
                     val key = songKey(song)
                     BatchDownloadRow(song, key in batchKeys) {
@@ -1504,7 +1497,7 @@ internal fun CollectionScreen(
 private fun <T> LandscapeCoverFlow(items: List<T>, itemKey: (T) -> String,
                                   title: (T) -> String, subtitle: (T) -> String,
                                   artwork: @Composable (T, Modifier) -> Unit, onOpen: (T) -> Unit) {
-    val snapshot = items.toList()
+    val snapshot = items.distinctBy(itemKey)
     if (snapshot.isEmpty()) return
     val latestItems by rememberUpdatedState(snapshot)
     val pager = rememberPagerState(pageCount = { latestItems.size })
@@ -1515,7 +1508,8 @@ private fun <T> LandscapeCoverFlow(items: List<T>, itemKey: (T) -> String,
         snapshotFlow { pager.currentPage }.drop(1).collect { feedback() }
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val side = minOf((height * .36f).coerceIn(88.dp, 220.dp), maxWidth * .55f)
+        if (maxWidth < 2.dp || !maxWidth.value.isFinite()) return@BoxWithConstraints
+        val side = minOf((height * .36f).coerceIn(88.dp, 220.dp), maxWidth * .55f).coerceAtLeast(1.dp)
         val reflection = side * .42f
         HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth().height(side + reflection + 56.dp),
             pageSize = PageSize.Fixed(side), pageSpacing = -side * .24f,
@@ -1684,7 +1678,7 @@ internal fun MineScreen(
             if (user.importedPlaylists.isEmpty() && user.localPlaylists.isEmpty()) item(key = "imported-empty") {
                 InfoNote("收藏歌单或排行榜后，会显示在这里")
             }
-            items(localItems, key = { "import:${it.platform.key}:${it.id}:${it.kind}" }) { list ->
+            items(localItems.distinctBy { "${it.platform.key}:${it.kind}:${it.id}" }, key = { "import:${it.platform.key}:${it.id}:${it.kind}" }) { list ->
                 AppListRow(list.name, subtitle = list.subtitle,
                     modifier = appStandaloneRowBackground().combinedClickable(
                         interactionSource = null, indication = null,
@@ -1742,7 +1736,7 @@ internal fun MineScreen(
                 InfoNote(if (selectedRemote.first == "all") "暂无账号歌单，请登录并启用音乐平台账号后同步"
                     else "$remoteLabel 暂无账号歌单，请检查账号登录状态及同步结果")
             }
-            items(filteredRemote, key = { "remote:${it.platform.key}:${it.id}:${it.kind}" }) { list ->
+            items(filteredRemote.distinctBy { "${it.platform.key}:${it.kind}:${it.id}" }, key = { "remote:${it.platform.key}:${it.id}:${it.kind}" }) { list ->
                 CollectionQuickRow(list.copy(subtitle = list.subtitle.trim().let { caption ->
                     if (caption.split('·').any { it.trim() == list.platform.title }) caption
                     else listOf(caption, list.platform.title).filter { it.isNotBlank() }.joinToString(" · ")
@@ -1781,7 +1775,7 @@ internal fun MineScreen(
                     }
                 }
             }
-            items(favoriteItems, key = { "fav:${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
+            items(favoriteItems.distinctBy { it.libraryKey }, key = { "fav:${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
                 if (favoriteBatch) {
                     val key = SongDownloads.key(song)
                     BatchDownloadRow(song, key in favoriteKeys) {
@@ -1797,7 +1791,7 @@ internal fun MineScreen(
                 user.savePlaylistSort("mine:recent", recentSort)
             } }
             if (recentItems.isEmpty()) item(key = "recent-empty") { InfoNote("暂无试听记录") }
-            items(recentItems, key = { "recent:${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
+            items(recentItems.distinctBy { it.libraryKey }, key = { "recent:${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
                 SongRow(song, user, { player.setQueue(recentItems); onSong(it) }, favorite = false, onRemove = { user.removeRecent(song) },
                     onMoveFavorite = { user.moveRecentToFavorites(song) }, shortSource = true, sortDetail = playlistSortDetail(song, recentSort, PlaylistSort.DEFAULT, playCounts, recentTimes))
             }
@@ -1997,7 +1991,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
         item { AppPreferenceGroupTitle("交互与布局") }
         item {
             AppGroupedList {
-                AppSwitchPreference(searchTitle = "预测性返回手势", title = { Text("预测性返回手势") }, checked = s.predictiveBack,
+                AppSwitchPreference(searchTitle = "预测性返回手势（试验性）", title = { Text("预测性返回手势（试验性）") }, checked = s.predictiveBack,
                     onCheckedChange = { user.updateSettings(user.settings.copy(predictiveBack = it)) })
                 AppSwitchPreference(searchTitle = "点按震动触感反馈", title = { Text("点按震动触感反馈") }, checked = s.tapHaptics,
                     onCheckedChange = { user.updateSettings(user.settings.copy(tapHaptics = it)) })
@@ -2142,6 +2136,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                 AppListRow("歌词设置", detail = s.playerLyrics.animation.label,
                     onClick = { playerLyricsDialog = true })
                 AppListRow("歌词推送", detail = s.lyricPush.protocol.label, onClick = { lyricPushDialog = true })
+                IslandLyricSettings(user)
                 AppListRow("显示桌面歌词", detail = if (s.desktop.enabled) "已开启" else "已关闭",
                     onClick = { desktopLyricsDialog = true },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
@@ -2565,7 +2560,7 @@ internal fun SearchOverlay(
             item { AppButton(modifier=Modifier.fillMaxWidth(), onClick={onPlaylistScope(false)}) { Text("切换为全网搜索") } }
             item { InfoNote(playlistScope+" · "+if(loading) "正在读取歌曲…" else "${results.items.size} 首匹配歌曲") }
             if (results.note.isNotBlank()) item { InfoNote(results.note) }
-            items(results.items, key={it.libraryKey}) { SongRow(it,user,onSong) }
+            items(results.items.distinctBy { it.libraryKey }, key={it.libraryKey}) { SongRow(it,user,onSong) }
         }
         return
     }

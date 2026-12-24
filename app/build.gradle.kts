@@ -138,6 +138,7 @@ dependencies {
     implementation("io.github.proify.lyricon:provider:0.1.70")
     implementation("io.github.proify.lyricon.lyric:model:0.1.70")
     implementation("com.github.HChenX:SuperLyricApi:4.0")
+    implementation("com.xzakota.hyper.notification:focus-api:1.4")
     implementation("com.google.zxing:core:3.5.3")
     // Latest supplied COUI-Kit core, independent of the legacy COUI package.
     implementation(project(":coui-kit"))

@@ -40,9 +40,10 @@ for label, (name, tokens) in checks.items():
     print("PASS source wiring:", label)
 assert not (app / "PlayerMvBackdrop.kt").exists()
 brush = read("ArtistBrushScreens.kt")
-assert "player.enterBrushOrder" not in brush
-assert "player.requestTrack" not in brush.split("snapshotFlow { pager.settledPage }.collect { index ->", 1)[1].split("val nearEnd", 1)[0]
+assert "if (verticalMode && pageActive && foreground) player.enterBrushOrder" in brush
+assert "if (!verticalMode || !pageActive || !foreground) return@LaunchedEffect" in brush
+assert "var verticalMode by remember(feedKey) { mutableStateOf(false) }" in brush
 ET.parse(root / "app/src/main/AndroidManifest.xml")
 assert "android.enableR8.fullMode=true" in (root / "gradle.properties").read_text()
 assert "minSdk = 33" in (root / "app/build.gradle.kts").read_text()
-print("PASS MV removal, passive brush, manifest XML, R8 and minSdk")
+print("PASS MV removal, list-mode passive / explicit vertical brush, manifest XML, R8 and minSdk")

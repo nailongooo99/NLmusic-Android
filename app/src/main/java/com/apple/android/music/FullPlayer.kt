@@ -1252,7 +1252,7 @@ private fun QueuePane(player: AudioPlayer, backdrop: Backdrop) {
         }
         if (queue.isEmpty()) Text("没有后续歌曲", style = AppTypography.subheadline, color = playerTextColor(.65f))
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            items(queue, key = { "${it.platform.key}:${it.id}" }) { song ->
+            items(queue.distinctBy { it.libraryKey }, key = { it.libraryKey }) { song ->
                 val rowState = rememberSongRowState(song, player)
                 Row(Modifier.fillMaxWidth().background(if (rowState.current) LocalGlassColors.current.accent.copy(alpha = .18f) else Color.Transparent, RoundedCornerShape(12.dp)).clickable { player.requestTrack(song) }.padding(vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically) {

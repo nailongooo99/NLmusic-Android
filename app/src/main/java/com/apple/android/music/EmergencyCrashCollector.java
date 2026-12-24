@@ -56,6 +56,9 @@ public final class EmergencyCrashCollector {
         if (e == null || depth > 24 || b.length() > MAX / 2 || visited.size() >= 64 || visited.put(e, true) != null) return;
         b.append(prefix).append(e.getClass().getName()).append('\n');
         // Arbitrary exception messages may include user data. Keep structural JVM diagnostics only.
+        if (e instanceof IllegalArgumentException) {
+            b.append("  argument-kind: ").append(Build65Policy.argumentKind(e.getMessage())).append('\n');
+        }
         if (e instanceof LinkageError || e instanceof ClassCastException || e instanceof IndexOutOfBoundsException ||
             e instanceof OutOfMemoryError) {
             String msg = e.getMessage();

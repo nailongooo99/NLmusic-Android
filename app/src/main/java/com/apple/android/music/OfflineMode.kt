@@ -50,7 +50,7 @@ internal fun OfflineHomeScreen(user: UserData, player: AudioPlayer, padding: Pad
         item { AppListRow("刷新离线歌曲", onClick={generation++}) }
         if(songs == null) item { InfoNote("正在读取离线音乐…") }
         else if(songs.orEmpty().isEmpty()) item { InfoNote("没有可用离线音频，请联网后下载或导入本地歌曲。") }
-        items(songs.orEmpty(),key={it.libraryKey}) { song ->
+        items(songs.orEmpty().distinctBy { it.libraryKey },key={it.libraryKey}) { song ->
             SongRow(song,user,{ player.setQueue(songs.orEmpty()); onSong(it) },allowDownload=false)
         }
     }

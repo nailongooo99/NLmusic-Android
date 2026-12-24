@@ -78,7 +78,7 @@ internal object KugouAccountAdapter {
                      body: ByteArray? = null, web: Boolean = false, pcm: Boolean = false,
                      router: String? = null, extraHeaders: Map<String,String> = emptyMap()): JSONObject {
         val endpoint = path.toHttpUrl()
-        require(endpoint.isHttps && endpoint.host in setOf("login-user.kugou.com","gateway.kugou.com","mobiles.kugou.com","bsstrackercdngz.kugou.com"))
+        require(endpoint.isHttps && endpoint.host in setOf("login-user.kugou.com","gateway.kugou.com","mobiles.kugou.com","bsstrackercdngz.kugou.com","kugouvip.kugou.com"))
         val signedParams = params + ("signature" to signed(params, body ?: byteArrayOf(), if (web) WEB_SALT else APP_SALT))
         val url = endpoint.newBuilder().apply { signedParams.forEach { (k,v) -> addQueryParameter(k,v) } }.build()
         val builder = Request.Builder().url(url)
@@ -152,7 +152,7 @@ internal object KugouAccountAdapter {
     }
     /** CurrentMusicX's live VIP/SVIP verification, with this client's verified user session. */
     fun effectExpiry(raw: String, privilege: Int): Long {
-        val data = vipDetail(raw)
+        val data = legacyVipDetail(raw)
         val list = data.optJSONArray("busi_vip") ?: org.json.JSONArray()
         val active = (0 until list.length()).mapNotNull { list.optJSONObject(it) }.filter { it.optInt("is_vip") == 1 }
         val svip = active.any { it.optString("product_type").equals("svip", true) ||
@@ -176,6 +176,22 @@ internal object KugouAccountAdapter {
     /** Live membership, including separate business lines, using the existing first-party session. */
     fun vipDetail(raw: String): JSONObject {
         val f = fields(normalize(raw))
+        // MD3Music concept edition /user/vip/detail maps to the first-party union endpoint.
+        val concept = runCatching {
+            val root = call("https://kugouvip.kugou.com/v1/get_union_vip",
+                effectParams(f) + mapOf("busi_type" to "concept"), f)
+            require(root.optInt("status", 1) != 0 && root.optInt("error_code", root.optInt("err_code", 0)) == 0)
+            val d = root.optJSONObject("data") ?: throw IOException("概念版会员权益未返回")
+            val reported = d.optString("userid", d.optString("kugouid"))
+            require(reported.isBlank() || reported == f.getValue("userid"))
+            require(d.optJSONArray("busi_vip") != null || d.optJSONArray("busiVip") != null)
+            d
+        }.getOrNull()
+        return concept ?: legacyVipDetail(raw)
+    }
+
+    private fun legacyVipDetail(raw: String): JSONObject {
+        val f = fields(normalize(raw))
         val id = f.getValue("userid")
         val token = f.getValue("token")
         val params = common(f) + mapOf("clientappid" to APP_ID, "clienttoken" to token,
@@ -189,6 +205,33 @@ internal object KugouAccountAdapter {
         val reported = data.optString("userid", data.optString("kugouid"))
         require(reported.isBlank() || reported == id) { "酷狗会员权益身份不匹配" }
         return data
+    }
+
+    /** Metadata-only requests from MD3Music's first-party gateway modules. */
+    fun songExtras(song: MusicTrack, kind: String, instrument: Int = 1, page: Int = 1): JSONObject {
+        val id = song.kugouAudioId
+        require(id.isNotBlank())
+        val credential = MusicAccountVault.verifiedSession(MusicAccountProvider.KUGOU)
+        val f = credential?.let { fields(normalize(it)) } ?: emptyMap()
+        val authenticated = if (f.isEmpty()) common(f) else effectParams(f)
+        val result = when (kind) {
+            "ranking" -> call("https://gateway.kugou.com/grow/v1/song_ranking/play_page/ranking_info",
+                authenticated + ("album_audio_id" to id), f)
+            "rankingDetail" -> {
+                require(f.isNotEmpty()) { "请先登录酷狗账号" }
+                call("https://gateway.kugou.com/grow/v1/song_ranking/unlock/v2/ranking_filter",
+                    authenticated + mapOf("album_audio_id" to id, "page" to page.coerceIn(1,100).toString(), "pagesize" to "30"), f)
+            }
+            "sheet" -> call("https://gateway.kugou.com/opern/v1/detail/song_info",
+                authenticated + mapOf("mixsongid" to id, "instruments" to instrument.coerceIn(1,4).toString(), "opern_level" to "0"), f)
+            "mv" -> call("https://gateway.kugou.com/kmr/v1/audio/mv", authenticated, f,
+                JSONObject().put("data", org.json.JSONArray().put(JSONObject().put("album_audio_id", id)))
+                    .put("fields", "").toString().toByteArray(), router = "openapi.kugou.com",
+                extraHeaders = mapOf("KG-TID" to "38"))
+            else -> error("未知资料请求")
+        }
+        require(result.optInt("status",1) != 0 && result.optInt("err_code",result.optInt("error_code",0)) == 0) { "平台暂未返回资料" }
+        return result
     }
 
     // Direct official gateway mapping from the authorized reference's youth API modules.

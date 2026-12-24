@@ -172,6 +172,13 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // MediaSession/notification re-entry must not reset the existing composition.
+        RuntimeLog.event("activity.resume", "existing activity reused")
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         runCatching { RuntimeLog.install(applicationContext) }
@@ -1549,6 +1556,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     }
     CompositionLocalProvider(
         LocalMiniPlayerBounds provides { bounds -> miniPlayerBounds.value = bounds },
+        LocalSongActionNavigation provides SongActionNavigation(::chooseArtist, ::openBrushAlbum),
         LocalGlassAppearance provides pageAppearance,
         LocalCouiBlurEnabled provides pageCouiBlur,
         io.github.suqi8.coui.kmp.effect.LocalCOUIMaterialEffectEnabled provides pageCouiBlur,

@@ -218,7 +218,7 @@ data class Preferences(
     val primaryBackgroundId: String = "",
     val primaryBackgroundBlur: Int = 30,
     val transparentBackgroundControls: Boolean = true,
-    val predictiveBack: Boolean = true,
+    val predictiveBack: Boolean = false,
     val uiStyle: String = "ColorOS流体",
     val columns: Int = 3,
     val homeGrid: Boolean = true,
@@ -472,7 +472,7 @@ class UserData(context: Context) {
             primaryBackgroundId = stringPreference("primaryBackgroundId", ""),
             primaryBackgroundBlur = intPreference("primaryBackgroundBlur", 30).coerceIn(0, 100),
             transparentBackgroundControls = boolPreference("transparentBackgroundControls", true),
-            predictiveBack = boolPreference("predictiveBack", true),
+            predictiveBack = boolPreference("predictiveBack", false),
             uiStyle = safeUiStylePreference()
                 .takeIf { it in setOf("iOS液态玻璃", "ColorOS流体") } ?: "ColorOS流体",
             columns = intPreference("columns", 3).coerceIn(2, 4),
@@ -536,7 +536,9 @@ class UserData(context: Context) {
                 colorOs = boolPreference("lyricPush.colorOs", true),
                 translation = boolPreference("lyricPush.translation", true),
                 romanization = boolPreference("lyricPush.romanization", false),
-                preferTranslation = boolPreference("lyricPush.preferTranslation", false)),
+                preferTranslation = boolPreference("lyricPush.preferTranslation", false),
+                xiaomiIsland = boolPreference("lyricPush.xiaomiIsland", false),
+                colorOsLockscreen = boolPreference("lyricPush.colorOsLockscreen", false)),
 
             desktop = DesktopLyricPreferences(
                 enabled = boolPreference("desktopLyric.enabled", false),
@@ -705,6 +707,8 @@ class UserData(context: Context) {
             .putBoolean("lyricPush.translation", next.lyricPush.translation)
             .putBoolean("lyricPush.romanization", next.lyricPush.romanization)
             .putBoolean("lyricPush.preferTranslation", next.lyricPush.preferTranslation)
+            .putBoolean("lyricPush.xiaomiIsland", next.lyricPush.xiaomiIsland)
+            .putBoolean("lyricPush.colorOsLockscreen", next.lyricPush.colorOsLockscreen)
             .putBoolean("desktopLyric.enabled", next.desktop.enabled)
             .putBoolean("desktopLyric.locked", next.desktop.locked)
             .putBoolean("desktopLyric.animate", next.desktop.animate)
