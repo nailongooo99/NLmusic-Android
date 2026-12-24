@@ -52,3 +52,10 @@
 # Lyrics receiver SDK binder contracts (R8 Full remains enabled).
 -keep class com.hchen.superlyricapi.** { *; }
 -keep class io.github.proify.lyricon.** { *; }
+
+# Build61: SuperLyricApi 4.0 BinderHub probes the runtime-only Android
+# framework ServiceManager, which is not part of the public SDK android.jar.
+# Ignore only this known missing class; keep all other R8 diagnostics enabled.
+# This does not grant hidden-API access. ExternalLyricPublisher guards
+# synchronous SDK calls against Exception and LinkageError on unsupported devices.
+-dontwarn android.os.ServiceManager

@@ -35,6 +35,9 @@ checks = {
     "timestamped framework state actual speed": "player.playbackSpeed" in service and "SystemClock.elapsedRealtime()" in service,
     "UI settings placed in playback lyrics section and uses wrappers": "歌词推送" in screen and "LyricPushSettingsDialog" in screen and "AppWrappingChoices" in push and "AppSwitchPreference" in push,
     "R8 Full mode and existing app identity remain": 'applicationId = "com.apple.android.music"' in (root/"app/build.gradle.kts").read_text() and "minSdk = 33" in (root/"app/build.gradle.kts").read_text() and "android.enableR8.fullMode=true" in (root/"gradle.properties").read_text(),
+    "SuperLyric runtime-only ServiceManager warning is scoped to one class": (root / "app/proguard-rules.pro").read_text().splitlines().count("-dontwarn android.os.ServiceManager") == 1 and not any(line.strip().startswith(("-ignorewarnings", "-dontwarn android.*", "-dontwarn android.os.*", "-dontwarn **")) for line in (root / "app/proguard-rules.pro").read_text().splitlines()),
+    "SuperLyric SDK kept and synchronous hidden API failures contained": "-keep class com.hchen.superlyricapi.** { *; }" in (root / "app/proguard-rules.pro").read_text() and "catch (_: LinkageError)" in push and "safely { SuperLyric.publisher().clear() }" in push and "if (generation == superGeneration) SuperLyric.publisher().publish(lyric)" in push,
+    "release still minified and resource-shrunk with app rules": all(x in (root / "app/build.gradle.kts").read_text() for x in ("isMinifyEnabled = true", "isShrinkResources = true", '"proguard-rules.pro"')),
     "predictive opt-in retained": manifest.find("application").get("{http://schemas.android.com/apk/res/android}enableOnBackInvokedCallback") == "true",
 }
 for name, passed in checks.items(): print(("PASS " if passed else "FAIL ") + name)

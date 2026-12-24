@@ -1,4 +1,4 @@
-# NLmusic 7.3.5 · Build60 五项定向优化候选
+# NLmusic 7.3.5 · Build61 R8 定向修复候选
 
 **软件所有代码由 ChatGPT 辅助生成。**
 
@@ -6,7 +6,17 @@
 
 请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip、COUI-Kit-main.zip文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！。
 
-## Build60 本轮变更
+## Build61 Release #58 构建热修复
+
+依据用户提供的 GitHub Actions 真实失败日志，SuperLyricApi 4.0 的 `BinderHub.probe()` 直接引用非公开框架类 `android.os.ServiceManager`，该类不在公开 SDK 的 android.jar 中。仅在 `app/proguard-rules.pro` 添加精确的 `-dontwarn android.os.ServiceManager`；保留 SuperLyric AIDL/Parcelable keep、其他缺失类检查、R8 Full、资源压缩、签名工作流以及 Build60 的全部业务和 UI 代码。不添加框架假类，不扩大整个 android 包的警告豁免，不绕过系统限制。
+
+现有歌词发布器已在同步 SDK 调用边界捕获 Exception 和 LinkageError；混淆规则只处理构建告警，不保证各系统允许隐藏 API 或存在对应接收服务。当前环境仍没有 Android SDK/可用 Gradle，需通过新的 GitHub Actions 运行实际核验 Release。新增源码防回归断言进入既有 Build 工作流。详见 [Build61 修复验证说明](docs/NLMUSIC_BUILD61_R8_HOTFIX.zh-CN.md)。
+
+Git 提交描述：`fix(build): 修复 SuperLyric ServiceManager 缺失类导致的 R8 Release 构建失败`
+
+---
+
+## Build60 历史变更
 
 基于用户上传的 Build59 完整源码，保留应用包名、Android 13 最低要求、versionName/versionCode、Glasmio / COUI-Kit 设计语言、原签名流程及 R8 Full。仅修改五项请求的实现、配套测试、构建配置与说明。
 
