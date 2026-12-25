@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Release31 source wiring regressions; not Android compilation or device validation."""
 from pathlib import Path
+from ui_resource_source import resolve_static_ui
 root = Path(__file__).resolve().parents[1]
 app = root / "app/src/main/java/com/apple/android/music"
-def text(n): return (app/n).read_text(encoding="utf-8")
+def text(n): return resolve_static_ui((app/n).read_text(encoding="utf-8"))
 full, models, screens, main = map(text, ["FullPlayer.kt", "MusicModels.kt", "Screens.kt", "MainActivity.kt"])
 debug, theme, usage, source = map(text, ["DeveloperOverlay.kt", "ThemeColors.kt", "NetworkUsage.kt", "SourceInspector.kt"])
 bg, index, shelf, quality = map(text, ["PrimaryPageBackground.kt", "PlaylistIndexAndReorder.kt", "RecordShelfDialog.kt", "QualityTestDialog.kt"])
@@ -22,7 +23,7 @@ checks = {
     "palette swatches": "ThemeColors.preset(current.copy" in theme and ".background(preview" in theme,
     "AMLL renderer": "0.65f" in amll or "0.65" in amll or ".65f" in amll or ".65" in amll,
     "typed search and directory navigation": all(x in catalog for x in ["SearchKind.ALBUM -> 10","SearchKind.ARTIST -> 100","SearchKind.LYRIC -> 1006","searchCategoryAll"]) and "onCatalog = {" in main,
-    "recent search removal and landing recommendations": all(x in screens for x in ["FlowRow(","onLongClick = { user.removeSearch(word) }","猜你喜欢","音乐榜单","chunked(3)"]),
+    "recent search removal and landing recommendations": all(x in screens for x in ["FlowRow(","onLongClick = { user.removeSearch(word) }",'item(key = "search-history")','item(key = "search-recommendations")','SectionHeader("猜你喜欢"','recommended.take(24).chunked(3)','item(key = "search-charts")','SectionHeader("音乐榜单"','landingCharts.take(30).chunked(3)']),
     "quality test bounded reads and backoff": all(x in quality for x in ["128 * 1024","r.code == 429","Retry-After","invokeOnCancellation","singleRun","AudioHeader.inspect"]),
     "alphabet index only in sorted mode": "songSort != PlaylistSort.DEFAULT" in screens and "AlphabeticIndex" in index and "scrollToItem(" in index,
     "persist reorder only on save": "detectDragGesturesAfterLongPress" in index and "user.saveLocalPlaylist(collection, draft)" in index and "songSort = PlaylistSort.DEFAULT" in screens,

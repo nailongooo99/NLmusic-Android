@@ -79,3 +79,4 @@ A tests/check_nlmusic_736.sh
 M tests/check_release37_requested_changes.py
 A tests/ui_resource_source.py
 A docs/NLMUSIC_7.3.6_CHANGED_FILES.txt
+M tests/check_release31_requested.py

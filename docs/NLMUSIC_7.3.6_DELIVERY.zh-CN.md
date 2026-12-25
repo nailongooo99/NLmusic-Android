@@ -54,3 +54,9 @@ Android 构建已尝试执行 ./gradlew :app:compileDebugKotlin --offline --cons
 ## 建议 Git 提交说明
 
 feat: 升级 NLmusic 至 7.3.6，修复曲谱展示并扩展界面本地化，重构 WebSocket 时间戳 PCM 同播及发行验证
+
+## GitHub Actions #74 修复（7.3.6 版本号不变）
+
+- 原 Release31 测试要求在 Screens.kt 直接出现“猜你喜欢”“音乐榜单”；多语言资源化后这些文案已在默认语言 XML 中，导致误报。
+- tests/check_release31_requested.py 使用现有 ui_resource_source.resolve_static_ui 还原静态资源调用，并明确检查搜索历史、推荐列表和音乐榜单的实际入口、长按删除及分组。未调整应用业务源码、发行配置或版本号。
+- 重新按 GitHub Actions 的 bash -e -o pipefail 方式运行 build.yml 所有 30 组 Android SDK 安装前的检查，全部通过。此次仍不代表 Android 编译、R8 或真机测试完成。

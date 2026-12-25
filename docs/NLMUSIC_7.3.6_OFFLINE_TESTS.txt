@@ -1,3 +1,7 @@
+GitHub Actions #74 follow-up: executed every pre-SDK run step from build.yml
+with bash --noprofile --norc -e -o pipefail, matching Actions fail-fast behavior.
+Java tests ran through the locally available JDK compiler module.
+
 PASS COUI-Kit source integrity and migration checks
 PASS NLmusic 7.3.5 targeted regression tests
 PASS NLmusic 7.3.5 independent 17-item source regression
@@ -28,7 +32,8 @@ PASS NLmusic signer policy regression tests
 PASS NLmusic authorized Soda SDK regression tests
 PASS Release32 daily traffic, lyric search, shelf and cover policies
 PASS Release33 weekly traffic, NetEase account features and landscape edge layout
+FAILURES: 0 []
 
-Android compilation: BLOCKED before compilation; Gradle 9.6.0 distribution was not cached and services.gradle.org was unreachable.
-Android SDK / device / official H5 screenshots: NOT RUN.
-R8 APK: NOT BUILT. Release configuration is unchanged and verified only by source/host checks.
+Android compilation: BLOCKED before compilation; Gradle distribution and SDK are unavailable in this local environment.
+Android device / official H5 screenshots: NOT RUN.
+R8 APK: NOT BUILT.
