@@ -177,7 +177,7 @@ internal fun PlaylistReorderDialog(collection: MusicCollection, user: UserData,
                         finally { saving = false }
                     }
                 }) { Text(if (saving) "正在保存…" else "保存排序") }
-            AppButton(modifier = Modifier.fillMaxWidth(), enabled = !saving, onClick = onDismiss) { Text("取消") }
+            AppButton(modifier = Modifier.fillMaxWidth(), enabled = !saving, onClick = onDismiss) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
         }
     }
 }

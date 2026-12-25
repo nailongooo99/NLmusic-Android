@@ -11,6 +11,8 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -62,7 +64,14 @@ internal class LanListenSession(context: Context, private val player: AudioPlaye
     private var multicast: WifiManager.MulticastLock? = null
     private val main = Handler(Looper.getMainLooper())
     private val sample = AtomicReference("{}")
-    private var server: ServerSocket? = null
+    private var server: LanRoomHttp? = null
+    private val app = context.applicationContext
+    val requests = mutableStateListOf<LanPeer>()
+    val members = mutableStateListOf<String>()
+    var webUrl by mutableStateOf("")
+        private set
+    private var guestEndpoint = ""
+    private var guestToken = ""
     private var serverJob: Job? = null
     private var sampleJob: Job? = null
     private var guestJob: Job? = null
@@ -74,8 +83,7 @@ internal class LanListenSession(context: Context, private val player: AudioPlaye
         private set
     var message by mutableStateOf("")
         private set
-    var pairing by mutableStateOf("")
-        private set
+
 
     fun discover() {
         if (nsd == null || discovery != null || mode.isNotBlank()) return
@@ -111,40 +119,45 @@ internal class LanListenSession(context: Context, private val player: AudioPlaye
         devices.clear()
     }
 
+    fun approve(peer: LanPeer, accepted: Boolean) {
+        val room = server ?: return
+        if (room.peers[peer.token] !== peer) return
+        if (accepted) peer.approved = true else {
+            if (room.rejected.size < 1024) room.rejected.add(peer.token)
+            room.peers.remove(peer.token, peer)
+        }
+        requests.remove(peer)
+    }
+
     fun host() {
         if (nsd == null || mode.isNotBlank()) return
         stopDiscovery()
         mode = "host"
-        pairing = randomHex()
-        val secret = pairing
         val epoch = ++generation
         message = "正在创建房间…"
-        sampleJob = scope.launch {
-            while (isActive) {
-                val song = player.queueOriginTrack
-                val data = JSONObject()
-                if (song != null && !song.playableUri.startsWith("content://")) {
-                    data.put("platform", song.platform.key).put("id", song.id.take(256))
-                        .put("title", song.title.take(256)).put("artist", song.artist.take(256))
-                        .put("position", player.positionForLyrics()).put("duration", player.duration)
-                        .put("playing", player.playing && !player.buffering).put("sampledAt", SystemClock.elapsedRealtime())
-                }
-                sample.set(data.toString())
-                delay(200)
-            }
-        }
         serverJob = scope.launch {
             try {
-                val socket = withContext(Dispatchers.IO) { ServerSocket(0).apply { soTimeout = 1000 } }
-                if (epoch != generation) { socket.close(); return@launch }
-                server = socket
+                val room = withContext(Dispatchers.IO) { LanRoomHttp(app) }
+                if (epoch != generation) { room.close(); return@launch }
+                server = room
+                val address = withContext(Dispatchers.IO) {
+                    val cm = app.getSystemService(android.net.ConnectivityManager::class.java)
+                    cm?.allNetworks?.asSequence()?.filter { network ->
+                        val caps = cm.getNetworkCapabilities(network)
+                        caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true ||
+                            caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) == true
+                    }?.mapNotNull { cm.getLinkProperties(it) }
+                        ?.flatMap { it.linkAddresses.asSequence() }?.map { it.address }
+                        ?.firstOrNull { it is java.net.Inet4Address && lanPrivateAddress(it) }?.hostAddress.orEmpty()
+                }
+                webUrl = if (address.isBlank()) "" else "http://$address:6767/"
                 val listener = object : NsdManager.RegistrationListener {
                     override fun onRegistrationFailed(info: NsdServiceInfo, code: Int) {
                         main.post { if (registration === this) { leave(); message = "房间发布失败 ($code)" } }
                     }
                     override fun onUnregistrationFailed(info: NsdServiceInfo, code: Int) {}
                     override fun onServiceRegistered(info: NsdServiceInfo) {
-                        main.post { if (registration === this) message = "主控已开启；可关闭此窗口后选歌" }
+                        main.post { if (registration === this) message = "主控已开启；新设备需确认加入" }
                     }
                     override fun onServiceUnregistered(info: NsdServiceInfo) {}
                 }
@@ -152,41 +165,64 @@ internal class LanListenSession(context: Context, private val player: AudioPlaye
                 nsd.registerService(NsdServiceInfo().apply {
                     serviceName = "NLmusic-" + randomHex().take(8)
                     serviceType = LAN_TYPE
-                    port = socket.localPort
+                    port = 6767
                 }, NsdManager.PROTOCOL_DNS_SD, listener)
-                withContext(Dispatchers.IO) {
-                    while (isActive && !socket.isClosed) {
-                        try {
-                            socket.accept().use { peer ->
-                                peer.soTimeout = 1500
-                                if (!isLanAddress(peer.inetAddress)) return@use
-                                val input = DataInputStream(peer.getInputStream())
-                                val output = DataOutputStream(peer.getOutputStream())
-                                val nonce = randomHex()
-                                output.writeUTF(nonce); output.flush()
-                                if (!sameSignature(input.readUTF(), lanSignature(secret, "join:$nonce"))) return@use
-                                val state = JSONObject(sample.get())
-                                val sampledAt = state.optLong("sampledAt", SystemClock.elapsedRealtime())
-                                state.remove("sampledAt")
-                                if (state.optBoolean("playing")) state.put("position",
-                                    (state.optLong("position") + (SystemClock.elapsedRealtime() - sampledAt).coerceIn(0, 1000)).coerceAtLeast(0))
-                                val payload = state.toString()
-                                output.writeUTF(payload)
-                                output.writeUTF(lanSignature(secret, "state:$nonce:$payload"))
-                                output.flush()
+                sampleJob = scope.launch {
+                    var lastMedia: LanMedia? = null
+                    while (isActive && generation == epoch) {
+                        val song = player.track
+                        val uri = song?.playableUri.orEmpty()
+                        val eligible = song != null && (uri.startsWith("content://") ||
+                            (SafeNet.validAudio(uri) && !PlaybackSources.isPreview(song) && !uri.contains(".m3u8", true)))
+                        val data = JSONObject()
+                        if (eligible && song != null) {
+                            val previous = lastMedia
+                            val media = if (previous != null && previous.uri == uri && previous.platform == song.platform) previous
+                                else LanMedia(randomHex(), uri, song.platform)
+                            lastMedia = media; room.media.set(media)
+                            data.put("key", media.key).put("platform", song.platform.key)
+                                .put("id", song.id.take(256)).put("title", song.title.take(256)).put("artist", song.artist.take(256))
+                                .put("position", player.positionForLyrics()).put("duration", player.duration)
+                                .put("speed", player.playbackSpeed.toDouble())
+                                .put("playing", player.playing && !player.buffering).put("sampledAt", SystemClock.elapsedRealtime())
+                        } else { lastMedia = null; room.media.set(null) }
+                        room.state.set(data.toString())
+                        val now = SystemClock.elapsedRealtime()
+                        room.peers.values.forEach { peer ->
+                            if (now - peer.seen > 30000) room.peers.remove(peer.token, peer)
+                            else if (now - peer.lastRateAt >= 1000) {
+                                val bytes = peer.bytes.get()
+                                peer.rate = (bytes - peer.lastBytes) * 1000 / (now - peer.lastRateAt)
+                                peer.lastBytes = bytes; peer.lastRateAt = now
                             }
-                        } catch (_: java.io.IOException) { if (socket.isClosed) break }
+                        }
+                        val waiting = room.peers.values.filterNot { it.approved }.sortedBy { it.token }
+                        if (requests.map { it.token } != waiting.map { it.token }) { requests.clear(); requests.addAll(waiting) }
+                        val rows = room.peers.values.filter { it.approved }.sortedBy { it.token }.map {
+                            val loss = if (it.received + it.missed == 0L) "—" else "${it.missed * 100 / (it.received + it.missed)}%"
+                            val sync = if (it.measured == 0L) "—" else "${it.aligned * 100 / it.measured}%"
+                            "${it.name} (${it.address})\nRTT ${it.rtt} ms · 偏差 ${it.drift} ms · ${it.rate / 1024} KiB/s · 状态请求缺失 $loss · 150ms 内对齐率 $sync"
+                        }
+                        if (members.toList() != rows) { members.clear(); members.addAll(rows) }
+                        delay(100)
+                    }
+                }
+                withContext(Dispatchers.IO) {
+                    while (isActive && !room.socket.isClosed) {
+                        val peer = room.accept() ?: continue
+                        launch { room.handle(peer) }
                     }
                 }
             } catch (c: CancellationException) { throw c }
-            catch (_: Exception) { if (epoch == generation) { leave(); message = "创建房间失败，请检查网络权限" } }
+            catch (_: Exception) { if (epoch == generation) { leave(); message = "创建房间失败，请检查网络权限或 6767 端口" } }
         }
     }
 
-    fun join(info: NsdServiceInfo, secret: String) {
-        if (nsd == null || mode.isNotBlank() || !secret.matches(Regex("[a-f0-9]{32}"))) return
+    fun join(info: NsdServiceInfo) {
+        if (nsd == null || mode.isNotBlank()) return
         stopDiscovery()
         mode = "guest"
+        player.beginLanGuest()
         message = "正在连接主控…"
         val epoch = ++generation
         try {
@@ -198,77 +234,79 @@ internal class LanListenSession(context: Context, private val player: AudioPlaye
                     val address = info.host
                     main.post {
                         if (generation != epoch) return@post
-                        if (address == null || !isLanAddress(address) || info.port !in 1..65535) { leave(); message = "设备地址无效"; return@post }
-                        follow(address, info.port, secret, epoch)
+                        if (address == null || !isLanAddress(address) || info.port != 6767) { leave(); message = "设备地址无效"; return@post }
+                        val host = address.hostAddress.orEmpty().substringBefore('%')
+                        follow("http://${if (host.contains(':')) "[$host]" else host}:6767", epoch)
                     }
                 }
             })
         } catch (_: Exception) { leave(); message = "连接失败，请检查局域网权限" }
     }
 
-    private fun follow(address: InetAddress, port: Int, secret: String, epoch: Int) {
+    private fun endpoint(base: String, path: String, token: String, extra: Map<String, String> = emptyMap()): String =
+        android.net.Uri.parse("$base/$path").buildUpon().appendQueryParameter("token", token).apply {
+            extra.forEach { (k, v) -> appendQueryParameter(k, v) }
+        }.build().toString()
+
+    private suspend fun json(url: String): JSONObject = withContext(Dispatchers.IO) {
+        val connection = java.net.URL(url).openConnection(java.net.Proxy.NO_PROXY) as java.net.HttpURLConnection
+        try {
+            connection.connectTimeout = 1800; connection.readTimeout = 1800
+            connection.instanceFollowRedirects = false
+            require(connection.responseCode == 200)
+            val bytes = connection.inputStream.use { InteractionNetworkGate.readLimited(it, 16384, false) }
+            require(bytes.size <= 16384)
+            JSONObject(String(bytes, Charsets.UTF_8))
+        } finally { connection.disconnect() }
+    }
+
+    private fun follow(base: String, epoch: Int) {
+        val token = randomHex()
+        guestEndpoint = base; guestToken = token
         guestJob = scope.launch {
-            var requested = ""
-            var requestedAt = 0L
+            var approved = false
+            var key = ""
             var failures = 0
-            var ownedTrack: MusicTrack? = null
+            var seq = 0L; var rtt = -1L; var drift = -1L
             while (isActive && generation == epoch) {
                 try {
-                    val (data, rtt) = withContext(Dispatchers.IO) {
-                        Socket().use { socket ->
-                            socket.connect(InetSocketAddress(address, port), 1500)
-                            socket.soTimeout = 1500
-                            val input = DataInputStream(socket.getInputStream())
-                            val output = DataOutputStream(socket.getOutputStream())
-                            val nonce = input.readUTF()
-                            require(nonce.matches(Regex("[a-f0-9]{32}")))
-                            val start = SystemClock.elapsedRealtime()
-                            output.writeUTF(lanSignature(secret, "join:$nonce")); output.flush()
-                            val payload = input.readUTF()
-                            require(sameSignature(input.readUTF(), lanSignature(secret, "state:$nonce:$payload")))
-                            JSONObject(payload) to (SystemClock.elapsedRealtime() - start)
-                        }
+                    if (!approved) {
+                        val response = json(endpoint(base, "join", token, mapOf("name" to "${Build.MANUFACTURER} ${Build.MODEL}")))
+                        if (response.optBoolean("denied")) { leave(); message = "主控拒绝了加入申请"; return@launch }
+                        approved = response.optBoolean("approved")
+                        message = if (approved) "已加入同播" else "等待主控确认申请…"
+                        if (!approved) { delay(500); continue }
                     }
+                    val start = SystemClock.elapsedRealtime()
+                    val data = json(endpoint(base, "state", token, mapOf("seq" to (seq++).toString(), "rtt" to rtt.toString(), "drift" to drift.toString())))
+                    rtt = SystemClock.elapsedRealtime() - start
                     failures = 0
-                    val id = data.optString("id")
+                    val newKey = data.optString("key")
                     val platform = Platform.entries.firstOrNull { it.key == data.optString("platform") }
-                    if (id.isBlank() || platform == null) {
-                        if (ownedTrack?.let { player.queueOriginTrack?.sameSong(it) } == true && player.playing) player.pause()
-                        message = "主控暂无可同步的在线歌曲"
+                    if (newKey.isBlank() || platform == null) {
+                        player.lanPause(); message = "主控暂无可共享的音频"; key = ""
                     } else {
-                        val key = "${platform.key}:$id"
-                        val current = player.queueOriginTrack
                         val playing = data.optBoolean("playing")
-                        if (current == null || current.id != id || current.platform != platform) {
-                            if (requested != key || SystemClock.elapsedRealtime() - requestedAt > 20000) {
-                                requested = key; requestedAt = SystemClock.elapsedRealtime()
-                                val found = MusicApi.search(platform, "${data.optString("title")} ${data.optString("artist")}")
-                                    .items.firstOrNull { it.id == id && it.platform == platform }
-                                if (found != null) {
-                                    ownedTrack = found
-                                    player.setQueue(listOf(found)); player.requestTrack(found)
-                                } else message = "本机未找到同一歌曲，或无可用音源"
-                            }
-                        } else if (!player.buffering && !MusicRuntime.resolving) {
-                            ownedTrack = current
-                            val desired = lanExpectedPosition(data.optLong("position"), playing, rtt, player.duration.toLong())
-                            val drift = abs(player.positionForLyrics().toLong() - desired)
-                            if (drift > 450) player.seekTo(desired)
-                            if (playing && !player.playing) player.playCurrent()
-                            else if (!playing && player.playing) player.pause()
-                            message = "正在同播 · 校准前偏差 ${drift}ms · 网络往返 ${rtt}ms"
-                        } else message = "等待本机音源缓冲…"
+                        val speed = data.optDouble("speed", 1.0).coerceIn(.5, 2.0)
+                        val desired = lanExpectedPosition(data.optLong("position"), playing, (rtt * speed).toLong(), data.optLong("duration"))
+                        if (key != newKey || player.lanNeedsReload()) {
+                            val track = MusicTrack(data.optString("id"), data.optString("title"), data.optString("artist"), platform,
+                                duration = data.optLong("duration"), playableUri = endpoint(base, "audio", token, mapOf("key" to newKey)))
+                            if (player.lanLoad(track, desired, playing)) key = newKey
+                        } else if (!player.buffering) {
+                            val delta = desired - player.positionForLyrics()
+                            drift = abs(delta.toLong())
+                            player.lanCorrect(desired, delta, playing, speed.toFloat())
+                            message = "正在同播 · 偏差 ${drift}ms · RTT ${rtt}ms"
+                        }
                     }
                 } catch (c: CancellationException) { throw c }
                 catch (_: Exception) {
-                    failures++
-                    message = "同步连接失败 ($failures)，请检查配对码与网络"
-                    if (failures >= 3) {
-                        if (ownedTrack?.let { player.queueOriginTrack?.sameSong(it) } == true && player.playing) player.pause()
-                        leave(); message = "已断开主控，重新发现后可加入"; return@launch
-                    }
+                    player.lanPause(); failures++
+                    message = "同步连接失败 ($failures)"
+                    if (failures >= 5) { leave(); message = "已断开主控"; return@launch }
                 }
-                delay(1000)
+                delay(300)
             }
         }
     }
@@ -284,14 +322,19 @@ internal class LanListenSession(context: Context, private val player: AudioPlaye
         serverJob?.cancel(); serverJob = null
         sampleJob?.cancel(); sampleJob = null
         guestJob?.cancel(); guestJob = null
-        mode = ""; pairing = ""; sample.set("{}"); message = ""
+        if (mode == "guest") {
+            player.endLanGuest()
+            val base = guestEndpoint; val token = guestToken
+            if (base.isNotBlank() && token.isNotBlank()) scope.launch { runCatching { json(endpoint(base, "leave", token)) } }
+        }
+        guestEndpoint = ""; guestToken = ""; webUrl = ""; requests.clear(); members.clear()
+        mode = ""; sample.set("{}"); message = ""
     }
 }
 
 @Composable
 internal fun LanListenDialog(session: LanListenSession, onClose: () -> Unit) {
     val context = LocalContext.current
-    var code by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<NsdServiceInfo?>(null) }
     var permissionGranted by remember { mutableStateOf(Build.VERSION.SDK_INT < 37 ||
         context.checkSelfPermission(LAN_PERMISSION) == android.content.pm.PackageManager.PERMISSION_GRANTED) }
@@ -307,29 +350,46 @@ internal fun LanListenDialog(session: LanListenSession, onClose: () -> Unit) {
     AppAlertDialog(onDismissRequest = onClose, title = stringResource(R.string.lan_listen), fixedHeader = true) {
         Column(Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            InfoNote("试验性：同一局域网中发现主控，通过配对码加入。每台设备独立解析有权播放的音源；网络、缓冲和音频输出延迟可能造成偏差。")
-            if (!allowed()) AppButton(onClick = { permission.launch(LAN_PERMISSION) }) { Text("授权访问局域网") }
+            InfoNote(stringResource(R.string.lan_note))
+            if (!allowed()) AppButton(onClick = { permission.launch(LAN_PERMISSION) }) { Text(stringResource(R.string.lan_permission)) }
             if (session.message.isNotBlank()) InfoNote(session.message)
             if (session.mode == "host") {
-                Text("主控配对码")
-                androidx.compose.foundation.text.selection.SelectionContainer { Text(session.pairing) }
-                AppButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("返回选歌") }
+                if (session.webUrl.isNotBlank()) {
+                    Text(stringResource(R.string.lan_scan_qr))
+                    val bitmap = remember(session.webUrl) {
+                        val matrix = com.google.zxing.qrcode.QRCodeWriter().encode(session.webUrl, com.google.zxing.BarcodeFormat.QR_CODE, 320, 320)
+                        android.graphics.Bitmap.createBitmap(320, 320, android.graphics.Bitmap.Config.ARGB_8888).apply {
+                            for (y in 0 until 320) for (x in 0 until 320) setPixel(x, y, if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+                        }
+                    }
+                    Image(bitmap.asImageBitmap(), stringResource(R.string.lan_scan_qr), Modifier.size(180.dp))
+                    androidx.compose.foundation.text.selection.SelectionContainer { Text(session.webUrl) }
+                }
+                session.requests.forEach { peer ->
+                    Text("${peer.name} (${peer.address}) 请求加入")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AppButton(onClick = { session.approve(peer, true) }) { Text(stringResource(R.string.lan_approve)) }
+                        AppButton(onClick = { session.approve(peer, false) }) { Text(stringResource(R.string.lan_reject)) }
+                    }
+                }
+                Text(stringResource(R.string.lan_members, session.members.size))
+                session.members.forEach { InfoNote(it) }
+                InfoNote(stringResource(R.string.lan_metrics_note))
+                AppButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.lan_back)) }
             } else if (session.mode.isBlank()) {
-                AppButton(onClick = { session.host() }, enabled = allowed(), modifier = Modifier.fillMaxWidth()) { Text("设为主控设备") }
-                AppButton(onClick = { session.stopDiscovery(); session.discover() }, enabled = allowed()) { Text("重新发现设备") }
-                if (session.devices.isEmpty()) InfoNote("暂无可加入的主控设备")
+                AppButton(onClick = { session.host() }, enabled = allowed(), modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.lan_host)) }
+                AppButton(onClick = { session.stopDiscovery(); session.discover() }, enabled = allowed()) { Text(stringResource(R.string.lan_discover)) }
+                if (session.devices.isEmpty()) InfoNote(stringResource(R.string.lan_no_host))
                 session.devices.forEach { device ->
-                    AppListRow(device.serviceName, detail = if (selected?.serviceName == device.serviceName) "已选择" else null,
+                    AppListRow(device.serviceName, detail = if (selected?.serviceName == device.serviceName) stringResource(R.string.ui_selected) else null,
                         onClick = { selected = device })
                 }
-                AppTextField(code, { code = it.lowercase().filter { c -> c in "0123456789abcdef" }.take(32) },
-                    placeholder = "输入主控的32位配对码", modifier = Modifier.fillMaxWidth())
-                AppButton(onClick = { selected?.let { session.join(it, code) } },
-                    enabled = allowed() && selected != null && code.length == 32, modifier = Modifier.fillMaxWidth()) { Text("加入同播") }
+                AppButton(onClick = { selected?.let { session.join(it) } },
+                    enabled = allowed() && selected != null, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.lan_join)) }
             }
             if (session.mode.isNotBlank()) AppButton(onClick = { session.leave(); if (allowed()) session.discover() },
-                modifier = Modifier.fillMaxWidth()) { Text("退出同播") }
-            AppButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("关闭窗口") }
+                modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.lan_leave)) }
+            AppButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.lan_close)) }
         }
     }
 }

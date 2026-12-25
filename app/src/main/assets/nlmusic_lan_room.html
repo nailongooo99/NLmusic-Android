@@ -1,0 +1,28 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NLmusic · 同播共享</title>
+<style>body{font:16px system-ui;margin:0;background:#f4f4f8;color:#202126}main{max-width:420px;margin:10vh auto;padding:24px}section{background:white;border-radius:26px;padding:24px;box-shadow:0 8px 32px #0001}button{border:0;border-radius:18px;padding:14px;width:100%;background:#ffd447;color:#241c00;font:inherit}audio{width:100%;margin:18px 0}small{color:#666}h1{font-size:24px}p{overflow-wrap:anywhere}</style>
+<main><section><small>NLmusic · LAN</small><h1>同播共享</h1><p id="status">点击申请加入主控</p><p id="title"></p><audio id="audio" preload="auto"></audio><p id="progress"></p><button id="join">申请加入 / 启用声音</button><p><button id="leave">退出同播</button></p><small>请保持页面打开。蓝牙、浏览器与网络缓冲可能产生延迟。</small></section></main>
+<script>
+const a=document.getElementById('audio'), status=document.getElementById('status'), title=document.getElementById('title'), progress=document.getElementById('progress');
+let token='', active=false, approved=false, key='', seq=0,rtt=-1,drift=-1,epoch=0;
+function makeToken(){return Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('')}
+function url(path,params={}){return path+'?'+new URLSearchParams({...params,token})}
+async function json(path,params={}){const r=await fetch(url(path,params),{cache:'no-store',signal:AbortSignal.timeout?AbortSignal.timeout(4000):undefined});if(!r.ok)throw Error(r.status);return r.json()}
+async function tick(e){if(!active||e!==epoch)return;try{
+ if(!approved){const s=await json('/join',{name:'Web '+navigator.platform});if(e!==epoch)return;if(s.denied){active=false;status.textContent='主控拒绝了加入申请';return}approved=s.approved;status.textContent=approved?'已加入，等待播放':'等待主控确认'}
+ if(approved){const start=performance.now();const s=await json('/state',{seq:seq++,rtt,drift});if(e!==epoch)return;rtt=Math.round(performance.now()-start);
+ title.textContent=[s.title,s.artist].filter(Boolean).join(' · ');
+ if(!s.key){a.pause();if(key){key='';a.removeAttribute('src');a.load()}status.textContent='等待主控播放'}else{
+ if(key!==s.key){key=s.key;a.src=url('/audio',{key});a.load()}
+ const target=(s.position+(s.playing?rtt/2*(s.speed||1):0))/1000;
+ if(a.readyState>=2){drift=Math.round(Math.abs(a.currentTime-target)*1000);if(drift>350||(!s.playing&&drift>80))a.currentTime=Math.max(0,Math.min(target,Number.isFinite(a.duration)?a.duration:target));
+ a.playbackRate=Math.max(.5,Math.min(2,(s.speed||1)+(s.playing&&drift>70?Math.max(-.04,Math.min(.04,(target-a.currentTime)*.1)):0)));
+ if(s.playing){try{await a.play();status.textContent='正在同播'}catch(err){status.textContent='请点击启用声音（浏览器限制）'}}else{a.pause();status.textContent='主控已暂停'}
+ }else status.textContent='等待缓冲…';
+ progress.textContent=Math.floor(a.currentTime)+' / '+Math.floor((s.duration||0)/1000)+' 秒 · RTT '+rtt+' ms · 偏差 '+drift+' ms';
+ }}
+ }catch(err){if(e===epoch){a.pause();status.textContent='连接或授权已中断，正在重试';approved=false}}
+ if(active&&e===epoch)setTimeout(()=>tick(e),350)
+}
+document.getElementById('join').onclick=()=>{if(!active){token=makeToken();active=true;approved=false;seq=0;key='';tick(++epoch)}else if(a.src)a.play().catch(()=>{})};
+document.getElementById('leave').onclick=()=>{if(token)fetch(url('/leave'),{keepalive:true}).catch(()=>{});active=false;approved=false;++epoch;a.pause();a.removeAttribute('src');a.load();key='';status.textContent='已退出'};
+</script></html>

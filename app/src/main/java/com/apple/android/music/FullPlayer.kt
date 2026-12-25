@@ -1266,7 +1266,7 @@ private fun QueuePane(player: AudioPlayer, backdrop: Backdrop) {
             })
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("继续播放", style = AppTypography.headline, color = playerTextColor(), modifier = Modifier.weight(1f))
+            Text(androidx.compose.ui.res.stringResource(R.string.ui_continue_playing), style = AppTypography.headline, color = playerTextColor(), modifier = Modifier.weight(1f))
             Text("${queue.size} 首", style = AppTypography.caption1, color = playerTextColor(.65f))
         }
         if (queue.isEmpty()) Text("没有后续歌曲", style = AppTypography.subheadline, color = playerTextColor(.65f))

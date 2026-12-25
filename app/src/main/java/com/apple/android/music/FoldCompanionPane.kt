@@ -21,7 +21,7 @@ internal fun FoldCompanionPane(player:AudioPlayer,user:UserData,onExpand:()->Uni
             val side=minOf(maxWidth*.70f,maxHeight*.40f,250.dp)
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),horizontalAlignment=Alignment.CenterHorizontally,
                 verticalArrangement=Arrangement.spacedBy(10.dp)){
-                Text("正在播放",style=AppTypography.title2)
+                Text(androidx.compose.ui.res.stringResource(R.string.ui_now_playing),style=AppTypography.title2)
                 if(song==null){InfoNote("选择一首歌曲开始播放")}
                 else{
                     Artwork(song.cover,song.platform,song.title,Modifier.size(side.coerceAtLeast(32.dp)))

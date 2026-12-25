@@ -80,7 +80,7 @@ internal fun BilibiliAccountDialog(onChanged:()->Unit,onClose:()->Unit) {
                 try { BilibiliProvider.logout();loggedIn=false;onChanged();onClose() }
                 catch (_: Exception) { status="退出登录失败，请重试" }
             }) { Text("退出并清除所有哔哩哔哩账号") }
-            else AppButton(modifier=Modifier.fillMaxWidth(),onClick={generation++}) { Text("刷新二维码") }
+            else AppButton(modifier=Modifier.fillMaxWidth(),onClick={generation++}) { Text(androidx.compose.ui.res.stringResource(R.string.ui_refresh_qr)) }
             AppButton(modifier=Modifier.fillMaxWidth(),onClick=onClose) { Text("关闭") }
         }
     }

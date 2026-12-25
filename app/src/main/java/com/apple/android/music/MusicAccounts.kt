@@ -1010,8 +1010,8 @@ internal fun AccountSettingsScreen(
                 notice = try { vault.removeSavedAccount(provider, profile.id); "已删除保存的账号" }
                     catch (_: Exception) { "删除失败，请重试" }
                 removeSaved = null
-            }) { Text("确认删除") }
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { removeSaved = null }) { Text("取消") }
+            }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_confirm_delete)) }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { removeSaved = null }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
         }
     }
     kugouVipOwner?.let { owner ->
@@ -1055,7 +1055,7 @@ internal fun AccountSettingsScreen(
                 }) { Text("关闭签名器") }
                 AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                     signerToken = ""; showSignerInfo = false
-                }) { Text("取消") }
+                }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
             }
         }
     }
@@ -1067,7 +1067,7 @@ internal fun AccountSettingsScreen(
                 reportRevision++
                 confirmPlatformReport = null
             }) { Text("同意并启用") }
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { confirmPlatformReport = null }) { Text("取消") }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { confirmPlatformReport = null }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
         }
     }
     if (confirmReporting) {
@@ -1078,7 +1078,7 @@ internal fun AccountSettingsScreen(
                 qishuiReportEnabled = true
                 confirmReporting = false
             }) { Text("同意并启用") }
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { confirmReporting = false }) { Text("取消") }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { confirmReporting = false }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
         }
     }
     if (confirmDeviceReset) {
@@ -1091,7 +1091,7 @@ internal fun AccountSettingsScreen(
                 } catch (_: Exception) { "重置失败，请重试" }
                 confirmDeviceReset = false
             }) { Text("确认重置") }
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { confirmDeviceReset = false }) { Text("取消") }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { confirmDeviceReset = false }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
         }
     }
     removeProvider?.let { provider ->
@@ -1100,8 +1100,8 @@ internal fun AccountSettingsScreen(
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                 try { vault.remove(provider); removeProvider = null }
                 catch (_: Exception) { notice = "删除登录态失败，请重试"; removeProvider = null }
-            }) { Text("确认删除") }
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { removeProvider = null }) { Text("取消") }
+            }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_confirm_delete)) }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { removeProvider = null }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
         }
     }
     loginProvider?.let { provider ->
@@ -1137,7 +1137,7 @@ internal fun AccountSettingsScreen(
                         Text("仅扫码，不启用签名器")
                     }
                     AppButton(modifier = Modifier.fillMaxWidth(), onClick = { loginProvider = null }) {
-                        Text("取消")
+                        Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel))
                     }
                 }
             } else QishuiQRLoginDialog(vault, enableDefaultSigner = choice,
@@ -1221,8 +1221,8 @@ private fun NeteaseQRLoginDialog(vault: MusicAccountVault, onSaved: (String) -> 
             methodSelector()
             image?.let { Image(it.asImageBitmap(), "使用网易云音乐 App 扫描的登录二维码", Modifier.size(210.dp)) }
             Text(status, style = AppTypography.subheadline)
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { generation++ }) { Text("刷新二维码") }
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text("取消") }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { generation++ }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_refresh_qr)) }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
         }
     }
 }
@@ -1457,8 +1457,8 @@ private fun QishuiQRLoginDialog(vault: MusicAccountVault, enableDefaultSigner: B
                 }) { Text("复制本次登录诊断", softWrap = true) }
             }
             AppButton(modifier = Modifier.fillMaxWidth(), enabled = requestedId == null,
-                onClick = { generation++ }) { Text("刷新二维码") }
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text("取消") }
+                onClick = { generation++ }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_refresh_qr)) }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
         }
     }
 }
@@ -1561,8 +1561,8 @@ private fun AdditionalNativeQRDialog(provider: MusicAccountProvider, vault: Musi
                 InfoNote("继续授权将使用本次扫码确认的 QQ 音乐账号，读取你的账号资料、歌单及听歌排行；凭证仅保存在本机。")
                 AppButton(modifier = Modifier.fillMaxWidth(), enabled = !approved, onClick = { approved = true }) { Text("确认继续授权") }
             }
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { generation++ }) { Text("刷新二维码") }
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text("取消") }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { generation++ }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_refresh_qr)) }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
         }
     }
 }

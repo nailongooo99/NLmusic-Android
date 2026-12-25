@@ -152,7 +152,7 @@ internal fun MyDownloadsScreen(user: UserData, player: AudioPlayer, state: LazyL
                     }
                 }
             }) { Text(if (busy) "正在删除…" else "确认删除") }
-            AppButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { deleting = emptyList() }) { Text("取消") }
+            AppButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { deleting = emptyList() }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
         }
     }
 }

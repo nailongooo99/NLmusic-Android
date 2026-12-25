@@ -376,6 +376,7 @@ object MusicRuntime {
     private val failedQueueKeys = linkedSetOf<String>()
 
     fun playOrResolve(context: Context, song: MusicTrack, validatedNext: MusicTrack? = null) {
+        if (player(context).blockLanPlayback()) return
         if (request?.isActive == true && pendingRequestKey == song.libraryKey) {
             val now = android.os.SystemClock.elapsedRealtime()
             if (now - lastDuplicateNoticeAt >= 800L) {
@@ -389,6 +390,7 @@ object MusicRuntime {
     }
 
     internal fun playSelectedSource(context: Context, origin: MusicTrack, candidate: MusicTrack) {
+        if (player(context).blockLanPlayback()) return
         if (!user(context).settings.allowPreviewPlayback && PlaybackSources.isPreview(candidate)) {
             player(context).showMessage("当前设置不允许试听片段，正在查找完整音源")
             selectSong(context, origin)

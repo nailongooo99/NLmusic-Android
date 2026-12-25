@@ -20,7 +20,7 @@ require("Screens.kt", 'expandNow()', 'onTapExpand()', 'InterfaceLanguagePreferen
 require("MusicAccounts.kt", 'joinToString("\\n")', 'AccountSyncNote', 'AccountSyncLines')
 require("AccountSyncNotice.kt", '0xFFE5484D', 'lineSequence()')
 require("InterfaceLanguage.kt", 'LocaleManager', 'getEmptyLocaleList()')
-require("LanListenTogether.kt", 'NsdManager', 'HmacSHA256', 'sameSignature', 'lanExpectedPosition', 'stopDiscovery()', 'server?.close()')
+require("LanListenTogether.kt", 'NsdManager', 'fun approve(', 'lanExpectedPosition', 'stopDiscovery()', 'server?.close()')
 manifest = (root / "app/src/main/AndroidManifest.xml").read_text()
 assert 'android:localeConfig="@xml/locales_config"' in manifest
 assert 'android.permission.ACCESS_LOCAL_NETWORK' in manifest
@@ -28,7 +28,7 @@ ET.fromstring(manifest)
 files = [res / "values/strings_interface.xml"] + sorted(res.glob("values-*/strings_interface.xml"))
 assert len(files) == 6
 keys = {e.attrib["name"] for e in ET.parse(files[0]).getroot()}
-assert len(keys) == 15
+assert len(keys) >= 15
 for f in files:
     assert {e.attrib["name"] for e in ET.parse(f).getroot()} == keys, f
 assert "minSdk = 33" in (root / "app/build.gradle.kts").read_text()

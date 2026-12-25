@@ -138,7 +138,7 @@ internal fun PhoneCredentialDialog(provider: MusicAccountProvider, vault: MusicA
                     enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(option.name) }
             } else AppButton(onClick = { login() }, enabled = !busy,
                 modifier = Modifier.fillMaxWidth()) { Text(if (busy) "处理中…" else "验证并登录") }
-            AppButton(onClick = ::close, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("取消") }
+            AppButton(onClick = ::close, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
         }
     }
 }

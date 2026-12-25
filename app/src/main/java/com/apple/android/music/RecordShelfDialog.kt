@@ -374,7 +374,7 @@ internal fun RecordShelfDialog(songs: List<MusicTrack>, user: UserData, player: 
                 modifier = Modifier.testTag("record_shelf_preview_random"))
             AppListRow("当前试听方式", detail = mode.label)
         }
-        AppButton(onClick = { optionsOpen = false }, modifier = Modifier.fillMaxWidth()) { Text("完成") }
+        AppButton(onClick = { optionsOpen = false }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_done)) }
         AppButton(onClick = { optionsOpen = false; close() }, modifier = Modifier.fillMaxWidth()) { Text("返回歌曲列表") }
     }
     if (searching) AppAlertDialog(onDismissRequest = { searching = false }, title = "搜索唱片") {

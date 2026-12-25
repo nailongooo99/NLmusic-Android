@@ -163,7 +163,7 @@ internal fun NeteaseCloudScreen(vault: MusicAccountVault, uid: String?, state: L
             if (loading) item { LoadingNote("正在同步云盘歌曲…") }
             if (error.isNotBlank()) item {
                 InfoNote(error)
-                AppButton(onClick = { request++ }, enabled = active && !loading, modifier = Modifier.fillMaxWidth()) { Text("重试") }
+                AppButton(onClick = { request++ }, enabled = active && !loading, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_retry)) }
             }
             if (loadedRequest >= 0 && entries.isEmpty() && !loading) item { InfoNote("个人云盘暂无歌曲") }
             items(entries, key = { it.id }) { entry ->

@@ -303,7 +303,7 @@ internal fun LyricPushSettingsDialog(user: UserData, onClose: () -> Unit) {
                     isEnabled = p.translation, description = "有翻译时用翻译作为主歌词，无翻译时保留原文",
                     onCheckedChange = { update(p.copy(preferTranslation = it)) })
             }
-            AppButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("完成") }
+            AppButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_done)) }
         }
     }
 }

@@ -25,6 +25,6 @@ internal fun PlaylistSortChoiceRow(title: String, value: String, choices: List<S
                     onClick = { open = false; onSelect(label) })
             }
         }
-        AppButton(onClick = { open = false }, modifier = Modifier.fillMaxWidth()) { Text("取消") }
+        AppButton(onClick = { open = false }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
     }
 }

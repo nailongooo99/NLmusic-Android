@@ -81,7 +81,7 @@ internal fun CookieAccountDialog(provider: MusicAccountProvider, vault: MusicAcc
                     } finally { busy = false }
                 }
             }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "验证中…" else "验证并登录") }
-            AppButton(onClick = ::close, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("取消") }
+            AppButton(onClick = ::close, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
         }
     }
 }

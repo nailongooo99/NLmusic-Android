@@ -311,7 +311,7 @@ internal fun AppDoneDialogHeader(title: String, onDone: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically) {
         Text(title, modifier = Modifier.weight(1f), style = AppTypography.headline)
         AppButton(onClick = onDone, size = GlasmioButtonSize.Small,
-            sampleBackdrop = false) { Text("完成") }
+            sampleBackdrop = false) { Text(androidx.compose.ui.res.stringResource(R.string.ui_done)) }
     }
 }
 

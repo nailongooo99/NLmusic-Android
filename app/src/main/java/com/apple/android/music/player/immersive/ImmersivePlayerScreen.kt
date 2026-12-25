@@ -243,7 +243,7 @@ internal fun ImmersivePlayerScreen(
     if (effects) VendorEffectsDialog { effects = false }
     if (titleInfo) AppAlertDialog(onDismissRequest = { titleInfo = false }, title = song.title,
         message = listOf(song.artist, song.albumName, song.platform.title).filter { it.isNotBlank() }.joinToString(" · ")) {
-        AppButton(onClick = { titleInfo = false }) { Text("完成") }
+        AppButton(onClick = { titleInfo = false }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_done)) }
     }
     if (more) AppAlertDialog(onDismissRequest = { more = false }, title = "更多播放选项") {
         // Source and lyric settings only. Speed and download live exclusively on the main surface.

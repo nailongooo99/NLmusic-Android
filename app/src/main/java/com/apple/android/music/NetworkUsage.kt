@@ -197,7 +197,7 @@ private fun TrafficGroup(title: String, subtitle: String, value: Traffic?, unava
                     }
                 }
                 AppListRow("接收", detail = Formatter.formatFileSize(context, value.rx))
-                AppListRow("发送", detail = Formatter.formatFileSize(context, value.tx))
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_send), detail = Formatter.formatFileSize(context, value.tx))
             }
         }
     }

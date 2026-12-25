@@ -199,6 +199,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
 
     /** Called on the main looper; captures a cheap snapshot, then serializes on IO. */
     private fun flushQueuePersist(final: Boolean = false) {
+        if (lanGuestActive) return
         queuePersistScheduled = false
         queuePersistHandler.removeCallbacks(queuePersistRunnable)
         if (persistedQueueRevision == queueRevision) return
@@ -329,6 +330,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     fun playQueuedSearchNow(animatePromotion: Boolean = false) {
+        if (blockLanPlayback()) return
         val next = pendingSearchTrack ?: return
         if (library.backupRestoring || library.globalBackup.restoring) return
         val current = queueIdentity ?: track
@@ -405,7 +407,91 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         discardStage(); clearPreload(); schedulePreload()
     }
 
+    // LAN playback owns a separate Media3 engine configuration. Do not send LAN
+    // credentials through the public source resolver, cache, history or reporters.
+    internal var lanGuestActive by mutableStateOf(false)
+        private set
+    private var lanPreviousTrack: MusicTrack? = null
+    private var lanPreviousOrigin: MusicTrack? = null
+    internal fun blockLanPlayback(): Boolean {
+        if (!lanGuestActive) return false
+        showMessage(context.getString(R.string.lan_guest_blocked))
+        return true
+    }
+    internal fun beginLanGuest() {
+        if (lanGuestActive) return
+        persistExitProgress()
+        flushQueuePersist()
+        lanPreviousTrack = track; lanPreviousOrigin = queueIdentity
+        cancelSleepTimer()
+        releaseEngine()
+        lanGuestActive = true
+    }
+    internal fun lanLoad(song: MusicTrack, desired: Int, start: Boolean): Boolean {
+        if (!lanGuestActive) return false
+        releaseEngine()
+        return try {
+            val client = okhttp3.OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY)
+                .followRedirects(false).followSslRedirects(false)
+                .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS).build()
+            val source = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(client)
+            val e = ExoPlayer.Builder(context)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(source))
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
+                .setHandleAudioBecomingNoisy(true).build()
+            engine = e
+            track = song.copy(playableUri = "")
+            queueIdentity = track
+            duration = song.duration.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+            buffering = true
+            e.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (engine !== e) return
+                    buffering = state == Player.STATE_BUFFERING
+                    if (e.duration > 0) duration = e.duration.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                    MediaPlaybackService.notifyPlayerChanged()
+                }
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (engine === e) { playing = isPlaying; MediaPlaybackService.notifyPlayerChanged() }
+                }
+                override fun onPlayerError(error: PlaybackException) {
+                    if (engine === e) { buffering = false; playing = false; message = "同播音频加载失败" }
+                }
+            })
+            e.setMediaItem(MediaItem.fromUri(song.playableUri), desired.toLong())
+            check(MediaPlaybackService.start(context))
+            e.prepare()
+            e.playWhenReady = start
+            true
+        } catch (_: Exception) { releaseEngine(); false }
+    }
+    internal fun lanNeedsReload(): Boolean = engine == null || engine?.playerError != null
+    internal fun lanPause() { if (lanGuestActive) engine?.pause() }
+    internal fun lanCorrect(desired: Int, delta: Int, play: Boolean, speed: Float) {
+        if (!lanGuestActive) return
+        val e = engine ?: return
+        if (kotlin.math.abs(delta.toLong()) > (if (play) 350 else 80)) e.seekTo(desired.toLong())
+        val adjustment = if (play && kotlin.math.abs(delta.toLong()) in 70L..350L)
+            (delta / 4000f).coerceIn(-.04f, .04f) else 0f
+        val nextSpeed = (speed + adjustment).coerceIn(.5f, 2f)
+        if (kotlin.math.abs(e.playbackParameters.speed - nextSpeed) > .005f) e.setPlaybackSpeed(nextSpeed)
+        if (play && e.playbackState != Player.STATE_ENDED) e.play() else e.pause()
+    }
+    internal fun endLanGuest() {
+        if (!lanGuestActive) return
+        releaseEngine()
+        track = lanPreviousTrack; queueIdentity = lanPreviousOrigin
+        lanPreviousTrack = null; lanPreviousOrigin = null
+        lanGuestActive = false
+        position = track?.let { library.savedPosition(it) } ?: 0
+        duration = track?.duration?.coerceIn(0, Int.MAX_VALUE.toLong())?.toInt() ?: 0
+        MediaPlaybackService.notifyPlayerChanged()
+    }
+
     fun requestTrack(song: MusicTrack) {
+        if (blockLanPlayback()) return
         if (sleepWaitingForEnd) { finishSleepTimer(); return }
         if (library.backupRestoring || library.globalBackup.restoring) return
         val candidate = preloaded(song)
@@ -577,6 +663,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
 
     /** When disabled, only just-in-time transition preparation may resolve the next track. */
     private fun schedulePreload(justInTime: Boolean = false) {
+        if (lanGuestActive) return
         if (MusicRuntime.resolving) return
         ensureShufflePrediction()
         val current = track ?: return
@@ -858,6 +945,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         }
 
     fun setQueue(items: List<MusicTrack>) {
+        if (blockLanPlayback()) return
         finishSearchPromotion()
         pendingSearchTrack = null
         queueGeneration++
@@ -906,6 +994,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     fun skip(direction: Int, automatic: Boolean = false) {
+        if (blockLanPlayback()) return
         if (sleepWaitingForEnd) { finishSleepTimer(); return }
         if (direction > 0 && pendingSearchTrack != null) { playQueuedSearchNow(); return }
         val current = queueIdentity ?: track ?: return
@@ -1150,6 +1239,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     fun play(song: MusicTrack, resumePositionMs: Int? = null, queueOrigin: MusicTrack = song): Boolean {
+        if (blockLanPlayback()) return false
         if (library.backupRestoring || library.globalBackup.restoring) return false
         CrashReportStore.phase("audio.play.${song.platform.key}")
         RuntimeLog.track("playback.request", queueOrigin, "candidatePlatform=${song.platform.key} speed=$playbackSpeed resumeMs=${resumePositionMs ?: -1}")
@@ -1252,6 +1342,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     fun playCurrent() {
+        if (blockLanPlayback()) return
         if (library.backupRestoring || library.globalBackup.restoring) return
         if (disallowedPreview()) {
             queueOriginTrack?.let(::requestTrack)
@@ -1271,6 +1362,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     fun toggle() {
+        if (blockLanPlayback()) return
         val player = engine
         if (player == null) {
             (queueIdentity ?: track)?.let(::requestTrack)
@@ -1296,6 +1388,10 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     /** The foreground media service is the only recurring caller of this method.
      * Explicit seek, pause and lifecycle saves may also request an immediate sample. */
     fun refreshProgress() {
+        if (lanGuestActive) {
+            position = positionForLyrics()
+            return
+        }
         checkSleepTimer()
         engine?.let { player ->
             if (player.playbackState != Player.STATE_IDLE) {
@@ -1391,6 +1487,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     fun seekTo(ms: Int) {
+        if (blockLanPlayback()) return
         val target = if (duration > 0) ms.coerceIn(0, duration) else ms.coerceAtLeast(0)
         discardStage()
         engine?.seekTo(target.toLong())
@@ -1406,6 +1503,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     fun persistExitProgress() {
+        if (lanGuestActive) return
         saveProgress()
         library.saveExitProgress(queueIdentity ?: track, position)
         persistQueueIfChanged()

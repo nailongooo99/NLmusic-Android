@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.CancellationException
@@ -78,16 +79,16 @@ internal fun KugouSheetViewer(title: String, url: String, onClose: () -> Unit) {
     var reload by remember { mutableIntStateOf(0) }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
       CompositionLocalProvider(LocalTransparentBackgroundControls provides false) {
-        AppCard(Modifier.fillMaxSize().safeDrawingPadding()) {
+        Box(Modifier.fillMaxSize().background(LocalGlassColors.current.elevatedBackground).safeDrawingPadding()) {
           Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                AppIconButton(onClick = onClose) { AppIcon("chevron.left", "返回曲谱列表") }
+                AppIconButton(onClick = onClose) { AppIcon("chevron.left", stringResource(R.string.sheet_back)) }
                 Text(title, Modifier.weight(1f), style = AppTypography.headline)
             }
-        if (loading) LoadingNote("正在加载官方谱面…")
+        if (loading) LoadingNote(stringResource(R.string.sheet_render_loading))
         if (failed) {
-            InfoNote("谱面无法加载，请检查网络或平台访问权限")
-            AppButton(onClick = { reload++; failed = false; loading = true }) { Text("重试") }
+            InfoNote(stringResource(R.string.sheet_render_error))
+            AppButton(onClick = { reload++; failed = false; loading = true }) { Text(stringResource(R.string.ui_retry)) }
         }
         key(url, reload) {
             AndroidView(modifier = Modifier.fillMaxWidth().weight(1f), factory = { context ->
@@ -95,7 +96,7 @@ internal fun KugouSheetViewer(title: String, url: String, onClose: () -> Unit) {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     settings.useWideViewPort = true
-                    settings.loadWithOverviewMode = true
+                    settings.loadWithOverviewMode = false
                     settings.setSupportZoom(true)
                     settings.builtInZoomControls = true
                     settings.displayZoomControls = false
@@ -130,6 +131,14 @@ internal fun KugouSheetViewer(title: String, url: String, onClose: () -> Unit) {
 @Composable
 internal fun KugouMvViewer(song: MusicTrack, mv: JSONObject, onClose: () -> Unit) {
     val context = LocalContext.current.applicationContext
+    val audio = MusicRuntime.player(context)
+    if (audio.lanGuestActive) {
+        AppAlertDialog(onDismissRequest = onClose, title = "MV",
+            message = stringResource(R.string.lan_guest_blocked)) {
+            AppButton(onClick = onClose) { Text(stringResource(R.string.ui_close)) }
+        }
+        return
+    }
     var qualities by remember(mv) { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var selected by remember(mv) { mutableStateOf("") }
     var url by remember(mv) { mutableStateOf("") }
@@ -137,6 +146,7 @@ internal fun KugouMvViewer(song: MusicTrack, mv: JSONObject, onClose: () -> Unit
     var error by remember(mv) { mutableStateOf("") }
     var loading by remember(mv) { mutableStateOf(true) }
     var retry by remember(mv) { mutableIntStateOf(0) }
+    var fullscreen by remember(mv) { mutableStateOf(false) }
     var loadedGeneration by remember(mv) { mutableIntStateOf(-1) }
     LaunchedEffect(mv, retry) {
         loading = true; error = ""; url = ""; urls = emptyList(); selected = ""; qualities = emptyList()
@@ -158,15 +168,34 @@ internal fun KugouMvViewer(song: MusicTrack, mv: JSONObject, onClose: () -> Unit
         catch (_: Exception) { error = "MV 地址不可用，请登录酷狗账号、检查观看权限或切换清晰度" }
         finally { loading = false }
     }
-    AppAlertDialog(onDismissRequest = onClose, title = "MV · ${song.title}", fixedHeader = true) {
-        if (qualities.isNotEmpty()) AppWrappingChoices(qualities.map { it.second to it.first }, selected, {
+    Dialog(onDismissRequest = { if (fullscreen) fullscreen = false else onClose() },
+        properties = DialogProperties(usePlatformDefaultWidth = false)) {
+      val dialogWindow = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+      DisposableEffect(dialogWindow, fullscreen) {
+          val window = dialogWindow
+          val controller = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, it.decorView) }
+          if (fullscreen) {
+              controller?.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+              controller?.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+          }
+          onDispose { if (fullscreen) controller?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars()) }
+      }
+      CompositionLocalProvider(LocalTransparentBackgroundControls provides false) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(if (fullscreen) androidx.compose.ui.graphics.Color.Black else androidx.compose.ui.graphics.Color.Transparent),
+            contentAlignment = Alignment.Center) {
+          Column(Modifier.fillMaxWidth().then(if (fullscreen) Modifier.fillMaxHeight() else Modifier.widthIn(max = 520.dp))
+              .background(if (fullscreen) androidx.compose.ui.graphics.Color.Black else LocalGlassColors.current.elevatedBackground)
+              .safeDrawingPadding().padding(if (fullscreen) 0.dp else 16.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!fullscreen) Text("MV · ${song.title}", style = AppTypography.headline, color = LocalGlassColors.current.content)
+        if (!fullscreen && qualities.isNotEmpty()) AppWrappingChoices(qualities.map { it.second to it.first }, selected, {
             if (selected != it) { url = ""; error = ""; selected = it }
         })
-        if (loading) LoadingNote("正在获取 MV 播放地址…")
-        if (error.isNotBlank()) { InfoNote(error); AppButton(onClick = { retry++ }) { Text("重试") } }
+        if (loading) LoadingNote(stringResource(R.string.mv_loading))
+        if (error.isNotBlank()) { InfoNote(error); AppButton(onClick = { retry++ }) { Text(stringResource(R.string.ui_retry)) } }
         if (url.isNotBlank() && loadedGeneration == retry) {
             key(url) {
-                AndroidView(modifier = Modifier.fillMaxWidth().height(230.dp), factory = { ctx ->
+                AndroidView(modifier = Modifier.fillMaxWidth().then(if (fullscreen) Modifier.weight(1f) else Modifier.height(230.dp)), factory = { ctx ->
                     VideoView(ctx).apply {
                         setMediaController(MediaController(ctx).also { it.setAnchorView(this) })
                         setOnPreparedListener {
@@ -184,16 +213,35 @@ internal fun KugouMvViewer(song: MusicTrack, mv: JSONObject, onClose: () -> Unit
                 }, onRelease = { it.stopPlayback() }, update = {})
             }
         }
-        AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text("返回 MV 列表") }
+        if (url.isNotBlank()) AppButton(modifier = Modifier.fillMaxWidth(), onClick = { fullscreen = !fullscreen }) {
+            Text(androidx.compose.ui.res.stringResource(if (fullscreen) R.string.mv_exit_fullscreen else R.string.mv_fullscreen))
+        }
+        if (!fullscreen) AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text(stringResource(R.string.mv_back)) }
+          }
+        }
+      }
     }
 }
 
 private const val SHEET_PRESENTATION_CSS = """
 (function() {
-  if (document.getElementById('nl-sheet-presentation')) return;
+  if (window.__NL_SHEET_PURIFY__) return;
+  window.__NL_SHEET_PURIFY__ = true;
+  var css = [
+    '[class*="mod_navigation_share"]',
+    '[class*="open_pulu_tips"]',
+    '[class*="top_bar"]',
+    '[class*="RateModal_"]',
+    '[class*="CouponSuccessToast"]',
+    '[class*="one-page-toolbar"]',
+    '.song_info_tme_placeholder',
+    '[class*="navigation_bar__ft"]',
+    '[class*="qui_dialog"]',
+    '[class*="mui_dialog"]'
+  ].join(',') + '{display:none !important;}';
   var style = document.createElement('style');
-  style.id = 'nl-sheet-presentation';
-  style.textContent = '[class*="mod_navigation_title_bar"][class*="mod_navigation_share"],[class*="top_bar"],[class*="RateModal_"],[class*="CouponSuccessToast"],.song_info_tme_placeholder{display:none!important;}';
+  style.id = 'nl-sheet-purify';
+  style.textContent = css;
   document.head.appendChild(style);
 })();
 """

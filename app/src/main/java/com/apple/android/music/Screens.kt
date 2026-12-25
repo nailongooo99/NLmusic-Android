@@ -954,10 +954,10 @@ fun HomeScreen(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 AppButton(onClick = { onChartPage(currentChartPage - 1) },
-                    enabled = currentChartPage > 1, size = GlasmioButtonSize.Small) { Text("上一页") }
+                    enabled = currentChartPage > 1, size = GlasmioButtonSize.Small) { Text(androidx.compose.ui.res.stringResource(R.string.ui_previous_page)) }
                 Text("第 $currentChartPage / $chartPages 页", style = AppTypography.subheadline)
                 AppButton(onClick = { onChartPage(currentChartPage + 1) },
-                    enabled = currentChartPage < chartPages, size = GlasmioButtonSize.Small) { Text("下一页") }
+                    enabled = currentChartPage < chartPages, size = GlasmioButtonSize.Small) { Text(androidx.compose.ui.res.stringResource(R.string.ui_next_page)) }
             }
         }
         item(key = "featured-heading") { Column { SectionHeader(if(catalogPlatform==Platform.BILIBILI) "哔哩哔哩收藏夹" else "热门歌单"); HomeUpdatedAt(featured.updatedAt) } }
@@ -976,7 +976,7 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically) {
                     AppButton(onClick = onFeaturedPrev,
                         enabled = currentFeaturedPage > 1 && !loadingMoreFeatured,
-                        size = GlasmioButtonSize.Small) { Text("上一页") }
+                        size = GlasmioButtonSize.Small) { Text(androidx.compose.ui.res.stringResource(R.string.ui_previous_page)) }
                     Text("第 $currentFeaturedPage 页", style = AppTypography.subheadline)
                     AppButton(onClick = onFeaturedNext,
                         enabled = hasMoreFeatured && !loadingMoreFeatured,
@@ -1016,7 +1016,7 @@ private fun DailyRecommendationHero(
                 enabled = tracks.isNotEmpty(), size = GlasmioButtonSize.Small) {
                 AppIcon(SfSymbol.PlayFilled, "播放全部", size = 15.dp)
                 Spacer(Modifier.width(5.dp))
-                Text("播放全部")
+                Text(androidx.compose.ui.res.stringResource(R.string.ui_play_all))
             }
         }
         when {
@@ -1824,13 +1824,13 @@ internal fun MineScreen(
             user.saveMineSectionExpanded("remote", true)
             remotePicker = false
         }, modifier = Modifier.fillMaxWidth())
-        AppButton(onClick = { remotePicker = false }, modifier = Modifier.fillMaxWidth()) { Text("取消") }
+        AppButton(onClick = { remotePicker = false }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
     }
     actionsFor?.let { item ->
         AppAlertDialog(onDismissRequest = { actionsFor = null }, title = item.name,
             message = "歌单快捷操作") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppButton(modifier = Modifier.fillMaxWidth(), onClick = { actionsFor = null; onOpenPlaylist(item) }) { Text("打开歌单") }
+                AppButton(modifier = Modifier.fillMaxWidth(), onClick = { actionsFor = null; onOpenPlaylist(item) }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_open_playlist)) }
                 if (!item.isLocalPlaylist) AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                     actionsFor = null
                     onRefreshPlaylist(item)
@@ -1874,7 +1874,7 @@ internal fun MineScreen(
             localImportChoice = false
             if (!localImportBusy && !folderScanning && !refreshingLibrary) onImportFolder()
         }, enabled = !localImportBusy && !folderScanning && !refreshingLibrary, modifier = Modifier.fillMaxWidth()) { Text("导入整个文件夹") }
-        AppButton(onClick = { localImportChoice = false }, modifier = Modifier.fillMaxWidth()) { Text("取消") }
+        AppButton(onClick = { localImportChoice = false }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
     }
     if (createLocal) AppAlertDialog(onDismissRequest = { if (!busyLocal) createLocal = false }, title = "新建本地歌单") {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2001,7 +2001,13 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                 GlasmioCascadeChoiceRow("明暗外观", s.theme, listOf("跟随系统", "亮色", "暗色"),
                     showTopSeparator = true) { user.updateSettings(user.settings.copy(theme = it)) }
                 InterfaceLanguagePreference()
-                AppListRow("主题颜色", detail = if (s.monetEnabled) "Monet" else s.themeColor,
+                AppListRow(stringResource(R.string.theme_color_title), detail = if (s.monetEnabled) "Monet" else stringResource(when (s.themeColor) {
+                    "奶龙黄" -> R.string.theme_nailong
+                    "酷安绿" -> R.string.theme_green
+                    "天空蓝" -> R.string.theme_blue
+                    "自定义" -> R.string.theme_custom
+                    else -> R.string.theme_white
+                }),
                     leading = { AppIcon("paintpalette", null) },
                     onClick = { picker = "themeColor" })
             }
@@ -2308,7 +2314,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
             experimentalStyleWarning = false
             user.updateSettings(user.settings.copy(uiStyle = "iOS液态玻璃"))
         }) { Text("仍然启用") }
-        AppButton(modifier = Modifier.fillMaxWidth(), onClick = { experimentalStyleWarning = false }) { Text("取消") }
+        AppButton(modifier = Modifier.fillMaxWidth(), onClick = { experimentalStyleWarning = false }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
     }
     if (clearHistoryConfirmation) ConfirmClearSearchHistory(user) { clearHistoryConfirmation = false }
     if (bluetoothWarning) {
@@ -2321,7 +2327,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                     user.updateSettings(user.settings.copy(bluetoothFullLyrics = true))
                 }, modifier = Modifier.fillMaxWidth()) { Text("我已了解风险，仍要启用") }
                 AppButton(onClick = { bluetoothWarning = false }, modifier = Modifier.fillMaxWidth()) {
-                    Text("取消")
+                    Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel))
                 }
             }
         }
@@ -2334,7 +2340,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
             AppButton(modifier = Modifier.fillMaxWidth(), enabled = parsed != null, onClick = {
                 parsed?.let { user.updateSettings(user.settings.copy(listenSaveLimitGb = it)) }
                 picker = null
-            }) { Text("保存") }
+            }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_save)) }
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = { limit = "20" }) { Text("恢复默认 20 GB") }
         }
     }
@@ -3305,8 +3311,8 @@ internal fun DownloadSettingsScreen(user: UserData, state: LazyListState, paddin
                         if (!DownloadRules.validTemplate(draft)) issue = "请检查命名格式：必须包含歌名且不能包含非法字符或扩展名"
                         else { user.updateDownloadSettings(user.downloadSettings.copy(template = draft.trim())); editing = null }
                     }
-                }, modifier = Modifier.fillMaxWidth()) { Text("保存") }
-                AppButton(onClick = { editing = null }, modifier = Modifier.fillMaxWidth()) { Text("取消") }
+                }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_save)) }
+                AppButton(onClick = { editing = null }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
             }
         }
     }

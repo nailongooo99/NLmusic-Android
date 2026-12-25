@@ -742,6 +742,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     val playScope = rememberCoroutineScope()
     val lanSession = remember(context, player) { LanListenSession(context, player, playScope) }
     var lanDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(lanSession.requests.size) { if (lanSession.requests.isNotEmpty()) lanDialog = true }
     DisposableEffect(lanSession) { onDispose { lanSession.leave() } }
     val libraryStatus = remember { mutableStateOf("") }
     var libraryScanJob by remember { mutableStateOf<Job?>(null) }

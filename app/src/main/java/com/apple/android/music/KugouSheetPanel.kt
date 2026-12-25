@@ -1,6 +1,10 @@
 package com.apple.android.music
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -13,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -27,6 +32,7 @@ internal fun sheetDifficulty(instrument: Int, level: Int): String = when (instru
     else -> "基础"
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun KugouSheetPanel(title: String, instrument: Int, onInstrument: (Int) -> Unit,
     loading: Boolean, error: String, rows: List<JSONObject>, onRetry: () -> Unit,
@@ -37,8 +43,8 @@ internal fun KugouSheetPanel(title: String, instrument: Int, onInstrument: (Int)
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.BottomCenter) {
             val heightPx = with(LocalDensity.current) { maxHeight.toPx() }.coerceAtLeast(1f)
             CompositionLocalProvider(LocalTransparentBackgroundControls provides false) {
-                AppCard(Modifier.fillMaxWidth().height(maxHeight * fraction).clip(
-                    RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))) {
+                Box(Modifier.fillMaxWidth().height(maxHeight * fraction).clip(
+                    RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(colors.elevatedBackground)) {
                     Column(Modifier.fillMaxSize()) {
                         Row(Modifier.fillMaxWidth().pointerInput(heightPx) {
                             detectVerticalDragGestures { change, amount ->
@@ -47,24 +53,31 @@ internal fun KugouSheetPanel(title: String, instrument: Int, onInstrument: (Int)
                             }
                         }.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Text("曲谱: $title", Modifier.weight(1f), style = AppTypography.headline,
+                            Text(stringResource(R.string.sheet_title, title), Modifier.weight(1f), style = AppTypography.subheadline,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.content)
-                            AppIconButton(onClick = onClose) { AppIcon("xmark", "关闭") }
+                            AppIconButton(onClick = onClose) { AppIcon("xmark", stringResource(R.string.ui_close)) }
                         }
                         Box(Modifier.fillMaxWidth().height(1.dp).background(colors.secondaryContent.copy(alpha = .15f)))
-                        AppWrappingChoices(listOf(1 to "吉他", 2 to "尤克里里", 3 to "钢琴", 4 to "简谱"),
-                            instrument, onInstrument, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+                        FlowRow(Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(1 to R.string.sheet_guitar, 2 to R.string.sheet_ukulele, 3 to R.string.sheet_piano, 4 to R.string.sheet_numbered).forEach { (id, label) ->
+                                Text(stringResource(label), modifier = Modifier.clip(RoundedCornerShape(18.dp))
+                                    .background(if (instrument == id) colors.accent.copy(alpha = .15f) else androidx.compose.ui.graphics.Color.Transparent)
+                                    .clickable { onInstrument(id) }.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    style = AppTypography.subheadline, color = if (instrument == id) colors.accent else colors.secondaryContent)
+                            }
+                        }
                         Box(Modifier.fillMaxWidth().height(1.dp).background(colors.secondaryContent.copy(alpha = .15f)))
                         if (loading || error.isNotBlank() || rows.isEmpty()) {
                             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    if (loading) LoadingNote("曲谱加载中…")
+                                    if (loading) LoadingNote(stringResource(R.string.sheet_loading))
                                     else if (error.isNotBlank()) {
                                         Text(error, color = colors.secondaryContent)
-                                        AppButton(onClick = onRetry) { Text("重试") }
+                                        AppButton(onClick = onRetry) { Text(stringResource(R.string.ui_retry)) }
                                     } else {
                                         AppIcon("music.note.list", null, size = 40.dp, tint = colors.secondaryContent)
-                                        Text("暂无该类型的曲谱", color = colors.secondaryContent)
+                                        Text(stringResource(R.string.sheet_empty), color = colors.secondaryContent)
                                     }
                                 }
                             }
@@ -77,17 +90,30 @@ internal fun KugouSheetPanel(title: String, instrument: Int, onInstrument: (Int)
                                     item.kgField("original_tune").takeIf { it.isNotBlank() }?.let { "原调 $it" },
                                     item.kgField("opern_author").takeIf { it.isNotBlank() }?.let { "谱：$it" }
                                 ).joinToString(" · ")
-                                AppCard(Modifier.fillMaxWidth()) {
-                                    AppListRow(item.kgField("opern_type_name", "opern_name", "name").ifBlank { title },
-                                        subtitle = meta.takeIf { it.isNotBlank() }, showTopSeparator = false,
-                                        leading = { AppIcon("music.note.list", null) }, onClick = { onOpen(item) },
-                                        trailing = {
-                                            Text(sheetDifficulty(item.optInt("instruments", instrument), item.optInt("opern_level")),
-                                                modifier = Modifier.clip(RoundedCornerShape(12.dp))
-                                                    .background(colors.accent.copy(alpha = .15f)).padding(horizontal = 10.dp, vertical = 4.dp),
-                                                style = AppTypography.caption1, color = colors.accent)
-                                            AppIcon("chevron.right", null, size = 14.dp)
-                                        })
+                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                                    .background(colors.container).clickable { onOpen(item) }
+                                    .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    AppIcon("music.note.list", null, size = 24.dp)
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(item.kgField("opern_type_name", "opern_name", "name").ifBlank { title },
+                                            style = AppTypography.subheadline, color = colors.content, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if (meta.isNotBlank()) Text(meta, Modifier.padding(top = 2.dp),
+                                            style = AppTypography.caption1, color = colors.secondaryContent,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(stringResource(when (sheetDifficulty(item.optInt("instruments", instrument), item.optInt("opern_level"))) {
+                                        "进阶" -> R.string.sheet_advanced
+                                        "中级" -> R.string.sheet_intermediate
+                                        else -> R.string.sheet_basic
+                                    }),
+                                        modifier = Modifier.clip(RoundedCornerShape(12.dp))
+                                            .background(colors.accent.copy(alpha = .15f)).padding(horizontal = 10.dp, vertical = 4.dp),
+                                        style = AppTypography.caption1, color = colors.accent)
+                                    Spacer(Modifier.width(4.dp))
+                                    AppIcon("chevron.right", null, size = 18.dp, tint = colors.secondaryContent)
                                 }
                             }
                         }

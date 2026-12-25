@@ -234,13 +234,13 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
         title = "放弃恢复日志？", message = "音乐库可能处于部分恢复状态。历史文件和操作前检查点将保留，自动同步会关闭。建议优先尝试继续恢复或回退。") {
         AppButton(onClick = { confirmDiscardRecovery = false; backupAction { sync.discardPending() } },
             modifier = Modifier.fillMaxWidth()) { Text("放弃恢复日志") }
-        AppButton(onClick = { confirmDiscardRecovery = false }, modifier = Modifier.fillMaxWidth()) { Text("取消") }
+        AppButton(onClick = { confirmDiscardRecovery = false }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
     }
     if (confirmKeep) AppAlertDialog(onDismissRequest = { confirmKeep = false }, title = "保留当前数据？",
         message = "将以当前音乐库创建新版本，不覆盖旧文件。若刚卸载重装，建议先检查并恢复以前的版本。") {
         AppButton(onClick = { confirmKeep = false; backupAction { sync.keepCurrent() } },
             modifier = Modifier.fillMaxWidth()) { Text("保留当前数据") }
-        AppButton(onClick = { confirmKeep = false }, modifier = Modifier.fillMaxWidth()) { Text("取消") }
+        AppButton(onClick = { confirmKeep = false }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
     }
     if (showVersions) AppAlertDialog(onDismissRequest = { showVersions = false }, title = "历史备份版本",
         fixedHeader = true, headerContent = { AppDoneDialogHeader("历史备份版本") { showVersions = false } }) {
@@ -279,7 +279,7 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
                         }
                     }
                 }, modifier = Modifier.fillMaxWidth()) { Text("确认恢复") }
-                AppButton(onClick = { candidate = null }, modifier = Modifier.fillMaxWidth()) { Text("取消") }
+                AppButton(onClick = { candidate = null }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
             }
         }
     }
@@ -579,7 +579,7 @@ private fun PolicyDocumentScreen(title: String, documentUrl: String,
         if (error.isNotBlank()) item {
             AppGroupedList {
                 AppListRow(error, subtitle = "请确认官网文档可访问后重试。", showTopSeparator = false)
-                AppListRow("重新加载", onClick = { retry++ })
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_reload), onClick = { retry++ })
                 AppListRow("在浏览器打开原文", onClick = { openSafeLink(context, documentUrl) })
             }
         }
@@ -629,7 +629,7 @@ fun LicenseScreen(state: LazyListState, padding: PaddingValues, collapse: () -> 
         if (error.isNotBlank()) item {
             AppGroupedList {
                 AppListRow(error, showTopSeparator = false)
-                AppListRow("重新加载", onClick = { retry++ })
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_reload), onClick = { retry++ })
                 AppListRow("在浏览器打开原文", onClick = { openSafeLink(context, LICENSE_URL) })
             }
         }

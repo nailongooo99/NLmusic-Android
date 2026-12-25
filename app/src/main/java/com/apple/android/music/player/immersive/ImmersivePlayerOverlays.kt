@@ -29,7 +29,7 @@ internal fun ImmersiveQueueDialog(onClose: () -> Unit, palette: ImmersiveArtwork
                 .clickable(indication=null,interactionSource=remember { MutableInteractionSource() }) { }
                 .navigationBarsPadding().padding(horizontal=20.dp,vertical=12.dp)) {
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                    Text("播放队列",Modifier.weight(1f),color=Color.White,fontSize=20.sp,fontWeight=FontWeight.SemiBold)
+                    Text(androidx.compose.ui.res.stringResource(R.string.ui_play_queue),Modifier.weight(1f),color=Color.White,fontSize=20.sp,fontWeight=FontWeight.SemiBold)
                     Box(Modifier.size(48.dp).clickable(onClick=onClose),contentAlignment=Alignment.Center) {
                         AppIcon("xmark","关闭播放队列",tint=Color.White,size=20.dp)
                     }

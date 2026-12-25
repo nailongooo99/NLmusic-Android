@@ -79,7 +79,7 @@ internal fun SongQuickActions(song: MusicTrack, user: UserData, onPlay: () -> Un
                     }) { Text("创建并添加") }
                 } else AppButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { creatingPlaylist = true }) { Text("新建本地歌单") }
                 if (status.isNotBlank()) InfoNote(status)
-                AppButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = onClose) { Text("完成") }
+                AppButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = onClose) { Text(androidx.compose.ui.res.stringResource(R.string.ui_done)) }
             }
         }
         return
@@ -141,11 +141,11 @@ internal fun CollectionQuickActions(collection: MusicCollection, onOpen: () -> U
     saved: Boolean, onSave: (() -> Unit)?, onClose: () -> Unit) {
     AppAlertDialog(onDismissRequest = onClose, title = collection.name,
         message = collection.subtitle.ifBlank { collection.platform.title }) {
-        AppButton(modifier = Modifier.fillMaxWidth(), onClick = { onClose(); onOpen() }) { Text("打开歌单") }
+        AppButton(modifier = Modifier.fillMaxWidth(), onClick = { onClose(); onOpen() }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_open_playlist)) }
         if (onSave != null) AppButton(modifier = Modifier.fillMaxWidth(), onClick = { onClose(); onSave() }) {
             Text(if (saved) "取消收藏歌单" else "收藏歌单")
         }
-        AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text("取消") }
+        AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
     }
 }
 

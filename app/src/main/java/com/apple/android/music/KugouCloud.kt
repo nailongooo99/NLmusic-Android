@@ -110,7 +110,7 @@ internal fun KugouCloudScreen(vault: MusicAccountVault, uid: String?, state: Laz
             if (loading) item { LoadingNote("正在同步云盘文件…") }
             if (error.isNotBlank()) item {
                 InfoNote(error)
-                AppButton(onClick = { retry++ }, enabled = active && !loading) { Text("重试") }
+                AppButton(onClick = { retry++ }, enabled = active && !loading) { Text(androidx.compose.ui.res.stringResource(R.string.ui_retry)) }
             }
             if (loaded && entries.isEmpty() && !loading) item { InfoNote("个人云盘暂无文件") }
             items(entries, key = { it.id }) { entry ->

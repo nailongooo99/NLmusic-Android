@@ -291,7 +291,7 @@ internal fun BrushScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 if (loading) LoadingNote("正在获取推荐…") else {
                                     InfoNote(feed.note.ifBlank { "暂无歌曲" })
-                                    AppButton(onClick = { refresh++ }) { Text("重试") }
+                                    AppButton(onClick = { refresh++ }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_retry)) }
                                     if (source == BrushSource.QISHUI.key) AppButton(onClick = onOpenAccountSettings) { Text("账号设置") }
                                 }
                             }
@@ -423,7 +423,7 @@ internal fun BrushScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (loading) LoadingNote("正在获取推荐…") else {
                             InfoNote(feed.note.ifBlank { "暂无歌曲" })
-                            AppButton(onClick = { refresh++ }) { Text("重试") }
+                            AppButton(onClick = { refresh++ }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_retry)) }
                             if (source == BrushSource.QISHUI.key)
                                 AppButton(onClick = onOpenAccountSettings) { Text("账号设置") }
                         }
@@ -873,7 +873,7 @@ internal fun AlbumScreen(ref: AlbumReference, user: UserData, state: LazyListSta
             }
         }
         if (loading) item { LoadingNote("正在读取专辑详情…") }
-        if (!loading && result == null) item { AppButton(onClick = { retry++ }) { Text("重试") } }
+        if (!loading && result == null) item { AppButton(onClick = { retry++ }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_retry)) } }
         item { SectionHeader("专辑曲目") }
         items(songs.distinctBy { it.libraryKey }, key = { it.libraryKey }) { song ->
             SongRow(song, user, { player.setQueue(songs); onSong(it) }, player = player)

@@ -49,7 +49,7 @@ fun DesktopLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("桌面歌词设置", style = AppTypography.headline)
                 AppButton(onClick = onClose, size = GlasmioButtonSize.Small,
-                    sampleBackdrop = false) { Text("完成") }
+                    sampleBackdrop = false) { Text(androidx.compose.ui.res.stringResource(R.string.ui_done)) }
             }
         }, fixedHeader = true) {
         Column(Modifier.fillMaxWidth(),
@@ -161,7 +161,7 @@ fun DesktopLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
                 io.github.suqi8.coui.kmp.basic.ColorPicker(color = draft, onColorChanged = { draft = it })
                 AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                     select(draft); customColorTarget = null
-                }) { Text("确定") }
+                }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_ok)) }
             }
         } else {
             val rate = LocalAppFrameRate.current
@@ -245,7 +245,7 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("歌词设置", style = AppTypography.headline, modifier = Modifier.weight(1f))
                 AppButton(onClick = ::save, enabled = !saving && size != null && (target == null || offsetValue != null), size = GlasmioButtonSize.Small,
-                    sampleBackdrop = false) { Text("保存") }
+                    sampleBackdrop = false) { Text(androidx.compose.ui.res.stringResource(R.string.ui_save)) }
             }
         }, fixedHeader = true) {
         Column(Modifier.fillMaxWidth(),
@@ -333,7 +333,7 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
                     AppButton(onClick = {
                         draft = if (target == "played") draft.copy(playedColor = "auto")
                             else draft.copy(unplayedColor = "auto")
-                    }, size = GlasmioButtonSize.Small, sampleBackdrop = false) { Text("自动") }
+                    }, size = GlasmioButtonSize.Small, sampleBackdrop = false) { Text(androidx.compose.ui.res.stringResource(R.string.ui_auto)) }
                 }
                 AppButton(modifier = Modifier.fillMaxWidth(), onClick = { colorTarget = target }) {
                     Text("自定义$title")
@@ -343,7 +343,7 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
                 draft = PlayerLyricPreferences()
                 fontText = draft.fontSize.toString()
             }, sampleBackdrop = false) { Text("恢复默认") }
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text("取消") }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
         }
     }
     colorTarget?.let { target ->
@@ -362,7 +362,7 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
                 io.github.suqi8.coui.kmp.basic.ColorPicker(color = selected, onColorChanged = { selected = it })
                 AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                     select(selected); colorTarget = null
-                }) { Text("确定") }
+                }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_ok)) }
             }
         } else {
             GlasmioColorPicker(visible = true, selectedColor = initial,

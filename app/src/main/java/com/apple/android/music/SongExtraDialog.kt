@@ -162,10 +162,10 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
                 AppWrappingChoices(artistReferences(song).map { it to it.name }, artist, { artist = it })
             if (loading) LoadingNote("正在加载…")
             else if (status.isNotBlank()) {
-                InfoNote(status); AppButton(onClick = { retry++ }) { Text("重试") }
+                InfoNote(status); AppButton(onClick = { retry++ }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_retry)) }
             } else when (kind) {
                 "评论" -> {
-                    if (comments.isEmpty()) InfoNote("暂无评论")
+                    if (comments.isEmpty()) InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_no_comments))
                     comments.forEach { comment ->
                         AppGroupedList {
                             AppListRow(comment.author, subtitle = comment.time, detail = "${comment.likes} 赞", showTopSeparator = false)
@@ -203,8 +203,8 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     AppButton(onClick = { historyRetry++ }, modifier = Modifier.weight(1f)) { Text("刷新") }
-                                    AppButton(onClick = { historyPage-- }, enabled = historyPage > 1, modifier = Modifier.weight(1f)) { Text("上一页") }
-                                    AppButton(onClick = { historyPage++ }, enabled = historyPage < 100, modifier = Modifier.weight(1f)) { Text("下一页") }
+                                    AppButton(onClick = { historyPage-- }, enabled = historyPage > 1, modifier = Modifier.weight(1f)) { Text(androidx.compose.ui.res.stringResource(R.string.ui_previous_page)) }
+                                    AppButton(onClick = { historyPage++ }, enabled = historyPage < 100, modifier = Modifier.weight(1f)) { Text(androidx.compose.ui.res.stringResource(R.string.ui_next_page)) }
                                 }
                             }
                         }
@@ -228,7 +228,7 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
                         Text(p.name, style = AppTypography.headline)
                         if (p.intro.isNotBlank()) Text(p.intro, maxLines = 8, overflow = TextOverflow.Ellipsis)
                     }
-                    if (songs.isEmpty()) InfoNote("暂无歌曲")
+                    if (songs.isEmpty()) InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_no_songs))
                     songs.take(80).forEach { item ->
                         AppListRow(item.title, subtitle = item.artist, onClick = {
                             val player = MusicRuntime.player(context.applicationContext)
