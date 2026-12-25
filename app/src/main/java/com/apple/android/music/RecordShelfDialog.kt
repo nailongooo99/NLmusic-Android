@@ -345,7 +345,7 @@ internal fun RecordShelfDialog(songs: List<MusicTrack>, user: UserData, player: 
                             renderer.pick(index)
                         }) {
                         ShelfGlyph("shuffle", Modifier.size(23.dp), Color(0xFF0E1420))
-                        Text("帮我挑一首", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0E1420), maxLines = 1)
+                        Text(androidx.compose.ui.res.stringResource(R.string.localized_84aefabdd66a), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0E1420), maxLines = 1)
                     }
                     ShelfCircle("唱片架选项", "record_shelf_options", { optionsOpen = true }, size = footerSize) {
                         ShelfGlyph("sliders", Modifier.size(24.dp))
@@ -357,7 +357,7 @@ internal fun RecordShelfDialog(songs: List<MusicTrack>, user: UserData, player: 
     // Direct switches avoid the old cascade popup's competing Dialog/gesture owner.
     if (optionsOpen) AppAlertDialog(onDismissRequest = { optionsOpen = false }, title = "唱片架") {
         AppGroupedList {
-            AppSwitchPreference(title = { Text("整首试听") }, checked = full, onCheckedChange = { full = it },
+            AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_c0ec13ea7fc9)) }, checked = full, onCheckedChange = { full = it },
                 description = "关闭后试听高潮或歌曲片段", showTopSeparator = false,
                 modifier = Modifier.testTag("record_shelf_preview_full"))
             AppSwitchPreference(title = { Text(if (full) "循环试听整首歌" else "循环试听片段") },
@@ -368,20 +368,20 @@ internal fun RecordShelfDialog(songs: List<MusicTrack>, user: UserData, player: 
                 checked = mode in setOf(ShelfPreviewMode.NEXT, ShelfPreviewMode.RANDOM),
                 onCheckedChange = { mode = if (it) ShelfPreviewMode.NEXT else ShelfPreviewMode.ONCE },
                 modifier = Modifier.testTag("record_shelf_preview_next"))
-            AppSwitchPreference(title = { Text("自动随机切换") }, checked = mode == ShelfPreviewMode.RANDOM,
+            AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_e75b24e2a67f)) }, checked = mode == ShelfPreviewMode.RANDOM,
                 isEnabled = mode in setOf(ShelfPreviewMode.NEXT, ShelfPreviewMode.RANDOM),
                 onCheckedChange = { mode = if (it) ShelfPreviewMode.RANDOM else ShelfPreviewMode.NEXT },
                 modifier = Modifier.testTag("record_shelf_preview_random"))
             AppListRow("当前试听方式", detail = mode.label)
         }
         AppButton(onClick = { optionsOpen = false }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_done)) }
-        AppButton(onClick = { optionsOpen = false; close() }, modifier = Modifier.fillMaxWidth()) { Text("返回歌曲列表") }
+        AppButton(onClick = { optionsOpen = false; close() }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.localized_959e0ed39476)) }
     }
     if (searching) AppAlertDialog(onDismissRequest = { searching = false }, title = "搜索唱片") {
         AppTextField(query, { query = it }, Modifier.fillMaxWidth().testTag("record_shelf_query"), placeholder = "歌名、歌手或专辑")
         Text("${filtered.size} 首歌曲", style = AppTypography.caption1)
-        AppButton(onClick = { searching = false }, modifier = Modifier.fillMaxWidth()) { Text("查看唱片") }
-        if (query.isNotBlank()) AppButton(onClick = { query = "" }, modifier = Modifier.fillMaxWidth()) { Text("清空搜索") }
+        AppButton(onClick = { searching = false }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.localized_b4d9ce81fdf4)) }
+        if (query.isNotBlank()) AppButton(onClick = { query = "" }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.localized_b6f00afa6537)) }
     }
 }
 

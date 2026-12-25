@@ -1,0 +1,34 @@
+PASS COUI-Kit source integrity and migration checks
+PASS NLmusic 7.3.5 targeted regression tests
+PASS NLmusic 7.3.5 independent 17-item source regression
+PASS NLmusic Build59 download, account, slider and predictive-back regressions
+PASS NLmusic Build60 lyric offset, QR, VIP, back and lyric push regressions
+PASS Build65 media entrance, OEM lyrics, menus and brush regressions
+PASS Build66 song actions, cloud sync, account history, system islands and search memory
+PASS Build67 metadata, MV, SMS and player docking regressions
+PASS Build68 sheet, MV, account notices, locale and LAN source contracts
+PASS NLmusic 7.3.6 timestamped PCM and localized resource checks
+PASS Build69 sheet, localization, LAN, MV and color contracts
+PASS Build63 playback reporting, lyric and scene contracts
+PASS LX JavaScript bridge regression tests
+PASS Bilibili and adaptive audio integration checks
+PASS Release39 audio representation, health and integration policies
+PASS Release37 account, player and library integration checks
+PASS NLmusic live material and fold pane policy tests
+PASS NLmusic original effects, icon and performance regression tests
+PASS NLmusic global backup version and recovery regression tests
+PASS Actions22 playback, login crypto and targeted source checks
+PASS Actions24 account, playback and UI policy regression checks
+PASS Actions25 recovery, download confirmation and list snapshot regression checks
+PASS Unified immersive player interaction and integration tests
+PASS Gradle Compose plugin resolution retry regression tests
+PASS Offline release orchestration regression tests
+PASS NLmusic playback and QR trace regression tests
+PASS NLmusic signer policy regression tests
+PASS NLmusic authorized Soda SDK regression tests
+PASS Release32 daily traffic, lyric search, shelf and cover policies
+PASS Release33 weekly traffic, NetEase account features and landscape edge layout
+
+Android compilation: BLOCKED before compilation; Gradle 9.6.0 distribution was not cached and services.gradle.org was unreachable.
+Android SDK / device / official H5 screenshots: NOT RUN.
+R8 APK: NOT BUILT. Release configuration is unchanged and verified only by source/host checks.

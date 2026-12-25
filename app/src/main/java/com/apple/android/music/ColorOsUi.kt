@@ -276,9 +276,9 @@ internal fun ColorOsChoice(title: String, value: String, choices: List<String>,
     val feedback = rememberTapFeedback()
     ColorOsRowDivider(showTopSeparator)
     OverlayDropdownPreference(
-        items = choices,
+        items = choices.map { localizedLabel(it) },
         selectedIndex = choices.indexOf(value).coerceAtLeast(0),
-        title = title,
+        title = localizedLabel(title),
         onSelectedIndexChange = { index -> choices.getOrNull(index)?.let { feedback(); onSelect(it) } },
     )
 }
@@ -740,7 +740,7 @@ internal fun ColorOsNavigationRail(
         IconButton(onClick = onSearch, material = LocalCouiBlurEnabled.current,
             modifier = Modifier.then(if (searchState != null) Modifier.toolbarSearchEntry(searchState) else Modifier)
                 .onGloballyPositioned { onSearchBoundsChanged?.invoke(it.boundsInRoot()) }) {
-            if (labelMode == "仅文本") Text("搜索") else Icon(COUIIcons.Basic.Search, "搜索")
+            if (labelMode == "仅文本") Text(androidx.compose.ui.res.stringResource(R.string.nav_search)) else Icon(COUIIcons.Basic.Search, "搜索")
         }
         NavigationRail(
             modifier = Modifier.weight(1f),

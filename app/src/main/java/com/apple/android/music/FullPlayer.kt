@@ -1113,7 +1113,7 @@ private fun FullLyrics(lines: List<LyricLine>, position: State<Int>, translated:
                 touchScroll = false
                 browsing = false
             }, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
-                size = GlasmioButtonSize.Small) { Text("回到当前歌词") }
+                size = GlasmioButtonSize.Small) { Text(androidx.compose.ui.res.stringResource(R.string.localized_fdbca70be239)) }
         }
         // CurrentMusicX uses an interlude cue for long instrumental breaks.
         val activeStart = lyricItems.getOrNull(active)?.startMs
@@ -1269,7 +1269,7 @@ private fun QueuePane(player: AudioPlayer, backdrop: Backdrop) {
             Text(androidx.compose.ui.res.stringResource(R.string.ui_continue_playing), style = AppTypography.headline, color = playerTextColor(), modifier = Modifier.weight(1f))
             Text("${queue.size} 首", style = AppTypography.caption1, color = playerTextColor(.65f))
         }
-        if (queue.isEmpty()) Text("没有后续歌曲", style = AppTypography.subheadline, color = playerTextColor(.65f))
+        if (queue.isEmpty()) Text(androidx.compose.ui.res.stringResource(R.string.localized_c27806e1c202), style = AppTypography.subheadline, color = playerTextColor(.65f))
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             items(queue.distinctBy { it.libraryKey }, key = { it.libraryKey }) { song ->
                 val rowState = rememberSongRowState(song, player)
@@ -1326,9 +1326,9 @@ private fun SleepTimerDialog(player: AudioPlayer, onClose: () -> Unit) {
             }
         }
         AppButton(onClick = { minutes?.let { player.scheduleSleepTimer(it, extend); onClose() } }, enabled = minutes != null,
-            modifier = Modifier.fillMaxWidth()) { Text("开启睡眠定时") }
+            modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.localized_1d36692bafdb)) }
         if (player.sleepDeadline > 0L) AppButton(
             onClick = { player.cancelSleepTimer(); onClose() },
-            modifier = Modifier.fillMaxWidth()) { Text("关闭睡眠定时") }
+            modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.localized_3354fbdfa79a)) }
     }
 }

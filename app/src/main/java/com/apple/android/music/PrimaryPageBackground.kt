@@ -127,7 +127,7 @@ internal fun PrimaryBackgroundPreference(user: UserData) {
         }
     }
     AppGroupedList {
-        AppListRow("页面背景", subtitle = "应用页面统一背景", showTopSeparator = false,
+        AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_c3c6107cf5f5), subtitle = "应用页面统一背景", showTopSeparator = false,
             leading = { AppIcon("photo", null) }, detail = if (settings.primaryBackgroundId.isBlank()) "默认" else "自定义",
             onClick = { if (!importing) picker.launch(arrayOf("image/*")) })
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -135,7 +135,7 @@ internal fun PrimaryBackgroundPreference(user: UserData) {
                 .background(LocalGlassColors.current.groupedBackground)) {
                 PrimaryPageBackground(settings.copy(primaryBackgroundBlur = previewBlur), Modifier.matchParentSize())
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("效果预览", style = AppTypography.headline)
+                    Text(androidx.compose.ui.res.stringResource(R.string.localized_e8bd157d8b8e), style = AppTypography.headline)
                     Box(Modifier.fillMaxWidth().height(36.dp).clip(RoundedCornerShape(10.dp))
                         .background(LocalGlassColors.current.container.copy(alpha = .85f)))
                     Box(Modifier.fillMaxWidth(.65f).height(24.dp).clip(RoundedCornerShape(10.dp))
@@ -146,7 +146,7 @@ internal fun PrimaryBackgroundPreference(user: UserData) {
                 checked = settings.transparentBackgroundControls,
                 onCheckedChange = { user.updateSettings(user.settings.copy(transparentBackgroundControls = it)) })
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("背景模糊度", style = AppTypography.body)
+                Text(androidx.compose.ui.res.stringResource(R.string.localized_1aafab281170), style = AppTypography.body)
                 Text("${blurDraft.roundToInt()}%", style = AppTypography.subheadline)
             }
             // Normalized range avoids the COUI track's intrinsic measurement overflow.
@@ -167,7 +167,7 @@ internal fun PrimaryBackgroundPreference(user: UserData) {
                 val old = user.settings.primaryBackgroundId
                 user.updateSettings(user.settings.copy(primaryBackgroundId = "", primaryBackgroundBlur = 30))
                 scope.launch { PrimaryBackgroundStore.remove(context, old) }
-            }) { Text("恢复默认背景") }
+            }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_a8afbf3fdf71)) }
             if (importing) InfoNote("正在导入图片…")
             if (message.isNotBlank()) InfoNote(message)
         }

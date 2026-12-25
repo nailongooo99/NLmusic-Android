@@ -806,7 +806,7 @@ internal fun AccountSettingsScreen(
     androidx.compose.runtime.CompositionLocalProvider(LocalCompactSettingsRows provides true) {
     LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding,
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { LargeTitle("账号设置", collapse) }
+        item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_5ce662ac8d87), collapse) }
         if (vault.combinedLibrary.status.isNotBlank()) item(key = "account-sync-status") { AccountSyncNote(vault.combinedLibrary.status) }
         item(key="check-all-accounts") {
             AppGroupedList {
@@ -887,7 +887,7 @@ internal fun AccountSettingsScreen(
                     val reportEnabled = remember(account.provider, profile?.id, reportRevision) {
                         PlatformPlaybackReporter.enabled(reportContext, account.provider)
                     }
-                    AppSwitchPreference(title = { Text("同步播放记录") },
+                    AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_3edcb7ddb313)) },
                         description = "默认开启；每 60 秒同步平台记录，实际收听才会上报，可随时关闭",
                         checked = reportEnabled, isEnabled = account.hasSession && account.enabled,
                         onCheckedChange = { checked ->
@@ -902,7 +902,7 @@ internal fun AccountSettingsScreen(
                         checked = vault.cloudVisible(account.provider), isEnabled = account.enabled,
                         onCheckedChange = { vault.setCloudVisible(account.provider, it) })
                 }
-                if (profile != null) AppListRow("当前账号",
+                if (profile != null) AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_1bb1e785ad5a),
                     subtitle = "${profile.nickname} · ID 尾号 ${profile.id.takeLast(4)}",
                     detail = if (account.enabled) "使用中" else "已停用", showDisclosure = false)
                 for (saved in vault.savedAccounts(account.provider)) {
@@ -918,9 +918,9 @@ internal fun AccountSettingsScreen(
                         },
                         trailing = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("切换", style = AppTypography.caption1)
+                                Text(androidx.compose.ui.res.stringResource(R.string.localized_eff514b8b83f), style = AppTypography.caption1)
                                 AppIconButton(onClick = { removeSaved = account.provider to saved },
-                                    size = 40.dp, sampleBackdrop = false) { AppIcon("trash", "删除已保存账号", size = 18.dp) }
+                                    size = 40.dp, sampleBackdrop = false) { AppIcon("trash", androidx.compose.ui.res.stringResource(R.string.localized_67d4f4c650ef), size = 18.dp) }
                             }
                         }, showDisclosure = false)
                 }
@@ -965,12 +965,12 @@ internal fun AccountSettingsScreen(
         }
         item(key = "bilibili-account") {
             AppGroupedList {
-                AppListRow("哔哩哔哩", subtitle = biliProfile?.let { "${it.nickname} · ${membershipDisplay(it, "哔哩哔哩")}" } ?: "尚未登录", showTopSeparator = false,
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_cfc3d445066f), subtitle = biliProfile?.let { "${it.nickname} · ${membershipDisplay(it, "哔哩哔哩")}" } ?: "尚未登录", showTopSeparator = false,
                     leading = { if (biliProfile != null) Artwork(biliProfile.avatar, Platform.BILIBILI,
                         biliProfile.nickname, Modifier.size(44.dp), circular = true)
                         else AppIcon("person.crop.circle", null) },
                     detail = if (BilibiliProvider.loggedIn) biliValidity.ifBlank { "已登录" } else "登录", onClick = { biliDialog = true })
-                AppSwitchPreference(title = { Text("同步播放记录") },
+                AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_3edcb7ddb313)) },
                     description = "每 60 秒读取已登录账号的观看历史",
                     checked = vault.biliHistoryEnabled(), isEnabled = BilibiliProvider.loggedIn,
                     onCheckedChange = { vault.setBiliHistoryEnabled(it) })
@@ -994,7 +994,7 @@ internal fun AccountSettingsScreen(
                 AppCard(Modifier.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.Top) {
                         AccountSyncLines(banner, Modifier.weight(1f))
-                        AppIconButton(onClick = { dismissedBanner = banner }) { AppIcon("xmark", "关闭提示") }
+                        AppIconButton(onClick = { dismissedBanner = banner }) { AppIcon("xmark", androidx.compose.ui.res.stringResource(R.string.localized_d301bc125833)) }
                     }
                 }
             }
@@ -1004,7 +1004,7 @@ internal fun AccountSettingsScreen(
     if (biliDialog) BilibiliAccountDialog(onChanged = { notice = if (BilibiliProvider.loggedIn)
         "哔哩哔哩账号已登录" else "哔哩哔哩账号已退出" }, onClose = { biliDialog = false })
     removeSaved?.let { (provider, profile) ->
-        AppAlertDialog(onDismissRequest = { removeSaved = null }, title = "删除已保存账号",
+        AppAlertDialog(onDismissRequest = { removeSaved = null }, title = androidx.compose.ui.res.stringResource(R.string.localized_67d4f4c650ef),
             message = "仅删除 ${profile.nickname} 的本机登录态，不影响当前活动账号。") {
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                 notice = try { vault.removeSavedAccount(provider, profile.id); "已删除保存的账号" }
@@ -1044,7 +1044,7 @@ internal fun AccountSettingsScreen(
                         notice = "已保存签名服务授权，播放时生效"
                     } catch (error: AccountLoginError) { signerError = error.message.orEmpty() }
                     catch (_: Exception) { signerError = "无法保存签名配置，请重试" }
-                }) { Text("同意并启用") }
+                }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_f1bff7d64d8e)) }
                 AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                     try {
                         vault.disableQishuiSigner()
@@ -1066,7 +1066,7 @@ internal fun AccountSettingsScreen(
                 PlatformPlaybackReporter.setEnabled(reportContext, provider, true)
                 reportRevision++
                 confirmPlatformReport = null
-            }) { Text("同意并启用") }
+            }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_f1bff7d64d8e)) }
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = { confirmPlatformReport = null }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
         }
     }
@@ -1077,7 +1077,7 @@ internal fun AccountSettingsScreen(
                 vault.setQishuiReportingEnabled(true)
                 qishuiReportEnabled = true
                 confirmReporting = false
-            }) { Text("同意并启用") }
+            }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_f1bff7d64d8e)) }
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = { confirmReporting = false }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
         }
     }

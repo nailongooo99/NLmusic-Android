@@ -63,7 +63,7 @@ internal fun KugouSheetPanel(title: String, instrument: Int, onInstrument: (Int)
                             listOf(1 to R.string.sheet_guitar, 2 to R.string.sheet_ukulele, 3 to R.string.sheet_piano, 4 to R.string.sheet_numbered).forEach { (id, label) ->
                                 Text(stringResource(label), modifier = Modifier.clip(RoundedCornerShape(18.dp))
                                     .background(if (instrument == id) colors.accent.copy(alpha = .15f) else androidx.compose.ui.graphics.Color.Transparent)
-                                    .clickable { onInstrument(id) }.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    .clickable { onInstrument(id) }.padding(horizontal = 12.dp, vertical = 10.dp),
                                     style = AppTypography.subheadline, color = if (instrument == id) colors.accent else colors.secondaryContent)
                             }
                         }
@@ -87,8 +87,8 @@ internal fun KugouSheetPanel(title: String, instrument: Int, onInstrument: (Int)
                             items(rows) { item ->
                                 val meta = listOfNotNull(
                                     item.kgField("opern_draw_type_name").takeIf { it.isNotBlank() },
-                                    item.kgField("original_tune").takeIf { it.isNotBlank() }?.let { "原调 $it" },
-                                    item.kgField("opern_author").takeIf { it.isNotBlank() }?.let { "谱：$it" }
+                                    item.kgField("original_tune").takeIf { it.isNotBlank() }?.let { stringResource(R.string.sheet_original_tune, it) },
+                                    item.kgField("opern_author").takeIf { it.isNotBlank() }?.let { stringResource(R.string.sheet_author, it) }
                                 ).joinToString(" · ")
                                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                                     .background(colors.container).clickable { onOpen(item) }

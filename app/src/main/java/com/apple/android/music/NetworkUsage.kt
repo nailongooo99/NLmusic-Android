@@ -134,7 +134,7 @@ internal fun NetworkUsageScreen(state: LazyListState, padding: PaddingValues, co
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding,
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { LargeTitle("网络用量统计", collapse) }
+        item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_148554e08380), collapse) }
         item {
             AppGroupedList {
                 listOf("day" to "今天", "week" to "本周", "month" to "本月", "all" to "安装以来", "custom" to "指定区间").forEachIndexed { index, (id, label) ->
@@ -179,7 +179,7 @@ private fun TrafficGroup(title: String, subtitle: String, value: Traffic?, unava
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         AppPreferenceGroupTitle(title)
         AppGroupedList {
-            AppListRow("总流量", subtitle = subtitle,
+            AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_dbc503758f6c), subtitle = subtitle,
                 detail = value?.let { Formatter.formatFileSize(context, it.total) } ?: unavailable,
                 showTopSeparator = false)
             if (value != null) {
@@ -192,11 +192,11 @@ private fun TrafficGroup(title: String, subtitle: String, value: Traffic?, unava
                         if (value.total > 0 && rxFraction < 1) Box(Modifier.weight((1 - rxFraction).toFloat()).fillMaxHeight().background(txColor))
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("下载 / 接收", color = rxColor, style = AppTypography.caption1)
-                        Text("上传 / 发送", color = txColor, style = AppTypography.caption1)
+                        Text(androidx.compose.ui.res.stringResource(R.string.localized_c459bec54c27), color = rxColor, style = AppTypography.caption1)
+                        Text(androidx.compose.ui.res.stringResource(R.string.localized_291ac45957c0), color = txColor, style = AppTypography.caption1)
                     }
                 }
-                AppListRow("接收", detail = Formatter.formatFileSize(context, value.rx))
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_6e684586884e), detail = Formatter.formatFileSize(context, value.rx))
                 AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_send), detail = Formatter.formatFileSize(context, value.tx))
             }
         }

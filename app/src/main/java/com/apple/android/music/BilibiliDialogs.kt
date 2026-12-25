@@ -81,7 +81,7 @@ internal fun BilibiliAccountDialog(onChanged:()->Unit,onClose:()->Unit) {
                 catch (_: Exception) { status="退出登录失败，请重试" }
             }) { Text("退出并清除所有哔哩哔哩账号") }
             else AppButton(modifier=Modifier.fillMaxWidth(),onClick={generation++}) { Text(androidx.compose.ui.res.stringResource(R.string.ui_refresh_qr)) }
-            AppButton(modifier=Modifier.fillMaxWidth(),onClick=onClose) { Text("关闭") }
+            AppButton(modifier=Modifier.fillMaxWidth(),onClick=onClose) { Text(androidx.compose.ui.res.stringResource(R.string.ui_close)) }
         }
     }
 }
@@ -111,17 +111,17 @@ internal fun BilibiliSubtitleDialog(song:MusicTrack,onSelect:()->Unit,onClose:()
         Column(Modifier.fillMaxWidth().heightIn(max=420.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             if(loading) InfoNote("正在读取字幕语言…")
             else if(failed) InfoNote("字幕加载失败，请重试")
-            else if(languages.isEmpty()) InfoNote("暂无字幕")
+            else if(languages.isEmpty()) InfoNote(androidx.compose.ui.res.stringResource(R.string.localized_bb3cd0b953c1))
             if(!loading && languages.isNotEmpty()) {
-                AppButton(modifier=Modifier.fillMaxWidth(),onClick={choose("")}) { Text("自动选择"+if(selected.isBlank())" ✓" else "") }
+                AppButton(modifier=Modifier.fillMaxWidth(),onClick={choose("")}) { Text(androidx.compose.ui.res.stringResource(R.string.localized_db9773faa309)+if(selected.isBlank())" ✓" else "") }
                 languages.forEach { item->
                     AppButton(modifier=Modifier.fillMaxWidth(),onClick={choose(item.code)}) {
                         Text(item.label+(if(item.code.startsWith("ai-") && !item.label.contains("AI",true)) " · AI 字幕" else "")+(if(selected==item.code)" ✓" else ""))
                     }
                 }
             }
-            AppButton(modifier=Modifier.fillMaxWidth(),enabled=!loading,onClick={generation++}) { Text("刷新字幕") }
-            AppButton(modifier=Modifier.fillMaxWidth(),onClick=onClose) { Text("关闭") }
+            AppButton(modifier=Modifier.fillMaxWidth(),enabled=!loading,onClick={generation++}) { Text(androidx.compose.ui.res.stringResource(R.string.localized_043d8210793e)) }
+            AppButton(modifier=Modifier.fillMaxWidth(),onClick=onClose) { Text(androidx.compose.ui.res.stringResource(R.string.ui_close)) }
         }
     }
 }

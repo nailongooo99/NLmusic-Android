@@ -58,7 +58,7 @@ internal fun MyDownloadsScreen(user: UserData, player: AudioPlayer, state: LazyL
         item { LargeTitle(if (listenSave) "边听边存" else "我的下载", collapse) }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppButton(onClick = { refresh++ }, modifier = Modifier.weight(1f), enabled = !busy) { Text("刷新下载列表") }
+                AppButton(onClick = { refresh++ }, modifier = Modifier.weight(1f), enabled = !busy) { Text(androidx.compose.ui.res.stringResource(R.string.localized_27f3be58e9ff)) }
                 if (!listenSave) AppButton(modifier = Modifier.weight(1f), enabled = !busy && (batchMode || available.isNotEmpty()),
                     onClick = { batchMode = !batchMode; selected = emptySet(); message = "" }) {
                     Text(if (batchMode) "退出批量操作" else "批量操作")
@@ -75,7 +75,7 @@ internal fun MyDownloadsScreen(user: UserData, player: AudioPlayer, state: LazyL
                     }
                     AppButton(modifier = Modifier.weight(1f), enabled = !busy && selectedVisible.isNotEmpty(), destructive = true,
                         onClick = { deleting = current.orEmpty().filter { copyKey(it) in selectedVisible } }) {
-                        Text("删除选中")
+                        Text(androidx.compose.ui.res.stringResource(R.string.localized_469f67cf665e))
                     }
                 }
             }

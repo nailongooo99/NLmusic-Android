@@ -1,8 +1,9 @@
 from pathlib import Path
+from ui_resource_source import resolve_static_ui
 import xml.etree.ElementTree as ET
 root = Path(__file__).resolve().parents[1]
 app = root / "app/src/main/java/com/apple/android/music"
-def read(name): return (app / name).read_text()
+def read(name): return resolve_static_ui((app / name).read_text())
 checks = {
     "deferral persistence": ("UpdateManager.kt", ["skipKey(version)", "deferredVersionThisLaunch", ".commit()", "UpdateDeferralPolicy.remaining"]),
     "lyric offset main": ("FullPlayer.kt", ["user.lyricOffset(song, player.queueOriginTrack)", "shiftedLyrics(raw, offset)"]),

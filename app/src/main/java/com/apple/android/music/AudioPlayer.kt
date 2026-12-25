@@ -427,57 +427,21 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         releaseEngine()
         lanGuestActive = true
     }
-    internal fun lanLoad(song: MusicTrack, desired: Int, start: Boolean): Boolean {
-        if (!lanGuestActive) return false
-        releaseEngine()
-        return try {
-            val client = okhttp3.OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY)
-                .followRedirects(false).followSslRedirects(false)
-                .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS).build()
-            val source = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(client)
-            val e = ExoPlayer.Builder(context)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(source))
-                .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
-                .setHandleAudioBecomingNoisy(true).build()
-            engine = e
-            track = song.copy(playableUri = "")
-            queueIdentity = track
-            duration = song.duration.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
-            buffering = true
-            e.addListener(object : Player.Listener {
-                override fun onPlaybackStateChanged(state: Int) {
-                    if (engine !== e) return
-                    buffering = state == Player.STATE_BUFFERING
-                    if (e.duration > 0) duration = e.duration.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-                    MediaPlaybackService.notifyPlayerChanged()
-                }
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    if (engine === e) { playing = isPlaying; MediaPlaybackService.notifyPlayerChanged() }
-                }
-                override fun onPlayerError(error: PlaybackException) {
-                    if (engine === e) { buffering = false; playing = false; message = "同播音频加载失败" }
-                }
-            })
-            e.setMediaItem(MediaItem.fromUri(song.playableUri), desired.toLong())
-            check(MediaPlaybackService.start(context))
-            e.prepare()
-            e.playWhenReady = start
-            true
-        } catch (_: Exception) { releaseEngine(); false }
-    }
-    internal fun lanNeedsReload(): Boolean = engine == null || engine?.playerError != null
-    internal fun lanPause() { if (lanGuestActive) engine?.pause() }
-    internal fun lanCorrect(desired: Int, delta: Int, play: Boolean, speed: Float) {
+    internal var onLanGuestStop: (() -> Unit)? = null
+    internal fun lanStartPcmService(): Boolean =
+        lanGuestActive && MediaPlaybackService.start(context)
+
+    /** Guest metadata is not routed through the source resolver or cache. */
+    internal fun lanPcmState(song: MusicTrack?, desired: Int, start: Boolean) {
         if (!lanGuestActive) return
-        val e = engine ?: return
-        if (kotlin.math.abs(delta.toLong()) > (if (play) 350 else 80)) e.seekTo(desired.toLong())
-        val adjustment = if (play && kotlin.math.abs(delta.toLong()) in 70L..350L)
-            (delta / 4000f).coerceIn(-.04f, .04f) else 0f
-        val nextSpeed = (speed + adjustment).coerceIn(.5f, 2f)
-        if (kotlin.math.abs(e.playbackParameters.speed - nextSpeed) > .005f) e.setPlaybackSpeed(nextSpeed)
-        if (play && e.playbackState != Player.STATE_ENDED) e.play() else e.pause()
+        val next = song?.copy(playableUri = "")
+        if (track?.libraryKey != next?.libraryKey) {
+            track = next; queueIdentity = next; lyricClockRevision++
+        }
+        duration = next?.duration?.coerceIn(0, Int.MAX_VALUE.toLong())?.toInt() ?: 0
+        position = desired.coerceIn(0, if (duration > 0) duration else Int.MAX_VALUE)
+        playing = start; buffering = false
+        MediaPlaybackService.notifyPlayerChanged()
     }
     internal fun endLanGuest() {
         if (!lanGuestActive) return
@@ -485,6 +449,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         track = lanPreviousTrack; queueIdentity = lanPreviousOrigin
         lanPreviousTrack = null; lanPreviousOrigin = null
         lanGuestActive = false
+        playing = false; buffering = false
         position = track?.let { library.savedPosition(it) } ?: 0
         duration = track?.duration?.coerceIn(0, Int.MAX_VALUE.toLong())?.toInt() ?: 0
         MediaPlaybackService.notifyPlayerChanged()
@@ -735,6 +700,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
 
     /** A staged decoder can safely overlap only after Media3 declares it READY. */
     private fun tickTransition() {
+        if (LanPcmBridge.room != null) { if (staged != null || overlap != null) discardStage(); return }
         if (sleepExtendToEnd && sleepDeadline > 0L &&
             sleepDeadline - SystemClock.elapsedRealtime() <= 15_000L) { discardStage(); return }
         if (pendingSearchTrack != null) { discardStage(); return }
@@ -1372,6 +1338,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     fun pause() {
+        if (lanGuestActive) { onLanGuestStop?.invoke(); return }
         onPreviewInterrupted?.invoke()
         persistExitProgress()
         library.statistics.finish()

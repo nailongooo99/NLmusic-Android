@@ -202,11 +202,12 @@ private val settingIndex: List<IndexedSetting> by lazy {
             }.filter { it.isNotBlank() })
     }
 }
-internal fun searchSettings(query: String): List<SettingSearchEntry> {
+internal fun searchSettings(query: String, context: android.content.Context? = null): List<SettingSearchEntry> {
     val term = normalizedSearch(query)
     if (term.isBlank()) return emptyList()
     fun score(row: IndexedSetting): Int = when {
-        normalizedSearch(row.entry.title) == term -> 100
+        normalizedSearch(row.entry.title) == term || context?.let { normalizedSearch(localizeLabel(it, row.entry.title)) == term } == true -> 100
+        context?.let { normalizedSearch(localizeLabel(it, row.entry.title)).contains(term) } == true -> 75
         row.pinyin == term || row.initials == term -> 90
         row.aliases.any { it == term } -> 80
         row.text.contains(term) -> 70
@@ -240,7 +241,7 @@ internal val LocalSettingSearchFocus = staticCompositionLocalOf<SettingSearchFoc
 @Composable
 internal fun Modifier.settingSearchAnchor(title: String): Modifier {
     val focus = LocalSettingSearchFocus.current ?: return this
-    if (title != focus.rowTitle) return this
+    if (title != focus.rowTitle && title != localizedLabel(focus.rowTitle)) return this
     val requester = remember(focus, title) { BringIntoViewRequester() }
     var placed by remember(focus, title) { mutableStateOf(false) }
     LaunchedEffect(focus, placed) {

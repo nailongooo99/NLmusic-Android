@@ -282,17 +282,17 @@ internal fun BrushScreen(
                 Column(Modifier.fillMaxSize().padding(padding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         AppButton(onClick = { modeDialog = true }, modifier = Modifier.weight(1f), sampleBackdrop = false) {
-                            AppIcon("list.bullet", null, size = 18.dp); Spacer(Modifier.width(6.dp)); Text("刷歌来源")
+                            AppIcon("list.bullet", null, size = 18.dp); Spacer(Modifier.width(6.dp)); Text(androidx.compose.ui.res.stringResource(R.string.localized_5bcf711ab8ca))
                         }
-                        AppIconButton(onClick = { refresh++ }, sampleBackdrop = false) { AppIcon("arrow.clockwise", "刷新推荐") }
+                        AppIconButton(onClick = { refresh++ }, sampleBackdrop = false) { AppIcon("arrow.clockwise", androidx.compose.ui.res.stringResource(R.string.localized_a7510bbf3755)) }
                     }
                     if (tracks.isEmpty()) {
                         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                if (loading) LoadingNote("正在获取推荐…") else {
+                                if (loading) LoadingNote(androidx.compose.ui.res.stringResource(R.string.localized_a12579bed6d1)) else {
                                     InfoNote(feed.note.ifBlank { "暂无歌曲" })
                                     AppButton(onClick = { refresh++ }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_retry)) }
-                                    if (source == BrushSource.QISHUI.key) AppButton(onClick = onOpenAccountSettings) { Text("账号设置") }
+                                    if (source == BrushSource.QISHUI.key) AppButton(onClick = onOpenAccountSettings) { Text(androidx.compose.ui.res.stringResource(R.string.localized_5ce662ac8d87)) }
                                 }
                             }
                         }
@@ -309,8 +309,8 @@ internal fun BrushScreen(
                                 }, player = player)
                             }
                             if (feed.hasMore || feed.note.isNotBlank()) item {
-                                if (loadingMoreFeed) LoadingNote("正在获取更多推荐…")
-                                else if (feed.hasMore) AppButton(onClick = { moreRetry++ }) { Text("加载更多") }
+                                if (loadingMoreFeed) LoadingNote(androidx.compose.ui.res.stringResource(R.string.localized_f34e6d9fbf22))
+                                else if (feed.hasMore) AppButton(onClick = { moreRetry++ }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_af90a08fec8e)) }
                                 if (feed.note.isNotBlank()) InfoNote(feed.note)
                             }
                         }
@@ -326,7 +326,7 @@ internal fun BrushScreen(
                         }
                     }, enabled = tracks.isNotEmpty() && !verticalMode, sampleBackdrop = false,
                         modifier = Modifier.fillMaxWidth().onGloballyPositioned { waveOrigin = it.boundsInRoot().center }) {
-                        AppIcon("play.fill", null, size = 20.dp); Spacer(Modifier.width(8.dp)); Text("刷歌")
+                        AppIcon("play.fill", null, size = 20.dp); Spacer(Modifier.width(8.dp)); Text(androidx.compose.ui.res.stringResource(R.string.nav_brush))
                     }
                 }
             }
@@ -360,7 +360,7 @@ internal fun BrushScreen(
                 Row(Modifier.fillMaxWidth().then(if (ownBackdrop) Modifier.background(Color(palette.bottom)) else Modifier),
                     verticalAlignment = Alignment.CenterVertically) {
                     ImmersiveAction("chevron.left", "返回歌曲列表", chromeInk, 22.dp, onClick = { expandedBrushLyrics = false; verticalMode = false })
-                    Text("刷歌", color = chromeInk, style = AppTypography.headline)
+                    Text(androidx.compose.ui.res.stringResource(R.string.nav_brush), color = chromeInk, style = AppTypography.headline)
                     Spacer(Modifier.weight(1f))
                     ImmersiveAction("gearshape", "刷歌歌词动画设置", chromeInk, 22.dp, onClick = { animationDialog = true })
                     ImmersiveAction("arrow.clockwise", "刷新", chromeInk, 22.dp, onClick = { refresh++ })
@@ -407,11 +407,11 @@ internal fun BrushScreen(
                             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                                 .background(fallback.surface).padding(horizontal = 8.dp, vertical = 4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally) {
-                                if (loadingMoreFeed) Text("正在获取更多推荐…", style = AppTypography.caption2,
+                                if (loadingMoreFeed) Text(androidx.compose.ui.res.stringResource(R.string.localized_f34e6d9fbf22), style = AppTypography.caption2,
                                     color = fallback.content)
                                 else if (nearEnd && feed.hasMore && (qishuiFeedSession != null || chosen != null))
                                     AppButton(onClick = { moreRetry++ }, size = GlasmioButtonSize.Small, sampleBackdrop = false) {
-                                        Text("加载更多推荐", color = fallback.content)
+                                        Text(androidx.compose.ui.res.stringResource(R.string.localized_b4bd0d98eccb), color = fallback.content)
                                     }
                                 if (feed.note.isNotBlank()) Text(feed.note, style = AppTypography.caption2,
                                     color = chromeInk, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -421,11 +421,11 @@ internal fun BrushScreen(
                 } else Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (loading) LoadingNote("正在获取推荐…") else {
+                        if (loading) LoadingNote(androidx.compose.ui.res.stringResource(R.string.localized_a12579bed6d1)) else {
                             InfoNote(feed.note.ifBlank { "暂无歌曲" })
                             AppButton(onClick = { refresh++ }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_retry)) }
                             if (source == BrushSource.QISHUI.key)
-                                AppButton(onClick = onOpenAccountSettings) { Text("账号设置") }
+                                AppButton(onClick = onOpenAccountSettings) { Text(androidx.compose.ui.res.stringResource(R.string.localized_5ce662ac8d87)) }
                         }
                     }
                 }
@@ -434,8 +434,8 @@ internal fun BrushScreen(
             }
         }
     }
-    if (animationDialog) AppAlertDialog(onDismissRequest = { animationDialog = false }, title = "刷歌歌词动画",
-        fixedHeader = true, headerContent = { AppDoneDialogHeader("刷歌歌词动画") { animationDialog = false } }) {
+    if (animationDialog) AppAlertDialog(onDismissRequest = { animationDialog = false }, title = androidx.compose.ui.res.stringResource(R.string.localized_2844ed5281cb),
+        fixedHeader = true, headerContent = { AppDoneDialogHeader(androidx.compose.ui.res.stringResource(R.string.localized_2844ed5281cb)) { animationDialog = false } }) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             AppWrappingChoices(LyricAnimation.entries.map { it.name to it.label }, brushAnimation.name,
                 onSelected = {
@@ -446,8 +446,8 @@ internal fun BrushScreen(
             Text("字号、歌词颜色和翻译设置沿用播放页；刷歌动画单独保存。", style = AppTypography.footnote)
         }
     }
-    if (modeDialog) AppAlertDialog(onDismissRequest = { modeDialog = false }, title = "刷歌模式",
-        fixedHeader = true, headerContent = { AppDoneDialogHeader("刷歌模式") { modeDialog = false } }) {
+    if (modeDialog) AppAlertDialog(onDismissRequest = { modeDialog = false }, title = androidx.compose.ui.res.stringResource(R.string.localized_74c1caf728a1),
+        fixedHeader = true, headerContent = { AppDoneDialogHeader(androidx.compose.ui.res.stringResource(R.string.localized_74c1caf728a1)) { modeDialog = false } }) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             AppWrappingChoices(items = BrushSource.entries.map { it.key to it.label },
                 selected = source, onSelected = {
@@ -550,7 +550,7 @@ private fun BrushHero(
                 contentAlignment = Alignment.Center) {
                 if (active) BrushLyrics(player, user, track, lyricAnimation, ink,
                     previewOpen = onToggleLyrics, previewContextInk = secondary, previewThreeLines = !compact && settings.immersiveThreeLines)
-                else Text("歌词将在播放后显示", color = secondary, style = AppTypography.footnote,
+                else Text(androidx.compose.ui.res.stringResource(R.string.localized_127c1ad0dff4), color = secondary, style = AppTypography.footnote,
                     modifier = Modifier.clickable(onClick = onToggleLyrics))
             }
             transport()
@@ -577,7 +577,7 @@ private fun BrushHero(
                     contentAlignment = Alignment.Center) {
                     if (!hostedStage) {
                         if (active) BrushLyrics(player, user, track, lyricAnimation, ink)
-                        else Text("歌词将在播放后显示", color = secondary, style = AppTypography.footnote)
+                        else Text(androidx.compose.ui.res.stringResource(R.string.localized_127c1ad0dff4), color = secondary, style = AppTypography.footnote)
                     }
                 }
             }
@@ -733,14 +733,14 @@ internal fun ArtistScreen(
     if (encyclopedia) {
         LazyColumn(state = encyclopediaScroll, modifier = Modifier.fillMaxSize(), contentPadding = padding,
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item { LargeTitle("艺人百科", collapse) }
+            item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_2d0329d5d572), collapse) }
             item {
                 AppGroupedList {
-                    AppListRow("返回歌手主页", onClick = { encyclopedia = false })
-                    AppListRow("歌手", detail = artistName)
-                    AppListRow("歌曲数", detail = profile?.songs?.toString() ?: "未提供")
-                    AppListRow("专辑数", detail = profile?.albums?.toString() ?: "未提供")
-                    AppListRow("粉丝数", detail = profile?.fans?.toString() ?: "未提供")
+                    AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_0ff15760960b), onClick = { encyclopedia = false })
+                    AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_cfb624b8a25b), detail = artistName)
+                    AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_524e757c92fc), detail = profile?.songs?.toString() ?: "未提供")
+                    AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_daa7c51c6e69), detail = profile?.albums?.toString() ?: "未提供")
+                    AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_4032a00e50c8), detail = profile?.fans?.toString() ?: "未提供")
                     DetailDescription("基本资料", profile?.facts.orEmpty())
                     DetailDescription("歌手介绍", profile?.intro.orEmpty().ifBlank { if (profileFailed) "资料加载失败" else "平台未提供" })
                 }
@@ -750,7 +750,7 @@ internal fun ArtistScreen(
     }
     LazyColumn(state = if (artistTab == "songs") state else albumScroll, modifier = Modifier.fillMaxSize(), contentPadding = padding,
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { LargeTitle("歌手", collapse) }
+        item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_cfb624b8a25b), collapse) }
         item {
             AppGroupedList {
                 Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -762,8 +762,8 @@ internal fun ArtistScreen(
                         Text(seed.platform.title, style = AppTypography.caption1, color = LocalGlassColors.current.secondaryContent)
                     }
                 }
-                AppListRow("艺人百科", onClick = { encyclopedia = true }, trailing = { AppIcon("chevron.right", null, size = 14.dp) })
-                AppListRow("播放已加载歌曲", subtitle = note, enabled = songs.isNotEmpty(),
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_2d0329d5d572), onClick = { encyclopedia = true }, trailing = { AppIcon("chevron.right", null, size = 14.dp) })
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_7a1d48afaf52), subtitle = note, enabled = songs.isNotEmpty(),
                     onClick = { player.setQueue(songs); songs.firstOrNull()?.let(onSong) })
                 AppListRow(if (completeCatalog) "收藏全部歌曲到我的歌单" else "收藏已加载歌曲到我的歌单",
                     subtitle = if (saving) "正在读取及保存，请勿重复操作" else if (completeCatalog) "读取完整分页后保存" else "仅保存当前已匹配曲目",
@@ -814,17 +814,17 @@ internal fun ArtistScreen(
                 }
             }
             if (loadingAlbums) item { LoadingNote("正在读取专辑…") }
-            if (albumMore && !loadingAlbums) item { AppButton(onClick = { albumPage++ }) { Text("加载更多专辑") } }
+            if (albumMore && !loadingAlbums) item { AppButton(onClick = { albumPage++ }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_b731aa8c5ab4)) } }
             if (albumsFailed) item { AppButton(onClick = { retry++ }) { Text("重试读取专辑") } }
         }
         if (artistTab == "songs") {
-        item { SectionHeader("歌曲") }
+        item { SectionHeader(androidx.compose.ui.res.stringResource(R.string.localized_e470074a673c)) }
         items(songs.distinctBy { it.libraryKey }, key = { it.libraryKey }) { song ->
             SongRow(song, user, { player.setQueue(songs); onSong(it) }, player = player)
         }
         if (loading) item { LoadingNote("正在读取歌曲…") }
         if (failed || profileFailed || albumsFailed) item { AppButton(onClick = { retry++ }, enabled = !loading && !saving) { Text("重试读取资料") } }
-        if (more && !loading && !failed) item { AppButton(onClick = { page++ }, enabled = !saving) { Text("加载更多歌曲") } }
+        if (more && !loading && !failed) item { AppButton(onClick = { page++ }, enabled = !saving) { Text(androidx.compose.ui.res.stringResource(R.string.localized_27a18de4256b)) } }
         }
     }
 }
@@ -849,7 +849,7 @@ internal fun AlbumScreen(ref: AlbumReference, user: UserData, state: LazyListSta
     val songs = result?.songs.orEmpty()
     LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding,
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { LargeTitle("专辑", collapse) }
+        item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_9e070772b185), collapse) }
         item {
             AppGroupedList {
                 Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -861,7 +861,7 @@ internal fun AlbumScreen(ref: AlbumReference, user: UserData, state: LazyListSta
                     }
                 }
                 DetailDescription("专辑介绍", result?.intro.orEmpty())
-                AppListRow("播放专辑曲目", enabled = songs.isNotEmpty(), onClick = { player.setQueue(songs); songs.firstOrNull()?.let(onSong) })
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_d9bcf3883aa7), enabled = songs.isNotEmpty(), onClick = { player.setQueue(songs); songs.firstOrNull()?.let(onSong) })
                 AppListRow(if (result?.complete == true) "收藏整个专辑到我的歌单" else "收藏已加载曲目到我的歌单",
                     subtitle = if (saving) "正在保存" else note.ifBlank { "保存为本地歌曲信息快照" }, enabled = !loading && !saving && songs.isNotEmpty(),
                     onClick = { saving = true; scope.launch {

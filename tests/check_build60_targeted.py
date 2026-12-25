@@ -1,5 +1,6 @@
 """Source integration checks; not an Android compiler or real-device test."""
 from pathlib import Path
+from ui_resource_source import resolve_static_ui
 import xml.etree.ElementTree as ET
 
 root = Path(__file__).resolve().parents[1]
@@ -33,7 +34,7 @@ checks = {
     "LyricInfo standard and ColorOS payloads": all(x in push for x in ('"lyric"', '"rawLyric"', '"translationLyric"', '"roma"', '"lyricType"', '"source"')),
     "document job generation guards and empty clears": "pushJob?.cancel()" in service and "pushDocumentKey == docKey" in service and "pushDocument = null; pushInfo" in service and "session.setExtras(Bundle())" in service,
     "timestamped framework state actual speed": "player.playbackSpeed" in service and "SystemClock.elapsedRealtime()" in service,
-    "UI settings placed in playback lyrics section and uses wrappers": "歌词推送" in screen and "LyricPushSettingsDialog" in screen and "AppWrappingChoices" in push and "AppSwitchPreference" in push,
+    "UI settings placed in playback lyrics section and uses wrappers": "歌词推送" in resolve_static_ui(screen) and "LyricPushSettingsDialog" in screen and "AppWrappingChoices" in push and "AppSwitchPreference" in push,
     "R8 Full mode and existing app identity remain": 'applicationId = "com.apple.android.music"' in (root/"app/build.gradle.kts").read_text() and "minSdk = 33" in (root/"app/build.gradle.kts").read_text() and "android.enableR8.fullMode=true" in (root/"gradle.properties").read_text(),
     "SuperLyric runtime-only ServiceManager warning is scoped to one class": (root / "app/proguard-rules.pro").read_text().splitlines().count("-dontwarn android.os.ServiceManager") == 1 and not any(line.strip().startswith(("-ignorewarnings", "-dontwarn android.*", "-dontwarn android.os.*", "-dontwarn **")) for line in (root / "app/proguard-rules.pro").read_text().splitlines()),
     "SuperLyric SDK kept and synchronous hidden API failures contained": "-keep class com.hchen.superlyricapi.** { *; }" in (root / "app/proguard-rules.pro").read_text() and "catch (_: LinkageError)" in push and "safely { SuperLyric.publisher().clear() }" in push and "if (generation == superGeneration) SuperLyric.publisher().publish(lyric)" in push,

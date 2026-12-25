@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Source wiring regression tests; Kotlin DSP numerical tests run separately under Gradle."""
 from pathlib import Path
+from ui_resource_source import resolve_static_ui
 import hashlib
 import re
 root=Path(__file__).resolve().parents[1]
 app=root/"app/src/main/java/com/apple/android/music"
 ref=root/"app/src/main/java/io/github/currencortex/music"
-def read(name): return (app/name).read_text(encoding="utf-8")
+def read(name): return resolve_static_ui((app/name).read_text(encoding="utf-8"))
 def must(text,*tokens):
     for token in tokens: assert token in text, token
 must(read("MusicModels.kt"), 'BILIBILI("bili"', 'Platform.BILIBILI')

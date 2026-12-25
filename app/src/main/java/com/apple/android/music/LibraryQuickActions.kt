@@ -48,12 +48,12 @@ internal fun SongQuickActions(song: MusicTrack, user: UserData, onPlay: () -> Un
     var status by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     if (choosingPlaylist) {
-        AppAlertDialog(onDismissRequest = { if (!busy) choosingPlaylist = false }, title = "添加到歌单",
+        AppAlertDialog(onDismissRequest = { if (!busy) choosingPlaylist = false }, title = androidx.compose.ui.res.stringResource(R.string.localized_cc143006b20d),
             message = song.title) {
             Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 user.localPlaylists.toList().forEach { playlist ->
-                    AppListRow(playlist.name, subtitle = "本地歌单", enabled = !busy,
+                    AppListRow(playlist.name, subtitle = androidx.compose.ui.res.stringResource(R.string.localized_a7e5c897344d), enabled = !busy,
                         showTopSeparator = false, onClick = {
                             busy = true
                             scope.launch {
@@ -67,7 +67,7 @@ internal fun SongQuickActions(song: MusicTrack, user: UserData, onPlay: () -> Un
                         })
                 }
                 if (creatingPlaylist) {
-                    AppTextField(name, { name = it.take(80) }, Modifier.fillMaxWidth(), placeholder = "新歌单名称")
+                    AppTextField(name, { name = it.take(80) }, Modifier.fillMaxWidth(), placeholder = androidx.compose.ui.res.stringResource(R.string.localized_fe4bd55648e5))
                     AppButton(modifier = Modifier.fillMaxWidth(), enabled = !busy && name.isNotBlank(), onClick = {
                         busy = true
                         scope.launch {
@@ -76,8 +76,8 @@ internal fun SongQuickActions(song: MusicTrack, user: UserData, onPlay: () -> Un
                             catch (_: Exception) { status = "创建失败，请重试" }
                             finally { busy = false }
                         }
-                    }) { Text("创建并添加") }
-                } else AppButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { creatingPlaylist = true }) { Text("新建本地歌单") }
+                    }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_1cc9fca9c823)) }
+                } else AppButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { creatingPlaylist = true }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_fce1289543d0)) }
                 if (status.isNotBlank()) InfoNote(status)
                 AppButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = onClose) { Text(androidx.compose.ui.res.stringResource(R.string.ui_done)) }
             }
@@ -100,7 +100,7 @@ internal fun SongQuickActions(song: MusicTrack, user: UserData, onPlay: () -> Un
         add(QuickAction("立即播放", "play.fill") { onClose(); onPlay() })
         add(QuickAction("加入队列", "music.note.square.stack.fill") { onClose(); player.extendQueue(listOf(song)) })
     }
-    AppAlertDialog(onDismissRequest = onClose, title = "更多", fixedHeader = true) {
+    AppAlertDialog(onDismissRequest = onClose, title = androidx.compose.ui.res.stringResource(R.string.localized_38844b135cf7), fixedHeader = true) {
         Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -124,14 +124,14 @@ internal fun SongQuickActions(song: MusicTrack, user: UserData, onPlay: () -> Un
                                 verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                                 AppIcon(action.icon, null, tint = LocalGlassColors.current.content, size = 23.dp)
                                 Spacer(Modifier.height(5.dp))
-                                Text(action.label, style = AppTypography.caption2, maxLines = 2, textAlign = TextAlign.Center)
+                                Text(localizedLabel(action.label), style = AppTypography.caption2, maxLines = 2, textAlign = TextAlign.Center)
                             }
                         }
                         repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text("关闭") }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text(androidx.compose.ui.res.stringResource(R.string.ui_close)) }
         }
     }
 }
@@ -143,7 +143,7 @@ internal fun CollectionQuickActions(collection: MusicCollection, onOpen: () -> U
         message = collection.subtitle.ifBlank { collection.platform.title }) {
         AppButton(modifier = Modifier.fillMaxWidth(), onClick = { onClose(); onOpen() }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_open_playlist)) }
         if (onSave != null) AppButton(modifier = Modifier.fillMaxWidth(), onClick = { onClose(); onSave() }) {
-            Text(if (saved) "取消收藏歌单" else "收藏歌单")
+            Text(localizedLabel(if (saved) "取消收藏歌单" else "收藏歌单"))
         }
         AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
     }

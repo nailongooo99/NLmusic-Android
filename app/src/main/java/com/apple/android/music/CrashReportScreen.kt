@@ -49,11 +49,11 @@ internal fun CrashReportScreen(report: CrashReportStore.Pending, background: Col
         }
         if (status.isNotBlank()) Text(status, color = foreground)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = { save.launch("NLmusic-crash-${report.timestamp}.txt") }) { Text("导出日志") }
+            Button(onClick = { save.launch("NLmusic-crash-${report.timestamp}.txt") }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_b8f32d284848)) }
             Button(onClick = { scope.launch {
                 withContext(Dispatchers.IO) { CrashReportStore.acknowledge(context, report) }
                 onContinue()
-            } }) { Text("继续启动") }
+            } }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_7d8d7ebcfe76)) }
         }
     }
 }

@@ -21,7 +21,7 @@ internal fun PlaylistSortChoiceRow(title: String, value: String, choices: List<S
             choices.forEach { label ->
                 AppListRow(label, showTopSeparator = false, showDisclosure = false,
                     titleColor = if (label == value) LocalGlassColors.current.accent else androidx.compose.ui.graphics.Color.Unspecified,
-                    trailing = { if (label == value) AppIcon("checkmark", "已选择", size = 18.dp) },
+                    trailing = { if (label == value) AppIcon("checkmark", androidx.compose.ui.res.stringResource(R.string.ui_selected), size = 18.dp) },
                     onClick = { open = false; onSelect(label) })
             }
         }

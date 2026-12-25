@@ -177,7 +177,7 @@ internal fun RecognitionDialog(player:AudioPlayer,onPlay:(MusicTrack)->Unit,onCl
             context.stopService(android.content.Intent(context, RecognitionCaptureService::class.java))
         onClose()
     }
-    AppAlertDialog(onDismissRequest=::dismiss,title="听歌识曲") {
+    AppAlertDialog(onDismissRequest=::dismiss,title=androidx.compose.ui.res.stringResource(R.string.localized_5e30d1ad8dee)) {
         Column(Modifier.fillMaxWidth().heightIn(max=460.dp).verticalScroll(rememberScrollState()),
             horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
             val colors=LocalGlassColors.current
@@ -190,11 +190,11 @@ internal fun RecognitionDialog(player:AudioPlayer,onPlay:(MusicTrack)->Unit,onCl
                             AppIcon("waveform",null,size=36.dp,tint=androidx.compose.ui.graphics.Color.White)
                         }
                     }
-                    Text("正在聆听…",style=AppTypography.headline)
+                    Text(androidx.compose.ui.res.stringResource(R.string.localized_fbaee7900ba7),style=AppTypography.headline)
                     Text("剩余 ${((1f-state.progress)*12).toInt().coerceAtLeast(0)} 秒")
                 }
                 "decoding"->Text("正在解码本地音频片段…")
-                "matching"->{Text("正在识别…",style=AppTypography.headline);InfoNote("网易云和酷狗两个通道同时查询")}
+                "matching"->{Text(androidx.compose.ui.res.stringResource(R.string.localized_660640f5b06f),style=AppTypography.headline);InfoNote("网易云和酷狗两个通道同时查询")}
                 "done"->{
                     Text("找到 ${state.songs.size} 个结果",style=AppTypography.headline)
                     state.songs.forEach { song ->
@@ -202,7 +202,7 @@ internal fun RecognitionDialog(player:AudioPlayer,onPlay:(MusicTrack)->Unit,onCl
                     }
                     InfoNote(state.message)
                 }
-                "error"->{Text("没有识别到歌曲",style=AppTypography.headline);InfoNote(state.message)}
+                "error"->{Text(androidx.compose.ui.res.stringResource(R.string.localized_ae4e46e021c0),style=AppTypography.headline);InfoNote(state.message)}
             }
             if(state.phase in setOf("idle","done","error")){
                 AppButton(modifier=Modifier.fillMaxWidth(),onClick={selectMode("mix")}){Text("系统混音模式")}
@@ -212,16 +212,16 @@ internal fun RecognitionDialog(player:AudioPlayer,onPlay:(MusicTrack)->Unit,onCl
                 AppButton(modifier=Modifier.fillMaxWidth(),onClick={
                     if(ContextCompat.checkSelfPermission(context,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)start(null)
                     else mic.launch(Manifest.permission.RECORD_AUDIO)
-                }){Text("麦克风识曲")}
+                }){Text(androidx.compose.ui.res.stringResource(R.string.localized_bfb60b5a84eb))}
                 AppTextField(offset,{offset=it.filter(Char::isDigit).take(5)},placeholder="本地片段起点（秒，默认0）")
-                AppButton(modifier=Modifier.fillMaxWidth(),onClick={file.launch(arrayOf("audio/*","video/*"))}){Text("选择本地音频片段")}
+                AppButton(modifier=Modifier.fillMaxWidth(),onClick={file.launch(arrayOf("audio/*","video/*"))}){Text(androidx.compose.ui.res.stringResource(R.string.localized_fae177d99de2))}
             }
             if (serviceMode && state.phase in setOf("waiting", "listening", "matching")) {
                 AppButton(modifier=Modifier.fillMaxWidth(), onClick={
                     context.stopService(android.content.Intent(context, RecognitionCaptureService::class.java))
-                }) { Text("停止识曲") }
+                }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_6efae586a38f)) }
             }
-            AppButton(modifier=Modifier.fillMaxWidth(),onClick=::dismiss){Text("关闭")}
+            AppButton(modifier=Modifier.fillMaxWidth(),onClick=::dismiss){Text(androidx.compose.ui.res.stringResource(R.string.ui_close))}
         }
     }
 }

@@ -114,7 +114,7 @@ internal fun PlaylistReorderDialog(collection: MusicCollection, user: UserData,
         catch (_: Exception) { error = "读取完整歌单失败" }
         finally { loading = false }
     }
-    AppAlertDialog(onDismissRequest = { if (!saving) onDismiss() }, title = "自由拖动排序") {
+    AppAlertDialog(onDismissRequest = { if (!saving) onDismiss() }, title = androidx.compose.ui.res.stringResource(R.string.localized_66a27f71556c)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             InfoNote("长按右侧拖动柄，上下移动歌曲。保存后使用默认排序播放。")
             if (loading) LoadingNote("正在读取完整本地歌单…")

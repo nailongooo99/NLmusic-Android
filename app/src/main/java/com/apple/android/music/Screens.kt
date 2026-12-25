@@ -550,23 +550,23 @@ internal fun GlasmioCascadeChoiceRow(
     } else {
         var open by remember { mutableStateOf(false) }
         var anchor by remember { mutableStateOf<Rect?>(null) }
-        AppListRow(title, detail = value, showTopSeparator = showTopSeparator,
+        AppListRow(localizedLabel(title), detail = localizedLabel(value), showTopSeparator = showTopSeparator,
             modifier = Modifier.onGloballyPositioned { anchor = it.boundsInWindow() },
             onClick = { open = true },
-            trailing = { AppIcon("chevron.up.chevron.down", "展开选项", size = 15.dp,
+            trailing = { AppIcon("chevron.up.chevron.down", androidx.compose.ui.res.stringResource(R.string.localized_22baf5d89ca4), size = 15.dp,
                 tint = LocalGlassColors.current.secondaryContent) })
         if (open) {
             GlasmioCascadingMenu(
                 anchorBounds = anchor,
                 items = choices.map { choice -> GlasmioCascadingMenuItem(
-                    title = choice,
+                    title = localizedLabel(choice),
                     icon = {
-                        if (choice == value) AppIcon("checkmark", "已选择", size = 17.dp)
+                        if (choice == value) AppIcon("checkmark", androidx.compose.ui.res.stringResource(R.string.ui_selected), size = 17.dp)
                         else Spacer(Modifier.size(17.dp))
                     },
                     onClick = { feedback(); onSelect(choice); open = false },
                 ) },
-                title = title,
+                title = localizedLabel(title),
                 expandedDescription = "选择$title",
                 collapsedDescription = "收起${title}选项",
                 onDismiss = { open = false },
@@ -591,13 +591,13 @@ internal fun CollectionDisplayMenu(user: UserData) {
                     onClick = { setGrid(value) }) }))
             if (grid) add(DropdownEntry(title = "展示列数", items = (2..4).map { n ->
                 DropdownItem(text = "${n}列", selected = n == columns, onClick = { setColumns(n) }) }))
-        }) { AppIcon("square.grid.2x2", "展示设置", size = 20.dp) }
+        }) { AppIcon("square.grid.2x2", androidx.compose.ui.res.stringResource(R.string.localized_7ce72c08ff9c), size = 20.dp) }
         return
     }
     var open by remember { mutableStateOf(false) }
     var anchor by remember { mutableStateOf<Rect?>(null) }
     Box(Modifier.onGloballyPositioned { anchor = it.boundsInWindow() }) {
-        AppToolbarIconButton(onClick = { open = true }) { AppIcon("square.grid.2x2", "展示设置", size = 20.dp) }
+        AppToolbarIconButton(onClick = { open = true }) { AppIcon("square.grid.2x2", androidx.compose.ui.res.stringResource(R.string.localized_7ce72c08ff9c), size = 20.dp) }
         if (open) GlasmioCascadingMenu(anchorBounds = anchor, title = "展示设置",
             expandedDescription = "展示设置", collapsedDescription = "关闭展示设置", onDismiss = { open = false },
             items = buildList {
@@ -1008,7 +1008,7 @@ private fun DailyRecommendationHero(
         Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 3.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("每日推荐", style = AppTypography.title2, fontWeight = FontWeight.SemiBold)
+                Text(androidx.compose.ui.res.stringResource(R.string.localized_b8169ba39af1), style = AppTypography.title2, fontWeight = FontWeight.SemiBold)
                 Text("${platform.title} · ${if (platform == Platform.NETEASE || page.note.contains("账号")) "推荐歌单" else "公开榜单推荐"}", style = AppTypography.caption1,
                     color = LocalGlassColors.current.secondaryContent)
             }
@@ -1050,7 +1050,7 @@ private fun DailyRecommendationHero(
             else -> AppGroupedList {
                 AppListRow("每日推荐暂不可用", subtitle = page.note.ifBlank { "检查网络后重试" },
                     showTopSeparator = false, onClick = onRetry,
-                    trailing = { AppIcon("arrow.clockwise", "重新加载", size = 17.dp) })
+                    trailing = { AppIcon("arrow.clockwise", androidx.compose.ui.res.stringResource(R.string.ui_reload), size = 17.dp) })
             }
         }
     }
@@ -1382,10 +1382,10 @@ internal fun CollectionScreen(
                     }
                     if (editMode) {
                         AppButton(modifier = Modifier.fillMaxWidth(), enabled = !localBusy,
-                            onClick = { reorderDialog = true }) { Text("自由拖动排序") }
+                            onClick = { reorderDialog = true }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_66a27f71556c)) }
                         AppButton(modifier = Modifier.fillMaxWidth(), enabled = !localBusy, onClick = {
                             editLocal((page.items + user.favorites).distinctBy(::songKey))
-                        }) { Text("添加我的收藏") }
+                        }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_bdb49f284ace)) }
                         AppButton(modifier = Modifier.fillMaxWidth(), enabled = !localBusy, onClick = {
                             selectedKeys = if (selectedKeys.size == page.items.size) emptySet() else page.items.map(::songKey).toSet()
                         }) { Text("全选 / 取消全选（已选 ${selectedKeys.size}）") }
@@ -1396,10 +1396,10 @@ internal fun CollectionScreen(
                                 onClick = {
                                     val added = user.addRecentBatch(selectedLocal)
                                     localMessage = "已添加 $added 首到试听列表（最多保留 100 首）"
-                                }) { Text("添加到试听列表") }
+                                }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_7826865027de)) }
                         }
                         AppButton(modifier = Modifier.fillMaxWidth(), enabled = !localBusy && selectedKeys.isNotEmpty(),
-                            onClick = { editLocal(page.items.filterNot { songKey(it) in selectedKeys }) }) { Text("删除选中歌曲") }
+                            onClick = { editLocal(page.items.filterNot { songKey(it) in selectedKeys }) }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_988e38fa7561)) }
                         AppButton(modifier = Modifier.fillMaxWidth(), enabled = !localBusy && selectedKeys.isNotEmpty() &&
                             user.localPlaylists.any { it.id != collection.id }, onClick = { destinationDialog = true }) { Text("复制选中歌曲到其他本地歌单") }
                     }
@@ -1444,12 +1444,12 @@ internal fun CollectionScreen(
                             AppButton(modifier = Modifier.weight(1f), enabled = !localBusy, onClick = {
                                 val index = page.items.indexOfFirst { it.sameSong(song) }
                                 if (index > 0) editLocal(page.items.toMutableList().apply { add(index - 1, removeAt(index)) })
-                            }) { Text("上移") }
+                            }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_f853a70b1204)) }
                             AppButton(modifier = Modifier.weight(1f), enabled = !localBusy, onClick = {
                                 val index = page.items.indexOfFirst { it.sameSong(song) }
                                 if (index >= 0 && index < page.items.lastIndex)
                                     editLocal(page.items.toMutableList().apply { add(index + 1, removeAt(index)) })
-                            }) { Text("下移") }
+                            }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_e75e8b4e5c97)) }
                         }
                     }
                 } else SongRow(song, user, playVisible, sortDetail = playlistSortDetail(song, songSort, secondSort, playCounts, addedTimes))
@@ -1646,23 +1646,23 @@ internal fun MineScreen(
         item(key = "mine-title") { LargeTitle(if (landscape) "音乐库" else "我的", collapse) }
         item(key = "mine-downloads") {
             AppGroupedList {
-                AppListRow("我的下载", subtitle = "已下载歌曲 · 优先本地播放",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_dda549f51f44), subtitle = "已下载歌曲 · 优先本地播放",
                     leading = { AppIcon("arrow.down.circle", null) }, showTopSeparator = false,
                     onClick = onOpenDownloads, trailing = { AppIcon("chevron.right", null, size = 14.dp) })
-                AppListRow("边听边存", subtitle = "自动保存的音乐",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_d6593f3c54da), subtitle = "自动保存的音乐",
                     leading = { AppIcon("externaldrive", null) },
                     onClick = onOpenListenSave, trailing = { AppIcon("chevron.right", null, size = 14.dp) })
             }
         }
         if (kugouCloudAvailable) item(key = "kugou-cloud-library") {
             AppGroupedList {
-                AppListRow("酷狗音乐云盘", subtitle = kugouCloudCount?.let { "$it 首 · 个人云盘" } ?: "个人云盘 · 点击同步",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_28928e9be2d5), subtitle = kugouCloudCount?.let { "$it 首 · 个人云盘" } ?: "个人云盘 · 点击同步",
                     leading = { AppIcon("externaldrive", null) }, showTopSeparator = false, onClick = onOpenKugouCloud)
             }
         }
         if (neteaseCloudAvailable) item(key = "netease-cloud-library") {
             AppGroupedList {
-                AppListRow("网易云音乐云盘", subtitle = remoteLibrary.cloudCount?.let { "$it 首 · 个人云盘" } ?: "个人云盘 · 点击同步",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_f9731c14985c), subtitle = remoteLibrary.cloudCount?.let { "$it 首 · 个人云盘" } ?: "个人云盘 · 点击同步",
                     leading = { AppIcon("externaldrive", null) }, showTopSeparator = false,
                     onClick = onOpenNeteaseCloud)
             }
@@ -1682,13 +1682,13 @@ internal fun MineScreen(
             }
         }
         item(key = "create-local-playlist") {
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { createLocal = true }) { Text("新建本地歌单") }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { createLocal = true }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_fce1289543d0)) }
         }
         if (hasRefreshStatus || refreshingLibrary) item(key = "library-refresh-status") {
             val status = libraryStatus.value
             if (status.isNotBlank()) InfoNote(status)
             if (refreshingLibrary) AppButton(onClick = onStopLibraryRefresh, modifier = Modifier.fillMaxWidth()) {
-                Text("停止检查")
+                Text(androidx.compose.ui.res.stringResource(R.string.localized_d4708fd98d91))
             }
         }
         if (localStatus.isNotBlank()) item(key = "local-status") { InfoNote(localStatus) }
@@ -1706,7 +1706,7 @@ internal fun MineScreen(
                     leading = { Artwork(list.cover, list.platform, list.name, Modifier.size(48.dp)) },
                     trailing = {
                         AppIconButton(onClick = { deletePlaylist(list) }, size = 42.dp) {
-                            AppIcon("trash", "移除歌单", size = 20.dp)
+                            AppIcon("trash", androidx.compose.ui.res.stringResource(R.string.localized_02d13b7e5d24), size = 20.dp)
                         }
                     })
             }
@@ -1723,15 +1723,15 @@ internal fun MineScreen(
                             size = GlasmioButtonSize.Small) {
                             Text(remoteLabel, modifier = Modifier.weight(1f, fill = false),
                                 textAlign = TextAlign.Center, softWrap = true)
-                            AppIcon("chevron.down", "选择音乐平台", size = 14.dp)
+                            AppIcon("chevron.down", androidx.compose.ui.res.stringResource(R.string.localized_62067fcea9b9), size = 14.dp)
                         }
                     }
                     if (stacked) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("音乐平台账号歌单", style = AppTypography.title2, fontWeight = FontWeight.SemiBold)
+                        Text(androidx.compose.ui.res.stringResource(R.string.localized_9f542e4c696d), style = AppTypography.title2, fontWeight = FontWeight.SemiBold)
                         selector()
                     } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Text("音乐平台账号歌单", modifier = Modifier.weight(1f),
+                        Text(androidx.compose.ui.res.stringResource(R.string.localized_9f542e4c696d), modifier = Modifier.weight(1f),
                             style = AppTypography.title2, fontWeight = FontWeight.SemiBold, softWrap = true)
                         selector()
                     }
@@ -1763,7 +1763,7 @@ internal fun MineScreen(
                     onSave = { if (user.isCollectionSaved(list)) user.deleteImportedPlaylist(list) else user.saveImportedPlaylist(list) })
             }
         }
-        item(key = "favorite-heading") { SectionHeader("我的收藏", "${favoriteItems.size} 首", favoritesExpanded) { favoritesExpanded = !favoritesExpanded; user.saveMineSectionExpanded("favorites", favoritesExpanded) } }
+        item(key = "favorite-heading") { SectionHeader(androidx.compose.ui.res.stringResource(R.string.localized_9385bfefca58), "${favoriteItems.size} 首", favoritesExpanded) { favoritesExpanded = !favoritesExpanded; user.saveMineSectionExpanded("favorites", favoritesExpanded) } }
         if (favoritesExpanded) {
             item(key = "favorite-secondary-sort") { PlaylistSortChoiceRow("次级排序", favoriteSecondSort.label, PlaylistSort.entries.map { it.label }) {
                 favoriteSecondSort=PlaylistSort.entries.first { entry -> entry.label==it }
@@ -1773,7 +1773,7 @@ internal fun MineScreen(
                 favoriteSort = PlaylistSort.entries.first { sort -> sort.label == it }
                 user.savePlaylistSort("mine:favorites", favoriteSort)
             } }
-            if (favoriteItems.isEmpty()) item(key = "favorite-empty") { InfoNote("暂无收藏歌曲") }
+            if (favoriteItems.isEmpty()) item(key = "favorite-empty") { InfoNote(androidx.compose.ui.res.stringResource(R.string.localized_0848cc3315bf)) }
             if (favoriteItems.any(SongDownloads::canDownload)) item(key = "favorite-batch") {
                 val candidates = remember(favoriteItems) { favoriteItems.filter(SongDownloads::canDownload) }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1809,14 +1809,14 @@ internal fun MineScreen(
                 recentSort = PlaylistSort.entries.first { sort -> sort.label == it }
                 user.savePlaylistSort("mine:recent", recentSort)
             } }
-            if (recentItems.isEmpty()) item(key = "recent-empty") { InfoNote("暂无试听记录") }
+            if (recentItems.isEmpty()) item(key = "recent-empty") { InfoNote(androidx.compose.ui.res.stringResource(R.string.localized_5690380387dc)) }
             items(recentItems.distinctBy { it.libraryKey }, key = { "recent:${it.platform.key}:${it.id}" }, contentType = { "song" }) { song ->
                 SongRow(song, user, { player.setQueue(recentItems); onSong(it) }, favorite = true, onRemove = { user.removeRecent(song) },
                     onMoveFavorite = { user.moveRecentToFavorites(song) }, shortSource = true, sortDetail = playlistSortDetail(song, recentSort, PlaylistSort.DEFAULT, playCounts, recentTimes))
             }
         }
     }
-    if (remotePicker) AppAlertDialog(onDismissRequest = { remotePicker = false }, title = "音乐平台账号歌单") {
+    if (remotePicker) AppAlertDialog(onDismissRequest = { remotePicker = false }, title = androidx.compose.ui.res.stringResource(R.string.localized_9f542e4c696d)) {
         AppWrappingChoices(remoteOptions, selectedRemote.first, onSelected = {
             remotePlatform = it
             user.saveMinePlaylistPlatform(it)
@@ -1834,16 +1834,16 @@ internal fun MineScreen(
                 if (!item.isLocalPlaylist) AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                     actionsFor = null
                     onRefreshPlaylist(item)
-                }) { Text("更新歌单内容") }
+                }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_176b4850b966)) }
                 AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                     renameFor = item
                     renameValue = item.name
                     actionsFor = null
-                }) { Text("重命名") }
+                }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_0d0cbac2eee5)) }
                 AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                     deletePlaylist(item)
                     actionsFor = null
-                }) { Text("移除") }
+                }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_6135d4159e89)) }
             }
         }
     }
@@ -1860,7 +1860,7 @@ internal fun MineScreen(
                             catch (e: Exception) { localStatus = "重命名失败：${e.message.orEmpty().take(80)}" }
                         }
                     } else if (user.renameSavedCollection(item, renameValue)) renameFor = null
-                }, enabled = renameValue.isNotBlank()) { Text("保存名称") }
+                }, enabled = renameValue.isNotBlank()) { Text(androidx.compose.ui.res.stringResource(R.string.localized_a759dd2529f1)) }
             }
         }
     }
@@ -1869,14 +1869,14 @@ internal fun MineScreen(
         AppButton(onClick = {
             localImportChoice = false
             if (!localImportBusy && !folderScanning && !refreshingLibrary) onImport()
-        }, enabled = !localImportBusy && !folderScanning && !refreshingLibrary, modifier = Modifier.fillMaxWidth()) { Text("导入单曲") }
+        }, enabled = !localImportBusy && !folderScanning && !refreshingLibrary, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.localized_8ec294e6510a)) }
         AppButton(onClick = {
             localImportChoice = false
             if (!localImportBusy && !folderScanning && !refreshingLibrary) onImportFolder()
-        }, enabled = !localImportBusy && !folderScanning && !refreshingLibrary, modifier = Modifier.fillMaxWidth()) { Text("导入整个文件夹") }
+        }, enabled = !localImportBusy && !folderScanning && !refreshingLibrary, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.localized_f567300719f0)) }
         AppButton(onClick = { localImportChoice = false }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
     }
-    if (createLocal) AppAlertDialog(onDismissRequest = { if (!busyLocal) createLocal = false }, title = "新建本地歌单") {
+    if (createLocal) AppAlertDialog(onDismissRequest = { if (!busyLocal) createLocal = false }, title = androidx.compose.ui.res.stringResource(R.string.localized_fce1289543d0)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             AppTextField(value = localName, onValueChange = { localName = it.take(80) }, placeholder = "输入名称")
             AppButton(modifier = Modifier.fillMaxWidth(), enabled = !busyLocal && localName.isNotBlank(), onClick = {
@@ -1889,7 +1889,7 @@ internal fun MineScreen(
                     catch (e: Exception) { localStatus = "创建失败：${e.message.orEmpty().take(80)}" }
                     finally { busyLocal = false }
                 }
-            }) { Text("创建") }
+            }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_cde2cd071d25)) }
         }
     }
 }
@@ -1910,8 +1910,8 @@ internal fun LibraryDuplicateDialog(duplicates: List<LibraryDuplicate>, onDismis
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AppButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("全部保留") }
-            AppButton(onClick = onConfirm, modifier = Modifier.weight(1f)) { Text("确认合并") }
+            AppButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text(androidx.compose.ui.res.stringResource(R.string.localized_d72d91f375d6)) }
+            AppButton(onClick = onConfirm, modifier = Modifier.weight(1f)) { Text(androidx.compose.ui.res.stringResource(R.string.localized_06669a1ab0c7)) }
         }
     }
 }
@@ -1942,42 +1942,42 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
     CompositionLocalProvider(LocalCompactSettingsRows provides true) {
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { LargeTitle(settingsSectionTitle(section), collapse) }
+        item { LargeTitle(localizedLabel(settingsSectionTitle(section)), collapse) }
         if (section == null) {
         item {
             AppGroupedList {
-                AppListRow("公告",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_069c0ecbf898),
                     showTopSeparator = false, onClick = onAnnouncement,
-                    leading = { AppIcon("megaphone", "公告") },
+                    leading = { AppIcon("megaphone", androidx.compose.ui.res.stringResource(R.string.localized_069c0ecbf898)) },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
             }
         }
         item {
             AppGroupedList {
-                AppListRow("音乐平台账号", subtitle = "网易云音乐、QQ音乐、汽水音乐、哔哩哔哩",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_eb9bf303554a), subtitle = "网易云音乐、QQ音乐、汽水音乐、哔哩哔哩",
                     showTopSeparator = false, onClick = onAccounts,
                     leading = {
                         val avatar = accountVault?.entryAvatar()
                         val image = rememberArtworkBitmap(avatar?.second?.avatar.orEmpty(), thumbnailPx = 192)
                         if (image != null && avatar != null) Image(image.asImageBitmap(), "账号头像",
                             Modifier.size(32.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-                        else AppIcon("person.crop.circle", "账号设置")
+                        else AppIcon("person.crop.circle", androidx.compose.ui.res.stringResource(R.string.localized_5ce662ac8d87))
                     },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
             }
         }
         item {
             AppGroupedList {
-                AppListRow("音源设置",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_8f3cd7fc844c),
                     showTopSeparator = false, onClick = onNetwork,
-                    leading = { AppIcon("antenna.radiowaves.left.and.right", "音源设置") },
+                    leading = { AppIcon("antenna.radiowaves.left.and.right", androidx.compose.ui.res.stringResource(R.string.localized_8f3cd7fc844c)) },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
             }
         }
         settingsSections.forEach { entry ->
             item(key = "settings-section:${entry.first}") {
                 AppGroupedList {
-                    AppListRow(entry.second, showTopSeparator = false,
+                    AppListRow(localizedLabel(entry.second), showTopSeparator = false,
                         onClick = { onSection(entry.first) },
                         leading = { AppIcon(settingsSectionIcon(entry.first), null) },
                         trailing = { AppIcon("chevron.right", null, size = 14.dp) })
@@ -2012,37 +2012,37 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                     onClick = { picker = "themeColor" })
             }
         }
-        item { AppPreferenceGroupTitle("页面背景") }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_c3c6107cf5f5)) }
         item { PrimaryBackgroundPreference(user) }
-        item { AppPreferenceGroupTitle("交互与布局") }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_e19085a2c763)) }
         item {
             AppGroupedList {
-                AppSwitchPreference(searchTitle = "预测性返回手势（试验性）", title = { Text("预测性返回手势（试验性）") }, checked = s.predictiveBack,
+                AppSwitchPreference(searchTitle = "预测性返回手势（试验性）", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_7622761b77a7)) }, checked = s.predictiveBack,
                     onCheckedChange = { user.updateSettings(user.settings.copy(predictiveBack = it)) })
-                AppSwitchPreference(searchTitle = "点按震动触感反馈", title = { Text("点按震动触感反馈") }, checked = s.tapHaptics,
+                AppSwitchPreference(searchTitle = "点按震动触感反馈", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_56105334d28d)) }, checked = s.tapHaptics,
                     onCheckedChange = { user.updateSettings(user.settings.copy(tapHaptics = it)) })
                 GlasmioCascadeChoiceRow("悬浮底栏标签显示方式", s.floatingBarLabelMode,
                     listOf("图标+文本", "仅图标", "仅文本")) {
                     user.updateSettings(user.settings.copy(floatingBarLabelMode = it))
                 }
-                AppListRow("全局界面缩放设置", detail = "${s.uiScalePercent}%",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_c50367982094), detail = "${s.uiScalePercent}%",
                     leading = { AppIcon("display", null) },
                     onClick = { scaleDraft = s.uiScalePercent.toFloat(); picker = "scale" })
             }
         }
         }
         if (section == "theme" || section == "display") {
-        item { AppPreferenceGroupTitle("显示与兼容性") }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_71ada8e3122b)) }
         item {
             AppGroupedList {
-                AppListRow("刷新率", detail = rateLabel(s.refreshRateHz),
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_f48164ea8a34), detail = rateLabel(s.refreshRateHz),
                     leading = { AppIcon("speedometer", null) },
                     showTopSeparator = false,
                     onClick = { refreshDraft = s.refreshRateHz; picker = "refreshRate" },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
                 if (LocalColorOsFluidStyle.current) {
                     val supported = io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported()
-                    AppSwitchPreference(searchTitle = "COUI模糊效果", title = { Text("COUI模糊效果") },
+                    AppSwitchPreference(searchTitle = "COUI模糊效果", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_4d36acf16156)) },
                         // Reflect the user's requested preference, not a transient GPU fallback.
                         // The user can switch off even while an automatic retry is pending.
                         checked = s.couiBlurEnabled,
@@ -2074,7 +2074,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                         })
                     }
                 } else {
-                AppSwitchPreference(searchTitle = "液态玻璃折射（实验性）", title = { Text("液态玻璃折射（实验性）") },
+                AppSwitchPreference(searchTitle = "液态玻璃折射（实验性）", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_59b84f948744)) },
                     checked = s.liquidGlassEnabled && !MusicRuntime.glassCompatibilityFallback &&
                         !MusicRuntime.startupCompatibilityFallback,
                     isEnabled = !MusicRuntime.startupCompatibilityFallback,
@@ -2083,7 +2083,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                         if (!MusicRuntime.startupCompatibilityFallback)
                             user.updateSettings(s.copy(liquidGlassEnabled = it), retryGlass = it)
                     })
-                AppSwitchPreference(searchTitle = "启用色散", title = { Text("启用色散") },
+                AppSwitchPreference(searchTitle = "启用色散", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_330231ada04d)) },
                      description = "关闭后停用色散、边缘反光及折射，使用原生兼容材质。",
                      checked = s.glassChromaticAberration,
                      onCheckedChange = { user.updateSettings(user.settings.copy(glassChromaticAberration = it)) })
@@ -2093,7 +2093,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         var clarityDraft by remember(s.glassClarityLevel) { mutableFloatStateOf(s.glassClarityLevel.toFloat()) }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("液态玻璃通透性", style = AppTypography.body)
+                            Text(androidx.compose.ui.res.stringResource(R.string.localized_519ace7fb6f4), style = AppTypography.body)
                             Text("${clarityDraft.roundToInt() + 1}/5", style = AppTypography.subheadline,
                                 color = LocalGlassColors.current.secondaryContent)
                         }
@@ -2106,9 +2106,9 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                                     user.updateSettings(user.settings.copy(glassClarityLevel = level))
                             }, onValueChangeCancelled = { clarityDraft = user.settings.glassClarityLevel.toFloat() })
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("清晰", style = AppTypography.caption1,
+                            Text(androidx.compose.ui.res.stringResource(R.string.localized_fa60eff03e42), style = AppTypography.caption1,
                                 color = LocalGlassColors.current.secondaryContent)
-                            Text("模糊", style = AppTypography.caption1,
+                            Text(androidx.compose.ui.res.stringResource(R.string.localized_36bab7a3de7f), style = AppTypography.caption1,
                                 color = LocalGlassColors.current.secondaryContent)
                         }
                     }
@@ -2136,51 +2136,51 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
             item { AppGroupedList { IslandLyricSettings(user, xiaomi = section == "xiaomiIsland") } }
         }
         if (section == "playback") {
-        item { AppPreferenceGroupTitle("启动与播放") }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_c8c236b2df53)) }
         item {
             AppGroupedList {
-                AppSwitchPreference(searchTitle = "记住播放进度", title = { Text("记住播放进度") },
+                AppSwitchPreference(searchTitle = "记住播放进度", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_cab2355fdc1a)) },
                     checked = s.rememberProgress, showTopSeparator = false,
                     onCheckedChange = { user.updateSettings(s.copy(rememberProgress = it)) })
-                AppSwitchPreference(searchTitle = "启动软件时自动播放", title = { Text("启动软件时自动播放") },
+                AppSwitchPreference(searchTitle = "启动软件时自动播放", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_7c24c7ed5b26)) },
                     description = "恢复上次歌曲后自动开始播放；默认关闭",
                     checked = s.autoPlayOnLaunch,
                     onCheckedChange = { user.updateSettings(user.settings.copy(autoPlayOnLaunch = it)) })
-                AppSwitchPreference(searchTitle = "边听边存", title = { Text("边听边存") },
+                AppSwitchPreference(searchTitle = "边听边存", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_d6593f3c54da)) },
                     description = "自动保存有下载权限的完整歌曲，可能额外消耗流量。",
                     checked = s.listenSaveEnabled,
                     onCheckedChange = { user.updateSettings(user.settings.copy(listenSaveEnabled = it)) })
                 AppListRow("边听边存存储上限", detail = "${s.listenSaveLimitGb} GB",
                     subtitle = "超出上限自动删除最早保存的歌曲",
                     onClick = { picker = "listenSaveLimit" })
-                AppSwitchPreference(searchTitle = "允许播放试听片段", title = { Text("允许播放试听片段") },
+                AppSwitchPreference(searchTitle = "允许播放试听片段", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_f6b7ed124ddd)) },
                     description = "关闭时仅播放可用完整版本，并尝试匹配其他平台。",
                     checked = s.allowPreviewPlayback,
                     onCheckedChange = { user.updateSettings(user.settings.copy(allowPreviewPlayback = it)) })
             }
         }
-        item { AppPreferenceGroupTitle("歌词与显示") }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_00e98721a651)) }
         item {
             AppGroupedList {
-                AppListRow("歌词设置", detail = s.playerLyrics.animation.label,
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_13c2f86425fa), detail = s.playerLyrics.animation.label,
                     onClick = { playerLyricsDialog = true })
-                AppListRow("歌词推送", detail = s.lyricPush.protocol.label, onClick = { lyricPushDialog = true })
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_547bdea07f8d), detail = s.lyricPush.protocol.label, onClick = { lyricPushDialog = true })
                 AppListRow(stringResource(R.string.xiaomi_island_experimental), detail = if (s.lyricPush.xiaomiIsland) "已开启" else "已关闭",
                     onClick = { onSection("xiaomiIsland") })
                 AppListRow(stringResource(R.string.coloros_island_experimental), detail = if (s.lyricPush.colorOsLockscreen || (s.lyricPush.protocol == LyricPushProtocol.LYRIC_INFO && s.lyricPush.colorOs)) "已开启" else "已关闭",
                     onClick = { onSection("colorOsIsland") })
-                AppListRow("显示桌面歌词", detail = if (s.desktop.enabled) "已开启" else "已关闭",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_67468245f872), detail = if (s.desktop.enabled) "已开启" else "已关闭",
                     onClick = { desktopLyricsDialog = true },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
-                AppSwitchPreference(searchTitle = "显示歌词翻译", title = { Text("显示歌词翻译") },
+                AppSwitchPreference(searchTitle = "显示歌词翻译", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_aa7b37bb1a9d)) },
                     description = "歌曲提供翻译时显示",
                     checked = s.lyricTranslation,
                     onCheckedChange = { user.updateSettings(s.copy(lyricTranslation = it)) })
-                AppSwitchPreference(searchTitle = "显示歌词罗马音", title = { Text("显示歌词罗马音") },
+                AppSwitchPreference(searchTitle = "显示歌词罗马音", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_33651f725204)) },
                     description = "歌曲提供罗马音时显示",
                     checked = s.lyricRomanization,
                     onCheckedChange = { user.updateSettings(s.copy(lyricRomanization = it)) })
-                AppSwitchPreference(searchTitle = "显示蓝牙歌词（完整）", title = { Text("显示蓝牙歌词（完整）") },
+                AppSwitchPreference(searchTitle = "显示蓝牙歌词（完整）", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_5da65c5b825c)) },
                     description = "部分蓝牙设备/车机支持滚动歌词元数据",
                     checked = s.bluetoothFullLyrics,
                     isEnabled = !bluetoothWarning,
@@ -2190,14 +2190,14 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                     })
             }
         }
-        item { AppPreferenceGroupTitle("音频与设备") }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_82a80286c403)) }
         item {
             AppGroupedList {
-                AppSwitchPreference(searchTitle = "与其他应用同时播放", title = { Text("与其他应用同时播放") },
+                AppSwitchPreference(searchTitle = "与其他应用同时播放", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_4dac3da42780)) },
                     description = "不主动抢占其他应用的音频焦点",
                     checked = s.simultaneousPlayback,
                     onCheckedChange = { user.updateSettings(user.settings.copy(simultaneousPlayback = it)) })
-                AppSwitchPreference(searchTitle = "蓝牙耳机断连时自动暂停播放", title = { Text("蓝牙耳机断连时自动暂停播放") },
+                AppSwitchPreference(searchTitle = "蓝牙耳机断连时自动暂停播放", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_923fef96e649)) },
                     description = "蓝牙音频设备断开后暂停当前歌曲，切换到其他蓝牙设备时继续播放",
                     checked = s.pauseOnBluetoothDisconnect,
                     onCheckedChange = { user.updateSettings(user.settings.copy(pauseOnBluetoothDisconnect = it)) })
@@ -2208,41 +2208,41 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                 }
             }
         }
-        item { AppPreferenceGroupTitle("沉浸式播放器") }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_d2598dc08bfe)) }
         item {
             AppGroupedList {
                 GlasmioCascadeChoiceRow("播放器样式", if (s.conceptPlayer) "概念模式" else "经典模式",
                     listOf("概念模式", "经典模式"), showTopSeparator = false) {
                     user.updateSettings(user.settings.copy(conceptPlayer = it == "概念模式"))
                 }
-                AppSwitchPreference(searchTitle = "封面动态取色", title = { Text("封面动态取色") }, checked = s.immersivePalette,
+                AppSwitchPreference(searchTitle = "封面动态取色", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_10c9eb7d4fd1)) }, checked = s.immersivePalette,
                     onCheckedChange = { user.updateSettings(user.settings.copy(immersivePalette = it)) })
-                AppSwitchPreference(searchTitle = "环境流体动画", title = { Text("环境流体动画") }, checked = s.immersiveMotion,
+                AppSwitchPreference(searchTitle = "环境流体动画", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_54c57e032046)) }, checked = s.immersiveMotion,
                     onCheckedChange = { user.updateSettings(user.settings.copy(immersiveMotion = it)) })
-                AppSwitchPreference(searchTitle = "进度条光束", title = { Text("进度条光束") }, checked = s.immersiveSeekGlow,
+                AppSwitchPreference(searchTitle = "进度条光束", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_dfce2c3d0c3f)) }, checked = s.immersiveSeekGlow,
                     onCheckedChange = { user.updateSettings(user.settings.copy(immersiveSeekGlow = it)) })
-                AppSwitchPreference(searchTitle = "副歌进度标记", title = { Text("副歌进度标记") }, checked = s.immersiveChorus,
+                AppSwitchPreference(searchTitle = "副歌进度标记", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_035197b44c30)) }, checked = s.immersiveChorus,
                     onCheckedChange = { user.updateSettings(user.settings.copy(immersiveChorus = it)) })
-                AppSwitchPreference(searchTitle = "三行歌词预览", title = { Text("三行歌词预览") }, checked = s.immersiveThreeLines,
+                AppSwitchPreference(searchTitle = "三行歌词预览", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_15b8203518be)) }, checked = s.immersiveThreeLines,
                     onCheckedChange = { user.updateSettings(user.settings.copy(immersiveThreeLines = it)) })
-                AppSwitchPreference(searchTitle = "显示剩余播放时间", title = { Text("显示剩余播放时间") }, checked = s.immersiveRemaining,
+                AppSwitchPreference(searchTitle = "显示剩余播放时间", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_d82b6e54ddf7)) }, checked = s.immersiveRemaining,
                     onCheckedChange = { user.updateSettings(user.settings.copy(immersiveRemaining = it)) })
-                AppSwitchPreference(searchTitle = "沉浸式高对比度控件", title = { Text("沉浸式高对比度控件") }, checked = s.immersiveHighContrast,
+                AppSwitchPreference(searchTitle = "沉浸式高对比度控件", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_57c15a41c730)) }, checked = s.immersiveHighContrast,
                     onCheckedChange = { user.updateSettings(user.settings.copy(immersiveHighContrast = it)) })
-                AppSwitchPreference(searchTitle = "位于播放页时屏幕常亮", title = { Text("位于播放页时屏幕常亮") },
+                AppSwitchPreference(searchTitle = "位于播放页时屏幕常亮", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_82627227bca7)) },
                     description = "仅在完整播放页显示时阻止自动熄屏",
                     checked = s.keepPlayerScreenOn,
                     onCheckedChange = { user.updateSettings(user.settings.copy(keepPlayerScreenOn = it)) })
             }
         }
-        item { AppPreferenceGroupTitle("缓存与预加载") }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_4dba39866b76)) }
         item {
             AppGroupedList {
-                AppSwitchPreference(searchTitle = "预加载下一首", title = { Text("预加载下一首") },
+                AppSwitchPreference(searchTitle = "预加载下一首", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_879c818506c8)) },
                     checked = s.preloadNext,
                     onCheckedChange = { user.updateSettings(user.settings.copy(preloadNext = it)) })
                 if (s.preloadNext || searchFocus?.title == "允许计费网络预加载") {
-                    AppSwitchPreference(searchTitle = "允许计费网络预加载", title = { Text("允许计费网络预加载") },
+                    AppSwitchPreference(searchTitle = "允许计费网络预加载", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_270fe2493e14)) },
                         description = "包括移动网络，会额外消耗流量",
                         checked = s.preloadOnMetered,
                         onCheckedChange = { user.updateSettings(user.settings.copy(preloadOnMetered = it)) })
@@ -2252,10 +2252,10 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
         }
         }
         if (section == "search") {
-        item { AppPreferenceGroupTitle("搜索设置") }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_2874151bd36b)) }
         item {
             AppGroupedList {
-                AppSwitchPreference(searchTitle = "显示热门搜索", title = { Text("显示热门搜索") },
+                AppSwitchPreference(searchTitle = "显示热门搜索", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_1adecc4c29b7)) },
                     checked = s.hotSearch,
                     showTopSeparator = false,
                     onCheckedChange = { user.updateSettings(s.copy(hotSearch = it)) })
@@ -2264,31 +2264,31 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                     listOf("搜索页右上角选择的音乐平台", "全部平台"), showTopSeparator = true) {
                     user.updateSettings(user.settings.copy(defaultSearchAllPlatforms = it == "全部平台", lastSearchAllPlatforms = it == "全部平台"))
                 }
-                AppSwitchPreference(searchTitle = "显示历史搜索记录", title = { Text("显示历史搜索记录") },
+                AppSwitchPreference(searchTitle = "显示历史搜索记录", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_5d205859b9a2)) },
                     checked = s.searchHistory,
                     onCheckedChange = { user.updateSettings(s.copy(searchHistory = it)) })
-                AppListRow("清空搜索历史", detail = "${user.searches.size} 条",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_02c0ab8fbd15), detail = "${user.searches.size} 条",
                     onClick = { clearHistoryConfirmation = true })
             }
         }
         }
         if (section == "data") {
-        item { AppPreferenceGroupTitle("数据与软件") }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_f60059e4e849)) }
         item {
             AppGroupedList {
-                AppListRow("备份管理", subtitle = "歌单、收藏与播放历史", showTopSeparator = false,
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_3244c8e6eee2), subtitle = "歌单、收藏与播放历史", showTopSeparator = false,
                     onClick = onBackup, leading = { AppIcon("externaldrive.badge.icloud", null) },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
-                AppListRow("存储空间管理",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_932af9034f8f),
                     onClick = onStorage, leading = { AppIcon("externaldrive", null) },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
-                AppListRow("网络用量统计", subtitle = "Wi-Fi 与移动数据", onClick = onNetworkUsage,
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_148554e08380), subtitle = "Wi-Fi 与移动数据", onClick = onNetworkUsage,
                     leading = { AppIcon("chart.bar.doc.horizontal", null) },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
-                AppListRow("下载设置", onClick = onDownloads,
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_f988df886e7d), onClick = onDownloads,
                     leading = { AppIcon(SfSymbol.Download, null) },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
-                AppListRow("关于软件", detail = BuildConfig.VERSION_NAME, onClick = onAbout,
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_8745995bee00), detail = BuildConfig.VERSION_NAME, onClick = onAbout,
                     leading = { AppIcon(SfSymbol.InfoCircle, null) },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
             }
@@ -2313,7 +2313,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
         AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
             experimentalStyleWarning = false
             user.updateSettings(user.settings.copy(uiStyle = "iOS液态玻璃"))
-        }) { Text("仍然启用") }
+        }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_8294534820a3)) }
         AppButton(modifier = Modifier.fillMaxWidth(), onClick = { experimentalStyleWarning = false }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
     }
     if (clearHistoryConfirmation) ConfirmClearSearchHistory(user) { clearHistoryConfirmation = false }
@@ -2346,16 +2346,16 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
     }
     if (picker == "themeColor") ThemeColorDialog(user) { picker = null }
     if (picker == "refreshRate") {
-        AppAlertDialog(onDismissRequest = { picker = null }, title = "刷新率") {
+        AppAlertDialog(onDismissRequest = { picker = null }, title = androidx.compose.ui.res.stringResource(R.string.localized_f48164ea8a34)) {
             RefreshRatePreferenceRow(refreshDraft) { refreshDraft = it }
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                 user.updateSettings(user.settings.copy(refreshRateHz = refreshDraft))
                 picker = null
-            }) { Text("应用刷新率") }
+            }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_747782c51d79)) }
         }
     }
     if (picker == "scale") {
-        AppAlertDialog(onDismissRequest = { picker = null }, title = "全局界面缩放设置",
+        AppAlertDialog(onDismissRequest = { picker = null }, title = androidx.compose.ui.res.stringResource(R.string.localized_c50367982094),
             message = "调整软件全局的文本、卡片、按钮和列表尺寸；范围 60%—120%。") {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text("${scaleDraft.roundToInt()}%", style = AppTypography.title2)
@@ -2373,7 +2373,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                 AppButton(onClick = {
                     user.updateSettings(user.settings.copy(uiScalePercent = scaleDraft.roundToInt().coerceIn(60, 120)))
                     picker = null
-                }, modifier = Modifier.fillMaxWidth()) { Text("应用缩放") }
+                }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.localized_2617b70da6ca)) }
             }
         }
     }
@@ -2434,9 +2434,9 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { LargeTitle("音源设置", collapse) }
-        item { AppGroupedList { AppListRow("音质检测", subtitle = "逐平台、逐档测速与音频头核验", showTopSeparator = false, leading = { AppIcon("speedometer", null) }, onClick = { qualityTestOpen = true }) } }
-        item { AppPreferenceGroupTitle("期望音质") }
+        item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_8f3cd7fc844c), collapse) }
+        item { AppGroupedList { AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_d5d5d2b15144), subtitle = "逐平台、逐档测速与音频头核验", showTopSeparator = false, leading = { AppIcon("speedometer", null) }, onClick = { qualityTestOpen = true }) } }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_6826848d93f9)) }
         item {
             AppGroupedList {
                 GlasmioCascadeChoiceRow("Wi-Fi", AudioQualityPolicy.label(settings.wifiQuality), choices,
@@ -2450,7 +2450,7 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
                 GlasmioCascadeChoiceRow("其他非计费网络", AudioQualityPolicy.label(settings.otherQuality), choices) {
                     user.updateSettings(user.settings.copy(otherQuality = selectedQuality(it)))
                 }
-                AppSwitchPreference(searchTitle = "优先全景声", title = { Text("优先全景声") },
+                AppSwitchPreference(searchTitle = "优先全景声", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_6932716b57d7)) },
                     description = "仅尝试音源真实声明支持的空间音频档位",
                     checked = settings.preferAtmos,
                     onCheckedChange = { user.updateSettings(user.settings.copy(preferAtmos = it)) })
@@ -2484,7 +2484,7 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
                 AppSwitchPreference(title = { Text("服务器音源${cloudLinks.indexOf(link) + 1}") },
                     description = "云端奶龙服务器音源", checked = user.sourceEnabled(link),
                     showTopSeparator = false, onCheckedChange = { user.setSourceEnabled(link, it) })
-                AppListRow("解析测速", detail = if (speed[link]?.startsWith("测速中") == true) speed[link]!! else "逐平台测试",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_3adeeec93585), detail = if (speed[link]?.startsWith("测速中") == true) speed[link]!! else "逐平台测试",
                     onClick = { measure(link) })
                 (speedDetails[link] ?: speed[link]?.takeUnless { it.startsWith("测速中") }?.lines().orEmpty()).let { result ->
                     result.forEach { line ->
@@ -2497,13 +2497,13 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
                 }
             }
         }
-        item { AppPreferenceGroupTitle("用户自定义音源") }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_f2002bbe3b85)) }
         item {
             AppGroupedList {
-                AppListRow("添加或导入自定义音源", detail = "${user.customScriptUrls.size} 条",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_425f3be1edc1), detail = "${user.customScriptUrls.size} 条",
                     showTopSeparator = false, onClick = { sourceDialog = true },
                     leading = { AppIcon("curlybraces", "用户自定义音源接口") })
-                AppSwitchPreference(searchTitle = "第三方音源网络防护", title = { Text("第三方音源网络防护") },
+                AppSwitchPreference(searchTitle = "第三方音源网络防护", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_12e7cd36decd)) },
                     description = "限制第三方脚本访问本机与内网",
                     checked = settings.thirdPartyNetworkProtection && user.customScriptUrls.isNotEmpty(),
                     isEnabled = user.dataLoaded && user.customScriptUrls.isNotEmpty(),
@@ -2518,7 +2518,7 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
                 AppSwitchPreference(title = { Text(user.customScriptLabel(link)) },
                     description = "自定义音源", checked = user.sourceEnabled(link),
                     showTopSeparator = false, onCheckedChange = { user.setSourceEnabled(link, it) })
-                AppListRow("解析测速", detail = if (speed[link]?.startsWith("测速中") == true) speed[link]!! else "逐平台测试",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_3adeeec93585), detail = if (speed[link]?.startsWith("测速中") == true) speed[link]!! else "逐平台测试",
                     onClick = { measure(link) })
                 (speedDetails[link] ?: speed[link]?.takeUnless { it.startsWith("测速中") }?.lines().orEmpty()).let { result ->
                     result.forEach { line ->
@@ -2529,10 +2529,10 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
                                 Color(0xFFD32F2F) else LocalGlassColors.current.secondaryContent)
                     }
                 }
-                AppListRow("删除音源", onClick = { user.deleteCustomScript(link) })
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_4e1d4a5f34fa), onClick = { user.deleteCustomScript(link) })
             }
         }
-        item { AppPreferenceGroupTitle("歌词来源") }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_a0a01cc0db95)) }
         item {
             AppGroupedList {
                 GlasmioCascadeChoiceRow("歌词来源", settings.lyricSource,
@@ -2551,7 +2551,7 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
                 AppButton(onClick = {
                     if (user.addCustomScript(inputUrl.trim())) { inputUrl = ""; sourceError = "" }
                     else sourceError = "地址无效或已存在，仅接受 HTTPS .js 链接"
-                }) { Text("添加") }
+                }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_7a8a11ead507)) }
                 AppButton(modifier = Modifier.fillMaxWidth(), enabled = !importingScript,
                     onClick = { sourcePicker.launch(arrayOf("*/*")) }) {
                     Text(if (importingScript) "正在导入…" else "导入本地 .js 音源")
@@ -2559,7 +2559,7 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
                 if (sourceError.isNotBlank()) InfoNote(sourceError)
                 user.customScriptUrls.forEach { url ->
                     AppListRow(user.customScriptLabel(url), onClick = { user.deleteCustomScript(url) },
-                        trailing = { AppIcon("trash", "删除音源") })
+                        trailing = { AppIcon("trash", androidx.compose.ui.res.stringResource(R.string.localized_4e1d4a5f34fa)) })
                 }
             }
         }
@@ -2588,8 +2588,8 @@ internal fun SearchOverlay(
     if (playlistScope != null && inPlaylist) {
         LazyColumn(state=state, modifier=Modifier.fillMaxSize(), contentPadding=contentPadding,
             verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            item { Text("在此歌单内搜索", style=AppTypography.title2) }
-            item { AppButton(modifier=Modifier.fillMaxWidth(), onClick={onPlaylistScope(false)}) { Text("切换为全网搜索") } }
+            item { Text(androidx.compose.ui.res.stringResource(R.string.localized_02d61e45fb16), style=AppTypography.title2) }
+            item { AppButton(modifier=Modifier.fillMaxWidth(), onClick={onPlaylistScope(false)}) { Text(androidx.compose.ui.res.stringResource(R.string.localized_519898e491b1)) } }
             item { InfoNote(playlistScope+" · "+if(loading) "正在读取歌曲…" else "${results.items.size} 首匹配歌曲") }
             if (results.note.isNotBlank()) item { InfoNote(results.note) }
             items(results.items.distinctBy { it.libraryKey }, key={it.libraryKey}) { SongRow(it,user,onSong) }
@@ -2597,16 +2597,17 @@ internal fun SearchOverlay(
         return
     }
     var clearHistoryConfirmation by remember { mutableStateOf(false) }
+    val searchContext = androidx.compose.ui.platform.LocalContext.current
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(contentPadding),
         contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item(key = "search-heading") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
-                Text("搜索", style = AppTypography.title2)
+                Text(androidx.compose.ui.res.stringResource(R.string.nav_search), style = AppTypography.title2)
                 PlatformSelector(platform, onPlatform)
             }
         }
-        if (playlistScope != null) item { AppButton(modifier=Modifier.fillMaxWidth(),onClick={onPlaylistScope(true)}) { Text("在此歌单内搜索") } }
+        if (playlistScope != null) item { AppButton(modifier=Modifier.fillMaxWidth(),onClick={onPlaylistScope(true)}) { Text(androidx.compose.ui.res.stringResource(R.string.localized_02d61e45fb16)) } }
         item(key = "search-scope") {
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = { onAllPlatforms(!allPlatforms) }) {
                 Text(if (allPlatforms) "搜索范围：全部平台" else "搜索范围：${platform.title}")
@@ -2626,13 +2627,13 @@ internal fun SearchOverlay(
             }
         }
         if (kind == SearchKind.FEATURES) {
-            val matches = searchSettings(query)
-            if (query.isBlank()) item { InfoNote("输入设置名称或关键词搜索软件功能") }
-            else if (matches.isEmpty()) item { InfoNote("未找到匹配的软件功能") }
+            val matches = searchSettings(query, context = searchContext)
+            if (query.isBlank()) item { InfoNote(androidx.compose.ui.res.stringResource(R.string.localized_980d2b3ad76d)) }
+            else if (matches.isEmpty()) item { InfoNote(androidx.compose.ui.res.stringResource(R.string.localized_0c62a14332d5)) }
             items(matches, key = { "${it.destination}:${it.title}" }) { entry ->
-                AppListRow(entry.title, modifier = appStandaloneRowBackground(), showTopSeparator = false,
+                AppListRow(localizedLabel(entry.title), modifier = appStandaloneRowBackground(), showTopSeparator = false,
                     subtitle = if (entry.destination.startsWith("settings:"))
-                        settingsSectionTitle(entry.destination.substringAfter(":"))
+                        localizedLabel(settingsSectionTitle(entry.destination.substringAfter(":")))
                         else musicDestination("settings", entry.destination, null).title,
                     onClick = { onOpenFeature(entry) })
             }
@@ -2645,13 +2646,13 @@ internal fun SearchOverlay(
                 item(key = "search-history") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("最近搜索", Modifier.weight(1f), style = AppTypography.headline)
+                            Text(androidx.compose.ui.res.stringResource(R.string.localized_3b5ac9baaaae), Modifier.weight(1f), style = AppTypography.headline)
                             if (history.isNotEmpty()) AppIconButton(
                                 onClick = { clearHistoryConfirmation = true }, size = 32.dp) {
-                                AppIcon("trash", "清空搜索历史", size = 18.dp)
+                                AppIcon("trash", androidx.compose.ui.res.stringResource(R.string.localized_02c0ab8fbd15), size = 18.dp)
                             }
                         }
-                        if (history.isEmpty()) InfoNote("暂无最近搜索")
+                        if (history.isEmpty()) InfoNote(androidx.compose.ui.res.stringResource(R.string.localized_e38a84eb40e0))
                         else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             history.forEach { word ->
@@ -2669,7 +2670,7 @@ internal fun SearchOverlay(
             }
             if (recommended.isNotEmpty()) {
                 item(key = "search-recommendations") {
-                    SectionHeader("猜你喜欢", "来自当前平台的每日推荐")
+                    SectionHeader(androidx.compose.ui.res.stringResource(R.string.localized_85a913c6a681), "来自当前平台的每日推荐")
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(recommended.take(24).chunked(3)) { group ->
                             Column(Modifier.width(242.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -2682,7 +2683,7 @@ internal fun SearchOverlay(
                 }
             }
             if (showHot) item(key = "search-hot") {
-                SectionHeader("平台热搜", platform.title)
+                SectionHeader(androidx.compose.ui.res.stringResource(R.string.localized_4da1686a9f7d), platform.title)
                 if (hot.isEmpty()) InfoNote(hotWords.note.ifBlank { "暂无平台热搜" })
                 else LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(hot.chunked(6)) { group ->
@@ -2695,7 +2696,7 @@ internal fun SearchOverlay(
                 }
             }
             if (landingCharts.isNotEmpty()) item(key = "search-charts") {
-                SectionHeader("音乐榜单", platform.title)
+                SectionHeader(androidx.compose.ui.res.stringResource(R.string.localized_dce12ccce691), platform.title)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(landingCharts.take(30).chunked(3)) { group ->
                         Column(Modifier.width(240.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2710,7 +2711,7 @@ internal fun SearchOverlay(
         } else {
             val page = if (kind.trackResults) results else null
             val listPage = if (kind == SearchKind.PLAYLIST) playlists else null
-            if (loading) item(key = "search-busy") { InfoNote("正在搜索…") }
+            if (loading) item(key = "search-busy") { InfoNote(androidx.compose.ui.res.stringResource(R.string.localized_c37059a3d9df)) }
             if (page?.note?.isNotBlank() == true) item(key = "search-note") { InfoNote(page.note) }
             if (listPage?.note?.isNotBlank() == true) item(key = "playlist-note") { InfoNote(listPage.note) }
             if (kind.trackResults) {
@@ -2889,7 +2890,7 @@ fun MiniPlayer(player: AudioPlayer, compact: Boolean, onExpand: () -> Unit,
                 AppIcon(SfSymbol.MusicNote, "欢迎使用NLmusic", size = 18.dp,
                     tint = LocalGlassColors.current.accent)
                 Spacer(Modifier.width(9.dp))
-                Text("欢迎使用NLmusic", style = AppTypography.subheadline,
+                Text(androidx.compose.ui.res.stringResource(R.string.localized_7c3736400286), style = AppTypography.subheadline,
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         } else {
@@ -3009,7 +3010,7 @@ internal fun ColorOsMiniPlayer(
                 COUIIcon(COUIIcons.Music, "欢迎使用NLmusic", tint = COUITheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(9.dp))
-                Text("欢迎使用NLmusic", style = COUITheme.textStyles.bodyM,
+                Text(androidx.compose.ui.res.stringResource(R.string.localized_7c3736400286), style = COUITheme.textStyles.bodyM,
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = COUITheme.colorScheme.labelPrimary)
             }
@@ -3140,7 +3141,7 @@ fun GlasmioLandscapeNavigationRail(
             }, backdrop = backdrop, shape = Capsule(), style = GlassSurfaceStyle.Navigation,
                 material = NavigationGlassMaterial.RegularLarge, sampleBackdrop = true,
                 onClick = { onSelected("search") }) {
-                if (labelMode == "仅文本") Text("搜索", style = AppTypography.caption1,
+                if (labelMode == "仅文本") Text(androidx.compose.ui.res.stringResource(R.string.nav_search), style = AppTypography.caption1,
                     color = if (selectedKey == "search") colors.accent else colors.content)
                 else AppIcon(SfSymbol.Search, "搜索", tint = if (selectedKey == "search") colors.accent else colors.content,
                     size = 22.dp)
@@ -3176,7 +3177,7 @@ private fun BatchDownloadRow(song: MusicTrack, selected: Boolean, onToggle: () -
         leading = { Artwork(song.cover, song.platform, song.title, Modifier.size(42.dp), track = song) },
         trailing = {
             AppButton(onClick = onToggle, enabled = eligible, size = GlasmioButtonSize.Small) {
-                if (eligible) SelectionIndicator(selected) else Text("本地")
+                if (eligible) SelectionIndicator(selected) else Text(androidx.compose.ui.res.stringResource(R.string.localized_bf4ad761840f))
             }
         }, onClick = { if (eligible) onToggle() })
 }
@@ -3192,11 +3193,11 @@ internal fun DownloadSettingsScreen(user: UserData, state: LazyListState, paddin
     var issue by remember { mutableStateOf("") }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { LargeTitle("下载设置", collapse) }
-        item { AppPreferenceGroupTitle("下载文件") }
+        item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_f988df886e7d), collapse) }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_3926d1bb98be)) }
         item {
             AppGroupedList {
-                AppListRow("下载路径", subtitle = settings.path, showTopSeparator = false,
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_84a96891f215), subtitle = settings.path, showTopSeparator = false,
                     onClick = { editing = "path"; draft = settings.path; issue = "" },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
                 GlasmioCascadeChoiceRow("默认下载音质", settings.quality.label,
@@ -3204,11 +3205,11 @@ internal fun DownloadSettingsScreen(user: UserData, state: LazyListState, paddin
                     val quality = DownloadQuality.entries.first { it.label == label }
                     user.updateDownloadSettings(user.downloadSettings.copy(quality = quality))
                 }
-                AppSwitchPreference(searchTitle = "自动降低下载音质", title = { Text("自动降低下载音质") },
+                AppSwitchPreference(searchTitle = "自动降低下载音质", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_f5d3ad6c8ac5)) },
                     description = "所选音质不可用时，依次尝试更低音质",
                     checked = settings.allowLowerQuality,
                     onCheckedChange = { user.updateDownloadSettings(user.downloadSettings.copy(allowLowerQuality = it)) })
-                AppListRow("文件命名格式", subtitle = settings.template,
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_8f4258e64b1a), subtitle = settings.template,
                     onClick = { editing = "template"; draft = settings.template; issue = "" },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
             }
@@ -3216,7 +3217,7 @@ internal fun DownloadSettingsScreen(user: UserData, state: LazyListState, paddin
         item {
             InfoNote("Android 13 及以上使用系统下载目录（Download）及其子目录。仅下载拥有授权的音频；开启自动降低下载音质后，仅在本次任务内依次尝试更低档位，不更改默认音质或切换音源。关闭时严格使用所选音质。")
         }
-        item { AppPreferenceGroupTitle("附加选项") }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_caeae79bda30)) }
         item {
             AppGroupedList {
                 AppSwitchPreference(searchTitle = "写入歌曲标签（标题、歌手、专辑）", title = { Text("写入歌曲标签（标题、歌手、专辑）") },
@@ -3228,10 +3229,10 @@ internal fun DownloadSettingsScreen(user: UserData, state: LazyListState, paddin
                 AppSwitchPreference(searchTitle = "下载后写入歌词（如果可用）", title = { Text("下载后写入歌词（如果可用）") },
                     checked = settings.embedLyrics,
                     onCheckedChange = { user.updateDownloadSettings(user.downloadSettings.copy(embedLyrics = it)) })
-                AppSwitchPreference(searchTitle = "写入歌词翻译", title = { Text("写入歌词翻译") },
+                AppSwitchPreference(searchTitle = "写入歌词翻译", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_21a2aa7b1310)) },
                     checked = settings.embedTranslation, isEnabled = settings.embedLyrics,
                     onCheckedChange = { user.updateDownloadSettings(user.downloadSettings.copy(embedTranslation = it)) })
-                AppSwitchPreference(searchTitle = "写入歌词罗马音", title = { Text("写入歌词罗马音") },
+                AppSwitchPreference(searchTitle = "写入歌词罗马音", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_55722a68df91)) },
                     checked = settings.embedRomanization, isEnabled = settings.embedLyrics,
                     onCheckedChange = { user.updateDownloadSettings(user.downloadSettings.copy(embedRomanization = it)) })
                 AppSwitchPreference(searchTitle = "写入增强歌词信息", title = { Text("写入增强歌词信息") },
@@ -3240,11 +3241,11 @@ internal fun DownloadSettingsScreen(user: UserData, state: LazyListState, paddin
             }
         }
         item { InfoNote("部分音频格式不支持某些标签。写入失败会保留原始音频并提示；音质以音源实际提供为准。") }
-        item { AppPreferenceGroupTitle("下载任务") }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_ea215a153743)) }
         item {
             AppGroupedList {
                 val tasks = SongDownloads.tasks.entries.toList().asReversed()
-                if (tasks.isEmpty()) AppListRow("暂无下载任务", showTopSeparator = false)
+                if (tasks.isEmpty()) AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_a760b56a062a), showTopSeparator = false)
                 tasks.forEachIndexed { index, (key, task) ->
                     val status = when (task.status) {
                         DownloadStatus.WAITING -> "等待下载"
@@ -3263,7 +3264,7 @@ internal fun DownloadSettingsScreen(user: UserData, state: LazyListState, paddin
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 if (task.status in setOf(DownloadStatus.INTERRUPTED, DownloadStatus.ERROR, DownloadStatus.CANCELLED))
                                     AppIconButton(onClick = { DownloadConfirmations.retry(key) }, size = 36.dp) {
-                                        AppIcon("arrow.clockwise", "重试下载", size = 16.dp)
+                                        AppIcon("arrow.clockwise", androidx.compose.ui.res.stringResource(R.string.localized_87dd9db3387c), size = 16.dp)
                                     }
                                 AppIconButton(onClick = { if (task.active) SongDownloads.cancel(key) else SongDownloads.dismiss(key) },
                                     size = 36.dp) {
@@ -3287,13 +3288,13 @@ internal fun DownloadSettingsScreen(user: UserData, state: LazyListState, paddin
                 AppTextField(draft, { draft = it; issue = "" }, Modifier.fillMaxWidth(),
                     placeholder = if (isPath) DownloadRules.DEFAULT_PATH else "歌名-歌手")
                 if (isPath) AppButton(onClick = { draft = DownloadRules.DEFAULT_PATH; issue = "" },
-                    modifier = Modifier.fillMaxWidth()) { Text("恢复默认路径") }
+                    modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.localized_e083670d03d2)) }
                 else {
                     val presets = listOf("歌名-歌手", "歌名 - 歌手", "歌手 - 歌名", "歌名")
                     Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
                         presets.forEach { preset ->
                             AppListRow(preset, onClick = { draft = preset; issue = "" },
-                                trailing = { if (draft == preset) AppIcon("checkmark", "已选择", size = 16.dp) })
+                                trailing = { if (draft == preset) AppIcon("checkmark", androidx.compose.ui.res.stringResource(R.string.ui_selected), size = 16.dp) })
                         }
                     }
                     if (DownloadRules.validTemplate(draft)) Text("预览：" + DownloadRules.fileBase(draft,

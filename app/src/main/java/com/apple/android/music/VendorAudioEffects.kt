@@ -469,7 +469,7 @@ internal fun VendorEffectsDialog(onClose:()->Unit){
     AppAlertDialog(onDismissRequest={if(!busy)onClose()},title="音频音效系统",message="自适应 PCM 音效与原版厂商音效"){
         Column(Modifier.fillMaxWidth().heightIn(max=480.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
             AdaptiveAudioControls()
-            AppListRow("原版厂商音效",detail="酷狗 / 网易云")
+            AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_4de29ecff19d),detail="酷狗 / 网易云")
             InfoNote(VendorAudioEffects.status)
             if(!VendorAudioEffects.supported())InfoNote("设备不满足 ARM64 / 4KiB 内存页条件；为防止原版厂商库崩溃，保留原始音频。")
             AdaptiveChoiceRows(VendorEffect.entries.toList(), 2, 118) { choice, modifier ->
@@ -478,7 +478,7 @@ internal fun VendorEffectsDialog(onClose:()->Unit){
                     Text(choice.label+if(VendorAudioEffects.selected==choice)" ✓" else "")
                 }
             }
-            AppListRow("十段均衡器预设",detail=eq.displayName)
+            AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_51c4f52888cb),detail=eq.displayName)
             AdaptiveChoiceRows(KugouSoundEffect.entries.filter{it.category==KugouEffectCategory.EQUALIZER}, 2, 108) { preset, modifier ->
                 AppButton(modifier=modifier,enabled=!busy&&VendorAudioEffects.supported(),onClick={eq=preset;apply(VendorEffect.EQ)}) {
                     Text(preset.displayName+if(eq==preset&&VendorAudioEffects.selected==VendorEffect.EQ)" ✓" else "")
@@ -487,7 +487,7 @@ internal fun VendorEffectsDialog(onClose:()->Unit){
             InfoNote("会员音效先核验对应账号权益，再按需获取官方 DTS、Plus 模型及 Livehouse 配置并校验缓存；网易云智能音效按当前歌曲匹配。下载失败不会绕过权益或伪造音效。")
             AppButton(modifier=Modifier.fillMaxWidth(),enabled=!busy,onClick={importer.launch(arrayOf("application/zip","application/octet-stream"))}){Text("导入原版授权资源 ZIP")}
             if(notice.isNotBlank())InfoNote(notice)
-            AppButton(modifier=Modifier.fillMaxWidth(),enabled=!busy,onClick=onClose){Text("关闭")}
+            AppButton(modifier=Modifier.fillMaxWidth(),enabled=!busy,onClick=onClose){Text(androidx.compose.ui.res.stringResource(R.string.ui_close))}
         }
     }
 }

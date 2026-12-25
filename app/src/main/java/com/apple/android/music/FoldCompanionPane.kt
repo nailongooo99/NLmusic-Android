@@ -22,17 +22,17 @@ internal fun FoldCompanionPane(player:AudioPlayer,user:UserData,onExpand:()->Uni
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),horizontalAlignment=Alignment.CenterHorizontally,
                 verticalArrangement=Arrangement.spacedBy(10.dp)){
                 Text(androidx.compose.ui.res.stringResource(R.string.ui_now_playing),style=AppTypography.title2)
-                if(song==null){InfoNote("选择一首歌曲开始播放")}
+                if(song==null){InfoNote(androidx.compose.ui.res.stringResource(R.string.localized_6f8cb395a31e))}
                 else{
                     Artwork(song.cover,song.platform,song.title,Modifier.size(side.coerceAtLeast(32.dp)))
                     Text(song.title,style=AppTypography.headline,maxLines=1,overflow=TextOverflow.Ellipsis)
                     Text(song.artist,style=AppTypography.subheadline,maxLines=1,overflow=TextOverflow.Ellipsis)
                     Row(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically){
-                        AppIconButton(onClick={player.skip(-1)}){AppIcon("backward.fill","上一曲")}
+                        AppIconButton(onClick={player.skip(-1)}){AppIcon("backward.fill",androidx.compose.ui.res.stringResource(R.string.localized_eecdc85924d6))}
                         AppIconButton(onClick=player::toggle){AppIcon(if(player.playing)"pause.fill" else "play.fill","播放/暂停")}
-                        AppIconButton(onClick={player.skip(1)}){AppIcon("forward.fill","下一曲")}
+                        AppIconButton(onClick={player.skip(1)}){AppIcon("forward.fill",androidx.compose.ui.res.stringResource(R.string.localized_33aaf56b23a8))}
                     }
-                    AppButton(onClick=onExpand,modifier=Modifier.fillMaxWidth()){Text("展开播放页")}
+                    AppButton(onClick=onExpand,modifier=Modifier.fillMaxWidth()){Text(androidx.compose.ui.res.stringResource(R.string.localized_934bc7ab7328))}
                 }
             }
         }

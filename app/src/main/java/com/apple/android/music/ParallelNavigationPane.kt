@@ -27,8 +27,8 @@ internal fun ParallelNavigationPane(tab: String, secondary: String?, collection:
         Text("NLmusic", style = AppTypography.title2, color = LocalGlassColors.current.content,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
         AppGroupedList {
-            AppListRow("返回上一级", showTopSeparator = false, systemName = "chevron.backward", onClick = onBack)
-            AppListRow("当前页面", detail = collection?.name ?: musicDestination(tab, secondary, null).title)
+            AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_2bab713fde4e), showTopSeparator = false, systemName = "chevron.backward", onClick = onBack)
+            AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_9e3af30a80b7), detail = collection?.name ?: musicDestination(tab, secondary, null).title)
         }
         if (links.isNotEmpty()) AppGroupedList {
             links.forEachIndexed { i, (key, title) ->

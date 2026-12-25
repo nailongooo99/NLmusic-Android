@@ -8,14 +8,14 @@ def require(file, *needles):
     for needle in needles:
         assert needle in s, (file, needle)
 require("KugouSheetPanel.kt", "FlowRow", "mutableFloatStateOf(.65f)", "coerceIn(.4f, .9f)", "RoundedCornerShape(16.dp)")
-require("KugouExtraViewer.kt", "mod_navigation_share", "open_pulu_tips", "one-page-toolbar", "navigation_bar__ft", "mv_fullscreen", "fullscreen")
+require("KugouExtraViewer.kt", "mod_navigation_share", "open_pulu_tips", "page_handle", "bottom_select", "mv_fullscreen", "fullscreen")
 require("ThemeColors.kt", "0xFFFFD447", "GlasmioColorPicker", "showOpacity = false")
-require("LanListenTogether.kt", "fun approve(", "port = 6767", "player.lanLoad", "delay(300)", "beginLanGuest")
-require("LanRoomHttp.kt", "ServerSocket()", "InetSocketAddress(6767)", "peer.approved", "lanByteRange", "Content-Range", "contentResolver", "SafeNet.validAudio", "peer.address != address")
-require("AudioPlayer.kt", "blockLanPlayback()", "R.string.lan_guest_blocked", "fun lanLoad", "followRedirects(false)", 'track = song.copy(playableUri = "")')
+require("LanListenTogether.kt", "fun approve(", "port = 6767", "LanSyncProtocol.Clock", "newWebSocket", "beginLanGuest")
+require("LanRoomSocket.kt", "ServerSocket()", "InetSocketAddress(6767)", "peer.approved", "Sec-WebSocket-Accept", "frame.encode()", "lanPrivateAddress")
+require("AudioPlayer.kt", "blockLanPlayback()", "R.string.lan_guest_blocked", "fun lanPcmState", 'song?.copy(playableUri = "")')
 assert "32位配对码" not in (app / "LanListenTogether.kt").read_text()
 web = (root / "app/src/main/assets/nlmusic_lan_room.html").read_text()
-for k in ["/join", "/state", "/audio", "/leave", "currentTime", "playbackRate"]:
+for k in ["/ws", "WebSocket", "createBufferSource", "getOutputTimestamp", "performance.now()"]:
     assert k in web, k
 files = [res / "values/strings_interface.xml"] + sorted(res.glob("values-*/strings_interface.xml"))
 keys = {e.attrib["name"] for e in ET.parse(files[0]).getroot()}

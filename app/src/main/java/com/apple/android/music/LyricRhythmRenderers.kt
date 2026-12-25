@@ -32,7 +32,7 @@ internal class LyricRhythmRenderers(context: Context, private val analyzer: Rhyt
         val sink = DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(false)
             .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
-            .setAudioProcessors(processors)
+            .setAudioProcessors(processors + LanPcmTap { analyzer.isActiveSource(source) })
             .build()
         return LyricRhythmSink(sink, analyzer, source)
     }

@@ -1,28 +1,70 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NLmusic · 同播共享</title>
-<style>body{font:16px system-ui;margin:0;background:#f4f4f8;color:#202126}main{max-width:420px;margin:10vh auto;padding:24px}section{background:white;border-radius:26px;padding:24px;box-shadow:0 8px 32px #0001}button{border:0;border-radius:18px;padding:14px;width:100%;background:#ffd447;color:#241c00;font:inherit}audio{width:100%;margin:18px 0}small{color:#666}h1{font-size:24px}p{overflow-wrap:anywhere}</style>
-<main><section><small>NLmusic · LAN</small><h1>同播共享</h1><p id="status">点击申请加入主控</p><p id="title"></p><audio id="audio" preload="auto"></audio><p id="progress"></p><button id="join">申请加入 / 启用声音</button><p><button id="leave">退出同播</button></p><small>请保持页面打开。蓝牙、浏览器与网络缓冲可能产生延迟。</small></section></main>
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NLmusic</title>
+<style>
+:root{color-scheme:light dark;font:16px system-ui}body{margin:0;background:#f4f4f8;color:#202126}main{max-width:420px;margin:8vh auto;padding:24px}section{background:white;border-radius:26px;padding:24px;box-shadow:0 8px 32px #0001}button,select{border:0;border-radius:18px;padding:14px;width:100%;background:#ffd447;color:#241c00;font:inherit;margin:6px 0}select{background:#eee}small{color:#62646b}h1{font-size:24px}p{overflow-wrap:anywhere}button:disabled{opacity:.5}@media(prefers-color-scheme:dark){body{background:#19191c;color:#f5f5f8}section{background:#29292d}small{color:#c1c1c7}select{color:#eee;background:#444}}
+</style></head>
+<body><main><section><small>NLmusic · LAN</small><h1 id="heading"></h1>
+<label for="language" id="languageLabel"></label><select id="language"><option value="zh">简体中文</option><option value="hant">繁體中文</option><option value="en">English</option><option value="ja">日本語</option><option value="ru">Русский</option><option value="ko">한국어</option></select>
+<p id="status" role="status"></p><p id="title"></p><p id="metrics"></p>
+<button id="join"></button><button id="leave" disabled></button><small id="note"></small></section></main>
 <script>
-const a=document.getElementById('audio'), status=document.getElementById('status'), title=document.getElementById('title'), progress=document.getElementById('progress');
-let token='', active=false, approved=false, key='', seq=0,rtt=-1,drift=-1,epoch=0;
-function makeToken(){return Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('')}
-function url(path,params={}){return path+'?'+new URLSearchParams({...params,token})}
-async function json(path,params={}){const r=await fetch(url(path,params),{cache:'no-store',signal:AbortSignal.timeout?AbortSignal.timeout(4000):undefined});if(!r.ok)throw Error(r.status);return r.json()}
-async function tick(e){if(!active||e!==epoch)return;try{
- if(!approved){const s=await json('/join',{name:'Web '+navigator.platform});if(e!==epoch)return;if(s.denied){active=false;status.textContent='主控拒绝了加入申请';return}approved=s.approved;status.textContent=approved?'已加入，等待播放':'等待主控确认'}
- if(approved){const start=performance.now();const s=await json('/state',{seq:seq++,rtt,drift});if(e!==epoch)return;rtt=Math.round(performance.now()-start);
- title.textContent=[s.title,s.artist].filter(Boolean).join(' · ');
- if(!s.key){a.pause();if(key){key='';a.removeAttribute('src');a.load()}status.textContent='等待主控播放'}else{
- if(key!==s.key){key=s.key;a.src=url('/audio',{key});a.load()}
- const target=(s.position+(s.playing?rtt/2*(s.speed||1):0))/1000;
- if(a.readyState>=2){drift=Math.round(Math.abs(a.currentTime-target)*1000);if(drift>350||(!s.playing&&drift>80))a.currentTime=Math.max(0,Math.min(target,Number.isFinite(a.duration)?a.duration:target));
- a.playbackRate=Math.max(.5,Math.min(2,(s.speed||1)+(s.playing&&drift>70?Math.max(-.04,Math.min(.04,(target-a.currentTime)*.1)):0)));
- if(s.playing){try{await a.play();status.textContent='正在同播'}catch(err){status.textContent='请点击启用声音（浏览器限制）'}}else{a.pause();status.textContent='主控已暂停'}
- }else status.textContent='等待缓冲…';
- progress.textContent=Math.floor(a.currentTime)+' / '+Math.floor((s.duration||0)/1000)+' 秒 · RTT '+rtt+' ms · 偏差 '+drift+' ms';
- }}
- }catch(err){if(e===epoch){a.pause();status.textContent='连接或授权已中断，正在重试';approved=false}}
- if(active&&e===epoch)setTimeout(()=>tick(e),350)
+'use strict';
+const words={
+zh:['同播共享','界面语言','申请加入 / 启用声音','退出同播','点击申请加入','等待主控确认','已加入，正在校时','正在同播','主控已暂停','连接已断开','主控拒绝了申请','请保持页面打开。蓝牙及设备输出延迟可能不同。'],
+hant:['同步共享','介面語言','申請加入 / 啟用聲音','退出同步','點選申請加入','等待主控確認','已加入，正在校時','正在同步播放','主控已暫停','連線已中斷','主控拒絕了申請','請保持頁面開啟。藍牙與裝置輸出延遲可能不同。'],
+en:['Listen together','Language','Request to join / enable audio','Leave room','Request to join','Waiting for host approval','Joined; synchronizing clocks','Playing together','Host paused','Disconnected','Host declined the request','Keep this page open. Bluetooth and device output latency may vary.'],
+ja:['同時再生','表示言語','参加を申請 / 音声を有効にする','退出','参加を申請してください','ホストの承認を待っています','参加済み・時刻同期中','同時再生中','ホストが一時停止しました','接続が切断されました','ホストが申請を拒否しました','このページを開いたままにしてください。Bluetooth や端末の出力遅延は異なる場合があります。'],
+ru:['Совместное прослушивание','Язык','Запросить вход / включить звук','Выйти','Запросите вход','Ожидание подтверждения ведущего','Вход выполнен, синхронизация часов','Совместное воспроизведение','Ведущий приостановил воспроизведение','Соединение прервано','Ведущий отклонил запрос','Не закрывайте страницу. Задержка Bluetooth и аудиовыхода может различаться.'],
+ko:['함께 듣기','표시 언어','참가 요청 / 소리 켜기','나가기','참가를 요청하세요','호스트 승인 대기 중','참가 완료, 시계 동기화 중','함께 재생 중','호스트가 일시 정지했습니다','연결이 끊겼습니다','호스트가 요청을 거절했습니다','이 페이지를 열어 두세요. 블루투스 및 기기 출력 지연은 다를 수 있습니다.']};
+const $=id=>document.getElementById(id);
+let lang=/^zh-(tw|hk|mo|hant)/i.test(navigator.language)?'hant':navigator.language.split('-')[0];
+if(!words[lang])lang='en';$('language').value=lang;
+let statusIndex=4;
+function render(){document.documentElement.lang=lang==='hant'?'zh-Hant':lang;
+ const w=words[lang];['heading','languageLabel','join','leave'].forEach((k,i)=>$(k).textContent=w[i]);$('status').textContent=w[statusIndex];$('note').textContent=w[11]}
+function status(i){statusIndex=i;render()}
+$('language').onchange=()=>{lang=$('language').value;render()};render();
+let ws=null,ctx=null,approved=false,epoch=-1,seq=-1,samples=[],offset=0,rtt=-1,jitter=0,dropped=0,timer=null;
+const scheduled=new Set();
+function clearAudio(e=epoch){if(e<epoch)return;epoch=e;seq=-1;for(const src of scheduled){try{src.stop()}catch(_){}src.disconnect()}scheduled.clear()}
+function resetClock(){samples=[];offset=0;rtt=-1;jitter=0;dropped=0;epoch=-1;seq=-1}
+function clock(m,t4){const d=(t4-m.t1)-(m.t3-m.t2),o=((m.t2-m.t1)+(m.t3-t4))/2;if(!Number.isFinite(d)||!Number.isFinite(o)||d<0||d>1500||m.t3<m.t2)return;
+ jitter+=(Math.abs(d-(rtt<0?d:rtt))-jitter)*.125;rtt=rtt<0?d:rtt*.8+d*.2;
+ samples.push([d,o]);if(samples.length>12)samples.shift();const best=[...samples].sort((a,b)=>a[0]-b[0]).slice(0,3);const mean=best.reduce((n,x)=>n+x[1],0)/best.length;offset=samples.length<=3?mean:offset*.85+mean*.15}
+function send(data){if(ws&&ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify(data))}
+function tick(){send({type:'clock',t1:performance.now()});if(approved&&samples.length>=3){
+ const buffer=Math.max(180,Math.min(800,Math.round(150+Math.max(0,rtt)*.75+jitter*4)));
+ send({type:'metrics',rtt:Math.round(rtt),drift:-1,buffer,dropped});$('metrics').textContent='RTT '+Math.round(rtt)+' ms · Buffer '+buffer+' ms · Drop '+dropped}}
+function pcm(data){if(!approved||samples.length<3||!ctx||ctx.state!=='running'||data.byteLength<32)return;
+ const v=new DataView(data);if(v.getUint32(0)!==0x4e4c5032)return;
+ const e=v.getInt32(4),s=v.getInt32(8),rate=v.getInt32(12),channels=v.getInt32(16),at=v.getFloat64(20),n=v.getInt32(28);
+ if(e<epoch||e<0||s<0||rate<8000||rate>192000||channels<1||channels>2||n<=0||n>32768||n!==data.byteLength-32||n%(channels*2)||!Number.isFinite(at))return;
+ if(e>epoch)clearAudio(e);if(s<=seq)return;if(seq>=0&&s>seq+1)dropped+=s-seq-1;seq=s;
+ const local=at-offset, now=performance.now();
+ // Convert the shared host timestamp to the actual AudioContext output timeline.
+ const ts=ctx.getOutputTimestamp?.();let when;
+ if(ts&&ts.performanceTime>0&&Number.isFinite(ts.contextTime))when=ts.contextTime+(local-ts.performanceTime)/1000;
+ else when=ctx.currentTime+(local-now)/1000-(ctx.outputLatency||0)-(ctx.baseLatency||0);
+ if(when<ctx.currentTime+.003||when>ctx.currentTime+2.5||scheduled.size>128){dropped++;return}
+ const frames=n/(channels*2),buf=ctx.createBuffer(channels,frames,rate);
+ for(let c=0;c<channels;c++){const dest=buf.getChannelData(c);for(let i=0;i<frames;i++)dest[i]=v.getInt16(32+(i*channels+c)*2,true)/32768}
+ const src=ctx.createBufferSource();src.buffer=buf;src.connect(ctx.destination);scheduled.add(src);
+ src.onended=()=>{scheduled.delete(src);src.disconnect()};src.start(when);status(7)
 }
-document.getElementById('join').onclick=()=>{if(!active){token=makeToken();active=true;approved=false;seq=0;key='';tick(++epoch)}else if(a.src)a.play().catch(()=>{})};
-document.getElementById('leave').onclick=()=>{if(token)fetch(url('/leave'),{keepalive:true}).catch(()=>{});active=false;approved=false;++epoch;a.pause();a.removeAttribute('src');a.load();key='';status.textContent='已退出'};
-</script></html>
+function disconnect(index=9){const old=ws;ws=null;approved=false;clearInterval(timer);timer=null;clearAudio();if(old){old.onclose=null;old.close()}$('leave').disabled=true;$('join').disabled=false;$('title').textContent='';$('metrics').textContent='';status(index)}
+$('join').onclick=async()=>{try{
+ if(!ctx)ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});await ctx.resume();if(ws)return;
+ resetClock();const token=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
+ const u=new URL('/ws',location.href);u.protocol=location.protocol==='https:'?'wss:':'ws:';u.searchParams.set('token',token);u.searchParams.set('name','Web '+navigator.platform);
+ const socket=new WebSocket(u);ws=socket;socket.binaryType='arraybuffer';$('leave').disabled=false;status(5);
+ socket.onopen=()=>{tick();timer=setInterval(tick,250)};
+ socket.onmessage=event=>{if(ws!==socket)return;if(event.data instanceof ArrayBuffer){pcm(event.data);return}try{
+ const m=JSON.parse(event.data);if(m.type==='clock')clock(m,performance.now());else if(m.type==='approved'){approved=true;status(6)}
+ else if(m.type==='denied')disconnect(10);else if(m.type==='waiting')status(5);
+ else if(m.type==='reset')clearAudio(m.epoch);else if(m.type==='state'&&approved){$('title').textContent=[m.title,m.artist].filter(Boolean).join(' · ');if(!m.playing){clearAudio();status(8)}}
+ }catch(_){}};
+ socket.onclose=()=>{if(ws===socket)disconnect()};socket.onerror=()=>{if(ws===socket)disconnect()}
+ }catch(_){disconnect()}};
+$('leave').onclick=()=>{send({type:'leave'});disconnect(4)};
+window.addEventListener('pagehide',()=>{if(ws)ws.close()});
+</script></body></html>

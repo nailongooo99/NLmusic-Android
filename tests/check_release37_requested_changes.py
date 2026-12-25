@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Release37 request wiring and regression checks, not Android runtime tests."""
 from pathlib import Path
+from ui_resource_source import resolve_static_ui
 root = Path(__file__).resolve().parents[1]
 app = root / "app/src/main/java/com/apple/android/music"
 def read(name):
-    return (app / name).read_text(encoding="utf-8")
+    return resolve_static_ui((app / name).read_text(encoding="utf-8"))
 def check(label, condition):
     if not condition:
         raise AssertionError(label)

@@ -92,7 +92,7 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
     val stats = snapshot
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { LargeTitle("听歌统计", collapse) }
+        item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.listening_stats), collapse) }
         if (statsNote.isNotBlank()) item { InfoNote(statsNote) }
         item {
             Text("每一首，都留下聆听的痕迹", style = AppTypography.subheadline,
@@ -100,7 +100,7 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
         }
         item(key = "unified-history-summary") {
             AppGroupedList {
-                AppListRow("全平台听歌记录", subtitle = "${mergedSongs.size} 首去重歌曲 · ${mergedSongs.sumOf { it.cloudRecords }} 条已同步云端记录",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_2b82ecf3b574), subtitle = "${mergedSongs.size} 首去重歌曲 · ${mergedSongs.sumOf { it.cloudRecords }} 条已同步云端记录",
                     detail = if (remoteHistoryExpanded) "收起" else "展开",
                     showTopSeparator = false, onClick = { remoteHistoryExpanded = !remoteHistoryExpanded })
                 if (remoteLibrary.status.isNotBlank()) AccountSyncNote(remoteLibrary.status)
@@ -136,12 +136,12 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
                     }
                 }
             }
-            item { AppPreferenceGroupTitle("听歌数量") }
+            item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_72d14937a939)) }
             item {
                 AppGroupedList {
                     AppListRow("有效听过的不同歌曲", detail = "${stats.uniqueSongs} 首", showTopSeparator = false)
-                    AppListRow("有效播放次数", detail = "${stats.plays} 次")
-                    AppListRow("连续听歌天数", detail = "${stats.streak} 天")
+                    AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_1ff8a4d967d6), detail = "${stats.plays} 次")
+                    AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_134406236653), detail = "${stats.streak} 天")
                 }
             }
             item { AppPreferenceGroupTitle("每日听歌趋势 · 最近 14 天") }
@@ -213,7 +213,7 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
                     }
                 }
             }
-            item(key = "wall-heading") { AppPreferenceGroupTitle("唱片墙") }
+            item(key = "wall-heading") { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_dec62fe9ef9b)) }
             item(key = "wall-content") {
                 ListeningRecordWall(wallCovers, mergedSongs.size, exportInProgress, loadingCovers,
                     onExport = { kind, layout ->
@@ -259,7 +259,7 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
                     }
                 }
             }
-            item { AppPreferenceGroupTitle("听歌时间分布") }
+            item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_baac81339c7c)) }
             item {
                 AppGroupedList {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -342,8 +342,8 @@ fun StorageManagerScreen(state: LazyListState, padding: PaddingValues, collapse:
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(15.dp)) {
-        item { LargeTitle("存储空间管理", collapse) }
-        item { AppPreferenceGroupTitle("设备空间使用情况") }
+        item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_932af9034f8f), collapse) }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_8dea8872e1f7)) }
         item {
             AppGroupedList {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
@@ -375,22 +375,22 @@ fun StorageManagerScreen(state: LazyListState, padding: PaddingValues, collapse:
                 }
             }
         }
-        item { AppPreferenceGroupTitle("资源缓存") }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_786910188ba9)) }
         item {
             AppGroupedList {
                 AppListRow("音乐、歌单及素材缓存", detail = formatBytes(stats?.resources ?: 0L),
                     showTopSeparator = false)
                 AppListRow("已播放及预取音频片段", detail = formatBytes(stats?.resourceCategories?.get("audio") ?: 0L))
-                AppListRow("音乐封面", detail = formatBytes(stats?.resourceCategories?.get("artworks") ?: 0L))
-                AppListRow("歌词文件", detail = formatBytes(stats?.resourceCategories?.get("lyrics") ?: 0L))
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_f2c991f6ad8a), detail = formatBytes(stats?.resourceCategories?.get("artworks") ?: 0L))
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_006d30a619e8), detail = formatBytes(stats?.resourceCategories?.get("lyrics") ?: 0L))
                 AppListRow("已访问歌单详情", detail = formatBytes(stats?.resourceCategories?.get("catalog") ?: 0L))
                 AppListRow("临时 UI 素材", detail = formatBytes(stats?.resourceCategories?.get("ui") ?: 0L))
-                AppListRow("缓存容量上限", detail = "20 GB")
-                AppListRow("边听边存", detail = formatBytes(entries.filter { it.category == "listenSave" }.sumOf { it.bytes }),
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_aa673a81e6ab), detail = "20 GB")
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_d6593f3c54da), detail = formatBytes(entries.filter { it.category == "listenSave" }.sumOf { it.bytes }),
                     subtitle = "音频、封面及歌词 · 独立容量上限")
-                AppListRow("刷新使用量", onClick = { refresh++ },
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_c0bb785f323e), onClick = { refresh++ },
                     leading = { AppIcon(SfSymbol.ArrowClockwise, null) })
-                AppListRow("清理缓存资源", subtitle = "已选 ${selected.size} 项 · ${formatBytes(selected.sumOf { it.bytes })}",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_c3204944de85), subtitle = "已选 ${selected.size} 项 · ${formatBytes(selected.sumOf { it.bytes })}",
                     onClick = {
                         if (selected.isEmpty()) message = "请在下方选择需要清理的缓存"
                         else if (selected.any { it.category in setOf("audio", "listenSave") } &&
@@ -400,7 +400,7 @@ fun StorageManagerScreen(state: LazyListState, padding: PaddingValues, collapse:
                     }, leading = { AppIcon("trash", null) })
             }
         }
-        item { AppPreferenceGroupTitle("按资源选择") }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_18824aca3db9)) }
         item {
             AppGroupedList {
                 categories.forEach { (key, label) ->
@@ -416,7 +416,7 @@ fun StorageManagerScreen(state: LazyListState, padding: PaddingValues, collapse:
                 AppButton(modifier = Modifier.weight(1f), enabled = visible.isNotEmpty() && !clearing && !listing,
                     onClick = { selected = selected + visible }) { Text("全选${categories[filter]}") }
                 AppButton(modifier = Modifier.weight(1f), enabled = selected.isNotEmpty() && !clearing,
-                    onClick = { selected = emptySet() }) { Text("取消全部选择") }
+                    onClick = { selected = emptySet() }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_6dd5d86fd3b1)) }
             }
         }
         item {
@@ -479,9 +479,9 @@ fun StorageManagerScreen(state: LazyListState, padding: PaddingValues, collapse:
                             refresh++
                         } finally { clearing = false }
                     }
-                }) { Text("确认清理") }
+                }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_7ba2d6728fe2)) }
                 AppButton(modifier = Modifier.fillMaxWidth(), onClick = { confirm = false }) {
-                    Text("保留缓存")
+                    Text(androidx.compose.ui.res.stringResource(R.string.localized_55606421ad4a))
                 }
             }
         }

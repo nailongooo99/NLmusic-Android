@@ -4,7 +4,7 @@ src=root/'app/src/main/java/com/apple/android/music'
 read=lambda n:(src/n).read_text()
 viewer=read('KugouExtraViewer.kt')
 assert 'KugouExtraMatchPolicy.score' in viewer and 'song.title.trim()' in viewer
-assert 'settings.builtInZoomControls = true' in viewer and 'onReceivedHttpError' in viewer
+assert 'settings.useWideViewPort = false' in viewer and 'settings.builtInZoomControls = false' in viewer and 'page_handle' in viewer and 'bottom_select' in viewer and 'onReceivedHttpError' in viewer
 assert 'loadedGeneration != retry' in viewer and 'allowFileAccess = false' in viewer
 assert 'KugouMvMetadata.rows' in read('SongExtraDialog.kt')
 adapter=read('KugouAccountAdapter.kt')

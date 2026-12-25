@@ -48,7 +48,7 @@ fun UpdateRequiredScreen(manager: UpdateManager, version: String) {
         Spacer(Modifier.height(22.dp))
         AppCard(Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("更新说明", style = AppTypography.headline)
+                Text(androidx.compose.ui.res.stringResource(R.string.localized_0ff983ee831d), style = AppTypography.headline)
                 Text(manager.release?.message ?: "点击下方按钮获取新版更新内容。", style = AppTypography.body)
             }
         }
@@ -56,7 +56,7 @@ fun UpdateRequiredScreen(manager: UpdateManager, version: String) {
         if (manager.release == null) {
             AppButton(onClick = { scope.launch { manager.loadRelease() } },
                 modifier = Modifier.fillMaxWidth(), enabled = !manager.busy) {
-                Text("在线立即更新")
+                Text(androidx.compose.ui.res.stringResource(R.string.localized_dcc24c4f71b7))
             }
         } else {
             manager.release?.channels?.forEach { channel ->

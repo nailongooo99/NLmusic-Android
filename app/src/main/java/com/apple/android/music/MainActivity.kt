@@ -1900,7 +1900,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                             } else if (screen.key == destination.key && screen.collection == null &&
                                 screen.secondary == null && screen.tab == "home") {
                                 AppToolbarIconButton(onClick = { recognitionVisible = true }) {
-                                    AppIcon("waveform.badge.magnifyingglass", "听歌识曲", size = 20.dp)
+                                    AppIcon("waveform.badge.magnifyingglass", androidx.compose.ui.res.stringResource(R.string.localized_5e30d1ad8dee), size = 20.dp)
                                 }
                                 CollectionDisplayMenu(user)
                                 PlatformSelector(platform) {
@@ -1918,7 +1918,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                     .clickable { secondary = "stats"; navScroll.expand() }
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
-                                    AppIcon("chart.bar.xaxis", "听歌统计", size = 16.dp)
+                                    AppIcon("chart.bar.xaxis", androidx.compose.ui.res.stringResource(R.string.listening_stats), size = 16.dp)
                                     Spacer(Modifier.width(5.dp))
                                     Text(stringResource(R.string.listening_stats), style = AppTypography.subheadline)
                                 }
@@ -1929,7 +1929,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 AppToolbarIconButton(onClick = {
                                     importPlatform = platform; importLink = ""; importError = ""; importDialog = true
                                 }) {
-                                    AppIcon("square.and.arrow.down.on.square", "导入在线歌单")
+                                    AppIcon("square.and.arrow.down.on.square", androidx.compose.ui.res.stringResource(R.string.localized_b0e5f80c8626))
                                 }
                                 AppToolbarIconButton(onClick = {
                                     if (libraryScanJob == null && duplicateReview == null && !folderScanning) confirmLibraryRefresh = true
@@ -2458,7 +2458,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                 confirmLibraryRefresh = false
                 refreshLibrary()
-            }) { Text("开始检查") }
+            }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_3c852b2cfc18)) }
         }
     }
     if (importDialog) {

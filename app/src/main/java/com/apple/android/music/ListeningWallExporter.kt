@@ -88,7 +88,7 @@ internal fun ListeningRecordWall(covers: List<Bitmap>, songCount: Int,
             ))))
             Column(Modifier.matchParentSize().padding(16.dp),
                 verticalArrangement = Arrangement.SpaceBetween) {
-                Text("我的唱片墙", color = Color.White, fontWeight = FontWeight.SemiBold,
+                Text(androidx.compose.ui.res.stringResource(R.string.localized_944427c9f0fb), color = Color.White, fontWeight = FontWeight.SemiBold,
                     fontSize = 23.sp)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.Bottom) {

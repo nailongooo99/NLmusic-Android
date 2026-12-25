@@ -186,9 +186,9 @@ internal fun KugouVipWelfareDialog(controller: KugouVipController, owner: String
     AppAlertDialog(onDismissRequest = onClose, title = "每日 VIP 福利签到", fixedHeader = true) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             AppGroupedList {
-                AppListRow("当前会员", subtitle = data.membership.ifBlank { "等待平台核验" }, showTopSeparator = false, showDisclosure = false)
-                AppListRow("会员到期时间", subtitle = data.expiry.ifBlank { "暂未返回" }, showDisclosure = false)
-                if (data.refreshed > 0) AppListRow("最近核验", subtitle =
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_e343e01751e6), subtitle = data.membership.ifBlank { "等待平台核验" }, showTopSeparator = false, showDisclosure = false)
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_2bd13e4b38d4), subtitle = data.expiry.ifBlank { "暂未返回" }, showDisclosure = false)
+                if (data.refreshed > 0) AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_0da94a2d1ce4), subtitle =
                     DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault())
                         .format(Instant.ofEpochMilli(data.refreshed)), showDisclosure = false)
                 AppSwitchPreference(title = { Text("自动签到领取概念版 VIP") }, checked = controller.autoEnabled,
@@ -196,7 +196,7 @@ internal fun KugouVipWelfareDialog(controller: KugouVipController, owner: String
                     onCheckedChange = { controller.setAuto(it); if (it) request(true) })
                 AppListRow("每日 VIP 福利签到", subtitle = data.status.ifBlank { "向酷狗查询本日签到状态" },
                     enabled = !data.busy, onClick = { request(true) })
-                AppListRow("刷新会员权益", enabled = !data.busy, onClick = { request(false) })
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_61374f47621c), enabled = !data.busy, onClick = { request(false) })
             }
             if (data.lines.isNotEmpty()) {
                 AppPreferenceGroupTitle("业务线 VIP")
@@ -206,10 +206,10 @@ internal fun KugouVipWelfareDialog(controller: KugouVipController, owner: String
                 } }
             }
             AppGroupedList {
-                AppListRow("历史领取记录", detail = if (showHistory) "收起" else "${data.history.size} 条",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_3183931ae349), detail = if (showHistory) "收起" else "${data.history.size} 条",
                     showTopSeparator = false, onClick = { showHistory = !showHistory })
                 if (showHistory) {
-                    if (data.history.isEmpty()) InfoNote("暂无已核验记录")
+                    if (data.history.isEmpty()) InfoNote(androidx.compose.ui.res.stringResource(R.string.localized_574217bbbcd8))
                     data.history.forEach { AppListRow(it.day, detail = it.label, showDisclosure = false) }
                 }
             }

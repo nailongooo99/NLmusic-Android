@@ -1,7 +1,8 @@
 from pathlib import Path
+from ui_resource_source import resolve_static_ui
 root = Path(__file__).resolve().parents[1]
 app = root / "app/src/main/java/com/apple/android/music"
-read = lambda name: (app / name).read_text(encoding="utf-8")
+read = lambda name: resolve_static_ui((app / name).read_text(encoding="utf-8"))
 sync, store, model, ui, stat, local, runtime = map(read, [
     "GlobalBackupSync.kt", "BackupTreeStore.kt", "MusicModels.kt", "SettingsDetail.kt",
     "ListeningStatistics.kt", "LocalPlaylistStore.kt", "MusicRuntime.kt"])

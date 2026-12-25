@@ -63,7 +63,7 @@ internal fun SupportNLMusicCard() {
         }
     }
     AppGroupedList {
-        AppListRow("支持我们", leading = { AppIcon("heart", null) }, showTopSeparator = false, showDisclosure = false)
+        AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_02ccd4a93f7b), leading = { AppIcon("heart", null) }, showTopSeparator = false, showDisclosure = false)
         BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
             val narrow = maxWidth < 330.dp || LocalDensity.current.fontScale > 1.25f
             val qr: @Composable () -> Unit = {

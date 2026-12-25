@@ -119,9 +119,9 @@ internal fun DailyTrafficChart(first: LocalDate, last: LocalDate,
                 }
                 if (points.none { it != null }) Text("此区间暂无本机每日采样记录", color = colors.secondaryContent, style = AppTypography.caption1)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    AppIconButton(onClick = { selected-- }, enabled = selected > 0, size = 44.dp) { AppIcon("chevron.left", "前一天") }
+                    AppIconButton(onClick = { selected-- }, enabled = selected > 0, size = 44.dp) { AppIcon("chevron.left", androidx.compose.ui.res.stringResource(R.string.localized_8b0f9494ec48)) }
                     Text(days[selected].toString(), style = AppTypography.subheadline)
-                    AppIconButton(onClick = { selected++ }, enabled = selected < days.lastIndex, size = 44.dp) { AppIcon("chevron.right", "后一天") }
+                    AppIconButton(onClick = { selected++ }, enabled = selected < days.lastIndex, size = 44.dp) { AppIcon("chevron.right", androidx.compose.ui.res.stringResource(R.string.localized_af19ac0d4d33)) }
                 }
                 Text("Wi-Fi：${detail?.wifi?.let { Formatter.formatFileSize(context, it.total) } ?: "不可读取"}",
                     style = AppTypography.caption1, color = wifiColor)

@@ -135,21 +135,21 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { LargeTitle("备份管理", collapse) }
-        item { AppPreferenceGroupTitle("本地数据") }
+        item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_3244c8e6eee2), collapse) }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_cb6c4f771fa9)) }
         item {
             AppGroupedList {
-                AppListRow("我的收藏", detail = "${user.favorites.size} 首", showTopSeparator = false)
-                AppListRow("播放历史", detail = "${user.recent.size} 首")
-                AppListRow("已导入歌单", detail = "${user.importedPlaylists.size} 个")
-                AppListRow("搜索历史", detail = "${user.searches.size} 条")
-                AppListRow("听歌统计", detail = if (statisticsRowCount < 0) "读取中…" else "${statisticsRowCount} 条分时记录")
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_9385bfefca58), detail = "${user.favorites.size} 首", showTopSeparator = false)
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_426744e26e7e), detail = "${user.recent.size} 首")
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_6b122f95be7b), detail = "${user.importedPlaylists.size} 个")
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_f244a2842f42), detail = "${user.searches.size} 条")
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.listening_stats), detail = if (statisticsRowCount < 0) "读取中…" else "${statisticsRowCount} 条分时记录")
                 AppListRow("跨平台优选音源", detail = "${user.preferredSources.size} 条")
             }
         }
         item {
             AppGroupedList {
-                AppListRow("恢复向导", subtitle = when (sync.intent) {
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_418946984f16), subtitle = when (sync.intent) {
                     "disabled" -> "自动同步已关闭；仍可恢复历史备份"
                     "needsAuthorization" -> "旧目录授权失效，需重新授权"
                     "unconfigured" -> "新安装：先检查旧备份，再决定是否同步"
@@ -158,23 +158,23 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
                     onClick = { showRecoveryWizard = true })
             }
         }
-        item { AppPreferenceGroupTitle("全局实时备份同步") }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_89cd0529e354)) }
         item {
             AppGroupedList {
-                AppSwitchPreference(searchTitle = "全局实时备份同步", title = { Text("全局实时备份同步") }, checked = sync.enabled,
+                AppSwitchPreference(searchTitle = "全局实时备份同步", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_89cd0529e354)) }, checked = sync.enabled,
                     description = "变更后自动保存独立版本，关闭不会删除已有备份。",
                     isEnabled = !busy && !sync.busy && sync.hasDirectoryPermission, showTopSeparator = false,
                     onCheckedChange = sync::updateEnabled)
-                AppListRow("备份目录", subtitle = sync.folderLabel,
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_eee8cdd42c28), subtitle = sync.folderLabel,
                     detail = if (!sync.hasDirectoryPermission) "待授权" else "更改",
                     onClick = { if (!busy && !sync.busy) pickDirectory() })
-                if (sync.tree != null) AppListRow("恢复默认备份目录", subtitle = "无需目录授权",
+                if (sync.tree != null) AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_fb8e9612483c), subtitle = "无需目录授权",
                     onClick = { backupAction { sync.useDefaultDirectory() } })
-                AppListRow("同步状态", subtitle = sync.status,
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_2f377a471581), subtitle = sync.status,
                     detail = if (sync.lastSuccess > 0) java.text.DateFormat.getDateTimeInstance().format(java.util.Date(sync.lastSuccess)) else "")
-                AppListRow("立即备份", subtitle = "创建并校验一个新版本",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_e5c63ce7ffb9), subtitle = "创建并校验一个新版本",
                     onClick = { backupAction { sync.syncNow() } })
-                AppListRow("历史版本", subtitle = "查看并选择恢复版本 · ${sync.versions.size} 个",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_6fd29579ab66), subtitle = "查看并选择恢复版本 · ${sync.versions.size} 个",
                     onClick = { backupAction { sync.refreshVersions(); showVersions = true } })
                 if (sync.needsDecision && !sync.pendingRecovery) {
                     AppListRow("保留当前数据并开始同步", subtitle = "不会删除其他安装留下的历史备份",
@@ -194,13 +194,13 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
             Text("默认通过 MediaStore 写入 ${BackupTreeStore.DEFAULT_PATH}，无需目录授权。自定义目录仍需授权。重装后如不能读取旧版本，请通过历史目录授权或导入备份文件恢复。收藏、历史、歌单及搜索变更通常数秒内同步；听歌统计约每30秒同步。保留最近12个版本及7个日期的代表版本；不删除其他安装留下的版本。共享目录中的备份是明文个人数据，请妥善保管。强制结束进程前尚未写入的数据无法保证恢复。",
                 style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
         }
-        item { AppPreferenceGroupTitle("导入与导出") }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_81cc56ea756d)) }
         item {
             AppGroupedList {
-                AppListRow("导出备份文件", subtitle = "保存为NLmusic JSON 备份", showTopSeparator = false,
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_ef279a36a535), subtitle = "保存为NLmusic JSON 备份", showTopSeparator = false,
                     onClick = { if (!busy) exporter.launch("NLmusic备份-${System.currentTimeMillis()}.json") },
                     leading = { AppIcon("square.and.arrow.up", null) })
-                AppListRow("导入备份文件", subtitle = "验证文件后确认恢复",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_41cddefef86f), subtitle = "验证文件后确认恢复",
                     onClick = { if (!busy && !sync.busy && !sync.pendingRecovery) importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
                     leading = { AppIcon("square.and.arrow.down", null) })
             }
@@ -223,11 +223,11 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                 showRecoveryWizard = false
                 if (!sync.pendingRecovery) importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
-            }) { Text("选择单个备份文件") }
+            }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_2fba9df4a000)) }
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                 showRecoveryWizard = false; backupAction { sync.refreshVersions(); showVersions = true }
             }) { Text("检查当前目录历史版本") }
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { showRecoveryWizard = false }) { Text("稍后处理") }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { showRecoveryWizard = false }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_bf639a51feec)) }
         }
     }
     if (confirmDiscardRecovery) AppAlertDialog(onDismissRequest = { confirmDiscardRecovery = false },
@@ -239,7 +239,7 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
     if (confirmKeep) AppAlertDialog(onDismissRequest = { confirmKeep = false }, title = "保留当前数据？",
         message = "将以当前音乐库创建新版本，不覆盖旧文件。若刚卸载重装，建议先检查并恢复以前的版本。") {
         AppButton(onClick = { confirmKeep = false; backupAction { sync.keepCurrent() } },
-            modifier = Modifier.fillMaxWidth()) { Text("保留当前数据") }
+            modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.localized_c97e824df555)) }
         AppButton(onClick = { confirmKeep = false }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
     }
     if (showVersions) AppAlertDialog(onDismissRequest = { showVersions = false }, title = "历史备份版本",
@@ -278,7 +278,7 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
                             finally { busy = false }
                         }
                     }
-                }, modifier = Modifier.fillMaxWidth()) { Text("确认恢复") }
+                }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.localized_51e44d56ec90)) }
                 AppButton(onClick = { candidate = null }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
             }
         }
@@ -338,7 +338,7 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { LargeTitle("关于软件", collapse) }
+        item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_8745995bee00), collapse) }
         item {
             Column(Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -350,11 +350,11 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
                 Text("全网音乐 · 用心聆听", style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
             }
         }
-        item { AppPreferenceGroupTitle("软件信息") }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_0fe8acdee57b)) }
         item {
             AppGroupedList {
-                AppListRow("软件名称", detail = "NLmusic", showTopSeparator = false)
-                AppListRow("软件版本", detail = version, showDisclosure = false, onClick = {
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_e3b6ede11afc), detail = "NLmusic", showTopSeparator = false)
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_5a24344c1448), detail = version, showDisclosure = false, onClick = {
                     val now = android.os.SystemClock.elapsedRealtime()
                     versionTapCount = if (now-lastVersionTap > 1800L) 1 else versionTapCount + 1
                     lastVersionTap = now
@@ -363,20 +363,20 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
                         debugActivity?.let(DeveloperOverlay::request)
                     }
                 })
-                AppListRow("系统要求", detail = "Android 13 及以上")
-                AppListRow("开发者", detail = "酷安@nailongooo")
-                AppListRow("联系方式", subtitle = "nailong1229@icloud.com",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_21adc2232f75), detail = "Android 13 及以上")
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_38084d301e3f), detail = "酷安@nailongooo")
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_323a881ebd47), subtitle = "nailong1229@icloud.com",
                     onClick = { openSafeLink(context, "mailto:nailong1229@icloud.com") },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
             }
         }
-        item { AppPreferenceGroupTitle("运行诊断") }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_538e74207183)) }
         item {
             AppGroupedList {
-                AppListRow("闪退日志", detail = "始终启用", showTopSeparator = false, onClick = {
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_d5c9776ea0ba), detail = "始终启用", showTopSeparator = false, onClick = {
                     context.startActivity(android.content.Intent(context, RecoveryActivity::class.java).putExtra("history", true))
                 })
-                AppSwitchPreference(searchTitle = "全局运行日志", title = { Text("全局运行日志") }, checked = logsEnabled,
+                AppSwitchPreference(searchTitle = "全局运行日志", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_21b6266e093c)) }, checked = logsEnabled,
                     isEnabled = !logBusy, onCheckedChange = { next ->
                         logBusy = true
                         scope.launch {
@@ -388,9 +388,9 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
                             finally { logBusy = false }
                         }
                     })
-                AppListRow("查看运行日志", detail = if (logsExpanded) "收起" else "展开",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_f89c1ac122d2), detail = if (logsExpanded) "收起" else "展开",
                     onClick = { logsExpanded = !logsExpanded })
-                AppListRow("清空历史运行日志", onClick = {
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_c756fe2c3033), onClick = {
                     if (!logBusy) {
                         logBusy = true
                         scope.launch {
@@ -404,7 +404,7 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
                         }
                     }
                 })
-                AppListRow("导出运行日志（TXT）", subtitle = "导出时读取最新记录",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_461c4a73a7cc), subtitle = "导出时读取最新记录",
                     onClick = { if (!exporting) logExporter.launch("NLmusic-runtime-${System.currentTimeMillis()}.txt") },
                     leading = { AppIcon("square.and.arrow.up", null) })
             }
@@ -424,14 +424,14 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
                 }
             }
         }
-        item { AppPreferenceGroupTitle("协议与声明") }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_b66cea98fd55)) }
         item {
             AppGroupedList {
-                AppListRow("开源协议", showTopSeparator = false,
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_ef9454bff0b4), showTopSeparator = false,
                     onClick = onLicense, trailing = { AppIcon("chevron.right", null, size = 14.dp) })
-                AppListRow("免责声明", onClick = onDisclaimer,
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_280af617c87f), onClick = onDisclaimer,
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
-                AppListRow("隐私政策", onClick = onPrivacy,
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_e464b41fd5c4), onClick = onPrivacy,
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
             }
         }
@@ -580,7 +580,7 @@ private fun PolicyDocumentScreen(title: String, documentUrl: String,
             AppGroupedList {
                 AppListRow(error, subtitle = "请确认官网文档可访问后重试。", showTopSeparator = false)
                 AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_reload), onClick = { retry++ })
-                AppListRow("在浏览器打开原文", onClick = { openSafeLink(context, documentUrl) })
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_8b581a0d0f0f), onClick = { openSafeLink(context, documentUrl) })
             }
         }
         if (markdown.isNotBlank()) item {
@@ -593,7 +593,7 @@ private fun PolicyDocumentScreen(title: String, documentUrl: String,
         }
         if (user != null && documentReady && statisticsVisible) item(key = "policy-statistics") {
             AppGroupedList {
-                AppSwitchPreference(searchTitle = "共享使用统计", title = { Text("共享使用统计") },
+                AppSwitchPreference(searchTitle = "共享使用统计", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_8e589e251b96)) },
                     description = "默认开启。记录前台页面及切入后台后进程存活期间的访问时段、安装随机标识、设备型号、SoC、系统及应用版本；不采集搜索词、歌曲或账号。服务端可通过网络地址识别国家/地区，不存储精确 IP。可随时关闭并重置安装标识；关闭不代表删除此前上报的数据。",
                     checked = user.settings.analyticsEnabled, showTopSeparator = false,
                     onCheckedChange = { user.updateSettings(user.settings.copy(analyticsEnabled = it)) })
@@ -624,13 +624,13 @@ fun LicenseScreen(state: LazyListState, padding: PaddingValues, collapse: () -> 
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { LargeTitle("开源协议", collapse) }
+        item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_ef9454bff0b4), collapse) }
         if (loading) item { Text("正在获取开源协议…", style = AppTypography.subheadline) }
         if (error.isNotBlank()) item {
             AppGroupedList {
                 AppListRow(error, showTopSeparator = false)
                 AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_reload), onClick = { retry++ })
-                AppListRow("在浏览器打开原文", onClick = { openSafeLink(context, LICENSE_URL) })
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_8b581a0d0f0f), onClick = { openSafeLink(context, LICENSE_URL) })
             }
         }
         if (markdown.isNotBlank()) item {

@@ -208,7 +208,7 @@ internal fun SourceInspectorDialog(song: MusicTrack, user: UserData, onDismiss: 
                         catch (e: Exception) { note = "音源检测失败"; RuntimeLog.error("source.inspect", "rescan", e) }
                         finally { busy = false }
                     }
-                }) { Text("重新检测") }
+                }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_a13550662fea)) }
                 AppButton(modifier = Modifier.weight(1f), enabled = !busy, onClick = {
                     busy = true; note = ""
                     scope.launch {
@@ -220,7 +220,7 @@ internal fun SourceInspectorDialog(song: MusicTrack, user: UserData, onDismiss: 
                         catch (e: Exception) { note = "跨平台检测失败"; RuntimeLog.error("source.inspect", "alternatives", e) }
                         finally { busy = false }
                     }
-                }) { Text("匹配其他平台") }
+                }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_f9cab9cea98b)) }
             }
             AppButton(modifier = Modifier.fillMaxWidth(), enabled = rows.any { (it.evidence?.rank ?: 0) > 0 } && !busy,
                 onClick = {

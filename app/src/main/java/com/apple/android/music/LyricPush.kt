@@ -285,7 +285,7 @@ internal class ExternalLyricPublisher(private val context: Context) {
 internal fun LyricPushSettingsDialog(user: UserData, onClose: () -> Unit) {
     val p = user.settings.lyricPush
     fun update(next: LyricPushPreferences) { user.updateSettings(user.settings.copy(lyricPush = next)) }
-    AppAlertDialog(onDismissRequest = onClose, title = "歌词推送", fixedHeader = true) {
+    AppAlertDialog(onDismissRequest = onClose, title = androidx.compose.ui.res.stringResource(R.string.localized_547bdea07f8d), fixedHeader = true) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             AppWrappingChoices(items = LyricPushProtocol.entries.map { it.name to it.label },
                 selected = p.protocol.name, onSelected = { update(p.copy(protocol = LyricPushProtocol.fromStored(it))) })
@@ -295,11 +295,11 @@ internal fun LyricPushSettingsDialog(user: UserData, onClose: () -> Unit) {
                     isEnabled = p.protocol == LyricPushProtocol.LYRIC_INFO, showTopSeparator = false,
                     description = "适配支持 Bridge 协议的设备；其他设备仍可读取标准 LyricInfo",
                     onCheckedChange = { update(p.copy(colorOs = it)) })
-                AppSwitchPreference(title = { Text("翻译歌词") }, checked = p.translation,
+                AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_ff07bd42279f)) }, checked = p.translation,
                     onCheckedChange = { update(p.copy(translation = it)) })
-                AppSwitchPreference(title = { Text("罗马音歌词") }, checked = p.romanization,
+                AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_efb1c09baf81)) }, checked = p.romanization,
                     onCheckedChange = { update(p.copy(romanization = it)) })
-                AppSwitchPreference(title = { Text("优先翻译") }, checked = p.preferTranslation,
+                AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_982e064f50f4)) }, checked = p.preferTranslation,
                     isEnabled = p.translation, description = "有翻译时用翻译作为主歌词，无翻译时保留原文",
                     onCheckedChange = { update(p.copy(preferTranslation = it)) })
             }

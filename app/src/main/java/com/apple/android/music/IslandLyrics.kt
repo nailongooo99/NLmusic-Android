@@ -74,8 +74,8 @@ internal fun IslandLyricSettings(user: UserData, xiaomi: Boolean) {
                 update(user.settings.lyricPush.copy(xiaomiIsland = enabled))
                 if (enabled && IslandDevice.xiaomi && !granted) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
             })
-        AppListRow("设备兼容性", subtitle = if (IslandDevice.xiaomi) "小米 / Redmi / POCO · 是否显示由系统固件决定" else "当前设备非小米系，不发布超级岛通知", showDisclosure = false)
-        AppListRow("通知授权", subtitle = when { !granted -> "未授权"; !channelAllowed -> "歌词通知渠道已关闭"; else -> "已授权 · 超级岛需系统另外允许" },
+        AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_2702af3a68f5), subtitle = if (IslandDevice.xiaomi) "小米 / Redmi / POCO · 是否显示由系统固件决定" else "当前设备非小米系，不发布超级岛通知", showDisclosure = false)
+        AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_6dfd9883ec6d), subtitle = when { !granted -> "未授权"; !channelAllowed -> "歌词通知渠道已关闭"; else -> "已授权 · 超级岛需系统另外允许" },
             onClick = {
                 if (!granted) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 else runCatching { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }
@@ -83,9 +83,9 @@ internal fun IslandLyricSettings(user: UserData, xiaomi: Boolean) {
         AppListRow("系统通知与超级岛设置", subtitle = "从系统配置通知显示、锁屏显示以及超级岛权限", onClick = {
             runCatching { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }
         })
-        Text("歌词内容", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = AppTypography.headline)
+        Text(androidx.compose.ui.res.stringResource(R.string.localized_40457dfc0d5d), modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = AppTypography.headline)
         AppWrappingChoices(listOf(0 to "原文", 1 to "翻译优先", 2 to "罗马音优先"), c.textMode, { config(c.copy(textMode = it)) }, modifier = Modifier.padding(horizontal = 16.dp))
-        Text("歌词布局", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = AppTypography.headline)
+        Text(androidx.compose.ui.res.stringResource(R.string.localized_8250f9af451f), modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = AppTypography.headline)
         AppWrappingChoices(listOf(false to "歌名 + 歌词", true to "双区域完整歌词"), c.full, { config(c.copy(full = it)) }, modifier = Modifier.padding(horizontal = 16.dp))
         AppSwitchPreference(title = { Text("显示左侧封面") }, checked = c.leftCover, onCheckedChange = { config(c.copy(leftCover = it)) })
         AppSwitchPreference(title = { Text("长歌词滚动") }, checked = c.scrolling, onCheckedChange = { config(c.copy(scrolling = it)) })
@@ -95,19 +95,19 @@ internal fun IslandLyricSettings(user: UserData, xiaomi: Boolean) {
         AppSwitchPreference(title = { Text("歌词强调色") }, checked = c.textColor, onCheckedChange = { config(c.copy(textColor = it)) })
         AppSwitchPreference(title = { Text("进度条使用强调色") }, checked = c.progressColor, onCheckedChange = { config(c.copy(progressColor = it)) })
         if (c.textColor || c.progressColor) {
-            Text("颜色来源", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = AppTypography.headline)
+            Text(androidx.compose.ui.res.stringResource(R.string.localized_afa47d443488), modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = AppTypography.headline)
             AppWrappingChoices(listOf(true to "封面取色", false to "自定义"), c.albumColor, { config(c.copy(albumColor = it)) }, modifier = Modifier.padding(horizontal = 16.dp))
             if (!c.albumColor) {
                 var draft by remember(c.customColor) { mutableStateOf(String.format(Locale.ROOT, "#%06X", c.customColor and 0xFFFFFF)) }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AppTextField(draft, { draft = it.take(7) }, modifier = Modifier.weight(1f), placeholder = "#3482FF")
                     AppButton(enabled = Regex("#[0-9a-fA-F]{6}").matches(draft),
-                        onClick = { config(c.copy(customColor = (draft.drop(1).toInt(16) or 0xFF000000.toInt()))) }) { Text("应用") }
+                        onClick = { config(c.copy(customColor = (draft.drop(1).toInt(16) or 0xFF000000.toInt()))) }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_63c73c4730f4)) }
                 }
                 AppWrappingChoices(listOf(0xFF3482FF.toInt() to "蓝色", 0xFF07C556.toInt() to "绿色", 0xFFEA394B.toInt() to "红色", 0xFFF9B04F.toInt() to "橙色", 0xFFB29CF5.toInt() to "紫色"), c.customColor, { config(c.copy(customColor = it)) }, modifier = Modifier.padding(horizontal = 16.dp))
             }
         }
-        AppSwitchPreference(title = { Text("媒体控制按钮") }, checked = c.mediaControls, onCheckedChange = { config(c.copy(mediaControls = it)) })
+        AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_7e3d7eceec1c)) }, checked = c.mediaControls, onCheckedChange = { config(c.copy(mediaControls = it)) })
         if (c.mediaControls) AppWrappingChoices(listOf(false to "两键", true to "三键"), c.threeButtons, { config(c.copy(threeButtons = it)) }, modifier = Modifier.padding(horizontal = 16.dp))
         AppListRow("点击超级岛", detail = if (c.tapPlayPause) "播放 / 暂停" else "打开 NLmusic", showDisclosure = false)
         AppWrappingChoices(listOf(false to "打开软件", true to "播放 / 暂停"), c.tapPlayPause,
@@ -122,19 +122,19 @@ internal fun IslandLyricSettings(user: UserData, xiaomi: Boolean) {
             description = "通过 MediaSession 发送逐行、逐字、翻译及播放进度。",
             checked = push.colorOsLockscreen || (push.protocol == LyricPushProtocol.LYRIC_INFO && push.colorOs),
             onCheckedChange = { update(user.settings.lyricPush.copy(colorOsLockscreen = it, colorOs = it)) })
-        AppListRow("设备兼容性", subtitle = if (IslandDevice.colorOs) "OPPO / OnePlus / realme · 系统需支持第三方锁屏歌词" else "当前品牌不属于 ColorOS，保留标准媒体会话", showDisclosure = false)
-        AppListRow("通知授权", subtitle = if (granted) "已授权" else "未授权 · 点击申请", onClick = {
+        AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_2702af3a68f5), subtitle = if (IslandDevice.colorOs) "OPPO / OnePlus / realme · 系统需支持第三方锁屏歌词" else "当前品牌不属于 ColorOS，保留标准媒体会话", showDisclosure = false)
+        AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_6dfd9883ec6d), subtitle = if (granted) "已授权" else "未授权 · 点击申请", onClick = {
             if (!granted) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
             else runCatching { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }
         })
-        AppListRow("打开系统设置", subtitle = "检查锁屏通知、媒体控制和锁屏岛权限", onClick = {
+        AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_0407dbdaf0dd), subtitle = "检查锁屏通知、媒体控制和锁屏岛权限", onClick = {
             runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
         })
-        AppSwitchPreference(title = { Text("输出翻译歌词") }, checked = push.translation, onCheckedChange = { update(user.settings.lyricPush.copy(translation = it)) })
-        AppSwitchPreference(title = { Text("输出罗马音") }, checked = push.romanization, onCheckedChange = { update(user.settings.lyricPush.copy(romanization = it)) })
+        AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_d9abc390f696)) }, checked = push.translation, onCheckedChange = { update(user.settings.lyricPush.copy(translation = it)) })
+        AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_b6691a1083d0)) }, checked = push.romanization, onCheckedChange = { update(user.settings.lyricPush.copy(romanization = it)) })
         InfoNote("此模式不修改系统数据库、白名单或系统 UI。需固件本身允许接收第三方歌词；无法确认时请通过锁屏实际测试。")
     }
-    AppListRow("恢复默认显示设置", onClick = {
+    AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_0a4531376140), onClick = {
         if (xiaomi) update(user.settings.lyricPush.copy(xiaomiIsland = true, islandSettings = IslandTextSettings()))
         else update(user.settings.lyricPush.copy(colorOsLockscreen = false, colorOs = false))
     })

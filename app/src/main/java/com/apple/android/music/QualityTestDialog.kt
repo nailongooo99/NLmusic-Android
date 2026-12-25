@@ -100,7 +100,7 @@ internal fun QualityTestDialog(onDismiss: () -> Unit) {
     var job by remember { mutableStateOf<Job?>(null) }
     val busy = job?.isActive == true
     fun close() { job?.cancel(); onDismiss() }
-    AppAlertDialog(onDismissRequest = ::close, title = "音质检测") {
+    AppAlertDialog(onDismissRequest = ::close, title = androidx.compose.ui.res.stringResource(R.string.localized_d5d5d2b15144)) {
         Column(Modifier.fillMaxWidth().heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             AppTextField(keyword, { keyword = it }, Modifier.fillMaxWidth(), placeholder = "测试歌曲 / 歌手")
             InfoNote("测试会消耗网络流量，每档最多读取 128 KiB 音频样本，另有搜索和解析请求；建议连接 Wi-Fi。测速包含连接时间，档位以实际音频头核验为准。")

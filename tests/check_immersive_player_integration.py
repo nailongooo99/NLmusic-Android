@@ -3,9 +3,10 @@
 Android compilation and device rendering are still separate requirements.
 """
 from pathlib import Path
+from ui_resource_source import resolve_static_ui
 root = Path(__file__).resolve().parents[1]
 app = root / "app/src/main/java/com/apple/android/music"
-def read(f): return (app / f).read_text(encoding="utf-8")
+def read(f): return resolve_static_ui((app / f).read_text(encoding="utf-8"))
 full, model, settings, brush, brush_lyrics, main, download, speed = map(read,
     ["FullPlayer.kt","MusicModels.kt","Screens.kt","ArtistBrushScreens.kt","BrushLyrics.kt","MainActivity.kt",
      "PlayerDownloadAction.kt","PlayerSourceSpeedRow.kt"])

@@ -141,7 +141,7 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
     }
     if (kind == "曲谱") {
         val data = root?.optJSONObject("data") ?: root ?: JSONObject()
-        KugouSheetPanel(song.title, instrument, { instrument = it }, loading, status,
+        KugouSheetPanel(song.title, instrument, { instrument = it }, loading, localizedLabel(status),
             songExtraRows(data.opt("list")).filter { it.kgField("opern_id").isNotBlank() },
             onRetry = { retry++ }, onClose = onClose, onOpen = { item ->
                 sheetTitle = item.kgField("opern_type_name", "opern_name", "name").ifBlank { song.title }
@@ -149,7 +149,7 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
             })
         return
     }
-    AppAlertDialog(onDismissRequest = onClose, title = "$kind：${song.title}", fixedHeader = true) {
+    AppAlertDialog(onDismissRequest = onClose, title = "${localizedLabel(kind)}：${song.title}", fixedHeader = true) {
         Column(Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (kind in setOf("MV", "成绩单", "曲谱") && matched != null && song.platform != Platform.KUGOU)
@@ -160,7 +160,7 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
             })
             if (kind == "查看歌手" && artistReferences(song).size > 1)
                 AppWrappingChoices(artistReferences(song).map { it to it.name }, artist, { artist = it })
-            if (loading) LoadingNote("正在加载…")
+            if (loading) LoadingNote(androidx.compose.ui.res.stringResource(R.string.localized_21bd738e0d71))
             else if (status.isNotBlank()) {
                 InfoNote(status); AppButton(onClick = { retry++ }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_retry)) }
             } else when (kind) {
@@ -172,7 +172,7 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
                             Text(comment.text, modifier = Modifier.padding(12.dp), style = AppTypography.body)
                         }
                     }
-                    if (commentMore) AppButton(onClick = { page++ }) { Text("加载更多") }
+                    if (commentMore) AppButton(onClick = { page++ }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_af90a08fec8e)) }
                 }
                 "成绩单" -> {
                     val data = root?.optJSONObject("data") ?: root ?: JSONObject()
@@ -202,7 +202,7 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
                                         detail = entry.kgField("top_ranking", "topRanking").toIntOrNull()?.takeIf { it > 0 }?.let { "最高第 $it 名" } ?: "暂无排名")
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    AppButton(onClick = { historyRetry++ }, modifier = Modifier.weight(1f)) { Text("刷新") }
+                                    AppButton(onClick = { historyRetry++ }, modifier = Modifier.weight(1f)) { Text(androidx.compose.ui.res.stringResource(R.string.localized_aee887434131)) }
                                     AppButton(onClick = { historyPage-- }, enabled = historyPage > 1, modifier = Modifier.weight(1f)) { Text(androidx.compose.ui.res.stringResource(R.string.ui_previous_page)) }
                                     AppButton(onClick = { historyPage++ }, enabled = historyPage < 100, modifier = Modifier.weight(1f)) { Text(androidx.compose.ui.res.stringResource(R.string.ui_next_page)) }
                                 }
@@ -219,7 +219,7 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
                             Artwork(MusicApi.artworkUrl(mv.kgField("hdpic","thumb","cover","cover_url")), Platform.KUGOU, title,
                                 Modifier.fillMaxWidth().height(166.dp))
                             AppListRow(title, subtitle = song.artist, showTopSeparator = false)
-                            AppButton(onClick = { mvChoice = mv }, modifier = Modifier.fillMaxWidth()) { Text("播放 MV") }
+                            AppButton(onClick = { mvChoice = mv }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.localized_933db4270d76)) }
                         }
                     }
                 }
@@ -238,7 +238,7 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
                 }
             }
             if (externalError.isNotBlank()) InfoNote(externalError)
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text("返回更多") }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text(androidx.compose.ui.res.stringResource(R.string.localized_a102afade131)) }
         }
     }
 }

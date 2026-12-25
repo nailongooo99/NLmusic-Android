@@ -807,12 +807,13 @@ internal fun <T> AppWrappingChoices(
     enabled: Boolean = true,
 ) {
     if (items.isEmpty()) return
+    val displayItems = items.map { (value, label) -> value to localizedLabel(label) }
     val density = LocalDensity.current
     val measure = rememberTextMeasurer()
     val labelStyle = if (LocalColorOsFluidStyle.current)
         COUITheme.textStyles.buttonL.copy(fontSize = 14.sp)
     else io.github.neoruaa.glasmio.core.IosTypography.headline.copy(fontSize = 15.sp)
-    val maxLabel = items.maxOf { (_, label) ->
+    val maxLabel = displayItems.maxOf { (_, label) ->
         measure.measure(AnnotatedString(label), style = labelStyle, softWrap = false, maxLines = 1).size.width
     }
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -820,7 +821,7 @@ internal fun <T> AppWrappingChoices(
             AdaptiveButtonLayout.fits(with(density) { maxWidth.roundToPx() }, 2,
                 with(density) { 6.dp.roundToPx() }, with(density) { 32.dp.roundToPx() }, maxLabel)) 2 else 1
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            items.chunked(columns).forEach { group ->
+            displayItems.chunked(columns).forEach { group ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     group.forEach { (value, label) ->
                         AppButton(onClick = { onSelected(value) }, modifier = Modifier.weight(1f),
@@ -855,6 +856,7 @@ internal fun <T> AppSegmentedControl(
     itemContent: (@Composable BoxScope.(value: T, selected: Boolean) -> Unit)? = null,
 ) {
     if (items.isEmpty()) return
+    val displayItems = items.map { (value, label) -> value to localizedLabel(label) }
     val feedback = rememberTapFeedback()
     val select: (T) -> Unit = { value -> if (selected != value) feedback(); onSelected(value) }
     val labelStyle = if (LocalColorOsFluidStyle.current) COUITheme.textStyles.buttonM else
@@ -865,14 +867,14 @@ internal fun <T> AppSegmentedControl(
         val segmentWidthPx = with(density) { ((maxWidth - 12.dp).coerceAtLeast(0.dp) / items.size - 24.dp).coerceAtLeast(0.dp).toPx() }
         val usableHeightPx = with(density) { (height - 8.dp).coerceAtLeast(0.dp).toPx() }
         val wrap = itemContent == null && positionAnimation == null && !deferSelection &&
-            maxWidth != Dp.Infinity && items.any { (_, label) ->
+            maxWidth != Dp.Infinity && displayItems.any { (_, label) ->
                 val measured = measurer.measure(AnnotatedString(label), style = labelStyle, softWrap = false, maxLines = 1).size
                 measured.width > segmentWidthPx || measured.height > usableHeightPx
             }
         if (wrap) {
             AppWrappingChoices(items, selected, select, Modifier.fillMaxWidth(), enabled)
         } else {
-            NativeAppSegmentedControl(items, selected, select, Modifier.fillMaxWidth(), backdrop,
+            NativeAppSegmentedControl(displayItems, selected, select, Modifier.fillMaxWidth(), backdrop,
                 positionAnimation, height, enabled, deferSelection, itemContent)
         }
     }

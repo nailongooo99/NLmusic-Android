@@ -38,6 +38,8 @@ jobs:
         run: bash tests/check_build67_targeted.sh
       - name: Build68 sheet, MV, account notices, locale and LAN source contracts
         run: python3 -S tests/check_build68_targeted.py
+      - name: NLmusic 7.3.6 timestamped PCM and localized resource checks
+        run: bash tests/check_nlmusic_736.sh
       - name: Build69 sheet, localization, LAN, MV and color contracts
         run: python3 -S tests/check_build69_targeted.py
       - name: Build63 playback reporting, lyric and scene contracts

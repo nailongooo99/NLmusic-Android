@@ -41,13 +41,13 @@ fun DesktopLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
     }
     val s = user.settings.desktop
     var customColorTarget by remember { mutableStateOf<String?>(null) }
-    if (customColorTarget == null) AppAlertDialog(onDismissRequest = onClose, title = "桌面歌词设置",
+    if (customColorTarget == null) AppAlertDialog(onDismissRequest = onClose, title = androidx.compose.ui.res.stringResource(R.string.localized_7a3462be10f5),
         message = "可将歌词拖动到喜欢的位置；锁定歌词后支持触摸穿透。",
         // The Glasmio dialog title stays fixed while the settings below scroll.
         titleContent = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
-                Text("桌面歌词设置", style = AppTypography.headline)
+                Text(androidx.compose.ui.res.stringResource(R.string.localized_7a3462be10f5), style = AppTypography.headline)
                 AppButton(onClick = onClose, size = GlasmioButtonSize.Small,
                     sampleBackdrop = false) { Text(androidx.compose.ui.res.stringResource(R.string.ui_done)) }
             }
@@ -55,7 +55,7 @@ fun DesktopLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
         Column(Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             AppGroupedList {
-                AppSwitchPreference(title = { Text("显示桌面歌词") },
+                AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_67468245f872)) },
                     showTopSeparator = false, checked = s.enabled,
                     onCheckedChange = { enabled ->
                         if (enabled && !Settings.canDrawOverlays(context)) {
@@ -67,15 +67,15 @@ fun DesktopLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
                             }
                         } else update { it.copy(enabled = enabled) }
                     })
-                AppSwitchPreference(title = { Text("锁定歌词窗口") },
+                AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_8838f6b476db)) },
                     description = "锁定后可穿透点击，不影响其他应用",
                     checked = s.locked, onCheckedChange = { checked -> update { it.copy(locked = checked) } })
-                AppSwitchPreference(title = { Text("歌词切换动画") }, checked = s.animate,
+                AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_b02c4e2c13f4)) }, checked = s.animate,
                     onCheckedChange = { checked -> update { it.copy(animate = checked) } })
-                AppSwitchPreference(title = { Text("单行歌词") }, checked = s.singleLine,
+                AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_6e6e4295c028)) }, checked = s.singleLine,
                     onCheckedChange = { checked -> update { it.copy(singleLine = checked) } })
             }
-            Text("歌词主题色", style = AppTypography.subheadline)
+            Text(androidx.compose.ui.res.stringResource(R.string.localized_c42b0ad7e246), style = AppTypography.subheadline)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 listOf("#07C556" to "经典绿", "#42A5F5" to "晴空蓝", "#F7B65E" to "暖金",
                     "#E68FB6" to "樱粉", "#FCFCFC" to "纯白", "#AD95E5" to "丁香紫")
@@ -130,12 +130,12 @@ fun DesktopLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
                     ) }
                 },
                 sampleBackdrop = false,
-            ) { Text("重置预设") }
-            Text("歌词水平对齐方式", style = AppTypography.subheadline)
+            ) { Text(androidx.compose.ui.res.stringResource(R.string.localized_a34c0c86fc7f)) }
+            Text(androidx.compose.ui.res.stringResource(R.string.localized_aa0a72216c2b), style = AppTypography.subheadline)
             AppSegmentedControl(items = listOf("left" to "居左", "center" to "居中", "right" to "居右"),
                 selected = s.horizontal, onSelected = { value -> update { it.copy(horizontal = value) } },
                 modifier = Modifier.fillMaxWidth())
-            Text("歌词垂直对齐方式", style = AppTypography.subheadline)
+            Text(androidx.compose.ui.res.stringResource(R.string.localized_6163b6924f65), style = AppTypography.subheadline)
             AppSegmentedControl(items = listOf("top" to "居顶", "middle" to "居中", "bottom" to "居底"),
                 selected = s.vertical, onSelected = { value -> update { it.copy(vertical = value) } },
                 modifier = Modifier.fillMaxWidth())
@@ -239,11 +239,11 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
             } finally { saving = false }
         }
     }
-    if (colorTarget == null) AppAlertDialog(onDismissRequest = { if (!saving) onClose() }, title = "歌词设置",
+    if (colorTarget == null) AppAlertDialog(onDismissRequest = { if (!saving) onClose() }, title = androidx.compose.ui.res.stringResource(R.string.localized_13c2f86425fa),
         titleContent = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
-                Text("歌词设置", style = AppTypography.headline, modifier = Modifier.weight(1f))
+                Text(androidx.compose.ui.res.stringResource(R.string.localized_13c2f86425fa), style = AppTypography.headline, modifier = Modifier.weight(1f))
                 AppButton(onClick = ::save, enabled = !saving && size != null && (target == null || offsetValue != null), size = GlasmioButtonSize.Small,
                     sampleBackdrop = false) { Text(androidx.compose.ui.res.stringResource(R.string.ui_save)) }
             }
@@ -264,7 +264,7 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AppButton(onClick = { offsetTouched = true; offsetText = ((offsetValue ?: 0) - 100).coerceAtLeast(-60000).toString() },
                         modifier = Modifier.weight(1f)) { Text("提前0.1秒") }
-                    AppButton(onClick = { offsetTouched = true; offsetText = "0" }, modifier = Modifier.weight(1f)) { Text("恢复默认") }
+                    AppButton(onClick = { offsetTouched = true; offsetText = "0" }, modifier = Modifier.weight(1f)) { Text(androidx.compose.ui.res.stringResource(R.string.localized_ba2e93e73037)) }
                     AppButton(onClick = { offsetTouched = true; offsetText = ((offsetValue ?: 0) + 100).coerceAtMost(60000).toString() },
                         modifier = Modifier.weight(1f)) { Text("延后0.1秒") }
                 }
@@ -278,7 +278,7 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
                 if (offsetValue == null) InfoNote("请输入 -60000 至 60000 的整数")
                 }
             }
-            Text("歌词动画", style = AppTypography.title2)
+            Text(androidx.compose.ui.res.stringResource(R.string.localized_cf89c68b5f69), style = AppTypography.title2)
             AppWrappingChoices(items = LyricAnimation.entries.map { it.name to it.label },
                 selected = draft.animation.name,
                 onSelected = { draft = draft.selectAnimation(LyricAnimation.fromStored(it)) })
@@ -292,7 +292,7 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
                 }
             } else UpstreamLyricSettings(draft) { draft = it }
             AppGroupedList {
-                AppSwitchPreference(title = { Text("封面动态背景") }, checked = draft.coverBackground,
+                AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_876f9197d585)) }, checked = draft.coverBackground,
                     showTopSeparator = false, onCheckedChange = { draft = draft.copy(coverBackground = it) })
                 if (draft.animation == LyricAnimation.CLASSIC)
                     AppSwitchPreference(title = { Text(draft.animation.decorationLabel) }, checked = draft.stageDecoration,
@@ -342,7 +342,7 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                 draft = PlayerLyricPreferences()
                 fontText = draft.fontSize.toString()
-            }, sampleBackdrop = false) { Text("恢复默认") }
+            }, sampleBackdrop = false) { Text(androidx.compose.ui.res.stringResource(R.string.localized_ba2e93e73037)) }
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
         }
     }

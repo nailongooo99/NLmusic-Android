@@ -83,22 +83,25 @@ internal fun KugouSheetViewer(title: String, url: String, onClose: () -> Unit) {
           Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 AppIconButton(onClick = onClose) { AppIcon("chevron.left", stringResource(R.string.sheet_back)) }
-                Text(title, Modifier.weight(1f), style = AppTypography.headline)
+                Text(title, Modifier.weight(1f), style = AppTypography.headline,
+                    color = LocalGlassColors.current.content, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
-        if (loading) LoadingNote(stringResource(R.string.sheet_render_loading))
-        if (failed) {
-            InfoNote(stringResource(R.string.sheet_render_error))
-            AppButton(onClick = { reload++; failed = false; loading = true }) { Text(stringResource(R.string.ui_retry)) }
-        }
+        Box(Modifier.fillMaxWidth().weight(1f)) {
         key(url, reload) {
-            AndroidView(modifier = Modifier.fillMaxWidth().weight(1f), factory = { context ->
+            AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
                 WebView(context).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
-                    settings.useWideViewPort = true
+                    settings.mediaPlaybackRequiresUserGesture = true
+                    isVerticalScrollBarEnabled = true
+                    isHorizontalScrollBarEnabled = false
+                    // Match the actual mobile CSS viewport instead of a desktop-width layout.
+                    settings.useWideViewPort = false
                     settings.loadWithOverviewMode = false
-                    settings.setSupportZoom(true)
-                    settings.builtInZoomControls = true
+                    settings.textZoom = 100
+                    settings.setSupportZoom(false)
+                    settings.builtInZoomControls = false
                     settings.displayZoomControls = false
                     settings.allowFileAccess = false
                     settings.allowContentAccess = false
@@ -120,6 +123,15 @@ internal fun KugouSheetViewer(title: String, url: String, onClose: () -> Unit) {
                     if (officialHttps(url)) loadUrl(url) else { failed = true; loading = false }
                 }
             }, onRelease = { it.stopLoading(); it.destroy() }, update = {})
+        }
+        if (loading && !failed) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            LoadingNote(stringResource(R.string.sheet_render_loading))
+        }
+        if (failed) Column(Modifier.align(Alignment.Center).background(LocalGlassColors.current.elevatedBackground).padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            InfoNote(stringResource(R.string.sheet_render_error))
+            AppButton(onClick = { reload++; failed = false; loading = true }) { Text(stringResource(R.string.ui_retry)) }
+        }
         }
           }
         }
@@ -225,23 +237,20 @@ internal fun KugouMvViewer(song: MusicTrack, mv: JSONObject, onClose: () -> Unit
 
 private const val SHEET_PRESENTATION_CSS = """
 (function() {
-  if (window.__NL_SHEET_PURIFY__) return;
-  window.__NL_SHEET_PURIFY__ = true;
-  var css = [
-    '[class*="mod_navigation_share"]',
-    '[class*="open_pulu_tips"]',
-    '[class*="top_bar"]',
-    '[class*="RateModal_"]',
-    '[class*="CouponSuccessToast"]',
-    '[class*="one-page-toolbar"]',
-    '.song_info_tme_placeholder',
-    '[class*="navigation_bar__ft"]',
-    '[class*="qui_dialog"]',
-    '[class*="mui_dialog"]'
-  ].join(',') + '{display:none !important;}';
+  if (document.getElementById('nl-sheet-purify')) return;
   var style = document.createElement('style');
   style.id = 'nl-sheet-purify';
-  style.textContent = css;
-  document.head.appendChild(style);
+  // Keep song_info, doc-top-msg-bar, page_handle, bottom_select and interactive dialogs.
+  style.textContent = [
+    '[class*="mod_navigation_share_bottom"]',
+    '[class*="mod_navigation_title_bar"][class*="mod_navigation_share"]',
+    '[class*="open_pulu_tips"]',
+    '[class*="RateModal_"]',
+    '[class*="CouponSuccessToast"]',
+    '.song_info_tme_placeholder'
+  ].join(',') + '{display:none !important;}';
+  (document.head || document.documentElement).appendChild(style);
+  // Reflow React's measured score height after the promotional banner is removed.
+  requestAnimationFrame(function(){ window.dispatchEvent(new Event('resize')); });
 })();
 """

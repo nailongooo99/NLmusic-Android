@@ -203,7 +203,7 @@ internal fun RefreshRatePreferenceRow(selected: Int, onSelected: (Int) -> Unit) 
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Text("刷新率", style = AppTypography.body)
+        Text(androidx.compose.ui.res.stringResource(R.string.localized_f48164ea8a34), style = AppTypography.body)
         Text(rateLabel(choices[index]), style = AppTypography.subheadline)
         if (choices.size > 1) {
             AppSlider(value = draft, onValueChange = { draft = it },
@@ -217,7 +217,7 @@ internal fun RefreshRatePreferenceRow(selected: Int, onSelected: (Int) -> Unit) 
                     }
                 })
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("系统自动", style = AppTypography.caption1, color = LocalGlassColors.current.secondaryContent)
+                Text(androidx.compose.ui.res.stringResource(R.string.localized_ccc7d7c559b7), style = AppTypography.caption1, color = LocalGlassColors.current.secondaryContent)
                 Text(rateLabel(choices.last()), style = AppTypography.caption1, color = LocalGlassColors.current.secondaryContent)
             }
         }

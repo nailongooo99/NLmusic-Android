@@ -73,7 +73,7 @@ internal fun BilibiliWebLoginDialog(onSaved: () -> Unit, onClose: () -> Unit) {
                     finally { busy=false }
                 }
             }) { Text(if (busy) "验证中…" else "确认并保存登录态") }
-            AppButton(modifier=Modifier.fillMaxWidth(), enabled=!busy, onClick=onClose) { Text("返回") }
+            AppButton(modifier=Modifier.fillMaxWidth(), enabled=!busy, onClick=onClose) { Text(androidx.compose.ui.res.stringResource(R.string.localized_572cf45ba436)) }
         }
     }
 }

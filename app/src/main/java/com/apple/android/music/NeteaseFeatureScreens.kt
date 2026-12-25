@@ -56,7 +56,7 @@ internal fun NeteaseTasksScreen(controller: NeteaseTaskController, uid: String?,
         else {
             item {
                 AppGroupedList {
-                    AppListRow("当前账号", subtitle = "ID 尾号 ${uid.takeLast(4)}", showTopSeparator = false, showDisclosure = false)
+                    AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_1bb1e785ad5a), subtitle = "ID 尾号 ${uid.takeLast(4)}", showTopSeparator = false, showDisclosure = false)
                     AppListRow("刷新任务进度", subtitle = if (loading) "正在读取平台任务…" else "查询四类任务的实际进度",
                         enabled = active && !loading && !controller.busy, onClick = { refresh++ })
                 }
@@ -150,14 +150,14 @@ internal fun NeteaseCloudScreen(vault: MusicAccountVault, uid: String?, state: L
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { LargeTitle("网易云音乐云盘", collapse) }
+        item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_f9731c14985c), collapse) }
         if (uid == null) item { InfoNote("请登录并启用网易云音乐账号。") }
         else {
             item {
                 AppGroupedList {
-                    AppListRow("个人云盘", subtitle = "当前账号 · ID 尾号 ${uid.takeLast(4)}",
+                    AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_8eb0006a84a5), subtitle = "当前账号 · ID 尾号 ${uid.takeLast(4)}",
                         detail = total?.let { "$it 首" } ?: if (loadedRequest >= 0) "已同步 ${entries.size} 首" else "尚未同步", showTopSeparator = false, showDisclosure = false)
-                    AppListRow("刷新云盘", enabled = active && !loading, onClick = { requestedOffset = 0; request++ })
+                    AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_8cc73b9061ea), enabled = active && !loading, onClick = { requestedOffset = 0; request++ })
                 }
             }
             if (loading) item { LoadingNote("正在同步云盘歌曲…") }

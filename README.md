@@ -1,4 +1,21 @@
-# NLmusic 7.3.5 · Build69 定向优化候选
+# NLmusic 7.3.6 · Candidate
+
+**软件所有代码由 ChatGPT 辅助生成。**
+
+## 固定必看提示词
+
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip、coui-2.3.0.zip文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！注意细节部分处理。所写代码注并且我要提交git，请给我一句话概括git提交时的描述。注意必须要满足先前所有对话的逻辑要求。自己先测试一下代码是否正确运行，有没有逻辑漏洞等问题。注意适配所有品牌不同设备系统限制等。我是一个小白，请完整、详细的帮助我完成开发！
+
+## 7.3.6 候选版本
+
+- Android 13+（minSdk 33），applicationId 不变；versionCode 9；版本检测地址更新至 7.3.6banbenhao.md。
+- 曲谱按 md3Music 的列表和官方 H5 渲染结构，保留 Glasmio/COUI 应用组件，修复 WebView 布局与过宽的隐藏规则。
+- 同播协议 v2：WebSocket、四时间戳、16 位 PCM、主控及 Android AudioTrack／网页 Web Audio 时间戳播放、动态缓冲。同播与旧版不互通。
+- 六份语言资源增加主要设置、菜单等文案；尚未完成全页面所有动态文本和第三方 H5 的翻译。
+- 发行继续沿用 GitHub Actions 签名 R8 Full Release。详细验证范围和实机验收步骤见 [7.3.6 交付说明](docs/NLMUSIC_7.3.6_DELIVERY.zh-CN.md)。
+
+
+## 历史：NLmusic 7.3.5 · Build69 定向优化候选
 
 **软件所有代码由 ChatGPT 辅助生成。**
 

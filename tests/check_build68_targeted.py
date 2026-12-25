@@ -20,7 +20,7 @@ require("Screens.kt", 'expandNow()', 'onTapExpand()', 'InterfaceLanguagePreferen
 require("MusicAccounts.kt", 'joinToString("\\n")', 'AccountSyncNote', 'AccountSyncLines')
 require("AccountSyncNotice.kt", '0xFFE5484D', 'lineSequence()')
 require("InterfaceLanguage.kt", 'LocaleManager', 'getEmptyLocaleList()')
-require("LanListenTogether.kt", 'NsdManager', 'fun approve(', 'lanExpectedPosition', 'stopDiscovery()', 'server?.close()')
+require("LanListenTogether.kt", 'NsdManager', 'fun approve(', 'LanSyncProtocol.Clock', 'stopDiscovery()', 'server?.close()')
 manifest = (root / "app/src/main/AndroidManifest.xml").read_text()
 assert 'android:localeConfig="@xml/locales_config"' in manifest
 assert 'android.permission.ACCESS_LOCAL_NETWORK' in manifest

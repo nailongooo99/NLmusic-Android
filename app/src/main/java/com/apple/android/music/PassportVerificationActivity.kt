@@ -415,7 +415,7 @@ internal class PassportVerificationActivity : ComponentActivity() {
                     }, modifier = Modifier.fillMaxWidth()) { Text("重新加载验证页面") }
                 }
             }
-            AppButton(onClick = { finish() }, modifier = Modifier.fillMaxWidth()) { Text("取消验证") }
+            AppButton(onClick = { finish() }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.localized_11228b61c529)) }
         }
     }
 
