@@ -1,0 +1,118 @@
+$ bash tests/check_build67_targeted.sh
+exit=0
+PASS Build67 metadata match and player docking boundary cases (14)
+PASS Build67 source wiring and R8 invariants (not Android compilation)
+
+
+$ bash tests/check_build65_targeted.sh
+exit=0
+PASS 17 executable boundary-policy checks
+PASS Build65 source wiring / manifest / R8 invariants (not compilation)
+
+
+$ bash tests/check_build66_targeted.sh
+exit=0
+PASS CJK weight
+PASS Latin weight
+PASS surrogate intact
+PASS mixed budgets
+PASS short lyric no scrolling
+PASS initial long window
+PASS advance window
+PASS emoji offset code point
+PASS empty input
+PASS invalid limit clamped
+PASS Build66 source wiring, provider contracts, navigation, R8 identity (not Android execution)
+
+
+$ bash tests/check_immersive_player_unified.sh
+exit=0
+PASS 27 executable immersive layout / gesture / seek assertions
+PASS all adjustable immersive settings have defaults, read/write, and UI
+PASS cover always enabled, old stored preference ignored
+PASS no obsolete cover / seek / comment UI path
+PASS all windows use same cover
+PASS brush cover and full lyrics use same renderer and real track
+PASS return to cover, pure lyrics, and back navigation
+PASS full window stage and tabletop clock preserved
+PASS artwork mask isolated, no stretch, bounded cache
+PASS real direct speed and download, no duplicate more entries
+PASS removed player share and comments
+PASS transparent accessible controls and both icon languages
+PASS lyric chrome and seek adapt to background
+PASS real lyric clock and safe current lines
+PASS guarded source-bound seek and vertical gesture handoff
+PASS one import entry and native SAF choices
+PASS list browsing and explicit vertical brush / feed / navigation
+PASS no new player or clock
+PASS package/min SDK/R8 retained
+PASS 18 source integration checks (not Android compilation)
+
+
+$ bash tests/check_actions22_targeted.sh
+exit=0
+PASS 20480 contrast cases and 5 synthetic KuGou crypto checks
+PASS per-record search deletion
+PASS mode-specific lyric settings persistence
+PASS contrast roles and pink favorite
+PASS glass dispersion preference
+PASS player comments UI removed
+PASS landscape mode and restore
+PASS downloaded library and index
+PASS real UID sampling
+PASS early preload
+PASS linear queue extension and exit reports
+PASS startup cloud refresh and timestamp
+PASS search pending play
+PASS matching corners
+PASS IME material guard
+PASS backup grant
+PASS login modes
+PASS full R8
+17 targeted wiring assertions (not Android runtime tests)
+
+
+$ python3 -S tests/check_github_release.py
+exit=0
+PASS valid_tag
+PASS valid_manual_branch
+PASS colon_uppercase_fingerprint
+PASS missing_secret
+PASS malformed_base64
+PASS missing_fingerprint
+PASS malformed_fingerprint
+PASS wrong_original_certificate
+PASS wrong_keystore_password
+PASS wrong_alias
+PASS gradle_failed
+PASS missing_r8_mapping
+PASS wrong_application_id
+PASS wrong_tag
+PASS apk_verification_failure
+PASS wrong_apk_certificate
+PASS extra_apk_signer
+17 offline release orchestration cases passed (mocked Gradle/apksigner).
+
+
+$ python3 -S tests/check_coui_kit_migration.py
+exit=0
+PASS 181 source/resource hashes (4 archived Nav3, 2 pinned NLmusic slider fixes)
+PASS Navigation3 isolation, original Glasmio provider and direct Activity dependency
+PASS core module pinned locally
+PASS independent Glasmio publication
+PASS native theme uses existing app scheme
+PASS native button with existing fallback
+PASS switch retains app haptic setting
+PASS slider uses fixed direct Canvas path, including safe compatibility mode
+PASS segment guards specialized cases
+PASS mini-player new progress is read-only, no conic shader
+PASS icon keeps Glasmio fallback
+PASS legacy navigation and search preserved
+PASS MPL notices retained
+PASS Android 13 and signing/R8 preserved
+PASS both SDK minors are installed in CI
+PASS required README prompt
+14 integration source checks passed; Android compilation and device rendering not tested.
+
+
+Android Gradle 编译、R8 APK、设备测试、在线平台调用：未执行（环境无 SDK/设备/Gradle 缓存；缺少两个指定参考包）。

@@ -34,6 +34,8 @@ jobs:
         run: bash tests/check_build65_targeted.sh
       - name: Build66 song actions, cloud sync, account history, system islands and search memory
         run: bash tests/check_build66_targeted.sh
+      - name: Build67 metadata, MV, SMS and player docking regressions
+        run: bash tests/check_build67_targeted.sh
       - name: Build63 playback reporting, lyric and scene contracts
         run: bash tests/check_build63_candidate.sh
       - name: LX JavaScript bridge regression tests

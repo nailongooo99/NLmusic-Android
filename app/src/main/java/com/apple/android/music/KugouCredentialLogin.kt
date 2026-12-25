@@ -47,10 +47,13 @@ internal object KugouCredentialLogin {
     private fun envelope(time: Long, key: String) =
         KugouLoginCrypto.rsaEnvelope(JSONObject().put("clienttime_ms",time).put("key",key).toString())
     private fun checkResponse(root: JSONObject) {
-        if (root.optInt("status") != 1) {
-            val code = root.optInt("error_code",root.optInt("err_code",root.optInt("errcode",-1)))
-            throw AccountLoginError(if (code == 20028)
-                "酷狗要求安全验证，请使用官方 App 或扫码登录" else "酷狗拒绝请求（$code），请核对账号、验证码或密码")
+        val codes = listOf("error_code", "err_code", "errcode").mapNotNull {
+            root.optString(it).toIntOrNull()
+        }
+        val code = codes.firstOrNull { it == 20028 } ?: codes.firstOrNull { it != 0 } ?: -1
+        if (code == 20028) throw AccountLoginError("酷狗要求安全验证（20028），请在官方 App 完成验证，或改用扫码登录")
+        if (root.optInt("status") != 1 || codes.any { it != 0 }) {
+            throw AccountLoginError("酷狗拒绝请求（$code），请核对账号、验证码或密码")
         }
     }
     fun send(context: Context, phone: String) {

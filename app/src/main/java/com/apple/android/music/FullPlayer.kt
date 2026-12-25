@@ -210,9 +210,12 @@ fun FullPlayerSheet(player: AudioPlayer, user: UserData, visible: Boolean, onDis
             val p = effective
             val full = viewport
             val dock = dockBounds?.value
-            if (full != null && dock != null && full.width > 0f && full.height > 0f && dock.width > 0f && dock.height > 0f) {
-                val dockWidth = dock.width.coerceIn(1f, size.width)
-                val dockHeight = dock.height.coerceIn(1f, size.height)
+            if (full != null && dock != null &&
+                PlayerDockPolicy.validRect(full.left, full.top, full.right, full.bottom) &&
+                PlayerDockPolicy.validRect(dock.left, dock.top, dock.right, dock.bottom) &&
+                PlayerDockPolicy.validLayer(size.width, size.height)) {
+                val dockWidth = PlayerDockPolicy.clampDock(dock.width, size.width)
+                val dockHeight = PlayerDockPolicy.clampDock(dock.height, size.height)
                 val width = dockWidth + (size.width - dockWidth) * p
                 val height = dockHeight + (size.height - dockHeight) * p
                 scaleX = width / size.width.coerceAtLeast(1f)
@@ -222,7 +225,12 @@ fun FullPlayerSheet(player: AudioPlayer, user: UserData, visible: Boolean, onDis
                 shape = RoundedCornerShape((if (colorOs) 32.dp else 26.dp) * (1f - p))
                 clip = p < .999f
             } else {
-                translationY = size.height * (1f - p)
+                // A layer can have zero size while a previous frame's bounds remain cached.
+                scaleX = 1f
+                scaleY = 1f
+                translationX = 0f
+                translationY = if (size.height.isFinite()) size.height.coerceAtLeast(0f) * (1f - p) else 0f
+                clip = false
             }
             // Reveal the real dock, not a screenshot of the player at its endpoint.
             alpha = (p / .25f).coerceIn(0f, 1f)
@@ -239,9 +247,9 @@ fun FullPlayerSheet(player: AudioPlayer, user: UserData, visible: Boolean, onDis
     // A tap on the shrinking dock reverses the same expansion, instead of
     // constructing another player after the old surface leaves composition.
     val dock = dockBounds?.value
-    if (!target && dock != null && dock.width > 0f && dock.height > 0f) {
+    if (!target && dock != null && PlayerDockPolicy.validRect(dock.left, dock.top, dock.right, dock.bottom)) {
         val density = LocalDensity.current
-        val origin = viewport?.topLeft ?: Offset.Zero
+        val origin = viewport?.takeIf { PlayerDockPolicy.validRect(it.left, it.top, it.right, it.bottom) }?.topLeft ?: Offset.Zero
         Box(Modifier.zIndex(51f)
             .offset { androidx.compose.ui.unit.IntOffset((dock.left - origin.x).toInt(), (dock.top - origin.y).toInt()) }
             .requiredSize(with(density) { dock.width.toDp() }, with(density) { dock.height.toDp() })

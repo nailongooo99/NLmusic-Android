@@ -289,11 +289,9 @@ internal object KugouAccountAdapter {
         check(root.optInt("status", 1) == 1 && root.optInt("error_code", 0) == 0)
     }
 
-    /** Resolve an officially returned MV identifier, without fabricating web links or
-     * bypassing platform access errors. Only a verified KuGou session is sent. */
+    /** Resolve provider-returned quality hashes, including nested quality maps. */
     fun mvQualities(mv: JSONObject): List<Pair<String, String>> {
-        val id = mv.kgField("video_id", "videoid", "mv_id", "mvid", "mvId", "id")
-        val hash = mv.kgField("hash", "mvhash", "mv_hash", "videohash", "video_hash")
+        val id = mv.kgField("video_id", "videoid", "videoId", "mv_id", "mvid", "mvId", "id")
         val f = MusicAccountVault.verifiedSession(MusicAccountProvider.KUGOU)?.let { fields(normalize(it)) } ?: emptyMap()
         val candidates = mutableListOf<Pair<String, String>>()
         if (id.isNotBlank()) {
@@ -309,17 +307,10 @@ internal object KugouAccountAdapter {
             val response = call("https://gateway.kugou.com/v1/video", params, f,
                 body.toString().toByteArray(), router = "kmr.service.kugou.com")
             check(response.optInt("status", 1) == 1 && response.optInt("err_code", response.optInt("error_code", 0)) == 0) { "酷狗未授权视频详情" }
-            songExtraRows(response.opt("data")).forEach { detail ->
-                songExtraRows(detail.opt("sv") ?: detail.opt("resolution")).forEach { quality ->
-                    val h = quality.kgField("hash", "videohash", "filehash")
-                    if (h.isNotBlank()) candidates += quality.kgField("quality", "definition", "level", "name", "resolution").ifBlank {
-                        quality.kgField("width").let { w -> if (w.isBlank()) "默认清晰度" else "$w × ${quality.kgField("height")}" }
-                    } to h
-                }
-            }
+            candidates += KugouMvMetadata.qualities(response.opt("data"), id)
         }
-        if (hash.isNotBlank()) candidates += "默认清晰度" to hash
-        return candidates.filter { it.second.matches(Regex("[A-Fa-f0-9]{32}")) }.distinctBy { it.second.lowercase() }
+        candidates += KugouMvMetadata.qualities(mv, id)
+        return candidates.distinctBy { it.second.lowercase(java.util.Locale.ROOT) }
     }
 
     fun mvPlaybackUrl(hash: String): String {
@@ -337,8 +328,8 @@ internal object KugouAccountAdapter {
         val data = response.optJSONObject("data") ?: throw IOException("酷狗未返回观看地址")
         val entry = data.optJSONObject(hash.lowercase()) ?: data.optJSONObject(hash.uppercase()) ?: data.optJSONObject(hash)
             ?: throw IOException("MV 地址与请求不匹配")
-        val rawUrl = entry.kgField("downurl", "backupdownurl")
-        require(isOfficialMvUrl(rawUrl)) { "酷狗未返回可用的官方 MV 地址" }
+        val rawUrl = KugouMvMetadata.playbackUrls(entry).firstOrNull(::isOfficialMvUrl)
+            ?: throw IOException("酷狗未返回可用的官方 MV 地址")
         check(MusicAccountVault.verifiedSession(MusicAccountProvider.KUGOU) == raw) { "酷狗账号已变化" }
         return rawUrl
     }

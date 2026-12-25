@@ -105,6 +105,7 @@ internal fun PhoneCredentialDialog(provider: MusicAccountProvider, vault: MusicA
                 if (!phone.matches(Regex("[0-9]{11}"))) { status = "请输入有效手机号"; return@AppButton }
                 SmsCooldown.start(provider)
                 clock = SystemClock.elapsedRealtime()
+                sentPhone = ""; secret = ""; choices = emptyList()
                 busy = true; status = "正在请求短信验证码…"
                 scope.launch {
                     try {

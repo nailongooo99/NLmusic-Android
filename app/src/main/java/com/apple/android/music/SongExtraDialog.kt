@@ -22,7 +22,8 @@ private fun MusicTrack.kgExtra() = runCatching { JSONObject(extra) }.getOrDefaul
 internal val MusicTrack.kugouAudioId: String get() {
     if (platform != Platform.KUGOU || playableUri.startsWith("content://")) return ""
     val data = kgExtra()
-    return sequenceOf(data.optString("albumAudioId"), data.optString("album_audio_id"), data.optString("mixSongId"))
+    return sequenceOf(data.optString("albumAudioId"), data.optString("album_audio_id"), data.optString("mixSongId"),
+        data.optString("mixsongid"), data.optString("MixSongID"), data.optString("mix_song_id"))
         .firstOrNull { it.matches(Regex("[0-9]{1,20}")) && it.any { c -> c != '0' } }.orEmpty()
 }
 internal val MusicTrack.hasKugouMvHint: Boolean get() {
@@ -70,8 +71,8 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
     var historyRetry by remember { mutableIntStateOf(0) }
     var externalError by remember { mutableStateOf("") }
     var matched by remember(song.libraryKey) { mutableStateOf<MusicTrack?>(null) }
-    var sheetUrl by remember { mutableStateOf<String?>(null) }
-    var mvChoice by remember { mutableStateOf<JSONObject?>(null) }
+    var sheetUrl by remember(song.libraryKey) { mutableStateOf<String?>(null) }
+    var mvChoice by remember(song.libraryKey) { mutableStateOf<JSONObject?>(null) }
 
 
     LaunchedEffect(song.libraryKey, kind, instrument, retry, page, hot, artist) {
@@ -94,7 +95,7 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
                     root = null
                     val target = matched ?: resolveKugouExtraTrack(song)?.also { matched = it }
                     if (target == null) {
-                        status = "未找到可确认的酷狗同版歌曲，请检查歌名、歌手或时长后重试"
+                        status = "未找到匹配的酷狗歌曲，请检查歌名或歌手后重试"
                         return@LaunchedEffect
                     }
                     root = runInterruptible(Dispatchers.IO) {
@@ -218,7 +219,7 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
                     }
                 }
                 "MV" -> {
-                    val rows = songExtraRows(root?.opt("data")).filter { it.kgField("video_id","videoid","mv_id","mvid","hash","mvhash","mv_hash","video_hash").isNotBlank() }
+                    val rows = KugouMvMetadata.rows(root?.opt("data"))
                     if (rows.isEmpty()) InfoNote("暂无可用 MV 资料")
                     rows.forEach { mv ->
                         val title = mv.kgField("mv_name","video_name","title").ifBlank { song.title }
