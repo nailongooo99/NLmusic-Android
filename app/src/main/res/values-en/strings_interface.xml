@@ -1,0 +1,18 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+  <string name="interface_language">Interface language</string>
+  <string name="locale_system">Follow system</string>
+  <string name="theme_settings">Theme settings</string>
+  <string name="appearance_colors">Appearance and colors</string>
+  <string name="playback_settings">Playback settings</string>
+  <string name="nav_home">Home</string>
+  <string name="nav_brush">Discover</string>
+  <string name="nav_mine">Library</string>
+  <string name="nav_settings">Settings</string>
+  <string name="nav_search">Search</string>
+  <string name="listening_stats">Listening statistics</string>
+  <string name="lan_listen">LAN listening</string>
+  <string name="xiaomi_island_experimental">Xiaomi Super Island lyrics (experimental)</string>
+  <string name="coloros_island_experimental">ColorOS lock screen island lyrics (experimental)</string>
+  <string name="locale_partial_note">Some screens are still available only in Simplified Chinese</string>
+</resources>

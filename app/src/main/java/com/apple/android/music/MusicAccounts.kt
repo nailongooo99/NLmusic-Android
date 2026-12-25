@@ -150,7 +150,7 @@ internal class MusicAccountVault(private val context: Context) {
                 }.sortedByDescending { it.playedAtMs },
                 snapshots.mapNotNull { (provider, library) ->
                     library.status.takeIf(String::isNotBlank)?.let { "${provider.title}：$it" }
-                }.plus(biliLibrary.status.takeIf { it.isNotBlank() }.orEmpty()).filter { it.isNotBlank() }.joinToString("；"),
+                }.plus(biliLibrary.status.takeIf { it.isNotBlank() }?.let { if (it.startsWith("哔哩哔哩")) it else "哔哩哔哩：$it" }.orEmpty()).filter { it.isNotBlank() }.joinToString("\n"),
                 snapshots.flatMap { it.second.ranks }, neteaseLibrary.cloudCount)
         }
     companion object {
@@ -575,7 +575,7 @@ internal class MusicAccountVault(private val context: Context) {
         }
         if (BilibiliProvider.loggedIn) messages += "哔哩哔哩："+try { BilibiliProvider.checkAccount() }
             catch (c: CancellationException) { throw c } catch (_: Exception) { "暂无法验证" }
-        return messages.joinToString("；").ifBlank { "暂无已保存账号" }
+        return messages.joinToString("\n").ifBlank { "暂无已保存账号" }
     }
 
     fun lastSync(provider: MusicAccountProvider): String {
@@ -807,7 +807,7 @@ internal fun AccountSettingsScreen(
     LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding,
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { LargeTitle("账号设置", collapse) }
-        if (vault.combinedLibrary.status.isNotBlank()) item(key = "account-sync-status") { InfoNote(vault.combinedLibrary.status) }
+        if (vault.combinedLibrary.status.isNotBlank()) item(key = "account-sync-status") { AccountSyncNote(vault.combinedLibrary.status) }
         item(key="check-all-accounts") {
             AppGroupedList {
                 AppListRow("检查全部账号有效性", subtitle=if(checking) "正在验证…" else "向各平台核验当前登录态",
@@ -818,7 +818,7 @@ internal fun AccountSettingsScreen(
                 AppListRow("重试歌单同步", enabled=!checking, onClick={
                     checking=true
                     accountScope.launch {
-                        try { vault.retryAllSync(); notice="同步已结束，请查看平台状态" }
+                        try { vault.retryAllSync(); notice=vault.combinedLibrary.status.ifBlank { "暂无已启用账号" } }
                         finally { checking=false }
                     }
                 })
@@ -984,7 +984,7 @@ internal fun AccountSettingsScreen(
     var dismissedBanner by remember { mutableStateOf("") }
     LaunchedEffect(banner) {
         dismissedBanner = ""
-        if (banner.isNotBlank()) { delay(6000); dismissedBanner = banner }
+        if (banner.isNotBlank() && !banner.lineSequence().any(::isAccountSyncFailure)) { delay(6000); dismissedBanner = banner }
     }
     if (banner.isNotBlank() && banner != dismissedBanner) {
         Box(Modifier.align(Alignment.TopCenter).padding(top = padding.calculateTopPadding(), start = 12.dp, end = 12.dp)) {
@@ -992,8 +992,10 @@ internal fun AccountSettingsScreen(
                 onDismiss = { dismissedBanner = banner }, modifier = Modifier.fillMaxWidth())
             else androidx.compose.runtime.CompositionLocalProvider(LocalTransparentBackgroundControls provides false) {
                 AppCard(Modifier.fillMaxWidth()) {
-                    AppListRow(banner, showTopSeparator = false, showDisclosure = false,
-                        trailing = { AppIconButton(onClick = { dismissedBanner = banner }) { AppIcon("xmark", "关闭提示") } })
+                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.Top) {
+                        AccountSyncLines(banner, Modifier.weight(1f))
+                        AppIconButton(onClick = { dismissedBanner = banner }) { AppIcon("xmark", "关闭提示") }
+                    }
                 }
             }
         }

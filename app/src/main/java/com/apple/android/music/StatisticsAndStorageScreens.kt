@@ -103,7 +103,7 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
                 AppListRow("全平台听歌记录", subtitle = "${mergedSongs.size} 首去重歌曲 · ${mergedSongs.sumOf { it.cloudRecords }} 条已同步云端记录",
                     detail = if (remoteHistoryExpanded) "收起" else "展开",
                     showTopSeparator = false, onClick = { remoteHistoryExpanded = !remoteHistoryExpanded })
-                if (remoteLibrary.status.isNotBlank()) InfoNote(remoteLibrary.status)
+                if (remoteLibrary.status.isNotBlank()) AccountSyncNote(remoteLibrary.status)
                 InfoNote("本机时长为实际收听；云端近期记录、排行次数单独标注，不重复相加。平台未提供的历史与时长不会编造。")
             }
         }

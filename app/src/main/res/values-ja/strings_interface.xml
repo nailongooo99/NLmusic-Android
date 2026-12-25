@@ -1,0 +1,18 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+  <string name="interface_language">表示言語</string>
+  <string name="locale_system">システムに従う</string>
+  <string name="theme_settings">テーマ設定</string>
+  <string name="appearance_colors">外観と配色</string>
+  <string name="playback_settings">再生設定</string>
+  <string name="nav_home">ホーム</string>
+  <string name="nav_brush">楽曲発見</string>
+  <string name="nav_mine">マイライブラリ</string>
+  <string name="nav_settings">設定</string>
+  <string name="nav_search">検索</string>
+  <string name="listening_stats">再生統計</string>
+  <string name="lan_listen">LAN 同時再生</string>
+  <string name="xiaomi_island_experimental">Xiaomi スーパーアイランド歌詞（試験機能）</string>
+  <string name="coloros_island_experimental">ColorOS ロック画面アイランド歌詞（試験機能）</string>
+  <string name="locale_partial_note">一部の画面は簡体字中国語のみ対応</string>
+</resources>

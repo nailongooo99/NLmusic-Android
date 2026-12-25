@@ -170,7 +170,8 @@ fun FullPlayerSheet(player: AudioPlayer, user: UserData, visible: Boolean, onDis
                     dockBounds: State<Rect?>? = null,
                     onReopen: () -> Unit = {},
                     onExpansionChanged: (Float) -> Unit = {},
-                    onBackProgress: (Float) -> Unit = {}) {
+                    onBackProgress: (Float) -> Unit = {},
+                    tapWave: Boolean = false) {
     val song = player.track?.let(user::withLibraryCover)
     val view = LocalView.current
     DisposableEffect(view, visible, song != null, user.settings.keepPlayerScreenOn, MusicRuntime.isForeground) {
@@ -187,6 +188,12 @@ fun FullPlayerSheet(player: AudioPlayer, user: UserData, visible: Boolean, onDis
     val effective = (expansion.value * (1f - drag)).coerceIn(0f, 1f)
     val target = visible && song != null
     val present = target || effective > .001f
+    val waveOpening = target && tapWave && drag == 0f && expansion.value < .999f
+    val waveAllowed = android.animation.ValueAnimator.areAnimatorsEnabled() && !MusicRuntime.startupCompatibilityFallback
+    val wave = brushWaveModifier({ if (waveOpening) effective else 1f },
+        { dockBounds?.value?.center?.let { center -> viewport?.topLeft?.let { center - it } ?: center } },
+        waveAllowed && !MusicRuntime.glassCompatibilityFallback && !MusicRuntime.couiCompatibilityFallback,
+        LocalGlassColors.current.accent)
     val colorOs = LocalColorOsFluidStyle.current
     val expansionChanged by rememberUpdatedState(onExpansionChanged)
     val backChanged by rememberUpdatedState(onBackProgress)
@@ -197,7 +204,9 @@ fun FullPlayerSheet(player: AudioPlayer, user: UserData, visible: Boolean, onDis
         drag = 0f
         backChanged(0f)
         val end = if (target) 1f else 0f
-        if (android.animation.ValueAnimator.areAnimatorsEnabled())
+        if (target && tapWave && waveAllowed)
+            expansion.animateTo(end, tween(2400, easing = androidx.compose.animation.core.CubicBezierEasing(.22f, .8f, .36f, 1f)))
+        else if (android.animation.ValueAnimator.areAnimatorsEnabled() && !(target && tapWave))
             expansion.animateTo(end, spring(dampingRatio = 1f, stiffness = 500f))
         else expansion.snapTo(end)
     }
@@ -210,7 +219,9 @@ fun FullPlayerSheet(player: AudioPlayer, user: UserData, visible: Boolean, onDis
             val p = effective
             val full = viewport
             val dock = dockBounds?.value
-            if (full != null && dock != null &&
+            if (waveOpening) {
+                scaleX = 1f; scaleY = 1f; translationX = 0f; translationY = 0f; clip = false
+            } else if (full != null && dock != null &&
                 PlayerDockPolicy.validRect(full.left, full.top, full.right, full.bottom) &&
                 PlayerDockPolicy.validRect(dock.left, dock.top, dock.right, dock.bottom) &&
                 PlayerDockPolicy.validLayer(size.width, size.height)) {
@@ -233,8 +244,8 @@ fun FullPlayerSheet(player: AudioPlayer, user: UserData, visible: Boolean, onDis
                 clip = false
             }
             // Reveal the real dock, not a screenshot of the player at its endpoint.
-            alpha = (p / .25f).coerceIn(0f, 1f)
-        }.clickable(interactionSource = clickBlocker, indication = null) { }) {
+            alpha = if (waveOpening) 1f else (p / .25f).coerceIn(0f, 1f)
+        }.then(if (waveOpening) wave else Modifier).clickable(interactionSource = clickBlocker, indication = null) { }) {
         MusicPageRenderScope(active = target && MusicRuntime.isForeground,
             transitioning = !target && MusicRuntime.isForeground, motionAllowed = !DebugRender.pauseDecoration) {
             CompositionLocalProvider(LocalTransparentBackgroundControls provides false) {

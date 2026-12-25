@@ -72,6 +72,7 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
     var externalError by remember { mutableStateOf("") }
     var matched by remember(song.libraryKey) { mutableStateOf<MusicTrack?>(null) }
     var sheetUrl by remember(song.libraryKey) { mutableStateOf<String?>(null) }
+    var sheetTitle by remember(song.libraryKey) { mutableStateOf(song.title) }
     var mvChoice by remember(song.libraryKey) { mutableStateOf<JSONObject?>(null) }
 
 
@@ -131,11 +132,21 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
     }
 
     if (sheetUrl != null) {
-        KugouSheetViewer(song.title, requireNotNull(sheetUrl)) { sheetUrl = null }
+        KugouSheetViewer(sheetTitle, requireNotNull(sheetUrl)) { sheetUrl = null }
         return
     }
     if (mvChoice != null) {
         KugouMvViewer(song, requireNotNull(mvChoice)) { mvChoice = null }
+        return
+    }
+    if (kind == "曲谱") {
+        val data = root?.optJSONObject("data") ?: root ?: JSONObject()
+        KugouSheetPanel(song.title, instrument, { instrument = it }, loading, status,
+            songExtraRows(data.opt("list")).filter { it.kgField("opern_id").isNotBlank() },
+            onRetry = { retry++ }, onClose = onClose, onOpen = { item ->
+                sheetTitle = item.kgField("opern_type_name", "opern_name", "name").ifBlank { song.title }
+                sheetUrl = officialSheetUrl(item.kgField("opern_id"), item.kgField("jump_url"))
+            })
         return
     }
     AppAlertDialog(onDismissRequest = onClose, title = "$kind：${song.title}", fixedHeader = true) {
@@ -143,8 +154,7 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (kind in setOf("MV", "成绩单", "曲谱") && matched != null && song.platform != Platform.KUGOU)
                 InfoNote("酷狗音乐 · ${matched?.title} · ${matched?.artist}")
-            if (kind == "曲谱") AppWrappingChoices(listOf(1 to "吉他", 2 to "尤克里里", 3 to "钢琴", 4 to "简谱"),
-                instrument, { instrument = it })
+            
             if (kind == "评论") AppWrappingChoices(listOf(true to "热门", false to "最新"), hot, {
                 hot = it; page = 1; cursor = null; comments = emptyList()
             })
@@ -197,24 +207,6 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
                                     AppButton(onClick = { historyPage++ }, enabled = historyPage < 100, modifier = Modifier.weight(1f)) { Text("下一页") }
                                 }
                             }
-                        }
-                    }
-                }
-                "曲谱" -> {
-                    val data = root?.optJSONObject("data") ?: root ?: JSONObject()
-                    val rows = songExtraRows(data.opt("list")).filter { it.kgField("opern_id").isNotBlank() }
-                    if (rows.isEmpty()) InfoNote("暂无该类型的曲谱")
-                    AppGroupedList {
-                        rows.forEachIndexed { index, item ->
-                            val tune = item.kgField("original_tune")
-                            val level = item.kgField("opern_level")
-                            val subtitle = listOf(item.kgField("opern_type_name"), item.kgField("opern_draw_type_name"),
-                                tune.takeIf { it.isNotBlank() }?.let { "原调 $it" }, level.takeIf { it.isNotBlank() }?.let { "难度 $it" }).filterNotNull().filter { it.isNotBlank() }.joinToString(" · ")
-                            AppListRow(item.kgField("opern_name", "name").ifBlank { song.title }, subtitle = subtitle,
-                                leading = { AppIcon("music.note.list", null) }, showTopSeparator = index > 0,
-                                onClick = {
-                                    sheetUrl = officialSheetUrl(item.kgField("opern_id"), item.kgField("jump_url"))
-                                })
                         }
                     }
                 }

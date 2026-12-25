@@ -1268,3 +1268,13 @@ Windows PowerShell：先执行 `.\gradlew.bat :app:signingReport`，比较 debug
 ## Build65 专项候选：媒体入口、岛歌词、歌曲更多与刷歌
 
 本版本基于 Build64，保持包名、Android 13 最低版本、Glasmio/COUI 风格及 R8 Full Release 配置。详细改动、25 项主机回归结果、真机验收清单及限制见 [Build65 专项交付说明](docs/NLMUSIC_BUILD65_DELIVERY.zh-CN.md)。尚未完成 Android SDK 编译与真机验收，请先通过 Actions 验证再发行。
+
+
+## ChatGPT 辅助开发 · 固定必看提示词
+
+请严格按照我的要求进行生成/修复，软件的所有ui等设计风格/语言都必须参考我给你上传的Glasmio-main.zip、coui-2.3.0.zip文件中的样式为准，禁止使用其他设计语言！启用经过 R8 Full 优化的 Release 发布版本！如有疑问请先提出，如无疑问，请将优化后的最终完整项目文件zip打包发我，其他地方别动，禁止修改其他任何代码！
+
+
+## Build68 专项候选
+
+详见 [Build68 交付及验收说明](docs/NLMUSIC_BUILD68_DELIVERY.zh-CN.md)。本包未完成 Android 编译与真机验收；界面语言与同播仍为部分实现/试验性功能，请勿直接作为正式发行版发布。

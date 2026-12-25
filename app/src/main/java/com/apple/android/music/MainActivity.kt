@@ -63,6 +63,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalDensity
@@ -726,6 +727,9 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     var searchActive by remember { mutableStateOf(false) }
     val searchReturns = remember { mutableStateListOf<SearchPlaylistReturn>() }
     var playerExpanded by rememberSaveable { mutableStateOf(false) }
+    var playerTapWave by remember { mutableStateOf(false) }
+    val openMiniByTap: () -> Unit = { playerTapWave = true; playerExpanded = true }
+    val openMiniByGesture: () -> Unit = { playerTapWave = false; playerExpanded = true }
     var playerSheetExpansion by remember { mutableFloatStateOf(0f) }
     val miniPlayerBounds = remember { mutableStateOf<Rect?>(null) }
     var secondary by rememberSaveable { mutableStateOf<String?>(null) }
@@ -736,6 +740,9 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     var albumAnchor by remember { mutableStateOf<AlbumReference?>(null) }
     var albumReturnToArtist by remember { mutableStateOf(false) }
     val playScope = rememberCoroutineScope()
+    val lanSession = remember(context, player) { LanListenSession(context, player, playScope) }
+    var lanDialog by remember { mutableStateOf(false) }
+    DisposableEffect(lanSession) { onDispose { lanSession.leave() } }
     val libraryStatus = remember { mutableStateOf("") }
     var libraryScanJob by remember { mutableStateOf<Job?>(null) }
     var duplicateReview by remember { mutableStateOf<LibraryScan?>(null) }
@@ -1555,14 +1562,12 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             isLeftEdge = rtl,
         )
     } else emptyBackdrop()
-    val tabs = remember(colorOsStyle) {
-        if (colorOsStyle) emptyList() else listOf(
-            GlasmioTabItem("home", "首页", SfSymbol.House),
-            GlasmioTabItem("brush", "刷歌", SfSymbol.MusicNoteTv),
-            GlasmioTabItem("mine", "我的", SfSymbol.PersonFilled),
-            GlasmioTabItem("settings", "设置", SfSymbol.Gearshape),
+    val tabs = if (colorOsStyle) emptyList() else listOf(
+            GlasmioTabItem("home", stringResource(R.string.nav_home), SfSymbol.House),
+            GlasmioTabItem("brush", stringResource(R.string.nav_brush), SfSymbol.MusicNoteTv),
+            GlasmioTabItem("mine", stringResource(R.string.nav_mine), SfSymbol.PersonFilled),
+            GlasmioTabItem("settings", stringResource(R.string.nav_settings), SfSymbol.Gearshape),
         )
-    }
     val navigationFeedback = rememberTapFeedback()
     val selectTab: (String) -> Unit = { key ->
         navigationFeedback()
@@ -1906,7 +1911,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 // GlasmioTopBar already owns the optical glass layer: an
                                 // additional sampled GlassSurface here can recurse on the
                                 // page backdrop and crash GPU drivers when entering 我的.
-                                if (colorOsStyle) ColorOsToolbarTextButton("听歌统计") {
+                                if (colorOsStyle) ColorOsToolbarTextButton(stringResource(R.string.listening_stats)) {
                                     secondary = "stats"; navScroll.expand()
                                 } else Row(Modifier.padding(end = 4.dp)
                                     .clickable { secondary = "stats"; navScroll.expand() }
@@ -1914,7 +1919,11 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                         verticalAlignment = Alignment.CenterVertically) {
                                     AppIcon("chart.bar.xaxis", "听歌统计", size = 16.dp)
                                     Spacer(Modifier.width(5.dp))
-                                    Text("听歌统计", style = AppTypography.subheadline)
+                                    Text(stringResource(R.string.listening_stats), style = AppTypography.subheadline)
+                                }
+                                if (colorOsStyle) ColorOsToolbarTextButton(stringResource(R.string.lan_listen)) { lanDialog = true }
+                                else AppToolbarIconButton(onClick = { lanDialog = true }) {
+                                    AppIcon("antenna.radiowaves.left.and.right", stringResource(R.string.lan_listen))
                                 }
                                 AppToolbarIconButton(onClick = {
                                     importPlatform = platform; importLink = ""; importError = ""; importDialog = true
@@ -2116,7 +2125,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                     onSearch = { selectTab("search") }, backdrop = couiBackdrop,
                     player = player, collapseProgress = navScroll.compactProgress,
                     labelMode = user.settings.floatingBarLabelMode,
-                    onExpand = { playerExpanded = true },
+                    onExpand = openMiniByGesture, onTapExpand = openMiniByTap,
                     onNext = { player.skip(1) }, onPrevious = { player.skip(-1) },
                     onArtworkBoundsChanged = { miniArtworkBounds.value = it },
                     hideArtwork = sharedArtworkFlightActive,
@@ -2142,7 +2151,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                 }) {
                     MeloxBottomNavigation(
                         items = tabs,
-                        trailingItem = GlasmioTabItem("search", "搜索", SfSymbol.Search),
+                        trailingItem = GlasmioTabItem("search", stringResource(R.string.nav_search), SfSymbol.Search),
                         selectedKey = selected,
                         onSelected = selectTab,
                         onExpand = navScroll::expand,
@@ -2169,13 +2178,13 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                         searchState = colorOsSearchState, onSearchBoundsChanged = { couiSearchBounds = it })
                     else CompositionLocalProvider(LocalNavigationTabDisplayMode provides NavigationTabDisplayMode.ICON_ONLY) {
                         MeloxBottomNavigation(items = tabs,
-                            trailingItem = GlasmioTabItem("search", "搜索", SfSymbol.Search),
+                            trailingItem = GlasmioTabItem("search", stringResource(R.string.nav_search), SfSymbol.Search),
                             selectedKey = selected, onSelected = selectTab, onExpand = navScroll::expand,
                             compactProgress = remember { mutableFloatStateOf(0f) }, detachTrailingItem = true,
                             onItemBoundsChanged = { key, bounds -> if (key == "search") searchBounds = bounds },
                             backdrop = bottomBackdrop, modifier = Modifier.weight(1.15f))
                     }
-                    MiniPlayer(player, compact = false, onExpand = { playerExpanded = true },
+                    MiniPlayer(player, compact = false, onExpand = openMiniByGesture, onTapExpand = openMiniByTap,
                         onPrevious = { player.skip(-1) }, onNext = { player.skip(1) },
                         onArtworkBoundsChanged = { miniArtworkBounds.value = it }, hideArtwork = sharedArtworkFlightActive,
                         modifier = Modifier.weight(1f).then(if (colorOsStyle) Modifier.height(64.dp) else Modifier),
@@ -2190,7 +2199,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                     }
                 }
                 val navigationInsets = WindowInsets.navigationBars
-                MiniPlayer(player, compact, onExpand = { playerExpanded = true },
+                MiniPlayer(player, compact, onExpand = openMiniByGesture, onTapExpand = openMiniByTap,
                     onNext = { player.skip(1) }, onPrevious = { player.skip(-1) },
                     onArtworkBoundsChanged = { bounds -> miniArtworkBounds.value = bounds },
                     hideArtwork = sharedArtworkFlightActive,
@@ -2225,7 +2234,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                 derivedStateOf { showSearchNav && !landscape && compactProgress.value >= .55f }
             }
             if (player.pendingSearchTrack != null || player.searchPromotionTrack != null) {
-                SearchQueuedMiniPlayer(player, onExpand = { playerExpanded = true },
+                SearchQueuedMiniPlayer(player, onExpand = openMiniByGesture, onTapExpand = openMiniByTap,
                     onArtworkBoundsChanged = { miniArtworkBounds.value = it },
                     hideArtwork = sharedArtworkFlightActive,
                     modifier = Modifier.align(Alignment.BottomCenter).offset(y = -(inset + if (showSearchNav) 88.dp else 8.dp))
@@ -2240,12 +2249,12 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                         couiSearchBackdrop, modifier = Modifier.weight(1.15f), labelMode = user.settings.floatingBarLabelMode)
                     else CompositionLocalProvider(LocalNavigationTabDisplayMode provides NavigationTabDisplayMode.ICON_ONLY) {
                         MeloxBottomNavigation(items = tabs,
-                            trailingItem = GlasmioTabItem("search", "搜索", SfSymbol.Search),
+                            trailingItem = GlasmioTabItem("search", stringResource(R.string.nav_search), SfSymbol.Search),
                             selectedKey = "search", onSelected = selectTab, onExpand = navScroll::expand,
                             compactProgress = remember { mutableFloatStateOf(0f) }, detachTrailingItem = true,
                             backdrop = searchBottomBackdrop, modifier = Modifier.weight(1.15f))
                     }
-                    MiniPlayer(player, compact = false, onExpand = { playerExpanded = true },
+                    MiniPlayer(player, compact = false, onExpand = openMiniByGesture, onTapExpand = openMiniByTap,
                         onPrevious = { player.skip(-1) }, onNext = { player.skip(1) },
                         onArtworkBoundsChanged = { miniArtworkBounds.value = it }, hideArtwork = sharedArtworkFlightActive,
                         modifier = Modifier.weight(1f).then(if (colorOsStyle) Modifier.height(64.dp) else Modifier),
@@ -2257,7 +2266,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                     onSearch = { selectTab("search") }, backdrop = couiSearchBackdrop,
                     player = player, collapseProgress = compactProgress,
                     labelMode = user.settings.floatingBarLabelMode,
-                    onExpand = { playerExpanded = true }, onNext = { player.skip(1) },
+                    onExpand = openMiniByGesture, onTapExpand = openMiniByTap, onNext = { player.skip(1) },
                     onPrevious = { player.skip(-1) },
                     onArtworkBoundsChanged = { miniArtworkBounds.value = it },
                     hideArtwork = sharedArtworkFlightActive,
@@ -2271,7 +2280,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                     else LocalGlassAppearance.current) {
                 MiniPlayer(
                     player = player, compact = compact,
-                    onExpand = { playerExpanded = true }, onNext = { player.skip(1) },
+                    onExpand = openMiniByGesture, onTapExpand = openMiniByTap, onNext = { player.skip(1) },
                     onPrevious = { player.skip(-1) },
                     onArtworkBoundsChanged = { miniArtworkBounds.value = it },
                     hideArtwork = sharedArtworkFlightActive,
@@ -2302,7 +2311,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                 }) {
                     MeloxBottomNavigation(
                         items = tabs,
-                        trailingItem = GlasmioTabItem("search", "搜索", SfSymbol.Search),
+                        trailingItem = GlasmioTabItem("search", stringResource(R.string.nav_search), SfSymbol.Search),
                         selectedKey = "search", onSelected = selectTab,
                         onExpand = navScroll::expand, compactProgress = navScroll.compactProgress,
                         detachTrailingItem = true, backdrop = searchBottomBackdrop,
@@ -2398,11 +2407,13 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     FullPlayerSheet(player, user, playerExpanded, onDismiss = { playerExpanded = false },
         onArtistClick = ::chooseArtist,
         dockBounds = miniPlayerBounds,
+        tapWave = playerTapWave,
         onReopen = { playerExpanded = true },
         onExpansionChanged = { playerSheetExpansion = it },
         onBackProgress = { playerBackGestureProgress = it },
         artworkTransitionActive = false,
         onArtworkBoundsChanged = { bounds -> playerArtworkBounds.value = bounds })
+    if (lanDialog) LanListenDialog(lanSession) { lanDialog = false }
     DownloadConfirmations.Host(user)
     if (user.globalBackup.restoring) {
         AppAlertDialog(onDismissRequest = {}, title = "正在恢复音乐库",

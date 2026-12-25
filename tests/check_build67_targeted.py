@@ -8,7 +8,7 @@ assert 'settings.builtInZoomControls = true' in viewer and 'onReceivedHttpError'
 assert 'loadedGeneration != retry' in viewer and 'allowFileAccess = false' in viewer
 assert 'KugouMvMetadata.rows' in read('SongExtraDialog.kt')
 adapter=read('KugouAccountAdapter.kt')
-assert 'KugouMvMetadata.qualities' in adapter and 'firstOrNull(::isOfficialMvUrl)' in adapter
+assert 'KugouMvMetadata.qualities' in adapter and 'filter(::isOfficialMvUrl)' in adapter and 'rawUrls.isEmpty()' in adapter
 assert 'verifiedSession(MusicAccountProvider.KUGOU) == raw' in adapter
 assert 'code == 20028' in read('KugouCredentialLogin.kt')
 assert 'PlayerDockPolicy.validLayer(size.width, size.height)' in read('FullPlayer.kt')

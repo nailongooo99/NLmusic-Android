@@ -3,6 +3,8 @@
 // ColorOS components are hosted only while the user-selected ColorOS fluid style is active.
 package com.apple.android.music
 
+import androidx.compose.ui.res.stringResource
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -573,10 +575,10 @@ internal fun ColorOsFloatingNavigationBar(
                     color = surfaceColor, defaultWindowInsetsPadding = false,
                     horizontalOutSidePadding = 0.dp,
                 ) {
-                    ColorOsNavigationItem("home", "首页", COUIIcons.Home, selectedKey, onSelected, labelMode)
-                    ColorOsNavigationItem("brush", "刷歌", colorOsIcon("music.note.tv"), selectedKey, onSelected, labelMode)
-                    ColorOsNavigationItem("mine", "我的", COUIIcons.Contacts, selectedKey, onSelected, labelMode)
-                    ColorOsNavigationItem("settings", "设置", COUIIcons.Settings, selectedKey, onSelected, labelMode)
+                    ColorOsNavigationItem("home", stringResource(R.string.nav_home), COUIIcons.Home, selectedKey, onSelected, labelMode)
+                    ColorOsNavigationItem("brush", stringResource(R.string.nav_brush), colorOsIcon("music.note.tv"), selectedKey, onSelected, labelMode)
+                    ColorOsNavigationItem("mine", stringResource(R.string.nav_mine), COUIIcons.Contacts, selectedKey, onSelected, labelMode)
+                    ColorOsNavigationItem("settings", stringResource(R.string.nav_settings), COUIIcons.Settings, selectedKey, onSelected, labelMode)
                 }
                 Spacer(Modifier.width(FloatingNavigationBarDefaults.ExpansionSpacing))
                 Box(Modifier.size(FloatingNavigationBarDefaults.ExpansionSlotSize)
@@ -673,6 +675,7 @@ internal fun ColorOsBottomChrome(
     onArtworkBoundsChanged: (Rect?) -> Unit, hideArtwork: Boolean, modifier: Modifier = Modifier,
     searchState: ToolbarSearchState? = null,
     onSearchBoundsChanged: ((Rect) -> Unit)? = null,
+    onTapExpand: () -> Unit = onExpand,
 ) {
     BoxWithConstraints(modifier.height(168.dp).appFrameRate(LocalAppFrameRate.current),
         contentAlignment = Alignment.BottomCenter) {
@@ -696,7 +699,7 @@ internal fun ColorOsBottomChrome(
         )
         ColorOsMiniPlayer(
             player = player, compact = compact, collapseProgress = shrink,
-            onExpand = onExpand, onPrevious = onPrevious, onNext = onNext,
+            onExpand = onExpand, onPrevious = onPrevious, onNext = onNext, onTapExpand = onTapExpand,
             onArtworkBoundsChanged = onArtworkBoundsChanged, hideArtwork = hideArtwork,
             modifier = Modifier.chromeAnimatedSize(
                 width = { width + (slot - width) * shrink.value },
@@ -1049,7 +1052,11 @@ internal fun ColorOsStatusBanner(
                 else Text("i", style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.primary)
             }
             Spacer(Modifier.width(9.dp))
-            Text(message, modifier = Modifier.weight(1f).heightIn(max = 180.dp)
+            if (message.contains('\n') || isAccountSyncFailure(message)) {
+                AccountSyncLines(message, Modifier.weight(1f).heightIn(max = 180.dp)
+                    .verticalScroll(key(message) { rememberScrollState() }),
+                    normalColor = COUITheme.colorScheme.labelPrimary)
+            } else Text(message, modifier = Modifier.weight(1f).heightIn(max = 180.dp)
                 .verticalScroll(key(message) { rememberScrollState() }), style = COUITheme.textStyles.bodyM,
                 color = COUITheme.colorScheme.labelPrimary)
             Spacer(Modifier.width(8.dp))

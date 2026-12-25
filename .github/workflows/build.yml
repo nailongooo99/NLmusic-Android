@@ -36,6 +36,8 @@ jobs:
         run: bash tests/check_build66_targeted.sh
       - name: Build67 metadata, MV, SMS and player docking regressions
         run: bash tests/check_build67_targeted.sh
+      - name: Build68 sheet, MV, account notices, locale and LAN source contracts
+        run: python3 -S tests/check_build68_targeted.py
       - name: Build63 playback reporting, lyric and scene contracts
         run: bash tests/check_build63_candidate.sh
       - name: LX JavaScript bridge regression tests

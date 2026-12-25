@@ -87,6 +87,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
@@ -1710,7 +1711,7 @@ internal fun MineScreen(
                     })
             }
         }
-        if (remoteLibrary.status.isNotBlank()) item(key = "remote-status") { InfoNote(remoteLibrary.status) }
+        if (remoteLibrary.status.isNotBlank()) item(key = "remote-status") { AccountSyncNote(remoteLibrary.status) }
         item(key = "remote-heading") {
             Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1986,7 +1987,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
         item(key = "support-nlmusic") { SupportNLMusicCard() }
         }
         if (section == "theme" || section == "display") {
-        item { AppPreferenceGroupTitle("外观与配色") }
+        item { AppPreferenceGroupTitle(stringResource(R.string.appearance_colors)) }
         item {
             AppGroupedList {
                 val experimental = "iOS液态玻璃（试验性）"
@@ -1999,6 +2000,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                 }
                 GlasmioCascadeChoiceRow("明暗外观", s.theme, listOf("跟随系统", "亮色", "暗色"),
                     showTopSeparator = true) { user.updateSettings(user.settings.copy(theme = it)) }
+                InterfaceLanguagePreference()
                 AppListRow("主题颜色", detail = if (s.monetEnabled) "Monet" else s.themeColor,
                     leading = { AppIcon("paintpalette", null) },
                     onClick = { picker = "themeColor" })
@@ -2157,9 +2159,9 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                 AppListRow("歌词设置", detail = s.playerLyrics.animation.label,
                     onClick = { playerLyricsDialog = true })
                 AppListRow("歌词推送", detail = s.lyricPush.protocol.label, onClick = { lyricPushDialog = true })
-                AppListRow("小米超级岛歌词", detail = if (s.lyricPush.xiaomiIsland) "已开启" else "已关闭",
+                AppListRow(stringResource(R.string.xiaomi_island_experimental), detail = if (s.lyricPush.xiaomiIsland) "已开启" else "已关闭",
                     onClick = { onSection("xiaomiIsland") })
-                AppListRow("ColorOS锁屏岛歌词", detail = if (s.lyricPush.colorOsLockscreen || (s.lyricPush.protocol == LyricPushProtocol.LYRIC_INFO && s.lyricPush.colorOs)) "已开启" else "已关闭",
+                AppListRow(stringResource(R.string.coloros_island_experimental), detail = if (s.lyricPush.colorOsLockscreen || (s.lyricPush.protocol == LyricPushProtocol.LYRIC_INFO && s.lyricPush.colorOs)) "已开启" else "已关闭",
                     onClick = { onSection("colorOsIsland") })
                 AppListRow("显示桌面歌词", detail = if (s.desktop.enabled) "已开启" else "已关闭",
                     onClick = { desktopLyricsDialog = true },
@@ -2753,7 +2755,7 @@ internal fun SearchOverlay(
 @Composable
 internal fun SearchQueuedMiniPlayer(player: AudioPlayer, onExpand: () -> Unit,
     onArtworkBoundsChanged: (Rect?) -> Unit, hideArtwork: Boolean, modifier: Modifier,
-    backdrop: Backdrop, safeImeMaterial: Boolean) {
+    backdrop: Backdrop, safeImeMaterial: Boolean, onTapExpand: () -> Unit = onExpand) {
     val promotion = player.searchPromotionTrack
     val next = promotion ?: player.pendingSearchTrack ?: return
     val promoting = promotion != null
@@ -2796,7 +2798,7 @@ internal fun SearchQueuedMiniPlayer(player: AudioPlayer, onExpand: () -> Unit,
                             }
                         }
                     }
-                } else MiniPlayer(player, compact = true, onExpand = onExpand,
+                } else MiniPlayer(player, compact = true, onExpand = onExpand, onTapExpand = onTapExpand,
                     onPrevious = { player.skip(-1) }, onNext = { player.skip(1) },
                     onArtworkBoundsChanged = onArtworkBoundsChanged, hideArtwork = hideArtwork,
                     modifier = Modifier.fillMaxSize(), backdrop = backdrop)
@@ -2832,10 +2834,10 @@ fun MiniPlayer(player: AudioPlayer, compact: Boolean, onExpand: () -> Unit,
                modifier: Modifier = Modifier,
                backdrop: Backdrop = LocalGlassBackdrop.current,
                collapseProgress: Float = if (compact) 1f else 0f,
-               colorOsBackdrop: CouiLayerBackdrop? = null) {
+               colorOsBackdrop: CouiLayerBackdrop? = null, onTapExpand: () -> Unit = onExpand) {
     if (LocalColorOsFluidStyle.current) {
         ColorOsMiniPlayer(player, compact, rememberUpdatedState(collapseProgress), onExpand, onPrevious, onNext,
-            onArtworkBoundsChanged, hideArtwork, modifier, colorOsBackdrop = colorOsBackdrop)
+            onArtworkBoundsChanged, hideArtwork, modifier, colorOsBackdrop = colorOsBackdrop, onTapExpand = onTapExpand)
         return
     }
     val reportBounds = LocalMiniPlayerBounds.current
@@ -2873,7 +2875,7 @@ fun MiniPlayer(player: AudioPlayer, compact: Boolean, onExpand: () -> Unit,
                     }, onDragCancel = { drag = 0f })
             },
         backdrop = backdrop, shape = Capsule(), style = GlassSurfaceStyle.Navigation,
-        onClick = { if (song != null) onExpand() },
+        onClick = { if (song != null) onTapExpand() },
     ) {
         if (song == null) {
             Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 15.dp),
@@ -2925,6 +2927,7 @@ internal fun ColorOsMiniPlayer(
     modifier: Modifier,
     accessoryOnly: Boolean = false,
     colorOsBackdrop: CouiLayerBackdrop? = null,
+    onTapExpand: () -> Unit = onExpand,
 ) {
     val reportBounds = LocalMiniPlayerBounds.current
     val song = player.track
@@ -2969,7 +2972,7 @@ internal fun ColorOsMiniPlayer(
                 }, onDragCancel = { drag = 0f })
         }.clip(navShape)
             .then(if (provider != null) blur else Modifier.background(surface, navShape))
-            .clickable(enabled = song != null, onClick = onExpand),
+            .clickable(enabled = song != null, onClick = onTapExpand),
     ) {
         if (accessoryOnly) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

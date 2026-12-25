@@ -8,6 +8,12 @@ import android.webkit.WebViewClient
 import android.widget.MediaController
 import android.widget.VideoView
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import io.github.neoruaa.glasmio.core.*
+import io.github.neoruaa.glasmio.ui.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -70,15 +76,21 @@ internal fun KugouSheetViewer(title: String, url: String, onClose: () -> Unit) {
     var failed by remember(url) { mutableStateOf(false) }
     var loading by remember(url) { mutableStateOf(true) }
     var reload by remember { mutableIntStateOf(0) }
-    AppAlertDialog(onDismissRequest = onClose, title = "曲谱 · $title", fixedHeader = true) {
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+      CompositionLocalProvider(LocalTransparentBackgroundControls provides false) {
+        AppCard(Modifier.fillMaxSize().safeDrawingPadding()) {
+          Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                AppIconButton(onClick = onClose) { AppIcon("chevron.left", "返回曲谱列表") }
+                Text(title, Modifier.weight(1f), style = AppTypography.headline)
+            }
         if (loading) LoadingNote("正在加载官方谱面…")
         if (failed) {
             InfoNote("谱面无法加载，请检查网络或平台访问权限")
             AppButton(onClick = { reload++; failed = false; loading = true }) { Text("重试") }
         }
         key(url, reload) {
-            val windowHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
-            AndroidView(modifier = Modifier.fillMaxWidth().height((windowHeight * .62f).coerceIn(120.dp, 620.dp)), factory = { context ->
+            AndroidView(modifier = Modifier.fillMaxWidth().weight(1f), factory = { context ->
                 WebView(context).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
@@ -93,7 +105,10 @@ internal fun KugouSheetViewer(title: String, url: String, onClose: () -> Unit) {
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest): Boolean =
                             !officialHttps(request.url.toString())
-                        override fun onPageFinished(view: WebView?, url: String?) { loading = false }
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            if (url != null && officialHttps(url)) view?.evaluateJavascript(SHEET_PRESENTATION_CSS, null)
+                            loading = false
+                        }
                         override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest, errorResponse: android.webkit.WebResourceResponse?) {
                             if (request.isForMainFrame) { failed = true; loading = false }
                         }
@@ -105,7 +120,9 @@ internal fun KugouSheetViewer(title: String, url: String, onClose: () -> Unit) {
                 }
             }, onRelease = { it.stopLoading(); it.destroy() }, update = {})
         }
-        AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text("返回曲谱列表") }
+          }
+        }
+      }
     }
 }
 
@@ -116,12 +133,13 @@ internal fun KugouMvViewer(song: MusicTrack, mv: JSONObject, onClose: () -> Unit
     var qualities by remember(mv) { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var selected by remember(mv) { mutableStateOf("") }
     var url by remember(mv) { mutableStateOf("") }
+    var urls by remember(mv) { mutableStateOf<List<String>>(emptyList()) }
     var error by remember(mv) { mutableStateOf("") }
     var loading by remember(mv) { mutableStateOf(true) }
     var retry by remember(mv) { mutableIntStateOf(0) }
     var loadedGeneration by remember(mv) { mutableIntStateOf(-1) }
     LaunchedEffect(mv, retry) {
-        loading = true; error = ""; url = ""; selected = ""; qualities = emptyList()
+        loading = true; error = ""; url = ""; urls = emptyList(); selected = ""; qualities = emptyList()
         try {
             qualities = runInterruptible(Dispatchers.IO) { KugouAccountAdapter.mvQualities(mv) }
             selected = qualities.firstOrNull()?.second.orEmpty()
@@ -132,9 +150,10 @@ internal fun KugouMvViewer(song: MusicTrack, mv: JSONObject, onClose: () -> Unit
     }
     LaunchedEffect(mv, selected, retry, loadedGeneration) {
         if (selected.isBlank() || loadedGeneration != retry) return@LaunchedEffect
-        loading = true; error = ""; url = ""
+        loading = true; error = ""; url = ""; urls = emptyList()
         try {
-            url = runInterruptible(Dispatchers.IO) { KugouAccountAdapter.mvPlaybackUrl(selected) }
+            urls = runInterruptible(Dispatchers.IO) { KugouAccountAdapter.mvPlaybackUrls(selected) }
+            url = urls.firstOrNull().orEmpty()
         } catch (c: CancellationException) { throw c }
         catch (_: Exception) { error = "MV 地址不可用，请登录酷狗账号、检查观看权限或切换清晰度" }
         finally { loading = false }
@@ -154,7 +173,12 @@ internal fun KugouMvViewer(song: MusicTrack, mv: JSONObject, onClose: () -> Unit
                             MusicRuntime.player(context).pause()
                             start()
                         }
-                        setOnErrorListener { _, _, _ -> error = "视频播放失败，可重试或切换清晰度"; true }
+                        setOnErrorListener { _, _, _ ->
+                            val next = urls.getOrNull(urls.indexOf(url) + 1)
+                            if (next != null && next != url) url = next
+                            else error = "视频播放失败，可重试或切换清晰度"
+                            true
+                        }
                         setVideoURI(Uri.parse(url))
                     }
                 }, onRelease = { it.stopPlayback() }, update = {})
@@ -163,3 +187,13 @@ internal fun KugouMvViewer(song: MusicTrack, mv: JSONObject, onClose: () -> Unit
         AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text("返回 MV 列表") }
     }
 }
+
+private const val SHEET_PRESENTATION_CSS = """
+(function() {
+  if (document.getElementById('nl-sheet-presentation')) return;
+  var style = document.createElement('style');
+  style.id = 'nl-sheet-presentation';
+  style.textContent = '[class*="mod_navigation_title_bar"][class*="mod_navigation_share"],[class*="top_bar"],[class*="RateModal_"],[class*="CouponSuccessToast"],.song_info_tme_placeholder{display:none!important;}';
+  document.head.appendChild(style);
+})();
+"""

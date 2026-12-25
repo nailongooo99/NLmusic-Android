@@ -1,0 +1,18 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+  <string name="interface_language">Язык интерфейса</string>
+  <string name="locale_system">Как в системе</string>
+  <string name="theme_settings">Настройки темы</string>
+  <string name="appearance_colors">Оформление и цвета</string>
+  <string name="playback_settings">Настройки воспроизведения</string>
+  <string name="nav_home">Главная</string>
+  <string name="nav_brush">Рекомендации</string>
+  <string name="nav_mine">Медиатека</string>
+  <string name="nav_settings">Настройки</string>
+  <string name="nav_search">Поиск</string>
+  <string name="listening_stats">Статистика прослушивания</string>
+  <string name="lan_listen">Совместное прослушивание по LAN</string>
+  <string name="xiaomi_island_experimental">Текст песен Xiaomi Super Island (экспериментально)</string>
+  <string name="coloros_island_experimental">Текст песен ColorOS на экране блокировки (экспериментально)</string>
+  <string name="locale_partial_note">Некоторые экраны доступны только на упрощённом китайском</string>
+</resources>

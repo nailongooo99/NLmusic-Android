@@ -295,6 +295,7 @@ internal object KugouAccountAdapter {
         val f = MusicAccountVault.verifiedSession(MusicAccountProvider.KUGOU)?.let { fields(normalize(it)) } ?: emptyMap()
         val candidates = mutableListOf<Pair<String, String>>()
         if (id.isNotBlank()) {
+          try {
             val params = common(f)
             val ts = params.getValue("clienttime")
             val body = JSONObject().put("appid", APP_ID.toInt()).put("clientver", APP_VERSION.toInt())
@@ -307,13 +308,19 @@ internal object KugouAccountAdapter {
             val response = call("https://gateway.kugou.com/v1/video", params, f,
                 body.toString().toByteArray(), router = "kmr.service.kugou.com")
             check(response.optInt("status", 1) == 1 && response.optInt("err_code", response.optInt("error_code", 0)) == 0) { "酷狗未授权视频详情" }
-            candidates += KugouMvMetadata.qualities(response.opt("data"), id)
+            candidates += KugouMvMetadata.qualities(response.opt("data") ?: response, id)
+          } catch (e: Exception) {
+            if (e is java.io.InterruptedIOException || Thread.currentThread().isInterrupted) throw e
+            if (KugouMvMetadata.qualities(mv, id).isEmpty()) throw e
+          }
         }
         candidates += KugouMvMetadata.qualities(mv, id)
         return candidates.distinctBy { it.second.lowercase(java.util.Locale.ROOT) }
     }
 
-    fun mvPlaybackUrl(hash: String): String {
+    fun mvPlaybackUrl(hash: String): String = mvPlaybackUrls(hash).first()
+
+    fun mvPlaybackUrls(hash: String): List<String> {
         require(hash.matches(Regex("[A-Fa-f0-9]{32}")))
         val raw = MusicAccountVault.verifiedSession(MusicAccountProvider.KUGOU)
             ?: throw IOException("请登录酷狗账号以验证观看权限")
@@ -325,13 +332,13 @@ internal object KugouAccountAdapter {
             mapOf("backupdomain" to "1", "cmd" to "123", "ext" to "mp4", "ismp3" to "0",
                 "hash" to hash, "pid" to "1", "type" to "1", "key" to key), f, router = "trackermv.kugou.com")
         check(response.optInt("status", 1) == 1 && response.optInt("err_code", response.optInt("error_code", 0)) == 0) { "酷狗未授予 MV 观看权限" }
-        val data = response.optJSONObject("data") ?: throw IOException("酷狗未返回观看地址")
+        val data = response.optJSONObject("data") ?: response
         val entry = data.optJSONObject(hash.lowercase()) ?: data.optJSONObject(hash.uppercase()) ?: data.optJSONObject(hash)
             ?: throw IOException("MV 地址与请求不匹配")
-        val rawUrl = KugouMvMetadata.playbackUrls(entry).firstOrNull(::isOfficialMvUrl)
-            ?: throw IOException("酷狗未返回可用的官方 MV 地址")
+        val rawUrls = KugouMvMetadata.playbackUrls(entry).filter(::isOfficialMvUrl)
+        if (rawUrls.isEmpty()) throw IOException("酷狗未返回可用的官方 MV 地址")
         check(MusicAccountVault.verifiedSession(MusicAccountProvider.KUGOU) == raw) { "酷狗账号已变化" }
-        return rawUrl
+        return rawUrls
     }
 
     // Direct official gateway mapping from the authorized reference's youth API modules.

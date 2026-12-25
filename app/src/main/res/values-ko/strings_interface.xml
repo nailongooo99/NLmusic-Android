@@ -1,0 +1,18 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+  <string name="interface_language">인터페이스 언어</string>
+  <string name="locale_system">시스템 설정 따르기</string>
+  <string name="theme_settings">테마 설정</string>
+  <string name="appearance_colors">모양 및 색상</string>
+  <string name="playback_settings">재생 설정</string>
+  <string name="nav_home">홈</string>
+  <string name="nav_brush">음악 탐색</string>
+  <string name="nav_mine">내 라이브러리</string>
+  <string name="nav_settings">설정</string>
+  <string name="nav_search">검색</string>
+  <string name="listening_stats">청취 통계</string>
+  <string name="lan_listen">LAN 동시 재생</string>
+  <string name="xiaomi_island_experimental">샤오미 슈퍼 아일랜드 가사(실험적)</string>
+  <string name="coloros_island_experimental">ColorOS 잠금 화면 아일랜드 가사(실험적)</string>
+  <string name="locale_partial_note">일부 화면은 아직 중국어 간체만 지원합니다</string>
+</resources>
