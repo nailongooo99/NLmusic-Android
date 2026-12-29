@@ -2902,21 +2902,39 @@ fun MiniPlayer(player: AudioPlayer, compact: Boolean, onExpand: () -> Unit,
                 var dx = 0f
                 var dy = 0f
                 var axis = 0
-                detectDragGestures(onDragStart = { releaseJob?.cancel(); dx = 0f; dy = 0f; axis = 0; drag = 0f },
+                detectDragGestures(
+                    onDragStart = {
+                        releaseJob?.cancel()
+                        dx = 0f
+                        dy = 0f
+                        axis = 0
+                        drag = 0f
+                    },
                     onDrag = { change, amount ->
                         dx += amount.x
                         dy += amount.y
-                        if (axis == 0) axis = if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) 1 else 2
+                        // Lock the axis on the first drag event; update the position on every event.
+                        if (axis == 0) {
+                            axis = if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) 1 else 2
+                        }
                         drag = if (axis == 1) dx.coerceIn(-160f, 160f) else 0f
                         change.consume()
-                    }, onDragEnd = {
+                    },
+                    onDragEnd = {
                         val threshold = 52.dp.toPx()
-                        if (axis == 2 && dy < -threshold) expandNow()
-                        else if (axis == 1) {
-                            if (dx > threshold) previousNow() else if (dx < -threshold) nextNow()
+                        if (axis == 2 && dy < -threshold) {
+                            expandNow()
+                        } else if (axis == 1) {
+                            if (dx > threshold) {
+                                previousNow()
+                            } else if (dx < -threshold) {
+                                nextNow()
+                            }
                         }
                         releaseSwipe()
-                    }, onDragCancel = { releaseSwipe() })
+                    },
+                    onDragCancel = { releaseSwipe() },
+                )
             },
         backdrop = backdrop, shape = Capsule(), style = GlassSurfaceStyle.Navigation,
         onClick = { if (song != null) onTapExpand() },
@@ -3009,21 +3027,39 @@ internal fun ColorOsMiniPlayer(
             var dx = 0f
             var dy = 0f
             var axis = 0
-            detectDragGestures(onDragStart = { releaseJob?.cancel(); dx = 0f; dy = 0f; axis = 0; drag = 0f },
+            detectDragGestures(
+                onDragStart = {
+                    releaseJob?.cancel()
+                    dx = 0f
+                    dy = 0f
+                    axis = 0
+                    drag = 0f
+                },
                 onDrag = { change, amount ->
                     dx += amount.x
                     dy += amount.y
-                    if (axis == 0) axis = if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) 1 else 2
-                        drag = if (axis == 1) dx.coerceIn(-160f, 160f) else 0f
+                    // Lock the axis on the first drag event; update the position on every event.
+                    if (axis == 0) {
+                        axis = if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) 1 else 2
+                    }
+                    drag = if (axis == 1) dx.coerceIn(-160f, 160f) else 0f
                     change.consume()
-                }, onDragEnd = {
+                },
+                onDragEnd = {
                     val threshold = 52.dp.toPx()
-                    if (axis == 2 && dy < -threshold) expandNow()
-                    else if (axis == 1) {
-                        if (dx > threshold) previousNow() else if (dx < -threshold) nextNow()
+                    if (axis == 2 && dy < -threshold) {
+                        expandNow()
+                    } else if (axis == 1) {
+                        if (dx > threshold) {
+                            previousNow()
+                        } else if (dx < -threshold) {
+                            nextNow()
+                        }
                     }
                     releaseSwipe()
-                }, onDragCancel = { releaseSwipe() })
+                },
+                onDragCancel = { releaseSwipe() },
+            )
         }.clip(navShape)
             .then(if (provider != null) blur else Modifier.background(surface, navShape))
             .clickable(enabled = song != null, onClick = onTapExpand),

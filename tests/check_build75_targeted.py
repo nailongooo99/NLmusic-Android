@@ -34,3 +34,21 @@ assert 'rememberCOUIFlingBehavior' in s('AppScrollPhysics.kt')
 for file in ('COUIFlingBehavior.kt','COUIOverScroller.kt','OverscrollFactory.kt','ScrollEdgeHaptic.kt'):
     assert (src/'coui23'/file).is_file()
 print('PASS: authorized QQ, Qishui retention, bounded deferral and COUI source contracts')
+
+# Actions #73: both mini players must lock the axis once and update drag on EVERY
+# event. Explicit braces prevent ambiguous nesting in Android Lint.
+screens=s('Screens.kt')
+for entry in ('fun MiniPlayer(', 'fun ColorOsMiniPlayer('):
+    section=screens.split(entry, 1)[1]
+    gesture=section.split('detectDragGestures(', 1)[1].split('onDragCancel = { releaseSwipe() }', 1)[0]
+    drag=gesture.split('onDrag = { change, amount ->', 1)[1].split('onDragEnd = {', 1)[0]
+    pattern=(r'(?m)^( +)if \(axis == 0\) \{\n'
+             r'\1    axis = if \(kotlin\.math\.abs\(dx\) > kotlin\.math\.abs\(dy\)\) 1 else 2\n'
+             r'\1\}\n'
+             r'\1drag = if \(axis == 1\) dx\.coerceIn\(-160f, 160f\) else 0f\n'
+             r'\1change\.consume\(\)')
+    assert re.search(pattern, drag), entry
+    assert 'if (dx > threshold) {' in gesture and 'else if (dx < -threshold) {' in gesture, entry
+    assert gesture.count('releaseSwipe()') == 1, entry
+    assert 'val threshold = 52.dp.toPx()' in gesture, entry
+print('PASS: both mini player drag callbacks have explicit, unambiguous control-flow blocks')
