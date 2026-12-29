@@ -50,14 +50,14 @@ internal fun NeteaseTasksScreen(controller: NeteaseTaskController, uid: String?,
         } finally { loading = false }
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
-        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp), flingBehavior = appScrollFlingBehavior()) {
         item { LargeTitle("网易云任务", collapse) }
         if (uid == null) item { InfoNote("请先返回账号设置，登录并启用网易云音乐账号。") }
         else {
             item {
                 AppGroupedList {
                     AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_1bb1e785ad5a), subtitle = "ID 尾号 ${uid.takeLast(4)}", showTopSeparator = false, showDisclosure = false)
-                    AppListRow("刷新任务进度", subtitle = if (loading) "正在读取平台任务…" else "查询四类任务的实际进度",
+                    AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_refresh_tasks), subtitle = if (loading) "正在读取平台任务…" else "查询四类任务的实际进度",
                         enabled = active && !loading && !controller.busy, onClick = { refresh++ })
                 }
             }
@@ -91,12 +91,12 @@ internal fun NeteaseTasksScreen(controller: NeteaseTaskController, uid: String?,
                                 try { controller.setAutomatic(uid, kind, value) }
                                 catch (_: Exception) { notices[kind] = "账号已变化，请返回重新进入" }
                             })
-                        AppListRow("任务进度", subtitle = page?.summary ?: if (loading) "读取中…" else "尚未读取",
+                        AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_task_progress), subtitle = page?.summary ?: if (loading) "读取中…" else "尚未读取",
                             showDisclosure = false)
                         page?.items?.forEach { task ->
                             AppListRow(task.title, subtitle = task.detail.takeIf { it.isNotBlank() }, detail = task.progress, showDisclosure = false)
                         }
-                        if (receipt.isNotBlank()) AppListRow("最近签到记录", subtitle = receipt, showDisclosure = false)
+                        if (receipt.isNotBlank()) AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_checkin_history), subtitle = receipt, showDisclosure = false)
                     }
                     errors[kind]?.let { InfoNote(it) }
                     notices[kind]?.let { InfoNote(it) }
@@ -149,7 +149,7 @@ internal fun NeteaseCloudScreen(vault: MusicAccountVault, uid: String?, state: L
         finally { loading = false }
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
-        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(8.dp), flingBehavior = appScrollFlingBehavior()) {
         item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_f9731c14985c), collapse) }
         if (uid == null) item { InfoNote("请登录并启用网易云音乐账号。") }
         else {
@@ -160,12 +160,12 @@ internal fun NeteaseCloudScreen(vault: MusicAccountVault, uid: String?, state: L
                     AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_8cc73b9061ea), enabled = active && !loading, onClick = { requestedOffset = 0; request++ })
                 }
             }
-            if (loading) item { LoadingNote("正在同步云盘歌曲…") }
+            if (loading) item { LoadingNote(androidx.compose.ui.res.stringResource(R.string.ui_loading_cloud_tracks)) }
             if (error.isNotBlank()) item {
                 InfoNote(error)
                 AppButton(onClick = { request++ }, enabled = active && !loading, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_retry)) }
             }
-            if (loadedRequest >= 0 && entries.isEmpty() && !loading) item { InfoNote("个人云盘暂无歌曲") }
+            if (loadedRequest >= 0 && entries.isEmpty() && !loading) item { InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_empty_cloud_tracks)) }
             items(entries, key = { it.id }) { entry ->
                 AppListRow(entry.title, subtitle = listOf(entry.artist, entry.album, entry.fileName).filter(String::isNotBlank).distinct().joinToString(" · ").ifBlank { "个人云盘文件" },
                     detail = if (entry.durationMs > 0) "%d:%02d".format(entry.durationMs / 60_000, entry.durationMs / 1000 % 60) else null,

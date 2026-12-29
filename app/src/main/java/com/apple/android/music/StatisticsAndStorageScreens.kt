@@ -91,7 +91,7 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
     }
     val stats = snapshot
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
-        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp), flingBehavior = appScrollFlingBehavior()) {
         item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.listening_stats), collapse) }
         if (statsNote.isNotBlank()) item { InfoNote(statsNote) }
         item {
@@ -252,7 +252,7 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
             item { AppPreferenceGroupTitle("本机最爱歌手榜 · TOP 10") }
             item {
                 AppGroupedList {
-                    if (stats.artists.isEmpty()) AppListRow("暂时没有记录", showTopSeparator = false)
+                    if (stats.artists.isEmpty()) AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_no_history), showTopSeparator = false)
                     stats.artists.forEachIndexed { idx, singer ->
                         AppListRow("${idx + 1}. ${singer.label}", detail = formatDuration(singer.millis),
                             showTopSeparator = idx != 0)
@@ -341,13 +341,13 @@ fun StorageManagerScreen(state: LazyListState, padding: PaddingValues, collapse:
         finally { listing = false }
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
-        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(15.dp)) {
+        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(15.dp), flingBehavior = appScrollFlingBehavior()) {
         item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_932af9034f8f), collapse) }
         item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_8dea8872e1f7)) }
         item {
             AppGroupedList {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-                    if (stats == null) Text("正在统计存储空间…", style = AppTypography.subheadline)
+                    if (stats == null) Text(androidx.compose.ui.res.stringResource(R.string.ui_loading_storage), style = AppTypography.subheadline)
                     else {
                         val total = stats!!.deviceTotal.coerceAtLeast(1L)
                         val appFrac = (stats!!.appUsed.toFloat() / total).coerceIn(0f, 1f)

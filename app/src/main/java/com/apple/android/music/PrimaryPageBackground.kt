@@ -142,7 +142,7 @@ internal fun PrimaryBackgroundPreference(user: UserData) {
                         .background(LocalGlassColors.current.container.copy(alpha = .85f)))
                 }
             }
-            AppSwitchPreference(title = { Text("自定义背景下控件透明") },
+            AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.ui_custom_bg_transparent)) },
                 checked = settings.transparentBackgroundControls,
                 onCheckedChange = { user.updateSettings(user.settings.copy(transparentBackgroundControls = it)) })
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -168,7 +168,7 @@ internal fun PrimaryBackgroundPreference(user: UserData) {
                 user.updateSettings(user.settings.copy(primaryBackgroundId = "", primaryBackgroundBlur = 30))
                 scope.launch { PrimaryBackgroundStore.remove(context, old) }
             }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_a8afbf3fdf71)) }
-            if (importing) InfoNote("正在导入图片…")
+            if (importing) InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_loading_image))
             if (message.isNotBlank()) InfoNote(message)
         }
     }

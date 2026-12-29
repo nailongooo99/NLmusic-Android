@@ -96,7 +96,7 @@ internal fun KugouCloudScreen(vault: MusicAccountVault, uid: String?, state: Laz
         finally { loading = false }
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
-        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(8.dp), flingBehavior = appScrollFlingBehavior()) {
         item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_28928e9be2d5), collapse) }
         if (uid == null) item { InfoNote("请登录、启用酷狗音乐账号，并打开云盘显示。") }
         else {
@@ -107,12 +107,12 @@ internal fun KugouCloudScreen(vault: MusicAccountVault, uid: String?, state: Laz
                     AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_8cc73b9061ea), enabled = active && !loading, onClick = { page = 1; retry++ })
                 }
             }
-            if (loading) item { LoadingNote("正在同步云盘文件…") }
+            if (loading) item { LoadingNote(androidx.compose.ui.res.stringResource(R.string.ui_loading_cloud_files)) }
             if (error.isNotBlank()) item {
                 InfoNote(error)
                 AppButton(onClick = { retry++ }, enabled = active && !loading) { Text(androidx.compose.ui.res.stringResource(R.string.ui_retry)) }
             }
-            if (loaded && entries.isEmpty() && !loading) item { InfoNote("个人云盘暂无文件") }
+            if (loaded && entries.isEmpty() && !loading) item { InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_empty_cloud_files)) }
             items(entries, key = { it.id }) { entry ->
                 AppListRow(entry.title, subtitle = listOf(entry.artist, entry.fileName).filter(String::isNotBlank).distinct().joinToString(" · "),
                     detail = if (entry.durationMs > 0) "%d:%02d".format(entry.durationMs / 60_000, entry.durationMs / 1000 % 60) else null,

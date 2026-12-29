@@ -22,7 +22,7 @@ internal fun ParallelNavigationPane(tab: String, secondary: String?, collection:
         "mine" -> listOf("stats" to "听歌统计", "downloads" to "下载设置", "backup" to "备份管理")
         else -> emptyList()
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior()),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("NLmusic", style = AppTypography.title2, color = LocalGlassColors.current.content,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))

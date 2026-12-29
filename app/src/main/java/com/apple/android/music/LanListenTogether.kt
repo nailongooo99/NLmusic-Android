@@ -368,7 +368,7 @@ internal fun LanListenDialog(session: LanListenSession, onClose: () -> Unit) {
         onDispose { session.stopDiscovery() }
     }
     AppAlertDialog(onDismissRequest = onClose, title = stringResource(R.string.lan_listen), fixedHeader = true) {
-        Column(Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+        Column(Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior()),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             InfoNote(stringResource(R.string.lan_note))
             if (!allowed()) AppButton(onClick = { permission.launch(LAN_PERMISSION) }) { Text(stringResource(R.string.lan_permission)) }

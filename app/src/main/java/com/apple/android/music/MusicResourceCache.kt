@@ -411,7 +411,8 @@ internal object MusicResourceCache {
             var total = 0L
             while (total < 12L * 1024 * 1024) {
                 currentCoroutineContext().ensureActive()
-                InteractionNetworkGate.awaitIdle()
+                // Exit promptly during interaction instead of parking with a live cache socket.
+                if (InteractionNetworkGate.isBusy()) break
                 // The transport can change from Wi-Fi to mobile data in mid-request.
                 // Never keep consuming a metered plan without the user's opt-in.
                 if (!NextTrackPolicy.canPreload(context, allowMetered)) break

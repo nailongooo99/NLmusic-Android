@@ -34,7 +34,7 @@ fun UpdateRequiredScreen(manager: UpdateManager, version: String) {
         }
     }
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior())
             .padding(horizontal = 28.dp, vertical = 46.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,

@@ -17,7 +17,7 @@ internal fun PlaylistSortChoiceRow(title: String, value: String, choices: List<S
         AppListRow(title, detail = value, onClick = { open = true }, showTopSeparator = false)
     }
     if (open) AppAlertDialog(onDismissRequest = { open = false }, title = title) {
-        Column(Modifier.fillMaxWidth().heightIn(max = 430.dp).verticalScroll(rememberScrollState())) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 430.dp).verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior())) {
             choices.forEach { label ->
                 AppListRow(label, showTopSeparator = false, showDisclosure = false,
                     titleColor = if (label == value) LocalGlassColors.current.accent else androidx.compose.ui.graphics.Color.Unspecified,

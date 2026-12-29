@@ -142,7 +142,7 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
     if (kind == "曲谱") {
         val data = root?.optJSONObject("data") ?: root ?: JSONObject()
         KugouSheetPanel(song.title, instrument, { instrument = it }, loading, localizedLabel(status),
-            songExtraRows(data.opt("list")).filter { it.kgField("opern_id").isNotBlank() },
+            sheetRows(data.opt("list")),
             onRetry = { retry++ }, onClose = onClose, onOpen = { item ->
                 sheetTitle = item.kgField("opern_type_name", "opern_name", "name").ifBlank { song.title }
                 sheetUrl = officialSheetUrl(item.kgField("opern_id"), item.kgField("jump_url"))
@@ -150,7 +150,7 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
         return
     }
     AppAlertDialog(onDismissRequest = onClose, title = "${localizedLabel(kind)}：${song.title}", fixedHeader = true) {
-        Column(Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+        Column(Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior()),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (kind in setOf("MV", "成绩单", "曲谱") && matched != null && song.platform != Platform.KUGOU)
                 InfoNote("酷狗音乐 · ${matched?.title} · ${matched?.artist}")
@@ -179,7 +179,7 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
                     val summary = data.kgField("title2", "title1", "title")
                     if (summary.isNotBlank()) InfoNote(summary)
                     val rows = songExtraRows(data.opt("info"))
-                    if (rows.isEmpty()) InfoNote("暂无成绩单数据")
+                    if (rows.isEmpty()) InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_no_scores))
                     rows.forEach { rank ->
                         val platform = rank.kgField("platform")
                         val name = rank.kgField("platform_name", "platformName").ifBlank { "未知平台" }
@@ -212,7 +212,7 @@ internal fun SongExtraDialog(song: MusicTrack, kind: String, user: UserData, onP
                 }
                 "MV" -> {
                     val rows = KugouMvMetadata.rows(root?.opt("data"))
-                    if (rows.isEmpty()) InfoNote("暂无可用 MV 资料")
+                    if (rows.isEmpty()) InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_no_mv))
                     rows.forEach { mv ->
                         val title = mv.kgField("mv_name","video_name","title").ifBlank { song.title }
                         AppGroupedList {

@@ -182,12 +182,11 @@ internal fun BrushScreen(
     var hostOrigin by remember { mutableStateOf(Offset.Zero) }
     val transitionAllowed = android.animation.ValueAnimator.areAnimatorsEnabled() && !MusicRuntime.startupCompatibilityFallback
     val waveProgress = animateFloatAsState(if (verticalMode) 1f else 0f,
-        animationSpec = tween(if (!transitionAllowed) 0 else if (verticalMode) 2400 else 900,
+        animationSpec = tween(if (!transitionAllowed) 0 else if (verticalMode) 360 else 240,
             easing = CubicBezierEasing(.22f, .8f, .36f, 1f)),
         label = "brush radial refraction")
     val listVisible by remember { derivedStateOf { waveProgress.value < .999f } }
     val playerVisible by remember { derivedStateOf { waveProgress.value > 0f } }
-    val waveComplete by remember { derivedStateOf { waveProgress.value >= .999f } }
     val tracks = remember(feed.items) { feed.items.distinctBy { it.libraryKey } }
     androidx.compose.runtime.key(sourceKey) {
         val restoredIndex = tracks.indexOfFirst { player.queueOriginTrack?.sameSong(it) == true }
@@ -278,7 +277,7 @@ internal fun BrushScreen(
             finally { loadingMoreFeed = false }
         }
         Box(Modifier.fillMaxSize().onGloballyPositioned { hostOrigin = it.boundsInRoot().topLeft }) {
-            if (listVisible) {
+            if (listVisible && !pager.isScrollInProgress) {
                 Column(Modifier.fillMaxSize().padding(padding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         AppButton(onClick = { modeDialog = true }, modifier = Modifier.weight(1f), sampleBackdrop = false) {
@@ -298,7 +297,7 @@ internal fun BrushScreen(
                         }
                     } else {
                         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = state,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            verticalArrangement = Arrangement.spacedBy(6.dp), flingBehavior = appScrollFlingBehavior()) {
                             items(tracks, key = { it.libraryKey }) { song ->
                                 SongRow(song, user, { selected ->
                                     user.brushFeedMemory.select(feedKey, selected)
@@ -368,7 +367,7 @@ internal fun BrushScreen(
                 if (tracks.isNotEmpty()) {
                     run {
                         VerticalPager(state = pager, modifier = Modifier.fillMaxWidth().weight(1f),
-                            beyondViewportPageCount = 1, userScrollEnabled = verticalMode && waveComplete,
+                            beyondViewportPageCount = 1, userScrollEnabled = verticalMode,
                             key = { index -> latestTracks.getOrNull(index)?.libraryKey ?: "unavailable:$index" }) { index ->
                             val track = latestTracks.getOrNull(index) ?: return@VerticalPager
                             val displayTrack = user.withLibraryCover(track)
@@ -467,7 +466,7 @@ internal fun BrushScreen(
             if (source == BrushSource.PLATFORM.key) {
                 AppWrappingChoices(items = platform.availableSorts().map { it to it.label }, selected = sort,
                     onSelected = { sort = it; user.saveBrushChoice("sort_${platform.key}", it.name); chooseCollection(null) }, modifier = Modifier.fillMaxWidth())
-                if (collectionsLoading) LoadingNote("正在读取平台歌单…")
+                if (collectionsLoading) LoadingNote(androidx.compose.ui.res.stringResource(R.string.ui_loading_platform_playlist))
                 else if (availableCollections.items.isEmpty()) InfoNote(availableCollections.note.ifBlank { "暂无歌单" })
             }
             val collections = if (source == BrushSource.SAVED.key)
@@ -475,7 +474,7 @@ internal fun BrushScreen(
                     .distinctBy { "${it.platform.key}:${it.kind}:${it.id}" }
                 else if (source == BrushSource.PLATFORM.key) availableCollections.items else emptyList()
             if (source == BrushSource.SAVED.key || source == BrushSource.PLATFORM.key) {
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 180.dp)) {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 180.dp), flingBehavior = appScrollFlingBehavior()) {
                     items(collections.distinctBy { "${it.platform.key}:${it.kind}:${it.id}" }, key = { "${it.platform.key}:${it.kind}:${it.id}" }) { item ->
                         AppListRow(item.name, detail = if (chosen == item) "已选择" else item.platform.title,
                             showTopSeparator = false, onClick = { chooseCollection(item); modeDialog = false })
@@ -582,7 +581,7 @@ private fun BrushHero(
                 }
             }
             val controls: @Composable () -> Unit = {
-                Column(Modifier.fillMaxSize().then(chrome).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                Column(Modifier.fillMaxSize().then(chrome).verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior()).padding(horizontal = 8.dp),
                     verticalArrangement = Arrangement.Center) {
                     header()
                     metadata()
@@ -595,7 +594,7 @@ private fun BrushHero(
                 hinge != null || (width > height && width >= 360.dp) || width >= 600.dp ->
                     FoldRow(startWidth = width * .45f, modifier = Modifier.fillMaxSize(), minPane = 96.dp,
                         start = controls, end = { rail(Modifier.fillMaxSize()) })
-                height < 340.dp -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+                height < 340.dp -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior()).padding(horizontal = 8.dp)) {
                     header()
                     Box(Modifier.fillMaxWidth().then(chrome)) { metadata() }
                     rail(Modifier.fillMaxWidth().height(160.dp))
@@ -732,7 +731,7 @@ internal fun ArtistScreen(
     NLBackHandler(enabled = encyclopedia && pageActive) { encyclopedia = false }
     if (encyclopedia) {
         LazyColumn(state = encyclopediaScroll, modifier = Modifier.fillMaxSize(), contentPadding = padding,
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            verticalArrangement = Arrangement.spacedBy(10.dp), flingBehavior = appScrollFlingBehavior()) {
             item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_2d0329d5d572), collapse) }
             item {
                 AppGroupedList {
@@ -749,7 +748,7 @@ internal fun ArtistScreen(
         return
     }
     LazyColumn(state = if (artistTab == "songs") state else albumScroll, modifier = Modifier.fillMaxSize(), contentPadding = padding,
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        verticalArrangement = Arrangement.spacedBy(10.dp), flingBehavior = appScrollFlingBehavior()) {
         item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_cfb624b8a25b), collapse) }
         item {
             AppGroupedList {
@@ -813,17 +812,17 @@ internal fun ArtistScreen(
                         leading = { Artwork(album.cover, album.platform, album.name, Modifier.size(44.dp)) }, onClick = { onAlbum(album) })
                 }
             }
-            if (loadingAlbums) item { LoadingNote("正在读取专辑…") }
+            if (loadingAlbums) item { LoadingNote(androidx.compose.ui.res.stringResource(R.string.ui_loading_album)) }
             if (albumMore && !loadingAlbums) item { AppButton(onClick = { albumPage++ }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_b731aa8c5ab4)) } }
-            if (albumsFailed) item { AppButton(onClick = { retry++ }) { Text("重试读取专辑") } }
+            if (albumsFailed) item { AppButton(onClick = { retry++ }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_retry_album)) } }
         }
         if (artistTab == "songs") {
         item { SectionHeader(androidx.compose.ui.res.stringResource(R.string.localized_e470074a673c)) }
         items(songs.distinctBy { it.libraryKey }, key = { it.libraryKey }) { song ->
             SongRow(song, user, { player.setQueue(songs); onSong(it) }, player = player)
         }
-        if (loading) item { LoadingNote("正在读取歌曲…") }
-        if (failed || profileFailed || albumsFailed) item { AppButton(onClick = { retry++ }, enabled = !loading && !saving) { Text("重试读取资料") } }
+        if (loading) item { LoadingNote(androidx.compose.ui.res.stringResource(R.string.ui_loading_tracks)) }
+        if (failed || profileFailed || albumsFailed) item { AppButton(onClick = { retry++ }, enabled = !loading && !saving) { Text(androidx.compose.ui.res.stringResource(R.string.ui_retry_details)) } }
         if (more && !loading && !failed) item { AppButton(onClick = { page++ }, enabled = !saving) { Text(androidx.compose.ui.res.stringResource(R.string.localized_27a18de4256b)) } }
         }
     }
@@ -848,7 +847,7 @@ internal fun AlbumScreen(ref: AlbumReference, user: UserData, state: LazyListSta
     val album = result?.album ?: ref
     val songs = result?.songs.orEmpty()
     LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding,
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        verticalArrangement = Arrangement.spacedBy(10.dp), flingBehavior = appScrollFlingBehavior()) {
         item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_9e070772b185), collapse) }
         item {
             AppGroupedList {
@@ -872,7 +871,7 @@ internal fun AlbumScreen(ref: AlbumReference, user: UserData, state: LazyListSta
                     } })
             }
         }
-        if (loading) item { LoadingNote("正在读取专辑详情…") }
+        if (loading) item { LoadingNote(androidx.compose.ui.res.stringResource(R.string.ui_loading_album_details)) }
         if (!loading && result == null) item { AppButton(onClick = { retry++ }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_retry)) } }
         item { SectionHeader("专辑曲目") }
         items(songs.distinctBy { it.libraryKey }, key = { it.libraryKey }) { song ->

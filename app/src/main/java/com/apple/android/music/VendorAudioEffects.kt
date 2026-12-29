@@ -467,7 +467,7 @@ internal fun VendorEffectsDialog(onClose:()->Unit){
         }
     }
     AppAlertDialog(onDismissRequest={if(!busy)onClose()},title="音频音效系统",message="自适应 PCM 音效与原版厂商音效"){
-        Column(Modifier.fillMaxWidth().heightIn(max=480.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
+        Column(Modifier.fillMaxWidth().heightIn(max=480.dp).verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior()),verticalArrangement=Arrangement.spacedBy(6.dp)){
             AdaptiveAudioControls()
             AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_4de29ecff19d),detail="酷狗 / 网易云")
             InfoNote(VendorAudioEffects.status)

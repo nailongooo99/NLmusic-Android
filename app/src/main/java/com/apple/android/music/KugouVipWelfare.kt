@@ -194,7 +194,7 @@ internal fun KugouVipWelfareDialog(controller: KugouVipController, owner: String
                 AppSwitchPreference(title = { Text("自动签到领取概念版 VIP") }, checked = controller.autoEnabled,
                     description = "开启后，在应用运行且账号启用时每天检查；平台要求验证时不会绕过",
                     onCheckedChange = { controller.setAuto(it); if (it) request(true) })
-                AppListRow("每日 VIP 福利签到", subtitle = data.status.ifBlank { "向酷狗查询本日签到状态" },
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_daily_vip), subtitle = data.status.ifBlank { "向酷狗查询本日签到状态" },
                     enabled = !data.busy, onClick = { request(true) })
                 AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_61374f47621c), enabled = !data.busy, onClick = { request(false) })
             }

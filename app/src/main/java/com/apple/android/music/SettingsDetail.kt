@@ -134,7 +134,7 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
         }
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
-        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp), flingBehavior = appScrollFlingBehavior()) {
         item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_3244c8e6eee2), collapse) }
         item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_cb6c4f771fa9)) }
         item {
@@ -144,7 +144,7 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
                 AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_6b122f95be7b), detail = "${user.importedPlaylists.size} 个")
                 AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_f244a2842f42), detail = "${user.searches.size} 条")
                 AppListRow(androidx.compose.ui.res.stringResource(R.string.listening_stats), detail = if (statisticsRowCount < 0) "读取中…" else "${statisticsRowCount} 条分时记录")
-                AppListRow("跨平台优选音源", detail = "${user.preferredSources.size} 条")
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_cross_platform_source), detail = "${user.preferredSources.size} 条")
             }
         }
         item {
@@ -181,11 +181,11 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
                         onClick = { if (!busy && !sync.busy) confirmKeep = true })
                 }
                 if (sync.pendingRecovery) {
-                    AppListRow("继续上次恢复", subtitle = "恢复日志尚未完成，自动同步已暂停",
+                    AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_resume_recovery), subtitle = "恢复日志尚未完成，自动同步已暂停",
                         onClick = { backupAction { candidate = sync.readPending(); resumePending = true } })
-                    AppListRow("恢复到操作前", subtitle = "使用内部检查点回退未完成的恢复",
+                    AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_revert_recovery), subtitle = "使用内部检查点回退未完成的恢复",
                         onClick = { backupAction { candidate = sync.readCheckpoint(); resumePending = true } })
-                    AppListRow("放弃未完成的恢复", subtitle = "只在无法继续或回退时使用",
+                    AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_cancel_recovery), subtitle = "只在无法继续或回退时使用",
                         onClick = { if (!busy && !sync.busy) confirmDiscardRecovery = true })
                 }
             }
@@ -245,7 +245,7 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
     if (showVersions) AppAlertDialog(onDismissRequest = { showVersions = false }, title = "历史备份版本",
         fixedHeader = true, headerContent = { AppDoneDialogHeader("历史备份版本") { showVersions = false } }) {
         if (sync.versions.isEmpty()) Text("目录中没有可识别的历史版本。")
-        else LazyColumn(Modifier.fillMaxWidth().heightIn(max = 350.dp)) {
+        else LazyColumn(Modifier.fillMaxWidth().heightIn(max = 350.dp), flingBehavior = appScrollFlingBehavior()) {
             items(sync.versions, key = { it.uri.toString() }) { version ->
                 AppListRow(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(version.timestamp)),
                     subtitle = "版本 ${BackupVersionPolicy.digest(version.name).take(12)} · 点击校验后恢复",
@@ -337,7 +337,7 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: BuildConfig.VERSION_NAME
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
-        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp), flingBehavior = appScrollFlingBehavior()) {
         item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_8745995bee00), collapse) }
         item {
             Column(Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally,
@@ -570,7 +570,7 @@ private fun PolicyDocumentScreen(title: String, documentUrl: String,
         finally { loading = false }
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
-        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp), flingBehavior = appScrollFlingBehavior()) {
         item { LargeTitle(title, collapse) }
         item {
             Text("来源：NLmusic官网", style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
@@ -623,7 +623,7 @@ fun LicenseScreen(state: LazyListState, padding: PaddingValues, collapse: () -> 
         finally { loading = false }
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
-        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp), flingBehavior = appScrollFlingBehavior()) {
         item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_ef9454bff0b4), collapse) }
         if (loading) item { Text("正在获取开源协议…", style = AppTypography.subheadline) }
         if (error.isNotBlank()) item {

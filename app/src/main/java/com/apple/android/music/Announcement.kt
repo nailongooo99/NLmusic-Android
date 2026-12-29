@@ -133,16 +133,16 @@ internal fun AnnouncementDialog(repo: AnnouncementRepository) {
             }
         ))
     ) {
-        Column(Modifier.fillMaxWidth().height(bodyHeight).verticalScroll(rememberScrollState()),
+        Column(Modifier.fillMaxWidth().height(bodyHeight).verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior()),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (repo.loading) Text("正在获取公告…", style = AppTypography.subheadline)
+            if (repo.loading) Text(androidx.compose.ui.res.stringResource(R.string.ui_loading_announcement), style = AppTypography.subheadline)
             if (repo.error.isNotBlank()) Text(repo.error,
                 color = LocalGlassColors.current.secondaryContent, style = AppTypography.footnote)
             if (repo.content.isNotBlank()) MarkdownContent(repo.content, ANNOUNCEMENT_URL, selectable = false)
             if (commitError.isNotBlank()) Text(commitError, style = AppTypography.footnote)
             if (repo.error.isNotBlank()) AppButton(onClick = {
                 scope.launch { repo.check(force = true) }
-            }, enabled = !repo.loading, modifier = Modifier.fillMaxWidth()) { Text("重新加载公告") }
+            }, enabled = !repo.loading, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_reload_announcement)) }
         }
     }
 }

@@ -54,7 +54,7 @@ internal fun MyDownloadsScreen(user: UserData, player: AudioPlayer, state: LazyL
         if (!busy) { batchMode = false; selected = emptySet() }
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
-        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(7.dp), flingBehavior = appScrollFlingBehavior()) {
         item { LargeTitle(if (listenSave) "边听边存" else "我的下载", collapse) }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -103,7 +103,7 @@ internal fun MyDownloadsScreen(user: UserData, player: AudioPlayer, state: LazyL
                 }
         }
         if (message.isNotBlank()) item { InfoNote(message) }
-        if (current == null) item { LoadingNote("正在读取已下载音乐…") }
+        if (current == null) item { LoadingNote(androidx.compose.ui.res.stringResource(R.string.ui_loading_downloads)) }
         else if (current.isEmpty()) item { InfoNote(if (listenSave) "暂无自动保存的歌曲" else "暂无可读取的已下载音乐，请检查下载目录权限。") }
         else {
             item { SectionHeader("已下载歌曲", "${current.size} 首") }

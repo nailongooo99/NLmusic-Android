@@ -19,7 +19,7 @@ checks={
  'selection retained by exact committed copy': 'DownloadBatchPolicy.CopyKey(song.libraryKey, song.playableUri)' in dl and 'DownloadBatchPolicy.retain(selected, available)' in dl,
  'batch confirmation uses only selected visible snapshot': 'deleting = current.orEmpty().filter { copyKey(it) in selectedVisible }' in dl and 'val targets = deleting' in dl,
  'exact URI and identity guard': 'key.substringBeforeLast' in idx and 'uri.scheme != "content" || keys.isEmpty()' in idx and 'DocumentsContract.deleteDocument' in idx,
- 'single invalidation per batch + concurrent replacement preserved': 'if (removed.isNotEmpty()) changed()' in idx and 'keys.filter { matches(current[it]) }' in idx,
+ 'single invalidation per batch + concurrent replacement preserved': 'if (removed.isNotEmpty()) changed(removed.map { it.libraryKey })' in idx and 'keys.filter { matches(current[it]) }' in idx,
  'skip active file on main looper, continue after failure': 'DownloadBatchPolicy.inUse(song.playableUri, player.track?.playableUri)' in dl and 'withContext(Dispatchers.Main.immediate)' in idx and 'catch (_: Exception) { failed++ }' in idx,
  'batch selection exits before navigating': 'enabled = pageActive && !listenSave && batchMode' in dl,
  'no Current account, authenticated connector or reporting in runtime': all(not (app/n).exists() for n in ('CurrentMusicSettings.kt','CurrentMusicAccess.kt','CurrentListeningPublisher.kt','CurrentProtocol.kt')) and all(not any(token in f.read_text() for token in ('CurrentMusicAccess','CurrentMusicSettings','CurrentListeningPublisher')) for f in app.rglob('*.kt')),

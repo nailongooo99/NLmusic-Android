@@ -17,7 +17,7 @@ internal data class SongRowState(val current: Boolean, val playing: Boolean, val
 @Composable
 internal fun rememberSongRowState(song: MusicTrack, player: AudioPlayer): SongRowState {
     val context = LocalContext.current.applicationContext
-    val revision = DownloadedAudioIndex.revision
+    val revision by remember(song.libraryKey) { derivedStateOf { DownloadedAudioIndex.revisionFor(song.libraryKey) } }
     val downloaded by produceState(false, song.libraryKey, song.playableUri, revision) {
         value = withContext(Dispatchers.IO) {
             val readable = if (song.playableUri.startsWith("content://")) runCatching {
@@ -39,16 +39,17 @@ internal fun rememberSongRowState(song: MusicTrack, player: AudioPlayer): SongRo
     return SongRowState(playback.first, playback.second, playback.third, downloaded, task.first, task.second)
 }
 
+@Composable
 internal fun songStatusText(state: SongRowState): String? {
     val playback = when {
-        state.buffering -> "正在缓冲…"
-        state.playing -> "正在播放"
-        state.current -> "已暂停"
+        state.buffering -> androidx.compose.ui.res.stringResource(R.string.ui_buffering_status)
+        state.playing -> androidx.compose.ui.res.stringResource(R.string.ui_playing_status)
+        state.current -> androidx.compose.ui.res.stringResource(R.string.ui_paused_status)
         else -> null
     }
     val download = when {
-        state.downloading -> state.progress?.let { "下载中 $it%" } ?: "下载中"
-        state.downloaded -> "本地可播放"
+        state.downloading -> state.progress?.let { androidx.compose.ui.res.stringResource(R.string.ui_download_progress, it) } ?: androidx.compose.ui.res.stringResource(R.string.ui_downloading_status)
+        state.downloaded -> androidx.compose.ui.res.stringResource(R.string.ui_local_playable)
         else -> null
     }
     return listOfNotNull(playback, download).joinToString(" · ").takeIf { it.isNotEmpty() }
@@ -60,7 +61,7 @@ internal fun SongRowStatus(state: SongRowState, sortDetail: String? = null) {
     val status = listOfNotNull(songStatusText(state), sortDetail).joinToString(" · ")
     if (status.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (state.current) AppIcon(when { state.buffering -> "hourglass"; state.playing -> "waveform"; else -> "pause.fill" },
-            if (state.buffering) "正在缓冲" else if (state.playing) "正在播放" else "已暂停", tint = colors.accent, size = 14.dp)
+            if (state.buffering) androidx.compose.ui.res.stringResource(R.string.ui_buffering_status) else if (state.playing) androidx.compose.ui.res.stringResource(R.string.ui_playing_status) else androidx.compose.ui.res.stringResource(R.string.ui_paused_status), tint = colors.accent, size = 14.dp)
         Text(status, style = AppTypography.caption1, color = if (state.current) colors.accent else colors.secondaryContent,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
     }

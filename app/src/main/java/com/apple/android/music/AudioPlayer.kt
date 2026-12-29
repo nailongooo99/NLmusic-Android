@@ -1015,7 +1015,6 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         }
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
             if (length <= 0) return 0
-            if (gate.active) InteractionNetworkGate.awaitIdleOnWorker()
             return upstream.read(buffer, offset, if (gate.active) minOf(length, 8192) else length)
         }
         override fun getUri(): Uri? = upstream.uri

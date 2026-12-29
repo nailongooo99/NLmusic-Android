@@ -44,11 +44,11 @@ internal fun OfflineHomeScreen(user: UserData, player: AudioPlayer, padding: Pad
                 runCatching { MusicResourceCache.allCompleteTracks(context) }.getOrDefault(emptyList())).distinctBy { it.libraryKey }
         }
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding=padding, verticalArrangement=Arrangement.spacedBy(8.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding=padding, verticalArrangement=Arrangement.spacedBy(8.dp), flingBehavior = appScrollFlingBehavior()) {
         item { LargeTitle("智能离线", {0f}) }
         item { InfoNote("当前无可用网络，显示本地下载、边听边存和完整缓存。网络恢复后自动返回首页。") }
         item { AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_1e0a5a676e58), onClick={generation++}) }
-        if(songs == null) item { InfoNote("正在读取离线音乐…") }
+        if(songs == null) item { InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_loading_offline)) }
         else if(songs.orEmpty().isEmpty()) item { InfoNote("没有可用离线音频，请联网后下载或导入本地歌曲。") }
         items(songs.orEmpty().distinctBy { it.libraryKey },key={it.libraryKey}) { song ->
             SongRow(song,user,{ player.setQueue(songs.orEmpty()); onSong(it) },allowDownload=false)

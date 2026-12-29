@@ -144,10 +144,16 @@ dependencies {
     implementation(project(":coui-kit"))
     // Legacy components retained for navigation/search/dialogs and specialized controls
     // until their different APIs and backdrop lifecycles can be migrated safely.
-    implementation("io.github.suqi8.coui.kmp:coui-ui-android:2.1.0")
-    implementation("io.github.suqi8.coui.kmp:coui-preference-android:2.1.0")
-    implementation("io.github.suqi8.coui.kmp:coui-icons-android:2.1.0")
-    implementation("io.github.suqi8.coui.kmp:coui-blur-android:2.1.0")
+    implementation(libs.coui.ui)
+    implementation(libs.coui.preference)
+    implementation(libs.coui.icons)
+    implementation(libs.coui.blur)
+    // Every legacy binary remains on one tested baseline; the 2.3 source port
+    // is isolated in com.apple.android.music.coui23, not a second binary release.
+    constraints {
+        implementation(libs.coui.core)
+        implementation(libs.coui.squircle)
+    }
     // Android-native tag writer, aligned with CurrentMusicX (LGPL-3.0 option).
     implementation("net.jthink:jaudiotagger:3.0.1")
     // COUI 17 expects the 5.x DynamicScheme ABI. Keep the Compose extensions

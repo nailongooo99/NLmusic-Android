@@ -63,7 +63,6 @@ internal object MusicCatalogAdapters {
     internal fun requestBytes(url: String, method: String = "GET", body: String? = null,
                               headers: Map<String, String> = emptyMap(), foregroundPlayback: Boolean = false,
                               directNetwork: Boolean = false): ByteArray {
-        if (!foregroundPlayback) InteractionNetworkGate.awaitIdleOnWorker()
         var target = url
         var verb = method
         var payload = body
@@ -89,8 +88,7 @@ internal object MusicCatalogAdapters {
                     c.outputStream.use { destination ->
                         var offset = 0
                         while (offset < bytes.size) {
-                            if (!foregroundPlayback) InteractionNetworkGate.awaitIdleOnWorker()
-                            val length = minOf(8192, bytes.size - offset)
+                                                val length = minOf(8192, bytes.size - offset)
                             destination.write(bytes, offset, length)
                             offset += length
                         }
@@ -103,13 +101,13 @@ internal object MusicCatalogAdapters {
                     val from = URL(target)
                     val to = URL(from, c.getHeaderField("Location") ?: throw IOException("跳转失败"))
                     if (from.host != to.host || from.port != to.port)
-                        requestHeaders = requestHeaders.filterKeys { !it.equals("Cookie", true) && !it.equals("Authorization", true) }
+                        requestHeaders = requestHeaders.filterKeys { !it.equals("Cookie", true) && !it.equals("Authorization", true) && !it.equals("X-QQ-Session", true) }
                     if (code in setOf(301, 302, 303) && verb == "POST") { verb = "GET"; payload = null }
                     target = to.toString()
                     return@repeat
                 }
                 if (code !in 200..299) throw IOException(if (code == 429) "HTTP 429，平台限流，请稍后重试" else "HTTP $code")
-                val bytes = c.inputStream.use { InteractionNetworkGate.readLimited(it, MAX_RESPONSE, !foregroundPlayback) }
+                val bytes = c.inputStream.use { InteractionNetworkGate.readLimited(it, MAX_RESPONSE, false) }
                 if (bytes.size > MAX_RESPONSE) throw IOException("响应体超过大小限制")
                 return bytes
             } finally { c.disconnect() }

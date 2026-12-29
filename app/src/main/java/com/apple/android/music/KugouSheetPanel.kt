@@ -83,8 +83,8 @@ internal fun KugouSheetPanel(title: String, instrument: Int, onInstrument: (Int)
                             }
                         } else LazyColumn(Modifier.weight(1f).fillMaxWidth(),
                             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(rows) { item ->
+                            verticalArrangement = Arrangement.spacedBy(8.dp), flingBehavior = appScrollFlingBehavior()) {
+                            items(rows, key = { it.kgField("opern_id") }, contentType = { "sheet" }) { item ->
                                 val meta = listOfNotNull(
                                     item.kgField("opern_draw_type_name").takeIf { it.isNotBlank() },
                                     item.kgField("original_tune").takeIf { it.isNotBlank() }?.let { stringResource(R.string.sheet_original_tune, it) },
@@ -122,4 +122,22 @@ internal fun KugouSheetPanel(title: String, instrument: Int, onInstrument: (Int)
             }
         }
     }
+}
+
+/** Some versions wrap the instrument list in a song object; never treat its wrapper as a score. */
+internal fun sheetRows(raw: Any?): List<JSONObject> {
+    val result = LinkedHashMap<String, JSONObject>()
+    fun visit(value: Any?, depth: Int) {
+        if (depth > 6 || result.size >= 200) return
+        when (value) {
+            is org.json.JSONArray -> for (i in 0 until value.length().coerceAtMost(200)) visit(value.opt(i), depth + 1)
+            is JSONObject -> {
+                val id = value.kgField("opern_id")
+                if (id.isNotBlank()) result.putIfAbsent(id, value)
+                else listOf("list", "opern_list", "items", "data").forEach { visit(value.opt(it), depth + 1) }
+            }
+        }
+    }
+    visit(raw, 0)
+    return result.values.toList()
 }

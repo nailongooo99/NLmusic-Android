@@ -433,8 +433,15 @@ internal class MusicAccountVault(private val context: Context) {
                 QishuiSignerConfig(QishuiSignerConfig.PUBLIC_ENDPOINT, bundled, profile.id, device)
             }.onFailure { RuntimeLog.error("account.qishui", "optional signer configuration failed", it) }.getOrNull()
         }
-        installRecord(provider, Record(cookie, true, profile.nickname.ifBlank { "已验证账号" }, profile), nextSigner)
+        val known = records[provider]?.profile
+        val merged = qishuiProfileWithKnownQuality(profile, known)
+        installRecord(provider, Record(cookie, true, merged.nickname.ifBlank { "已验证账号" }, merged), nextSigner)
     }
+
+    private fun qishuiProfileWithKnownQuality(profile: NeteaseAccountProfile, known: NeteaseAccountProfile?) =
+        profile.copy(maxQuality = QishuiBenefitQuality.retain(profile.maxQuality,
+            known?.maxQuality.orEmpty(), known?.id == profile.id,
+            profile.qualityMembershipKey.isNotEmpty() && profile.qualityMembershipKey == known?.qualityMembershipKey))
 
     suspend fun syncQishuiLibrary() {
         val provider = MusicAccountProvider.QISHUI
@@ -460,7 +467,7 @@ internal class MusicAccountVault(private val context: Context) {
             qishuiLibrary = NeteaseAccountLibrary(status = "账号身份变化，请重新扫码")
             return
         }
-        if (profile != previous.profile) saveQishuiAccount(previous.cookie, profile)
+        if (qishuiProfileWithKnownQuality(profile, previous.profile) != previous.profile) saveQishuiAccount(previous.cookie, profile)
         RuntimeLog.event("account.sync", "platform=qs playlists=${lists?.size ?: -1} history=${history?.size ?: -1}")
         qishuiLibrary = NeteaseAccountLibrary(lists ?: qishuiLibrary.playlists,
             if (qishuiReportingEnabled()) history ?: qishuiLibrary.history else emptyList(),
@@ -805,17 +812,17 @@ internal fun AccountSettingsScreen(
     Box(Modifier.fillMaxSize()) {
     androidx.compose.runtime.CompositionLocalProvider(LocalCompactSettingsRows provides true) {
     LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding,
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        verticalArrangement = Arrangement.spacedBy(10.dp), flingBehavior = appScrollFlingBehavior()) {
         item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_5ce662ac8d87), collapse) }
         if (vault.combinedLibrary.status.isNotBlank()) item(key = "account-sync-status") { AccountSyncNote(vault.combinedLibrary.status) }
         item(key="check-all-accounts") {
             AppGroupedList {
-                AppListRow("检查全部账号有效性", subtitle=if(checking) "正在验证…" else "向各平台核验当前登录态",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_check_all_accounts), subtitle=if(checking) "正在验证…" else "向各平台核验当前登录态",
                     enabled=!checking, onClick={
                         checking=true
                         accountScope.launch { try { notice=vault.checkAllAccounts() } finally { checking=false } }
                     })
-                AppListRow("重试歌单同步", enabled=!checking, onClick={
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_retry_playlist_sync), enabled=!checking, onClick={
                     checking=true
                     accountScope.launch {
                         try { vault.retryAllSync(); notice=vault.combinedLibrary.status.ifBlank { "暂无已启用账号" } }
@@ -826,7 +833,7 @@ internal fun AccountSettingsScreen(
         }
         item(key = "account-avatar-choice") {
             AppGroupedList {
-                AppListRow("设置入口头像", subtitle = "指定已登录账号，退出后自动回退", showTopSeparator = false,
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_set_entry_avatar), subtitle = "指定已登录账号，退出后自动回退", showTopSeparator = false,
                     detail = vault.entryAvatar()?.first?.title ?: "默认图标",
                     onClick = { avatarPicker = true }, trailing = { AppIcon("chevron.right", null, size = 14.dp) })
             }
@@ -841,8 +848,11 @@ internal fun AccountSettingsScreen(
             }
             val liveKugou = kugouVip.state.takeIf { account.provider == MusicAccountProvider.KUGOU &&
                 account.enabled && it.owner == profile?.id && it.refreshed > 0 }
+            val qualityHint = if (account.provider == MusicAccountProvider.QISHUI && !profile?.maxQuality.isNullOrBlank())
+                " · " + androidx.compose.ui.res.stringResource(R.string.qishui_known_max_quality,
+                    localizedLabel(AudioQualityPolicy.label(profile!!.maxQuality))) else ""
             val accountInfo = profile?.let {
-                "${it.nickname} · " + (liveKugou?.let { live -> live.membership + if (live.expiry != "未返回" && live.expiry.isNotBlank()) " · 到期 ${live.expiry}" else "" } ?: membershipDisplay(it, account.provider.title))
+                "${it.nickname} · " + (liveKugou?.let { live -> live.membership + if (live.expiry != "未返回" && live.expiry.isNotBlank()) " · 到期 ${live.expiry}" else "" } ?: membershipDisplay(it, account.provider.title)) + qualityHint
             } ?: if (account.hasSession) "已保存登录态，待验证" else "尚未登录"
             AppGroupedList {
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -895,9 +905,9 @@ internal fun AccountSettingsScreen(
                             else { PlatformPlaybackReporter.setEnabled(reportContext, account.provider, false); vault.clearHistorySnapshot(account.provider); reportRevision++ }
                         })
                 }
-                if (profile != null) AppListRow("上次成功同步", subtitle=vault.lastSync(account.provider), showDisclosure=false)
+                if (profile != null) AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_last_sync), subtitle=vault.lastSync(account.provider), showDisclosure=false)
                 if (profile != null && account.provider in setOf(MusicAccountProvider.NETEASE, MusicAccountProvider.KUGOU)) {
-                    AppSwitchPreference(title = { Text("在我的页面显示云盘") },
+                    AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.ui_cloud_visible)) },
                         description = "仅展示此账号的个人云盘文件",
                         checked = vault.cloudVisible(account.provider), isEnabled = account.enabled,
                         onCheckedChange = { vault.setCloudVisible(account.provider, it) })
@@ -926,7 +936,7 @@ internal fun AccountSettingsScreen(
                 }
                 if (account.provider == MusicAccountProvider.KUGOU && profile != null && account.enabled) {
                     val vip = kugouVip.state.takeIf { it.owner == profile.id }
-                    AppListRow("每日 VIP 福利签到",
+                    AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_daily_vip),
                         subtitle = vip?.let { "${it.membership.ifBlank { "待核验" }} · ${it.status}" } ?: "查询会员、签到及领取记录",
                         onClick = { kugouVipOwner = profile.id })
                 }
@@ -948,13 +958,13 @@ internal fun AccountSettingsScreen(
                             signerError = ""
                             showSignerInfo = true
                         })
-                    AppSwitchPreference(searchTitle = "同步汽水播放记录", title = { Text("同步汽水播放记录", softWrap = true) },
+                    AppSwitchPreference(searchTitle = "同步汽水播放记录", title = { Text(androidx.compose.ui.res.stringResource(R.string.ui_qishui_history), softWrap = true) },
                         checked = qishuiReportEnabled, isEnabled = account.hasSession && account.enabled,
                         onCheckedChange = { enabled ->
                             if (enabled) confirmReporting = true
                             else { vault.setQishuiReportingEnabled(false); vault.clearHistorySnapshot(MusicAccountProvider.QISHUI); qishuiReportEnabled = false }
                         })
-                    AppListRow("重置登录设备", subtitle = "仅清除本机汽水登录态与设备标识，下次扫码重新生成",
+                    AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_reset_device), subtitle = "仅清除本机汽水登录态与设备标识，下次扫码重新生成",
                         onClick = { confirmDeviceReset = true })
                 }
                 if (account.hasSession) {
@@ -974,7 +984,7 @@ internal fun AccountSettingsScreen(
                     description = "每 60 秒读取已登录账号的观看历史",
                     checked = vault.biliHistoryEnabled(), isEnabled = BilibiliProvider.loggedIn,
                     onCheckedChange = { vault.setBiliHistoryEnabled(it) })
-                AppListRow("管理哔哩哔哩账号", subtitle = "扫码、手机号密码登录、多账号管理",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_manage_bili), subtitle = "扫码、手机号密码登录、多账号管理",
                     onClick = { biliDialog = true })
             }
         }
@@ -1090,7 +1100,7 @@ internal fun AccountSettingsScreen(
                     else "汽水账号已退出，但设备标识清除失败，请重试"
                 } catch (_: Exception) { "重置失败，请重试" }
                 confirmDeviceReset = false
-            }) { Text("确认重置") }
+            }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_confirm_reset)) }
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = { confirmDeviceReset = false }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
         }
     }

@@ -44,7 +44,7 @@ internal fun CrashReportScreen(report: CrashReportStore.Pending, background: Col
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("NLmusic · 闪退报告", fontSize = 24.sp, color = foreground)
         Text("检测到上次异常退出。报告仅保存在本机；可导出供分析，不会自动上传。", color = secondary)
-        Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+        Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior())) {
             SelectionContainer { Text(report.text, color = foreground, fontFamily = FontFamily.Monospace, fontSize = 12.sp) }
         }
         if (status.isNotBlank()) Text(status, color = foreground)

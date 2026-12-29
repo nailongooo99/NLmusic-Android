@@ -162,7 +162,8 @@ internal object CurrentMusicServices {
                 val raw = getJson(endpoint(server, path), maxBytes = 2 * 1024 * 1024)
                 return@withContext raw.optJSONObject("data")?.takeIf { raw.optJSONArray("lines") == null
                     && raw.optJSONObject("lrc") == null && raw.optJSONObject("yrc") == null } ?: raw
-            } catch (error: Exception) { failure = error }
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (error: Exception) { failure = error }
         }
         throw failure ?: IOException("CurrentMusic 服务暂不可用")
     }
@@ -171,7 +172,7 @@ internal object CurrentMusicServices {
 
     private fun getJson(url: String, maxBytes: Int, method: String = "GET", body: String? = null,
                         headers: Map<String, String> = emptyMap()): JSONObject {
-        val bytes = MusicCatalogAdapters.requestBytes(url, method, body, headers, directNetwork = true)
+        val bytes = MusicCatalogAdapters.requestBytes(url, method, body, headers, foregroundPlayback = method == "POST", directNetwork = true)
         if (bytes.size > maxBytes) throw IOException("CurrentMusic 响应超出大小限制")
         return JSONObject(bytes.toString(Charsets.UTF_8))
     }

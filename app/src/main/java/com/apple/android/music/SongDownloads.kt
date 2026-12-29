@@ -258,7 +258,6 @@ internal object SongDownloads {
             Platform.QISHUI -> "https://music.douyin.com/"
             Platform.BILIBILI -> "https://www.bilibili.com/"
         }
-        InteractionNetworkGate.awaitIdleOnWorker()
         val request = okhttp3.Request.Builder().url(url).method(method, null)
             .apply { if (platform == Platform.BILIBILI && method == "GET") header("Range", "bytes=0-") }
             .header("User-Agent", if (platform == Platform.BILIBILI) BilibiliProvider.UA else "Mozilla/5.0 (Linux; Android 10; Pixel 3) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/79.0.3945.79 Mobile Safari/537.36")
@@ -381,7 +380,6 @@ internal object SongDownloads {
                             var checkedBytes = 0L
                             while (true) {
                                 currentCoroutineContext().ensureActive()
-                                InteractionNetworkGate.awaitIdleOnWorker()
                                 val n = readAudio(input, buffer, 0, buffer.size)
                                 if (n < 0) break
                                 if (n == 0) continue

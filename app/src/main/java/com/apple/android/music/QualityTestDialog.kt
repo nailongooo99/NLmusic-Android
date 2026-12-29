@@ -152,7 +152,7 @@ internal fun QualityTestDialog(onDismiss: () -> Unit) {
                 job?.start()
             }) { Text(if (busy) "停止检测" else "开始检测") }
             Text(summary, style = AppTypography.footnote)
-            LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(6.dp), flingBehavior = appScrollFlingBehavior()) {
                 items(rows, key = { it.key }) { row ->
                     AppGroupedList {
                         AppListRow(row.name, subtitle = row.state, showTopSeparator = false)

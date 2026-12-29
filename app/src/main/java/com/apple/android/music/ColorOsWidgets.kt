@@ -389,7 +389,7 @@ internal fun AppAlertDialog(
             Row(Modifier.fillMaxWidth().heightIn(max = panelHeight)
                 .padding(horizontal = innerMargin, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (header != null) header.invoke()
                     else Text(title, style = COUITheme.textStyles.headlineS, color = COUITheme.colorScheme.labelPrimary)
@@ -397,20 +397,20 @@ internal fun AppAlertDialog(
                     content()
                 }
                 Column(Modifier.width((panelWidth * .32f).coerceIn(120.dp, 180.dp))
-                    .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    .verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (spec in tapButtons)
                         AppAlertButton(spec.label, spec.onClick, Modifier.fillMaxWidth(), spec.role, spec.enabled)
                 }
             }
         } else {
             Column(Modifier.fillMaxWidth()
-                .then(if (fixedHeader) Modifier else Modifier.verticalScroll(rememberScrollState()))
+                .then(if (fixedHeader) Modifier else Modifier.verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior()))
                 .padding(horizontal = innerMargin, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 header?.invoke()
                 if (fixedHeader) {
-                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior()),
                         verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
                 } else content()
             }
@@ -617,11 +617,11 @@ internal fun AppListRow(
     val content: @Composable ColumnScope.() -> Unit = {
         Column(Modifier.fillMaxWidth()) {
             ProvideTextStyle(COUITheme.textStyles.headlineXS) {
-                Text(title, modifier = Modifier.fillMaxWidth().appTextMarquee(), color = titleColor.takeIf { it != Color.Unspecified }
+                Text(title, modifier = Modifier.fillMaxWidth(), color = titleColor.takeIf { it != Color.Unspecified }
                     ?: COUITheme.colorScheme.labelPrimary, textAlign = titleAlignment, maxLines = 1, softWrap = false,
                     overflow = TextOverflow.Clip)
             }
-            subtitle?.let { Text(it, modifier = Modifier.fillMaxWidth().appTextMarquee(), style = COUITheme.textStyles.bodyS,
+            subtitle?.let { Text(it, modifier = Modifier.fillMaxWidth(), style = COUITheme.textStyles.bodyS,
                 color = COUITheme.colorScheme.labelSecondary, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip) }
         }
     }

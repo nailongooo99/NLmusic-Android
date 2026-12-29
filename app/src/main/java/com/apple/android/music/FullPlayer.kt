@@ -601,7 +601,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                     }
                 }
                 val controlsPanel: @Composable () -> Unit = {
-                    Column(Modifier.fillMaxSize().then(chrome).verticalScroll(rememberScrollState()).padding(horizontal = 10.dp),
+                    Column(Modifier.fillMaxSize().then(chrome).verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior()).padding(horizontal = 10.dp),
                         verticalArrangement = Arrangement.Center) {
                         header()
                         controls()
@@ -621,7 +621,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                             FoldRow(startWidth = width * .45f, modifier = Modifier.fillMaxSize(), minPane = 96.dp,
                                 start = controlsPanel, end = { lyricPanel(Modifier.fillMaxSize().padding(horizontal = 8.dp)) })
                         height < 420.dp && !pureLyrics ->
-                            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+                            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior()).padding(horizontal = 8.dp)) {
                                 header()
                                 lyricPanel(Modifier.fillMaxWidth().height(180.dp))
                                 controls()
@@ -1024,6 +1024,7 @@ private fun FullLyrics(lines: List<LyricLine>, position: State<Int>, translated:
     val dragged by list.interactionSource.collectIsDraggedAsState()
     var browsing by remember(lyricItems) { mutableStateOf(false) }
     var touchScroll by remember(lyricItems) { mutableStateOf(false) }
+    var railTouched by remember(lyricItems) { mutableStateOf(false) }
     LaunchedEffect(list, lyricItems) {
         list.interactionSource.interactions.collect {
             if (it is DragInteraction.Start) {
@@ -1057,8 +1058,8 @@ private fun FullLyrics(lines: List<LyricLine>, position: State<Int>, translated:
             first
         }
     }
-    LaunchedEffect(readingTarget, browsing, dragged, lyricItems) {
-        if (!browsing && !dragged) {
+    LaunchedEffect(readingTarget, browsing, dragged, railTouched, lyricItems) {
+        if (!browsing && !dragged && !railTouched) {
             if (kotlin.math.abs(readingTarget - list.firstVisibleItemIndex) > 6) list.scrollToItem(readingTarget)
             else list.animateScrollToItem(readingTarget)
         }
@@ -1084,8 +1085,19 @@ private fun FullLyrics(lines: List<LyricLine>, position: State<Int>, translated:
         val rowInset = with(LocalDensity.current) {
             (fontSize * AppleLyricsPreset.lineSpacing / 2f).sp.toDp()
         }
-        LazyColumn(state = list, modifier = Modifier.fillMaxSize(),
-            userScrollEnabled = browseEnabled, contentPadding = PaddingValues(vertical = centerInset)) {
+        LazyColumn(state = list, modifier = Modifier.fillMaxSize().pointerInput(lyricItems, browseEnabled) {
+            if (!browseEnabled) return@pointerInput
+            try {
+                awaitPointerEventScope {
+                    while (true) {
+                        railTouched = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }
+                    }
+                }
+            } finally {
+                railTouched = false
+            }
+        },
+            userScrollEnabled = browseEnabled, contentPadding = PaddingValues(vertical = centerInset), flingBehavior = appScrollFlingBehavior()) {
             items(lyricItems.size, key = { i -> "${lyricItems[i].startMs}:$i" }) { i ->
                 val line = lyricItems[i]
                 val activeLine = lyricItems.getOrNull(active)
@@ -1270,7 +1282,7 @@ private fun QueuePane(player: AudioPlayer, backdrop: Backdrop) {
             Text("${queue.size} 首", style = AppTypography.caption1, color = playerTextColor(.65f))
         }
         if (queue.isEmpty()) Text(androidx.compose.ui.res.stringResource(R.string.localized_c27806e1c202), style = AppTypography.subheadline, color = playerTextColor(.65f))
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp), flingBehavior = appScrollFlingBehavior()) {
             items(queue.distinctBy { it.libraryKey }, key = { it.libraryKey }) { song ->
                 val rowState = rememberSongRowState(song, player)
                 Row(Modifier.fillMaxWidth().background(if (rowState.current) LocalGlassColors.current.accent.copy(alpha = .18f) else Color.Transparent, RoundedCornerShape(12.dp)).clickable { player.requestTrack(song) }.padding(vertical = 3.dp),

@@ -1,5 +1,6 @@
 package com.apple.android.music
 
+import com.apple.android.music.appScrollFlingBehavior
 import android.graphics.Bitmap
 import android.widget.Toast
 import androidx.compose.animation.core.Animatable
@@ -125,7 +126,7 @@ internal fun ImmersiveCoverLayout(
                 val small = maxHeight < 540.dp || density.fontScale > 1.25f
                 val panelInset = if (maxWidth < 300.dp) 4.dp else if (maxWidth < 360.dp) 12.dp else 24.dp
                 Column(Modifier.align(Alignment.Center).widthIn(max = 600.dp).fillMaxWidth()
-                    .verticalScroll(rememberScrollState()).padding(horizontal = panelInset, vertical = 4.dp),
+                    .verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior()).padding(horizontal = panelInset, vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     content(small)
                 }
@@ -141,7 +142,7 @@ internal fun ImmersiveCoverLayout(
                 modifier = Modifier.fillMaxSize(), top = splitArtwork, bottom = controlPanel)
             layout == ImmersiveInteractionPolicy.Layout.SIDE_BY_SIDE -> FoldRow(startWidth = width * .46f, modifier = Modifier.fillMaxSize(),
                 minPane = 96.dp, start = splitArtwork, end = controlPanel)
-            layout == ImmersiveInteractionPolicy.Layout.SCROLLING_ART -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            layout == ImmersiveInteractionPolicy.Layout.SCROLLING_ART -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior())) {
                 val h = minOf(width * 1.1f, height * .42f).coerceAtLeast(128.dp)
                 artPanel(h, h, false)
                 Column(Modifier.fillMaxWidth().then(if (embedded) Modifier else Modifier.navigationBarsPadding()

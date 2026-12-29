@@ -23,7 +23,7 @@ assert all(t in a for t in ('/kmr/v1/audio/mv','/v1/video','/v2/interface/index'
 assert 'verifiedSession(MusicAccountProvider.KUGOU) == raw' in a
 m=read('MusicAccounts.kt')
 assert 'show_cloud:${provider.id}:$id", true' in m and 'ownsKugou(owner)' in m
-assert '在我的页面显示云盘' in m and 'biliHistoryEnabled()' in m
+assert 'R.string.ui_cloud_visible' in m and '在我的页面显示云盘' in (root/'app/src/main/res/values/strings_interface.xml').read_text() and 'biliHistoryEnabled()' in m
 n=read('MainActivity.kt')
 # Actions #68: the Compose sync effect must have a live provider-specific ID
 # declaration in scope, before it is used, to restart when the user switches accounts.

@@ -133,7 +133,7 @@ internal fun NetworkUsageScreen(state: LazyListState, padding: PaddingValues, co
         } finally { loading = false }
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding,
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        verticalArrangement = Arrangement.spacedBy(14.dp), flingBehavior = appScrollFlingBehavior()) {
         item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_148554e08380), collapse) }
         item {
             AppGroupedList {

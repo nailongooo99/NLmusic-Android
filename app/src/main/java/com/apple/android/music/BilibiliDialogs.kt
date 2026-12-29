@@ -55,7 +55,7 @@ internal fun BilibiliAccountDialog(onChanged:()->Unit,onClose:()->Unit) {
         return
     }
     AppAlertDialog(onDismissRequest=onClose,title="哔哩哔哩账号",message="扫码或在哔哩哔哩官方登录页使用手机号与密码") {
-        Column(Modifier.fillMaxWidth().heightIn(max=500.dp).verticalScroll(rememberScrollState()),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.fillMaxWidth().heightIn(max=500.dp).verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior()),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)) {
             qrImage?.let { Image(it.asImageBitmap(),"哔哩哔哩登录二维码",Modifier.size(220.dp)) }
             InfoNote(status)
             BilibiliProvider.accountProfile?.let { profile ->
@@ -73,9 +73,9 @@ internal fun BilibiliAccountDialog(onChanged:()->Unit,onClose:()->Unit) {
                         }
                     }) { Text("切换至 "+profile.nickname) }
                 }
-                AppButton(modifier=Modifier.fillMaxWidth(),onClick={adding=true; generation++}) { Text("添加账号（扫码）") }
+                AppButton(modifier=Modifier.fillMaxWidth(),onClick={adding=true; generation++}) { Text(androidx.compose.ui.res.stringResource(R.string.ui_add_account_scan)) }
             }
-            AppButton(modifier=Modifier.fillMaxWidth(),onClick={webLogin=true}) { Text("手机号 / 密码登录") }
+            AppButton(modifier=Modifier.fillMaxWidth(),onClick={webLogin=true}) { Text(androidx.compose.ui.res.stringResource(R.string.ui_phone_password)) }
             if(loggedIn && !adding) AppButton(modifier=Modifier.fillMaxWidth(),onClick={
                 try { BilibiliProvider.logout();loggedIn=false;onChanged();onClose() }
                 catch (_: Exception) { status="退出登录失败，请重试" }
@@ -108,9 +108,9 @@ internal fun BilibiliSubtitleDialog(song:MusicTrack,onSelect:()->Unit,onClose:()
         onClose()
     }
     AppAlertDialog(onDismissRequest=onClose,title="视频字幕语言",message="选择当前视频的原生字幕或 AI 字幕") {
-        Column(Modifier.fillMaxWidth().heightIn(max=420.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            if(loading) InfoNote("正在读取字幕语言…")
-            else if(failed) InfoNote("字幕加载失败，请重试")
+        Column(Modifier.fillMaxWidth().heightIn(max=420.dp).verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            if(loading) InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_loading_sub_language))
+            else if(failed) InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_subtitle_error))
             else if(languages.isEmpty()) InfoNote(androidx.compose.ui.res.stringResource(R.string.localized_bb3cd0b953c1))
             if(!loading && languages.isNotEmpty()) {
                 AppButton(modifier=Modifier.fillMaxWidth(),onClick={choose("")}) { Text(androidx.compose.ui.res.stringResource(R.string.localized_db9773faa309)+if(selected.isBlank())" ✓" else "") }

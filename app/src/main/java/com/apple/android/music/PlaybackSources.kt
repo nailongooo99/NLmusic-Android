@@ -43,6 +43,9 @@ internal object PlaybackSources {
         return try {
             withTimeoutOrNull(15_000L) {
                 if (track.platform == Platform.BILIBILI) return@withTimeoutOrNull kotlinx.coroutines.runInterruptible(Dispatchers.IO) { BilibiliProvider.resolve(track, quality = quality) }
+                if (track.platform == Platform.QQ) {
+                    return@withTimeoutOrNull CurrentQqSession.resolve(track, quality)?.let { marked(it, quality, "Current") }
+                }
                 when (NativeProviderAdapter.primaryRoute(track.platform)) {
                     NativePlaybackRoute.CURRENT -> CurrentMusicServices.resolveNetEase(track, quality)
                         .let { marked(it, quality, "Current") }
@@ -92,6 +95,19 @@ internal object PlaybackSources {
                 return found
             }
             return NativeProviderAdapter.fallback(clean, qualities, rejected, onPreview)
+        }
+        if (clean.platform == Platform.QQ && CurrentQqSession.linked()) {
+            // The existing script/native fallback remains available after the explicitly linked server.
+            val current = withTimeoutOrNull(15_000L) {
+                for (quality in qualities.distinct()) {
+                    val found = official(clean, quality) ?: continue
+                    if (found.playableUri in rejected) continue
+                    if (isPreview(found)) { onPreview(found); continue }
+                    return@withTimeoutOrNull found
+                }
+                null
+            }
+            if (current != null) return current
         }
         if (qualities.isEmpty()) return null
         return try {

@@ -20,6 +20,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Build75 source and localization contracts
+        run: python3 -S tests/check_build75_targeted.py
       - name: COUI-Kit source integrity and migration checks
         run: python3 -S tests/check_coui_kit_migration.py
       - name: NLmusic 7.3.5 targeted regression tests
@@ -101,6 +103,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: sdkmanager 'platforms;android-37.1' 'platforms;android-37.2' 'build-tools;36.0.0' 'ndk;30.0.16248370' 'cmake;3.22.1'
       - run: chmod +x gradlew
+      - name: Inspect resolved COUI compile and runtime dependencies
+        run: |
+          ./gradlew :app:dependencyInsight --configuration releaseCompileClasspath --dependency io.github.suqi8.coui.kmp --console=plain
+          ./gradlew :app:dependencyInsight --configuration releaseRuntimeClasspath --dependency io.github.suqi8.coui.kmp --console=plain
       - name: Verify MaterialKolor Release binary classpath
         run: bash scripts/verify_release_classpath.sh
       - name: Enforce independent library boundary

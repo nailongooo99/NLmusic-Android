@@ -115,12 +115,12 @@ internal fun QishuiWelfareDialog(onClose: () -> Unit) {
                     catch (error: Exception) { message = "领取未确认：${SourceResolutionPolicy.safeDiagnostic(error.message)}" }
                     finally { busy = false; info = null }
                 }
-            }) { Text("领取今日会员") }
-            AppButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { revision++ }) { Text("刷新活动状态") }
+            }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_claim_membership)) }
+            AppButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { revision++ }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_refresh_activity)) }
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://music.douyin.com/"))) }
                     .onFailure { message = "无法打开官方页面，请使用汽水音乐 App" }
-            }) { Text("打开汽水音乐官方页面") }
+            }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_open_qishui)) }
             Text("活动和资格由汽水平台决定。接口拒绝时请在官方客户端完成，NLmusic 不模拟听歌任务。", style = AppTypography.footnote)
         }
     }

@@ -219,7 +219,6 @@ internal object ArtworkCache {
         lockFor("cover:$key").withLock {
             val now=SystemClock.elapsedRealtime()
             coverLookups.get(key)?.takeIf { it.expiresAt>now }?.let { return@withLock it.url }
-            InteractionNetworkGate.awaitIdle()
             val found=coverFallbacks.withPermit {
                 // Keep network fallback separate from bitmap decoding slots.
                 try {
@@ -263,7 +262,7 @@ internal object ArtworkCache {
                 if ((failures.get(url) ?: 0L) > SystemClock.elapsedRealtime()) return@withLock null
                 slots.withPermit {
                     val disk = MusicResourceCache.read(context, "artworks", url)
-                    val bitmap = disk?.let { decodeThumbnail(it, thumbnailPx) } ?: download(context, url, label, thumbnailPx)
+                    val bitmap = disk?.let { decodeThumbnail(it, thumbnailPx) } ?: kotlinx.coroutines.runInterruptible { download(context, url, label, thumbnailPx) }
                     if (disk != null) labelOnce(context, url, label)
                     if (bitmap != null && !cacheOnly) images.put(imageKey(url, thumbnailPx), bitmap)
                     if (bitmap == null) failures.put(url, SystemClock.elapsedRealtime() + 5 * 60_000L)
@@ -295,11 +294,10 @@ internal object ArtworkCache {
     private fun download(context: Context, url: String, label: String, thumbnailPx: Int): Bitmap? {
         if (!SafeNet.validHttps(url)) return null
         return try {
-            InteractionNetworkGate.awaitIdleOnWorker()
             val request = okhttp3.Request.Builder().url(url).build()
             SourceTransport.client(5_000, 8_000, redirects = true).newCall(request).execute().use { response ->
                 if (!response.isSuccessful || response.header("Content-Type")?.contains("image", ignoreCase = true) == false) return null
-                val bytes = response.body?.byteStream()?.use { InteractionNetworkGate.readLimited(it, 1500000) } ?: return null
+                val bytes = response.body?.byteStream()?.use { InteractionNetworkGate.readLimited(it, 1500000, false) } ?: return null
                 if (bytes.size > 1500000) return null
                 decodeThumbnail(bytes, thumbnailPx)?.also { MusicResourceCache.write(context, "artworks", url, bytes, label) }
             }
@@ -446,19 +444,22 @@ internal fun SongRow(song: MusicTrack, user: UserData, onSong: (MusicTrack) -> U
         Artwork(displayed.cover, song.platform, song.title, Modifier.size(48.dp), track = displayed, thumbnailPx = thumbnailPx)
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
-            Text(song.title, modifier = Modifier.fillMaxWidth().appTextMarquee(), style = AppTypography.body, color = if (rowState.current) colors.accent else colors.content,
-                maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
-            val subtitle = remember(source, song.artist, showAlbum, colors.content) { buildAnnotatedString {
+            Text(song.title, modifier = Modifier.fillMaxWidth(), style = AppTypography.body, color = if (rowState.current) colors.accent else colors.content,
+                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            val artistPrefix = androidx.compose.ui.res.stringResource(R.string.ui_artist_prefix)
+            val unknownArtist = androidx.compose.ui.res.stringResource(R.string.ui_unknown_artist)
+            val unknownAlbum = androidx.compose.ui.res.stringResource(R.string.ui_unknown_album)
+            val subtitle = remember(source, song.artist, showAlbum, colors.content, artistPrefix, unknownArtist) { buildAnnotatedString {
                 withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = colors.content)) { append(source) }
                 append("  ")
-                if (showAlbum) append("歌手：")
-                append(song.artist.ifBlank { "未知歌手" })
+                if (showAlbum) append(artistPrefix)
+                append(song.artist.ifBlank { unknownArtist })
             } }
-            Text(subtitle, modifier = Modifier.fillMaxWidth().appTextMarquee(), style = AppTypography.subheadline, color = colors.secondaryContent,
-                maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
-            if (showAlbum) Text("专辑：${song.albumName.ifBlank { "未知专辑" }}",
-                modifier = Modifier.fillMaxWidth().appTextMarquee(), style = AppTypography.caption1, color = colors.secondaryContent,
-                maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
+            Text(subtitle, modifier = Modifier.fillMaxWidth(), style = AppTypography.subheadline, color = colors.secondaryContent,
+                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            if (showAlbum) Text(androidx.compose.ui.res.stringResource(R.string.ui_album_prefix, song.albumName.ifBlank { unknownAlbum }),
+                modifier = Modifier.fillMaxWidth(), style = AppTypography.caption1, color = colors.secondaryContent,
+                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             SongRowStatus(rowState, sortDetail)
             if (lyricSnippet != null) Text(
                 SearchLyricSnippet.highlight("歌词：$lyricSnippet", lyricQuery.orEmpty(), colors.accent),
@@ -708,7 +709,7 @@ internal fun PageSkeleton(
         modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding,
         userScrollEnabled = false,
-        verticalArrangement = Arrangement.spacedBy(if (cards) 12.dp else 9.dp),
+        verticalArrangement = Arrangement.spacedBy(if (cards) 12.dp else 9.dp), flingBehavior = appScrollFlingBehavior()
     ) {
         if (!colorOs) item(key = "skeleton-title") {
             Box(Modifier.fillMaxWidth().graphicsLayer {
@@ -901,7 +902,7 @@ fun HomeScreen(
     val featuredCards = remember(featured.items, currentFeaturedPage) { featured.items.drop((currentFeaturedPage - 1) * 9).take(9) }
     val hasMoreFeatured = featured.items.size > currentFeaturedPage * 9 || featured.hasMore
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
-        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp), flingBehavior = appScrollFlingBehavior()) {
         item(key = "title") {
             Box(Modifier.fillMaxWidth().graphicsLayer {
                 // Crossfade only the last 15% of the launch wordmark's measured flight.
@@ -1048,7 +1049,7 @@ private fun DailyRecommendationHero(
             }
             loading -> RecommendationLoadingDeck()
             else -> AppGroupedList {
-                AppListRow("每日推荐暂不可用", subtitle = page.note.ifBlank { "检查网络后重试" },
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_daily_recommendation_unavailable), subtitle = page.note.ifBlank { "检查网络后重试" },
                     showTopSeparator = false, onClick = onRetry,
                     trailing = { AppIcon("arrow.clockwise", androidx.compose.ui.res.stringResource(R.string.ui_reload), size = 17.dp) })
             }
@@ -1071,7 +1072,7 @@ private fun RecommendationLoadingDeck() {
                 }
             }
         }
-        Text("正在读取每日推荐…", style = AppTypography.caption1,
+        Text(androidx.compose.ui.res.stringResource(R.string.ui_loading_daily), style = AppTypography.caption1,
             color = LocalGlassColors.current.secondaryContent)
     }
 }
@@ -1290,16 +1291,32 @@ internal fun CollectionScreen(
         value = cover?.let { withContext(Dispatchers.Default) { blurArtwork(it) } }
     }
     val pageColor = LocalGlassColors.current.groupedBackground
-    val filteredSongs = if (collection.isLocalPlaylist && localQuery.isNotBlank()) page.items.filter {
-        it.title.contains(localQuery, true) || it.artist.contains(localQuery, true) || it.albumName.contains(localQuery, true)
-    } else page.items.toList()
     val playCounts by produceState<Map<String,Int>>(emptyMap(), songSort, secondSort, page.items, user.statistics.playCountRevision) {
         if (songSort == PlaylistSort.PLAYS || secondSort == PlaylistSort.PLAYS) value = withContext(Dispatchers.IO) {
             runCatching { user.statistics.records().groupBy { it.key }.mapValues { row -> row.value.sumOf { it.plays } } }.getOrDefault(emptyMap())
         }
     }
     val addedTimes = remember(sortKey,page.items) { user.playlistAddedTimes(sortKey,page.items) }
-    val visibleSongs = if (editMode) filteredSongs else sortPlaylist(sortPlaylist(filteredSongs, secondSort, playCounts,addedTimes), songSort, playCounts,addedTimes)
+    val uniqueInitialSongs = remember(page.items) { page.items.distinctBy { it.libraryKey } }
+    val visibleSongs by produceState(uniqueInitialSongs, page.items, collection.isLocalPlaylist, localQuery,
+        editMode, songSort, secondSort, playCounts, addedTimes) {
+        val input = page.items.toList()
+        val query = localQuery
+        val local = collection.isLocalPlaylist
+        val editing = editMode
+        val primary = songSort
+        val secondary = secondSort
+        val plays = playCounts
+        val times = addedTimes
+        val result = withContext(Dispatchers.Default) {
+            val filtered = if (local && query.isNotBlank()) input.filter {
+                it.title.contains(query, true) || it.artist.contains(query, true) || it.albumName.contains(query, true)
+            } else input
+            (if (editing) filtered else sortPlaylist(sortPlaylist(filtered, secondary, plays, times),
+                primary, plays, times)).distinctBy { it.libraryKey }
+        }
+        value = result
+    }
     val showAlphabetRail = songSort.alphabetical && !editMode && !batchMode && visibleSongs.isNotEmpty()
     Box(Modifier.fillMaxSize()) {
         if (user.settings.primaryBackgroundId.isBlank()) blurred?.let { background ->
@@ -1313,7 +1330,7 @@ internal fun CollectionScreen(
         }
         LazyColumn(state = state, modifier = Modifier.fillMaxSize()
             .padding(end = if (showAlphabetRail) 30.dp else 0.dp).consumeWindowInsets(padding),
-            contentPadding = padding, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            contentPadding = padding, verticalArrangement = Arrangement.spacedBy(4.dp), flingBehavior = appScrollFlingBehavior()) {
             item(key = "detail-title") { LargeTitle(title, collapse) }
             if (!landscape) item(key = "detail-cover") {
                 Column(Modifier.fillMaxWidth().padding(vertical = 12.dp),
@@ -1427,7 +1444,7 @@ internal fun CollectionScreen(
                 LandscapeCoverFlow(visibleSongs, { "${it.platform.key}:${it.id}" }, { it.title }, { it.artist },
                     { item, modifier -> Artwork(item.cover, item.platform, item.title, modifier, track = item) }, playVisible)
             }
-            if (!landscape || editMode || batchMode || showAlphabetRail) items(visibleSongs.distinctBy { it.libraryKey }, key = { it.libraryKey }, contentType = { "song" }) { song ->
+            if (!landscape || editMode || batchMode || showAlphabetRail) items(visibleSongs, key = { it.libraryKey }, contentType = { "song" }) { song ->
                 if (batchMode) {
                     val key = songKey(song)
                     BatchDownloadRow(song, key in batchKeys) {
@@ -1642,7 +1659,7 @@ internal fun MineScreen(
         remoteLibrary.playlists.filter { AccountPlaylistFilter.matches(selectedRemote.first, it.platform.key) }
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
-        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(7.dp), flingBehavior = appScrollFlingBehavior()) {
         item(key = "mine-title") { LargeTitle(if (landscape) "音乐库" else "我的", collapse) }
         item(key = "mine-downloads") {
             AppGroupedList {
@@ -1900,7 +1917,7 @@ internal fun LibraryDuplicateDialog(duplicates: List<LibraryDuplicate>, onDismis
     AppAlertDialog(onDismissRequest = onDismiss, title = "合并重复歌曲？",
         message = "发现 ${duplicates.size} 组跨平台的同一录音。确认后在收藏、试听和本地歌单中统一使用下列来源，每个列表保留一条。在线歌单仍按原平台内容显示。") {
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = maxListHeight),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            verticalArrangement = Arrangement.spacedBy(8.dp), flingBehavior = appScrollFlingBehavior()) {
             items(duplicates) { group ->
                 val selected = group.keep
                 AppListRow(title = "${selected.song.title} · ${selected.song.artist}",
@@ -1941,7 +1958,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
     Box(Modifier.fillMaxSize()) {
     CompositionLocalProvider(LocalCompactSettingsRows provides true) {
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
-        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(10.dp), flingBehavior = appScrollFlingBehavior()) {
         item { LargeTitle(localizedLabel(settingsSectionTitle(section)), collapse) }
         if (section == null) {
         item {
@@ -2056,7 +2073,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                             !supported -> InfoNote("设备不支持 COUI 模糊所需的运行时着色器，当前使用原生兼容材质。")
                             MusicRuntime.couiRetryBlocked -> {
                                 InfoNote("连续异常退出或安全标记不可用，已暂停自动重试以避免循环闪退。可手动重试，也可关闭模糊效果。")
-                                AppListRow("手动重试 COUI 模糊效果", onClick = {
+                                AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_retry_coui_blur), onClick = {
                                     user.updateSettings(user.settings.copy(couiBlurEnabled = true), retryCoui = true)
                                 })
                             }
@@ -2381,6 +2398,8 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
 
 @Composable
 fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues, collapse: () -> Float) {
+    var currentQqDialog by remember { mutableStateOf(false) }
+    if (currentQqDialog) CurrentQqConnectionDialog { currentQqDialog = false }
     var qualityTestOpen by remember { mutableStateOf(false) }
     if (qualityTestOpen) QualityTestDialog { qualityTestOpen = false }
     var sourceDialog by remember { mutableStateOf(false) }
@@ -2433,7 +2452,7 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
         }
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
-        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp), flingBehavior = appScrollFlingBehavior()) {
         item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_8f3cd7fc844c), collapse) }
         item { AppGroupedList { AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_d5d5d2b15144), subtitle = "逐平台、逐档测速与音频头核验", showTopSeparator = false, leading = { AppIcon("speedometer", null) }, onClick = { qualityTestOpen = true }) } }
         item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_6826848d93f9)) }
@@ -2457,7 +2476,15 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
                 InfoNote("Android 按当前网络传输类型及计费属性选择音质；无法可靠识别 Mac 或热点宿主品牌。切换网络不停止当前歌曲。")
             }
         }
-        item { AppPreferenceGroupTitle("云端奶龙服务器音源") }
+        item(key = "current-qq") {
+            AppGroupedList {
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.current_qq_title),
+                    subtitle = androidx.compose.ui.res.stringResource(
+                        if (CurrentQqSession.connectedServer != null) R.string.current_qq_connected else R.string.current_qq_disconnected),
+                    showTopSeparator = false, onClick = { currentQqDialog = true })
+            }
+        }
+        item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.ui_cloud_source_heading)) }
         item {
             AppGroupedList {
                 AppListRow(if (refreshing) "正在更新云端音源…" else "更新音源清单",
@@ -2471,12 +2498,12 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
                             } finally { refreshing = false }
                         }
                     })
-                AppListRow("最近成功读取时间", detail = if (cloudIndex.lastSuccess > 0)
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_last_read), detail = if (cloudIndex.lastSuccess > 0)
                     java.text.DateFormat.getDateTimeInstance().format(java.util.Date(cloudIndex.lastSuccess))
                     else "尚未成功读取")
                 if (cloudStatus.isNotBlank()) InfoNote(cloudStatus)
                 else if (remote.lastRefreshIssue.isNotBlank()) InfoNote(remote.lastRefreshIssue)
-                if (cloudLinks.isEmpty()) InfoNote("暂无已加载音源，可手动更新清单。")
+                if (cloudLinks.isEmpty()) InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_no_sources))
             }
         }
         items(cloudLinks, key = { "cloud:$it" }) { link ->
@@ -2587,7 +2614,7 @@ internal fun SearchOverlay(
 ) {
     if (playlistScope != null && inPlaylist) {
         LazyColumn(state=state, modifier=Modifier.fillMaxSize(), contentPadding=contentPadding,
-            verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            verticalArrangement=Arrangement.spacedBy(8.dp), flingBehavior = appScrollFlingBehavior()) {
             item { Text(androidx.compose.ui.res.stringResource(R.string.localized_02d61e45fb16), style=AppTypography.title2) }
             item { AppButton(modifier=Modifier.fillMaxWidth(), onClick={onPlaylistScope(false)}) { Text(androidx.compose.ui.res.stringResource(R.string.localized_519898e491b1)) } }
             item { InfoNote(playlistScope+" · "+if(loading) "正在读取歌曲…" else "${results.items.size} 首匹配歌曲") }
@@ -2599,7 +2626,7 @@ internal fun SearchOverlay(
     var clearHistoryConfirmation by remember { mutableStateOf(false) }
     val searchContext = androidx.compose.ui.platform.LocalContext.current
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(contentPadding),
-        contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(8.dp), flingBehavior = appScrollFlingBehavior()) {
         item(key = "search-heading") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
@@ -2614,7 +2641,7 @@ internal fun SearchOverlay(
             }
         }
         item(key = "search-types") {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), flingBehavior = appScrollFlingBehavior()) {
                 items(SearchKind.entries) { filter ->
                     val selected = filter == kind
                     Box(Modifier.clip(CircleShape)
@@ -2671,7 +2698,7 @@ internal fun SearchOverlay(
             if (recommended.isNotEmpty()) {
                 item(key = "search-recommendations") {
                     SectionHeader(androidx.compose.ui.res.stringResource(R.string.localized_85a913c6a681), "来自当前平台的每日推荐")
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), flingBehavior = appScrollFlingBehavior()) {
                         items(recommended.take(24).chunked(3)) { group ->
                             Column(Modifier.width(242.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 group.forEach { track ->
@@ -2685,7 +2712,7 @@ internal fun SearchOverlay(
             if (showHot) item(key = "search-hot") {
                 SectionHeader(androidx.compose.ui.res.stringResource(R.string.localized_4da1686a9f7d), platform.title)
                 if (hot.isEmpty()) InfoNote(hotWords.note.ifBlank { "暂无平台热搜" })
-                else LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                else LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), flingBehavior = appScrollFlingBehavior()) {
                     items(hot.chunked(6)) { group ->
                         AppGroupedList(Modifier.width(210.dp)) {
                             group.forEach { word ->
@@ -2697,7 +2724,7 @@ internal fun SearchOverlay(
             }
             if (landingCharts.isNotEmpty()) item(key = "search-charts") {
                 SectionHeader(androidx.compose.ui.res.stringResource(R.string.localized_dce12ccce691), platform.title)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), flingBehavior = appScrollFlingBehavior()) {
                     items(landingCharts.take(30).chunked(3)) { group ->
                         Column(Modifier.width(240.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             group.forEach { card ->
@@ -2743,10 +2770,10 @@ internal fun SearchOverlay(
                         })
                 }
                 if (playlists.items.isEmpty() && !loading && playlists.note.isBlank())
-                    item(key = "empty-playlist-results") { InfoNote("没有找到匹配歌单，请检查关键词或切换平台") }
+                    item(key = "empty-playlist-results") { InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_no_matching_playlist)) }
             }
             if (kind.trackResults && results.items.isEmpty() && !loading && results.note.isBlank())
-                item(key = "empty-song-results") { InfoNote("没有找到匹配歌曲，请检查关键词或切换平台") }
+                item(key = "empty-song-results") { InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_no_matching_song)) }
             val more = if (kind.trackResults) results.hasMore else playlists.hasMore
             if (more) item(key = "load-more") {
                 AppButton(modifier = Modifier.fillMaxWidth(), onClick = onLoadMore) {
@@ -2854,7 +2881,15 @@ fun MiniPlayer(player: AudioPlayer, compact: Boolean, onExpand: () -> Unit,
     val expandNow by rememberUpdatedState(onExpand)
     val nextNow by rememberUpdatedState(onNext)
     val previousNow by rememberUpdatedState(onPrevious)
-    val offset by animateFloatAsState(drag / 6f, animationSpec = spring(), label = "liquidSwipe")
+    val gestureScope = rememberCoroutineScope()
+    var releaseJob by remember(pointerKey) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun releaseSwipe() {
+        releaseJob?.cancel()
+        releaseJob = gestureScope.launch {
+            androidx.compose.animation.core.animate(drag, 0f, animationSpec = spring()) { value, _ -> drag = value }
+        }
+    }
+    val offset = drag / 6f
     GlassSurface(
         modifier = modifier
             .onGloballyPositioned { reportBounds(it.boundsInRoot()) }
@@ -2866,20 +2901,22 @@ fun MiniPlayer(player: AudioPlayer, compact: Boolean, onExpand: () -> Unit,
                 if (song == null) return@pointerInput
                 var dx = 0f
                 var dy = 0f
-                detectDragGestures(onDragStart = { dx = 0f; dy = 0f; drag = 0f },
+                var axis = 0
+                detectDragGestures(onDragStart = { releaseJob?.cancel(); dx = 0f; dy = 0f; axis = 0; drag = 0f },
                     onDrag = { change, amount ->
                         dx += amount.x
                         dy += amount.y
-                        drag = if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) dx.coerceIn(-160f, 160f) else 0f
+                        if (axis == 0) axis = if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) 1 else 2
+                        drag = if (axis == 1) dx.coerceIn(-160f, 160f) else 0f
                         change.consume()
                     }, onDragEnd = {
                         val threshold = 52.dp.toPx()
-                        if (dy < -threshold && kotlin.math.abs(dy) > kotlin.math.abs(dx)) expandNow()
-                        else if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
+                        if (axis == 2 && dy < -threshold) expandNow()
+                        else if (axis == 1) {
                             if (dx > threshold) previousNow() else if (dx < -threshold) nextNow()
                         }
-                        drag = 0f
-                    }, onDragCancel = { drag = 0f })
+                        releaseSwipe()
+                    }, onDragCancel = { releaseSwipe() })
             },
         backdrop = backdrop, shape = Capsule(), style = GlassSurfaceStyle.Navigation,
         onClick = { if (song != null) onTapExpand() },
@@ -2944,7 +2981,15 @@ internal fun ColorOsMiniPlayer(
     val expandNow by rememberUpdatedState(onExpand)
     val nextNow by rememberUpdatedState(onNext)
     val previousNow by rememberUpdatedState(onPrevious)
-    val offset by animateFloatAsState(drag / 6f, animationSpec = spring(), label = "couiPlayerSwipe")
+    val gestureScope = rememberCoroutineScope()
+    var releaseJob by remember(pointerKey) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun releaseSwipe() {
+        releaseJob?.cancel()
+        releaseJob = gestureScope.launch {
+            androidx.compose.animation.core.animate(drag, 0f, animationSpec = spring()) { value, _ -> drag = value }
+        }
+    }
+    val offset = drag / 6f
     val navShape = colorOsSurfaceShape(
         FloatingNavigationBarDefaults.Height / 2, COUIRoundCorner.CapsuleWeight)
     val provider = rememberColorOsViewBackdrop(colorOsBackdrop)
@@ -2963,20 +3008,22 @@ internal fun ColorOsMiniPlayer(
             if (song == null) return@pointerInput
             var dx = 0f
             var dy = 0f
-            detectDragGestures(onDragStart = { dx = 0f; dy = 0f; drag = 0f },
+            var axis = 0
+            detectDragGestures(onDragStart = { releaseJob?.cancel(); dx = 0f; dy = 0f; axis = 0; drag = 0f },
                 onDrag = { change, amount ->
                     dx += amount.x
                     dy += amount.y
-                    drag = if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) dx.coerceIn(-160f, 160f) else 0f
+                    if (axis == 0) axis = if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) 1 else 2
+                        drag = if (axis == 1) dx.coerceIn(-160f, 160f) else 0f
                     change.consume()
                 }, onDragEnd = {
                     val threshold = 52.dp.toPx()
-                    if (dy < -threshold && kotlin.math.abs(dy) > kotlin.math.abs(dx)) expandNow()
-                    else if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
+                    if (axis == 2 && dy < -threshold) expandNow()
+                    else if (axis == 1) {
                         if (dx > threshold) previousNow() else if (dx < -threshold) nextNow()
                     }
-                    drag = 0f
-                }, onDragCancel = { drag = 0f })
+                    releaseSwipe()
+                }, onDragCancel = { releaseSwipe() })
         }.clip(navShape)
             .then(if (provider != null) blur else Modifier.background(surface, navShape))
             .clickable(enabled = song != null, onClick = onTapExpand),
@@ -3114,7 +3161,7 @@ fun GlasmioLandscapeNavigationRail(
             GlassSurface(modifier = Modifier.weight(1f, fill = false).fillMaxWidth(),
                 backdrop = backdrop, shape = Capsule(), style = GlassSurfaceStyle.Navigation,
                 material = NavigationGlassMaterial.RegularLarge, sampleBackdrop = true) {
-                Box(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 7.dp, horizontal = 5.dp)) {
+                Box(Modifier.fillMaxWidth().verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior()).padding(vertical = 7.dp, horizontal = 5.dp)) {
                     if (selectedIndex >= 0) Box(Modifier.fillMaxWidth().offset(y = selectedOffset)
                         .height(rowHeight).clip(Capsule()).background(colors.accent.copy(alpha = .19f)))
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -3192,7 +3239,7 @@ internal fun DownloadSettingsScreen(user: UserData, state: LazyListState, paddin
     var draft by remember { mutableStateOf("") }
     var issue by remember { mutableStateOf("") }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
-        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp), flingBehavior = appScrollFlingBehavior()) {
         item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_f988df886e7d), collapse) }
         item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_3926d1bb98be)) }
         item {
@@ -3291,7 +3338,7 @@ internal fun DownloadSettingsScreen(user: UserData, state: LazyListState, paddin
                     modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.localized_e083670d03d2)) }
                 else {
                     val presets = listOf("歌名-歌手", "歌名 - 歌手", "歌手 - 歌名", "歌名")
-                    Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
+                    Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior())) {
                         presets.forEach { preset ->
                             AppListRow(preset, onClick = { draft = preset; issue = "" },
                                 trailing = { if (draft == preset) AppIcon("checkmark", androidx.compose.ui.res.stringResource(R.string.ui_selected), size = 16.dp) })

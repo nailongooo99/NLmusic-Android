@@ -745,9 +745,24 @@ internal object QishuiProvider {
             "0", "false" -> 0
             else -> -1
         }
+        val membershipKey = when (info.text("vip_stage").lowercase(java.util.Locale.ROOT)) {
+            "svip" -> "svip"
+            "vip" -> "vip"
+            "free_vip", "incentive_vip" -> "member"
+            "free", "unknown_vip" -> "none"
+            else -> when (vip) { 1 -> "member-unspecified"; 0 -> "none"; else -> "" }
+        }
+        // CurrentMusicX: blank on failure, do not turn missing data into an inferred tier.
+        val maxQuality = try {
+            val entitlement = body(request("/luna/commerce/v2/commerce_info",
+                payload = JSONObject().put("includes", JSONArray(listOf("membership", "benefit_base"))),
+                cookie = cookie))
+            QishuiBenefitQuality.label(entitlement.obj("benefit_base")?.obj("quality")?.optInt("max_level", 0) ?: 0)
+        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (_: Exception) { "" }
         return NeteaseAccountProfile(id, info.text("nickname", "name"),
             image(info.opt("medium_avatar_url") ?: info.opt("avatar_url") ?: info.opt("url_avatar")), vip,
-            if (vip == 1) "汽水音乐会员（平台未返回等级）" else if (vip == 0) "普通账号" else "")
+            if (vip == 1) "汽水音乐会员（平台未返回等级）" else if (vip == 0) "普通账号" else "", maxQuality = maxQuality, qualityMembershipKey = membershipKey)
     }
     fun userPlaylists(cookie: String): List<MusicCollection> {
         val all = mutableListOf<MusicCollection>()

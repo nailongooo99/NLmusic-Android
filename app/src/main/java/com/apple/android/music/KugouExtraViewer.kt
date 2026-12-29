@@ -77,7 +77,7 @@ internal fun KugouSheetViewer(title: String, url: String, onClose: () -> Unit) {
     var failed by remember(url) { mutableStateOf(false) }
     var loading by remember(url) { mutableStateOf(true) }
     var reload by remember { mutableIntStateOf(0) }
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
       CompositionLocalProvider(LocalTransparentBackgroundControls provides false) {
         Box(Modifier.fillMaxSize().background(LocalGlassColors.current.elevatedBackground).safeDrawingPadding()) {
           Column(Modifier.fillMaxSize()) {
@@ -97,11 +97,11 @@ internal fun KugouSheetViewer(title: String, url: String, onClose: () -> Unit) {
                     isVerticalScrollBarEnabled = true
                     isHorizontalScrollBarEnabled = false
                     // Match the actual mobile CSS viewport instead of a desktop-width layout.
-                    settings.useWideViewPort = false
-                    settings.loadWithOverviewMode = false
+                    settings.useWideViewPort = true
+                    settings.loadWithOverviewMode = true
                     settings.textZoom = 100
-                    settings.setSupportZoom(false)
-                    settings.builtInZoomControls = false
+                    settings.setSupportZoom(true)
+                    settings.builtInZoomControls = true
                     settings.displayZoomControls = false
                     settings.allowFileAccess = false
                     settings.allowContentAccess = false
@@ -237,20 +237,11 @@ internal fun KugouMvViewer(song: MusicTrack, mv: JSONObject, onClose: () -> Unit
 
 private const val SHEET_PRESENTATION_CSS = """
 (function() {
-  if (document.getElementById('nl-sheet-purify')) return;
-  var style = document.createElement('style');
-  style.id = 'nl-sheet-purify';
-  // Keep song_info, doc-top-msg-bar, page_handle, bottom_select and interactive dialogs.
-  style.textContent = [
-    '[class*="mod_navigation_share_bottom"]',
-    '[class*="mod_navigation_title_bar"][class*="mod_navigation_share"]',
-    '[class*="open_pulu_tips"]',
-    '[class*="RateModal_"]',
-    '[class*="CouponSuccessToast"]',
-    '.song_info_tme_placeholder'
-  ].join(',') + '{display:none !important;}';
-  (document.head || document.documentElement).appendChild(style);
-  // Reflow React's measured score height after the promotional banner is removed.
-  requestAnimationFrame(function(){ window.dispatchEvent(new Event('resize')); });
+  // Preserve official mod_navigation_share, open_pulu_tips, song_info,
+  // doc-top-msg-bar, page_handle and bottom_select (including access controls).
+  // Recompute viewport after WebView layout settles; do not hide or unlock any score.
+  requestAnimationFrame(function() {
+    window.dispatchEvent(new Event('resize'));
+  });
 })();
 """

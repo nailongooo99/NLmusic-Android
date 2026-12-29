@@ -58,10 +58,11 @@ private suspend fun scanSources(context: android.content.Context, user: UserData
                 pending.add(InspectRow("local:${copy.track.playableUri}", track, copy.quality,
                     local = true, candidate = copy.track))
             }
-            if (track.platform in setOf(Platform.NETEASE, Platform.QISHUI)) {
+            if (track.platform in setOf(Platform.NETEASE, Platform.QISHUI) || (track.platform == Platform.QQ && CurrentQqSession.linked())) {
                 for (quality in AudioQualityPolicy.expected.filterNot { it == "highest" })
                     pending.add(InspectRow("official:${track.libraryKey}:$quality", track, quality, official = true))
-            } else {
+            }
+            if (track.platform !in setOf(Platform.NETEASE, Platform.QISHUI)) {
                 // Preserve the existing platform authorization boundary.
                 for (link in (cloudLinks + customLinks).distinct().filter(user::sourceEnabled)) {
                     val declared = engine.declaredFor(track, link)
@@ -225,9 +226,9 @@ internal fun SourceInspectorDialog(song: MusicTrack, user: UserData, onDismiss: 
             AppButton(modifier = Modifier.fillMaxWidth(), enabled = rows.any { (it.evidence?.rank ?: 0) > 0 } && !busy,
                 onClick = {
                     rows.maxWithOrNull(compareBy<InspectRow> { it.evidence?.rank ?: 0 }.thenBy { it.local })?.let { play(it) }
-                }) { Text("切换已核实的最佳音源") }
+                }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_switch_best_source)) }
             if (note.isNotBlank()) InfoNote(note)
-            LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(8.dp), flingBehavior = appScrollFlingBehavior()) {
                 items(rows, key = { it.key }) { row ->
                     val evidence = row.evidence
                     AppGroupedList {

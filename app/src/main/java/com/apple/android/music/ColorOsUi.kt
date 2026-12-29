@@ -213,6 +213,7 @@ internal fun ColorOsFluidTheme(preferences: Preferences, blurEnabled: Boolean, c
         val inertBackdrop = emptyBackdrop()
         CompositionLocalProvider(
             LocalColorOsFluidStyle provides true,
+            androidx.compose.foundation.LocalOverscrollFactory provides com.apple.android.music.coui23.COUIOverscrollFactory,
             LocalGlassColors provides glassColors,
             LocalGlassAppearance provides GlassAppearance(
                 liquidGlassEnabled = false,
@@ -352,7 +353,29 @@ internal fun ColorOsPinnedPage(
     // consumers. Do not re-record the full scaffold including its blurred top bar.
     val backdrop = if (blurEnabled) sharedBackdrop ?:
         androidx.compose.runtime.key(COUITheme.colorScheme.isDark) { rememberLayerBackdrop() } else null
-    val scroll = COUIScrollBehavior()
+    val scroll = COUIScrollBehavior(followScroll = false)
+    val correctedScroll = remember(scroll) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y >= 0f) return Offset.Zero
+                val before = scroll.state.heightOffset
+                scroll.state.heightOffset = CouiScrollPolicy.heightAfter(before, scroll.state.heightOffsetLimit, available.y)
+                return Offset(0f, scroll.state.heightOffset - before)
+            }
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                scroll.state.contentOffset += consumed.y
+                if (available.y <= 0f) return Offset.Zero
+                val before = scroll.state.heightOffset
+                scroll.state.heightOffset = CouiScrollPolicy.heightAfter(before, scroll.state.heightOffsetLimit, available.y)
+                return Offset(0f, scroll.state.heightOffset - before)
+            }
+            override suspend fun onPostFling(consumed: androidx.compose.ui.unit.Velocity,
+                available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+                val result = scroll.nestedScrollConnection.onPostFling(consumed, available)
+                return androidx.compose.ui.unit.Velocity(0f, result.y.coerceIn(minOf(available.y, 0f), maxOf(available.y, 0f)))
+            }
+        }
+    }
     val viewBackdrop = rememberColorOsViewBackdrop(backdrop)
     val popupBlur = rememberColorOsPopupBlur(backdrop)
     val surface = COUITheme.colorScheme.backgroundWithCard.copy(alpha = 1f)
@@ -372,13 +395,6 @@ internal fun ColorOsPinnedPage(
     }
     val material = blurEnabled && backdrop != null
     val titleColor = COUITheme.colorScheme.labelPrimary
-    val density = LocalDensity.current
-    var navigationWidth by remember { mutableStateOf(0) }
-    var actionsWidth by remember { mutableStateOf(0) }
-    val collapsed by remember(scroll.state) { derivedStateOf {
-        val limit = scroll.state.heightOffsetLimit
-        limit != -Float.MAX_VALUE && limit < 0f && scroll.state.displayedHeightOffset / limit >= .9999f
-    } }
     io.github.suqi8.coui.kmp.basic.Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = surface,
@@ -389,21 +405,21 @@ internal fun ColorOsPinnedPage(
                     title = title,
                     modifier = Modifier.fillMaxWidth(),
                     color = if (material) Color.Transparent else surface,
-                    titleColor = if (collapsed) Color.Transparent else titleColor.copy(alpha = titleColor.alpha * largeTitleAlpha().coerceIn(0f, 1f)),
+                    titleColor = titleColor.copy(alpha = titleColor.alpha * largeTitleAlpha().coerceIn(0f, 1f)),
                     largeTitleColor = titleColor.copy(alpha = titleColor.alpha * largeTitleAlpha().coerceIn(0f, 1f)),
                     titlePadding = titlePadding,
                     dividerColor = COUITheme.colorScheme.divider,
                     navigationIcon = {
                         if (onNavigateBack != null) {
-                            Box(Modifier.onSizeChanged { navigationWidth = it.width }) {
+                            Box {
                                 IconButton(onClick = onNavigateBack, material = material) {
-                                    Icon(COUIIcons.Back, "返回")
+                                    Icon(COUIIcons.Back, localizedLabel("返回"))
                                 }
                             }
                         }
                     },
                     actions = {
-                        Row(Modifier.onSizeChanged { actionsWidth = it.width },
+                        Row(
                             horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(TopAppBarDefaults.ActionItemSpacing),
                             verticalAlignment = Alignment.CenterVertically, content = actions)
                     },
@@ -415,27 +431,6 @@ internal fun ColorOsPinnedPage(
                         ColorOsNeutralTopGlow(backdrop, scroll, surface, COUITheme.colorScheme.isDark)
                     }} else null,
                 )
-                if (collapsed) {
-                    val start = titlePadding + if (onNavigateBack != null)
-                        with(density) { navigationWidth.toDp() } + TopAppBarDefaults.NavigationIconGap else 0.dp
-                    val end = titlePadding + if (actionsWidth > 0)
-                        with(density) { actionsWidth.toDp() } + TopAppBarDefaults.ActionIconGap else 0.dp
-                    Box(Modifier.fillMaxWidth().statusBarsPadding()
-                        .height(TopAppBarDefaults.CollapsedHeight).padding(start = start, end = end),
-                        contentAlignment = Alignment.CenterStart) {
-                        val collapsedColor = titleColor.copy(alpha = titleColor.alpha * largeTitleAlpha().coerceIn(0f, 1f))
-                        val collapsedStyle = COUITheme.textStyles.bodyXL.copy(fontWeight = FontWeight.SemiBold,
-                            fontSize = with(density) { 24.dp.toSp() })
-                        val titleModifier = Modifier.fillMaxWidth().clearAndSetSemantics {}
-                        if (LocalPageMotionAllowed.current) {
-                            MarqueeText(title, modifier = titleModifier, color = collapsedColor,
-                                style = collapsedStyle, startOffset = 0.dp)
-                        } else {
-                            androidx.compose.material3.Text(title, modifier = titleModifier, color = collapsedColor,
-                                style = collapsedStyle, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
-                        }
-                    }
-                }
                 if (onLargeTitleBoundsChanged != null) {
                     io.github.suqi8.coui.kmp.basic.Text(
                         text = title,
@@ -462,12 +457,14 @@ internal fun ColorOsPinnedPage(
             }
         },
     ) { innerPadding ->
-        val pagePadding = PaddingValues(
-            start = 16.dp,
-            top = innerPadding.calculateTopPadding() + 8.dp,
-            end = 16.dp,
-            bottom = innerPadding.calculateBottomPadding() + bottomPadding + 16.dp,
-        )
+        val pagePadding = remember(innerPadding, bottomPadding) {
+            object : PaddingValues {
+                override fun calculateLeftPadding(layoutDirection: androidx.compose.ui.unit.LayoutDirection) = 16.dp
+                override fun calculateRightPadding(layoutDirection: androidx.compose.ui.unit.LayoutDirection) = 16.dp
+                override fun calculateTopPadding() = innerPadding.calculateTopPadding() + 8.dp
+                override fun calculateBottomPadding() = innerPadding.calculateBottomPadding() + bottomPadding + 16.dp
+            }
+        }
         CompositionLocalProvider(
             // The content is the recorded source. Only sibling chrome / external popups
             // may sample it; recording a segment that samples itself creates a layer cycle.
@@ -476,7 +473,7 @@ internal fun ColorOsPinnedPage(
         ) {
             Box(
                 Modifier.fillMaxSize()
-                    .nestedScroll(scroll.nestedScrollConnection)
+                    .nestedScroll(correctedScroll)
                     .then(if (viewBackdrop != null && backdrop != null) Modifier.couiRecordedContent(backdrop) else Modifier)
                     .background(surface),
             ) {
@@ -625,7 +622,8 @@ internal fun rememberAppNavigationScrollState(
         object : NestedScrollConnection {
             private var distance = 0f
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (!enabledNow.value || source != NestedScrollSource.UserInput) return Offset.Zero
+                if (!enabledNow.value) { distance = 0f; return Offset.Zero }
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
                 val delta = -consumed.y
                 if (delta == 0f) return Offset.Zero
                 if ((delta > 0f) != (distance > 0f)) distance = 0f
@@ -684,8 +682,11 @@ internal fun ColorOsBottomChrome(
         val gap = FloatingNavigationBarDefaults.ExpansionSpacing
         // On extremely narrow / heavily scaled layouts, keep the audio bar above
         // rather than leave the four navigation items without readable hit targets.
-        val shrink = remember(width, collapseProgress) { derivedStateOf {
-            if (width >= 288.dp) (collapseProgress.value * 2f).coerceIn(0f, 1f) else 0f
+        val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val minNavigationWidth = (48.dp * 5 * fontScale + slot + gap)
+        val canCompact = width >= minNavigationWidth
+        val shrink = remember(width, collapseProgress, canCompact) { derivedStateOf {
+            if (canCompact) (collapseProgress.value * 2f).coerceIn(0f, 1f) else 0f
         } }
         val compact by remember(shrink) { derivedStateOf { shrink.value >= .75f } }
         // offset is relative to layout direction; the start accessory follows RTL as well.
@@ -705,7 +706,7 @@ internal fun ColorOsBottomChrome(
                 width = { width + (slot - width) * shrink.value },
                 height = { 72.dp + (slot - 72.dp) * shrink.value },
             ).offset {
-                val p = if (width >= 288.dp) collapseProgress.value.coerceIn(0f, 1f) else 0f
+                val p = if (canCompact) collapseProgress.value.coerceIn(0f, 1f) else 0f
                 val descent = (p * 2f - 1f).coerceIn(0f, 1f)
                 val bottom = 88.dp - (88.dp - FloatingNavigationBarDefaults.VerticalOutSidePadding) * descent
                 IntOffset((-(width - slot) * shrink.value / 2).roundToPx(), -bottom.roundToPx())
@@ -769,7 +770,7 @@ private fun ColorOsRailItem(
         selected = key == selectedKey,
         onClick = { onSelected(key) },
         icon = if (labelMode == "仅文本") EmptyColorOsNavIcon else icon,
-        label = if (labelMode == "仅图标") "" else label,
+        label = if (labelMode == "仅图标") "" else localizedLabel(label),
     )
 }
 
@@ -784,13 +785,14 @@ private fun ColorOsNavigationItem(
 ) {
     // COUI 17 exposes a vertical icon+label item. Retain its measured hit area,
     // selection spring and semantics while centering the remaining visible content.
+    val displayLabel = localizedLabel(label)
     androidx.compose.runtime.key(labelMode) {
         FloatingNavigationBarItem(
             selected = key == selectedKey,
             onClick = { onSelected(key) },
             icon = if (labelMode == "仅文本") EmptyColorOsNavIcon else icon,
-            label = if (labelMode == "仅图标") "" else label,
-            modifier = Modifier.semantics { contentDescription = label }.drawWithContent {
+            label = if (labelMode == "仅图标") "" else localizedLabel(label),
+            modifier = Modifier.semantics { contentDescription = displayLabel }.drawWithContent {
                 val offset = when (labelMode) {
                     "仅图标" -> 8.dp.toPx()
                     "仅文本" -> -12.dp.toPx()
@@ -1054,10 +1056,10 @@ internal fun ColorOsStatusBanner(
             Spacer(Modifier.width(9.dp))
             if (message.contains('\n') || isAccountSyncFailure(message)) {
                 AccountSyncLines(message, Modifier.weight(1f).heightIn(max = 180.dp)
-                    .verticalScroll(key(message) { rememberScrollState() }),
+                    .verticalScroll(key(message) { rememberScrollState() }, flingBehavior = appScrollFlingBehavior()),
                     normalColor = COUITheme.colorScheme.labelPrimary)
             } else Text(message, modifier = Modifier.weight(1f).heightIn(max = 180.dp)
-                .verticalScroll(key(message) { rememberScrollState() }), style = COUITheme.textStyles.bodyM,
+                .verticalScroll(key(message) { rememberScrollState() }, flingBehavior = appScrollFlingBehavior()), style = COUITheme.textStyles.bodyM,
                 color = COUITheme.colorScheme.labelPrimary)
             Spacer(Modifier.width(8.dp))
             IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)

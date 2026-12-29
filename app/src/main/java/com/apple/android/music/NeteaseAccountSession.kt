@@ -19,16 +19,16 @@ import java.util.concurrent.TimeUnit
 /** Provider-scoped credentials and data. Never stringify an authentication cookie in UI. */
 internal data class NeteaseAccountProfile(
     val id: String, val nickname: String, val avatar: String, val vipType: Int,
-    val membership: String = "", val membershipExpiresAt: Long = 0L
+    val membership: String = "", val membershipExpiresAt: Long = 0L, val maxQuality: String = "", val qualityMembershipKey: String = ""
 ) {
     fun json() = JSONObject().put("id", id).put("nickname", nickname)
-        .put("avatar", avatar).put("vipType", vipType).put("membership", membership).put("membershipExpiresAt", membershipExpiresAt)
+        .put("avatar", avatar).put("vipType", vipType).put("membership", membership).put("membershipExpiresAt", membershipExpiresAt).put("maxQuality", maxQuality).put("qualityMembershipKey", qualityMembershipKey)
     companion object {
         fun fromJson(value: JSONObject): NeteaseAccountProfile? {
             val id = value.optString("id")
             if (id.isBlank() || id == "null" || id == "0") return null
             return NeteaseAccountProfile(id, value.optString("nickname"),
-                value.optString("avatar"), value.optInt("vipType", -1), value.optString("membership"), value.optLong("membershipExpiresAt"))
+                value.optString("avatar"), value.optInt("vipType", -1), value.optString("membership"), value.optLong("membershipExpiresAt"), value.optString("maxQuality"), value.optString("qualityMembershipKey"))
         }
     }
 }

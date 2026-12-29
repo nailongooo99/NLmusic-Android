@@ -50,7 +50,7 @@ internal fun SongQuickActions(song: MusicTrack, user: UserData, onPlay: () -> Un
     if (choosingPlaylist) {
         AppAlertDialog(onDismissRequest = { if (!busy) choosingPlaylist = false }, title = androidx.compose.ui.res.stringResource(R.string.localized_cc143006b20d),
             message = song.title) {
-            Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+            Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 user.localPlaylists.toList().forEach { playlist ->
                     AppListRow(playlist.name, subtitle = androidx.compose.ui.res.stringResource(R.string.localized_a7e5c897344d), enabled = !busy,
@@ -101,7 +101,7 @@ internal fun SongQuickActions(song: MusicTrack, user: UserData, onPlay: () -> Un
         add(QuickAction("加入队列", "music.note.square.stack.fill") { onClose(); player.extendQueue(listOf(song)) })
     }
     AppAlertDialog(onDismissRequest = onClose, title = androidx.compose.ui.res.stringResource(R.string.localized_38844b135cf7), fixedHeader = true) {
-        Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+        Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior()),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 val displayed = user.withLibraryCover(song)

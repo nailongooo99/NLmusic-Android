@@ -284,7 +284,7 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
             .padding(horizontal = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center) {
-            Text("NLmusic · 安全启动", color = earlyForeground, fontSize = 24.sp)
+            Text(androidx.compose.ui.res.stringResource(R.string.ui_safe_start), color = earlyForeground, fontSize = 24.sp)
             Spacer(Modifier.height(16.dp))
             Text("检测到连续启动中断。已关闭自定义开屏动画和液态玻璃。为避免反复闪退，暂不自动加载复杂界面。",
                 color = earlyForeground)
@@ -557,7 +557,7 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
             movableContentOf {
                 when (val gate = entryUiState.value.gate.let { if (it == updater.gate) it else updater.gate }) {
                     is VersionGate.Checking -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("正在检测NLmusic版本…", style = AppTypography.subheadline)
+                        Text(androidx.compose.ui.res.stringResource(R.string.ui_checking_version), style = AppTypography.subheadline)
                     }
                     is VersionGate.Required -> UpdateRequiredScreen(updater, gate.version)
                     VersionGate.Ready -> if (entryUiState.value.dataLoaded) MusicRoot(user, player, updater,
@@ -565,7 +565,7 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
                             announcement.openManual()
                             announcementScope.launch { announcement.check(force = true) }
                         }) else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("正在准备NLmusic…", style = AppTypography.subheadline,
+                        Text(androidx.compose.ui.res.stringResource(R.string.ui_preparing_app), style = AppTypography.subheadline,
                             color = LocalGlassColors.current.secondaryContent)
                     }
                 }
@@ -661,7 +661,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         }
     }
     val accountVault = accountVaultState ?: run {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("正在加载账号…") }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(androidx.compose.ui.res.stringResource(R.string.ui_loading_accounts)) }
         return
     }
     var recognitionVisible by remember { mutableStateOf(false) }
@@ -780,6 +780,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         MusicRuntime.playOrResolve(context.applicationContext, song)
     }
     var searchQuery by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+    var submittedSearch by remember { mutableStateOf("") }
+    var searchSubmitRevision by remember { mutableIntStateOf(0) }
     var searchKind by remember { mutableStateOf(SearchKind.MUSIC) }
     var inPlaylistSearch by remember { mutableStateOf(false) }
     var searchPlatform by remember(user) { mutableStateOf(Platform.entries.firstOrNull { it.key == user.settings.lastSearchPlatformKey } ?: Platform.NETEASE) }
@@ -842,16 +844,17 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     LaunchedEffect(secondary, tab, searchActive) {
         if (!searchActive && settingSearchFocus?.entry?.destination != secondary) settingSearchFocus = null
     }
-    val detailListStates = remember { mutableMapOf<String, androidx.compose.foundation.lazy.LazyListState>() }
+    val detailListStates = remember { object : LinkedHashMap<String, androidx.compose.foundation.lazy.LazyListState>(32, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, androidx.compose.foundation.lazy.LazyListState>?): Boolean = size > 32
+    } }
+    fun listStateFor(key: String): androidx.compose.foundation.lazy.LazyListState =
+        detailListStates.getOrPut(key) { androidx.compose.foundation.lazy.LazyListState() }
     fun detailListState(item: MusicCollection): androidx.compose.foundation.lazy.LazyListState =
-        detailListStates.getOrPut("${item.platform.key}:${item.kind}:${item.id}") {
-            androidx.compose.foundation.lazy.LazyListState()
-        }
+        listStateFor("${item.platform.key}:${item.kind}:${item.id}")
     val unusedDetailState = rememberLazyListState()
     val detailState = collection?.let(::detailListState) ?: unusedDetailState
     val myDownloadsState = rememberLazyListState()
     val listenSaveState = rememberLazyListState()
-    val settingsDetailState = rememberLazyListState()
     val xiaomiIslandState = rememberLazyListState()
     val colorOsIslandState = rememberLazyListState()
     val backupState = rememberLazyListState()
@@ -937,7 +940,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         secondary == "listenSave" -> listenSaveState
         secondary == "settings:xiaomiIsland" -> xiaomiIslandState
         secondary == "settings:colorOsIsland" -> colorOsIslandState
-        secondary?.startsWith("settings:") == true -> settingsDetailState
+        secondary?.startsWith("settings:") == true -> listStateFor(secondary.orEmpty())
         secondary == "downloads" -> downloadState
         secondary == "about" -> aboutState
         secondary == "disclaimer" -> disclaimerState
@@ -955,12 +958,12 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         tab == "mine" -> mineState
         else -> settingsState
     }
-    LaunchedEffect(activeState) {
-        try { snapshotFlow { activeState.isScrollInProgress }.collect { InteractionNetworkGate.setPageScrolling(it) } }
+    LaunchedEffect(activeState, tab, searchActive) {
+        try { snapshotFlow { activeState.isScrollInProgress || (tab == "brush" && !searchActive && brushPagerMoving) }.collect { InteractionNetworkGate.setPageScrolling(it) } }
         finally { InteractionNetworkGate.setPageScrolling(false) }
     }
     val navScroll = rememberAppNavigationScrollState(activeState,
-        enabled = !imeVisible, colorOsStyle = colorOsStyle)
+        enabled = !imeVisible && !searchActive, colorOsStyle = colorOsStyle)
     val searchTransition = if (!colorOsStyle) rememberGlasmioSearchTransition(searchActive) else null
     val colorOsSearchState = if (colorOsStyle) rememberToolbarSearchState() else null
     val colorOsSearchProgress = if (colorOsStyle) animateFloatAsState(
@@ -973,16 +976,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     val searchProgress = searchTransition?.progressState ?: colorOsSearchProgress
     val showMainNavigation by remember(searchProgress) { derivedStateOf(structuralEqualityPolicy()) { searchProgress.value < 1f } }
     val showSearchNavigation by remember(searchProgress) { derivedStateOf(structuralEqualityPolicy()) { searchProgress.value > .97f } }
-    val searchGate = remember(searchActive) { PageLoadGate() }
-    LaunchedEffect(searchGate, searchActive, colorOsStyle) {
-        if (!searchActive) return@LaunchedEffect
-        // Respect Glasmio's search morph before exposing expensive search results.
-        snapshotFlow { searchProgress.value }.first { it >= .999f }
-        withFrameNanos { }
-        withFrameNanos { }
-        InteractionNetworkGate.awaitIdle()
-        searchGate.ready = true
-    }
+    val searchGate = remember(searchActive) { PageLoadGate(ready = searchActive) }
 
     var charts by remember(platform) { mutableStateOf(ResultPage(MusicApi.baselineCharts(platform), "正在更新封面…", false)) }
     var searchCharts by remember(searchPlatform) { mutableStateOf(ResultPage(MusicApi.baselineCharts(searchPlatform))) }
@@ -1146,25 +1140,10 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         tab == "home" -> "tab:home:${platform.key}"
         else -> "tab:$tab"
     }
-    val pageGate = remember(pageRequestKey) { PageLoadGate() }
+    val pageGate = remember(pageRequestKey) { PageLoadGate(ready = true, contentReady = if (collection != null) detailTracks.items.isNotEmpty() else charts.isLive) }
     val searchRequestGate = remember(searchActive, searchQuery.text, searchKind, searchPlatform, searchAllPlatforms, inPlaylistSearch) {
         PageLoadGate()
     }
-    LaunchedEffect(pageGate, pageTransition.currentState, pageTransition.targetState,
-        pageTransition.isRunning) {
-        // One new page gets a real, rendered skeleton *throughout* the iOS slide.
-        // Data requests begin only once motion has finished and two UI frames passed.
-        if (pageTransition.isRunning || pageTransition.currentState.key != destination.key ||
-            pageTransition.targetState.key != destination.key) return@LaunchedEffect
-        withFrameNanos { }
-        withFrameNanos { }
-        if (!pageTransition.isRunning && pageTransition.currentState.key == destination.key &&
-            pageTransition.targetState.key == destination.key) {
-            InteractionNetworkGate.awaitIdle()
-            if (!pageTransition.isRunning) pageGate.ready = true
-        }
-    }
-
     LaunchedEffect(platform, tab, collection, secondary, searchActive, MusicRuntime.isForeground, pageGate, online) {
         if (!online && tab == "home" && collection == null && secondary == null) { pageGate.contentReady=true; chartBusy=false; return@LaunchedEffect }
         if (!online || !MusicRuntime.isForeground || tab != "home" ||
@@ -1242,8 +1221,8 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         pageGate.contentReady = true
     }
     LaunchedEffect(searchActive, searchQuery.text, searchKind, searchPlatform, searchAllPlatforms, inPlaylistSearch, collection, playlistSearchItems,
-        MusicRuntime.isForeground, searchGate.ready, online) {
-        searchGeneration++
+        MusicRuntime.isForeground, searchGate.ready, online, searchSubmitRevision) {
+        val generation = ++searchGeneration
         searchResults = ResultPage(emptyList())
         searchPlaylists = ResultPage(emptyList())
         loadingMore = false
@@ -1252,9 +1231,11 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         if (inPlaylistSearch && collection != null && searchActive) {
             val loaded=playlistSearchItems
             searchBusy=loaded==null
-            val matches=loaded?.items.orEmpty().filter {
+            val input = loaded?.items.orEmpty()
+            val matches = withContext(Dispatchers.Default) { input.filter {
                 term.isBlank() || it.title.contains(term,true) || it.artist.contains(term,true) || it.albumName.contains(term,true)
-            }
+            } }
+            if (generation != searchGeneration) return@LaunchedEffect
             searchResults=ResultPage(matches,note=loaded?.note.orEmpty(),total=matches.size)
             searchRequestGate.contentReady=true
             return@LaunchedEffect
@@ -1265,14 +1246,21 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             val requestedKind = searchKind
             val requestedPlatform = searchPlatform
             val requestedAll = searchAllPlatforms
-            delay(480)
-            if (requestedKind.trackResults) searchResults = if (requestedAll)
-                MusicCatalogAdapters.searchCategoryAll(term, 1, requestedKind)
-                else MusicCatalogAdapters.searchCategory(requestedPlatform, term, 1, requestedKind)
-            else searchPlaylists = if (searchAllPlatforms) MusicApi.searchAllPlaylists(term)
-                else MusicApi.searchPlaylists(searchPlatform, term)
+            if (submittedSearch != term) delay(250)
+            submittedSearch = ""
+            if (requestedKind.trackResults) {
+                val result = if (requestedAll) MusicCatalogAdapters.searchCategoryAll(term, 1, requestedKind)
+                    else MusicCatalogAdapters.searchCategory(requestedPlatform, term, 1, requestedKind)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (generation == searchGeneration && searchQuery.text.trim() == term) searchResults = result
+            } else {
+                val result = if (requestedAll) MusicApi.searchAllPlaylists(term)
+                    else MusicApi.searchPlaylists(requestedPlatform, term)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (generation == searchGeneration && searchQuery.text.trim() == term) searchPlaylists = result
+            }
             searchRequestGate.contentReady = true
-        } finally { searchBusy = false }
+        } finally { if (generation == searchGeneration) searchBusy = false }
     }
     LaunchedEffect(searchActive, searchPlatform, user.settings.hotSearch,
         MusicRuntime.isForeground, searchGate.ready) {
@@ -1520,7 +1508,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     }
     LaunchedEffect(activeState, liveGlass) {
         if (!liveGlass) return@LaunchedEffect
-        snapshotFlow { activeState.isScrollInProgress }.collectLatest { scrolling ->
+        snapshotFlow { activeState.isScrollInProgress || (tab == "brush" && !searchActive && brushPagerMoving) }.collectLatest { scrolling ->
             if (scrolling) scrollCaptureReady = false
             else { delay(160L); scrollCaptureReady = true }
         }
@@ -1628,8 +1616,16 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     AppFloatingSearch(
         active = searchActive,
         query = searchQuery,
-        onQueryChange = { searchQuery = it },
-        onSearch = { user.recordSearch(it) },
+        onQueryChange = { searchQuery = it; submittedSearch = "" },
+        onSearch = { term ->
+            val clean = term.trim()
+            if (clean.isNotBlank()) {
+                searchQuery = TextFieldValue(clean)
+                submittedSearch = clean
+                searchSubmitRevision++
+                user.recordSearch(clean)
+            }
+        },
         onDismiss = { searchActive = false },
         placeholder = if (inPlaylistSearch && collection != null) "在此歌单内搜索" else "搜索音乐、歌单",
         cancelLabel = "取消",
@@ -1701,7 +1697,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                     navScroll.expand()
                 },
                 onSavePlaylist = saveCollection,
-                onKeyword = { keyword -> searchQuery = TextFieldValue(keyword); user.recordSearch(keyword) },
+                onKeyword = { keyword -> searchQuery = TextFieldValue(keyword); submittedSearch = keyword.trim(); searchSubmitRevision++; user.recordSearch(keyword) },
                 onLoadMore = onSearchMore,
                 onOpenFeature = { entry ->
                     val destination = entry.destination
@@ -1720,7 +1716,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             }
         },
     ) {
-        Box(Modifier.fillMaxSize().nestedScroll(navScroll.nestedScrollConnection)) {
+        Box(Modifier.fillMaxSize().then(if (!colorOsStyle) Modifier.nestedScroll(navScroll.nestedScrollConnection) else Modifier)) {
             // The backdrop source stays fixed: only Glasmio pages move inside it.
             // The outgoing page remains composed until its push/pop has completed.
             Box(
@@ -1738,7 +1734,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             ) {
                 pageTransition.AnimatedContent(
                     modifier = Modifier.matchParentSize().appFrameRate(LocalAppFrameRate.current)
-                        .then(if (secondary == null && collection == null && !searchActive && !playerExpanded)
+                        .then(if (!colorOsStyle && secondary == null && collection == null && !searchActive && !playerExpanded)
                             Modifier.pointerInput(tab) {
                                 awaitEachGesture {
                                     val down = awaitFirstDown(requireUnconsumed = true)
@@ -1803,7 +1799,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                         screen.secondary == "listenSave" -> listenSaveState
                         screen.secondary == "settings:xiaomiIsland" -> xiaomiIslandState
                         screen.secondary == "settings:colorOsIsland" -> colorOsIslandState
-                        screen.secondary?.startsWith("settings:") == true -> settingsDetailState
+                        screen.secondary?.startsWith("settings:") == true -> listStateFor(screen.secondary.orEmpty())
                             screen.secondary == "downloads" -> downloadState
                         screen.secondary == "about" -> aboutState
                         screen.secondary == "disclaimer" -> disclaimerState
@@ -1838,7 +1834,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                         title = screen.title,
                         sharedCouiBackdrop = couiBackdrop,
                         captureCouiBackdrop = screen.key == destination.key && showMainNavigation && couiBackdrop != null,
-                        modifier = Modifier.graphicsLayer {
+                        modifier = Modifier.then(if (colorOsStyle && active && !searchActive) Modifier.nestedScroll(navScroll.nestedScrollConnection) else Modifier).graphicsLayer {
                             val target = previewTarget
                             if (target != null) {
                                 val p = pageSeek.fraction.coerceIn(0f, 1f)
@@ -2032,10 +2028,10 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                     navScroll.expand()
                                     playScope.launch { albumState.scrollToItem(0) }
                                 }, pageActive = active && !searchActive && !playerExpanded)
-                            } ?: AppGroupedList { AppListRow("歌手信息不可用", subtitle = "请从播放页重新打开歌手主页", showTopSeparator = false) }
+                            } ?: AppGroupedList { AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_artist_unavailable), subtitle = "请从播放页重新打开歌手主页", showTopSeparator = false) }
                             screen.secondary == "album" -> albumAnchor?.let {
                                 AlbumScreen(it, user, albumState, padding, collapse, player, onSong)
-                            } ?: AppGroupedList { AppListRow("专辑信息不可用", showTopSeparator = false) }
+                            } ?: AppGroupedList { AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_album_unavailable), showTopSeparator = false) }
                             screen.tab == "home" && !online -> OfflineHomeScreen(user, player, padding, onSong)
                             screen.tab == "home" -> HomeScreen(charts, recentPlaylists, chartBusy, homeState,
                                 padding, collapse, user.settings.columns, user.settings.homeGrid,
@@ -2391,7 +2387,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                             tint = LocalGlassColors.current.accent, size = 22.dp)
                         Spacer(Modifier.width(10.dp))
                         Text(statusMessage, modifier = Modifier.weight(1f).heightIn(max = 180.dp)
-                            .verticalScroll(key(statusMessage) { rememberScrollState() }), style = AppTypography.subheadline,
+                            .verticalScroll(key(statusMessage) { rememberScrollState() }, flingBehavior = appScrollFlingBehavior()), style = AppTypography.subheadline,
                             color = LocalGlassColors.current.content)
                         Box(Modifier.size(48.dp).clickable(onClick = dismissNotice),
                             contentAlignment = Alignment.Center) {
@@ -2518,10 +2514,10 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
     )
 }
 
-/** Observable gate: request work stays parked until the incoming Glasmio page is settled. */
-private class PageLoadGate {
-    var ready by mutableStateOf(false)
-    var contentReady by mutableStateOf(false)
+/** Request readiness is independent of destination animation; content readiness is separate. */
+private class PageLoadGate(ready: Boolean = false, contentReady: Boolean = false) {
+    var ready by mutableStateOf(ready)
+    var contentReady by mutableStateOf(contentReady)
 }
 
 

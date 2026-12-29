@@ -19,7 +19,7 @@ internal fun FoldCompanionPane(player:AudioPlayer,user:UserData,onExpand:()->Uni
     AppCard(Modifier.fillMaxSize()){
         BoxWithConstraints(Modifier.fillMaxSize().padding(12.dp)){
             val side=minOf(maxWidth*.70f,maxHeight*.40f,250.dp)
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),horizontalAlignment=Alignment.CenterHorizontally,
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior()),horizontalAlignment=Alignment.CenterHorizontally,
                 verticalArrangement=Arrangement.spacedBy(10.dp)){
                 Text(androidx.compose.ui.res.stringResource(R.string.ui_now_playing),style=AppTypography.title2)
                 if(song==null){InfoNote(androidx.compose.ui.res.stringResource(R.string.localized_6f8cb395a31e))}

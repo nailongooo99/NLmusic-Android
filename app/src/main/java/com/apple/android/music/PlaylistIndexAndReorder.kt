@@ -119,7 +119,7 @@ internal fun PlaylistReorderDialog(collection: MusicCollection, user: UserData,
             InfoNote("长按右侧拖动柄，上下移动歌曲。保存后使用默认排序播放。")
             if (loading) LoadingNote("正在读取完整本地歌单…")
             else LazyColumn(state = state, modifier = Modifier.fillMaxWidth().heightIn(max = 350.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                verticalArrangement = Arrangement.spacedBy(5.dp), flingBehavior = appScrollFlingBehavior()) {
                 items(draft, key = { it.libraryKey }) { song ->
                     val key = song.libraryKey
                     val rowState = rememberSongRowState(song, MusicRuntime.player(androidx.compose.ui.platform.LocalContext.current.applicationContext))

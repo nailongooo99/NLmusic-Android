@@ -105,3 +105,7 @@ The supplied GPL-3.0 license is retained in `licenses/CurrentMusicX-GPL-3.0.txt`
 ## Build60 lyric receiver interoperability
 
 The optional Lyricon provider/model artifacts (io.github.proify.lyricon 0.1.70) and HChenX SuperLyricApi 4.0 are retained as external, version-pinned dependencies. The integration uses the APIs and protocol examples in the user-authorized md3Music 6.5.0 reference; no independent system service implementation is included. Upstream artifact license/notice terms apply to their distribution. The Kugou VIP workflow was adapted from the user-authorized kgka_Music_hl 4.0.0 and direct youth route mappings from md3Music. No proprietary reference UI artwork was imported.
+
+
+### COUI 2.3.0 scroll physics port
+The isolated `app/src/main/java/com/apple/android/music/coui23/` sources derive from the supplied compose-coui-ui 2.3.0 snapshot (Apache-2.0, compose-coui-ui contributors). Android adapter changes preserve copyright headers. See `licenses/Apache-2.0.txt`. The existing binary widget family and local COUI-Kit remain separate.

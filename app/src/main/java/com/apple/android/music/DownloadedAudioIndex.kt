@@ -13,7 +13,18 @@ import org.json.JSONObject
 internal object DownloadedAudioIndex {
     var revision by androidx.compose.runtime.mutableIntStateOf(0)
         private set
-    @Synchronized private fun changed() { androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot { revision++ } }
+    private val rowRevisions = androidx.compose.runtime.mutableStateMapOf<String, Int>()
+    fun revisionFor(identity: String): Int = rowRevisions[identity] ?: 0
+    @Synchronized private fun changed(identities: Iterable<String>) {
+        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+            revision++
+            identities.forEach { rowRevisions[it] = revision }
+            if (rowRevisions.size > 4096) {
+                rowRevisions.entries.sortedBy { it.value }.take(rowRevisions.size - 3072)
+                    .map { it.key }.forEach { rowRevisions.remove(it) }
+            }
+        }
+    }
 
     data class DeleteResult(val removed: List<MusicTrack>, val skipped: Int, val failed: Int)
     private val indexWriteLock = Any()
@@ -39,7 +50,7 @@ internal object DownloadedAudioIndex {
             }
             DeleteResult(removed.toList(), skipped, failed)
         } finally {
-            if (removed.isNotEmpty()) changed()
+            if (removed.isNotEmpty()) changed(removed.map { it.libraryKey })
         }
     }
     private fun deleteExact(context: Context, track: MusicTrack): Boolean {
@@ -78,7 +89,7 @@ internal object DownloadedAudioIndex {
                     .put("track", track.copy(playableUri = "").toJson())
                     .put("completedAt", System.currentTimeMillis()).toString()).apply()
         }
-        changed()
+        changed(listOf(track.libraryKey))
     }
     data class Copy(val track: MusicTrack, val quality: String, val bytes: Long)
     private fun valid(context: Context, uri: Uri): Boolean =
