@@ -463,16 +463,6 @@
   <string name="lan_discovery_failed">Device discovery failed (%1$d)</string>
   <string name="lan_registration_failed">Room registration failed (%1$d)</string>
   <string name="lan_resolution_failed">Could not resolve room (%1$d)</string>
-  <string name="current_qq_title">Current server · QQ Music</string>
-  <string name="current_qq_connected">Authorized session connected (this run only)</string>
-  <string name="current_qq_disconnected">Not connected</string>
-  <string name="current_qq_help">Use the Current token and QQ session token issued to you by this Current server. They are kept in memory only after verification. Your native QQ cookie is never sent or forwarded to other servers. Playback and quality are subject to platform authorization.</string>
-  <string name="current_qq_disconnect">Disconnect session</string>
-  <string name="current_qq_bearer">Current token</string>
-  <string name="current_qq_token">QQ session token</string>
-  <string name="current_qq_failed">Session verification failed. Check the server and tokens.</string>
-  <string name="current_qq_checking">Verifying…</string>
-  <string name="current_qq_connect">Verify and connect</string>
   <string name="qishui_known_max_quality">Last known maximum quality: %1$s</string>
   <string name="ui_playing_status">Playing</string>
   <string name="ui_paused_status">Paused</string>
@@ -552,4 +542,8 @@
   <string name="ui_system_mix">System mix mode</string>
   <string name="ui_record_permission">Recording permission mode</string>
   <string name="ui_floating_recognition">Floating music recognition mode</string>
+  <string name="desktop_lyric_wrap_mode">Lyric line transition</string>
+  <string name="desktop_lyric_wrap_jump">Jump</string>
+  <string name="desktop_lyric_wrap_continue">Continue</string>
+  <string name="desktop_lyric_wrap_help">Jump: the current lyric stays first. Continue: highlighting alternates between the upper and lower cues, previewing the next cue. Applies in multi-line mode.</string>
 </resources>

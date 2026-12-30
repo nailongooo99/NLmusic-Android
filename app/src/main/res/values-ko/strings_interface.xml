@@ -463,16 +463,6 @@
   <string name="lan_discovery_failed">기기 검색 실패 (%1$d)</string>
   <string name="lan_registration_failed">방 등록 실패 (%1$d)</string>
   <string name="lan_resolution_failed">방 주소 해석 실패 (%1$d)</string>
-  <string name="current_qq_title">Current 서버 · QQ 뮤직</string>
-  <string name="current_qq_connected">인증 세션 연결됨 (이번 실행에 한함)</string>
-  <string name="current_qq_disconnected">연결되지 않음</string>
-  <string name="current_qq_help">이 Current 서버가 발급한 Current 토큰과 QQ 세션 토큰을 사용하세요. 확인 후 실행 메모리에만 저장합니다. QQ 쿠키를 전송하거나 다른 서버로 전달하지 않습니다. 재생 및 음질은 플랫폼 권한에 따릅니다.</string>
-  <string name="current_qq_disconnect">세션 연결 해제</string>
-  <string name="current_qq_bearer">Current 토큰</string>
-  <string name="current_qq_token">QQ 세션 토큰</string>
-  <string name="current_qq_failed">세션 확인에 실패했습니다. 서버와 토큰을 확인하세요.</string>
-  <string name="current_qq_checking">확인 중…</string>
-  <string name="current_qq_connect">확인 후 연결</string>
   <string name="qishui_known_max_quality">마지막으로 확인된 최고 음질: %1$s</string>
   <string name="ui_playing_status">재생 중</string>
   <string name="ui_paused_status">일시 정지됨</string>
@@ -552,4 +542,8 @@
   <string name="ui_system_mix">시스템 믹스 모드</string>
   <string name="ui_record_permission">녹음 권한 모드</string>
   <string name="ui_floating_recognition">플로팅 음악 인식 모드</string>
+  <string name="desktop_lyric_wrap_mode">가사 줄 전환 방식</string>
+  <string name="desktop_lyric_wrap_jump">점프</string>
+  <string name="desktop_lyric_wrap_continue">연속</string>
+  <string name="desktop_lyric_wrap_help">점프: 현재 가사를 첫 줄에 표시합니다. 연속: 위아래 가사를 번갈아 강조하고 다음 가사를 미리 표시합니다. 여러 줄 모드에서 적용됩니다.</string>
 </resources>

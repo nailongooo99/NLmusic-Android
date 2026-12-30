@@ -106,47 +106,17 @@ internal fun KugouSheetViewer(title: String, url: String, onClose: () -> Unit) {
                     settings.allowFileAccess = false
                     settings.allowContentAccess = false
                     settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                    // Like MD3Music, the official H5 is the score renderer. Do not
-                    // substitute an XML parser or intercept its authorized assets.
-                    var resourceErrors = 0
-                    webChromeClient = object : android.webkit.WebChromeClient() {
-                        override fun onConsoleMessage(message: android.webkit.ConsoleMessage): Boolean {
-                            if (message.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR &&
-                                resourceErrors++ < 20)
-                                RuntimeLog.event("sheet.web", "JS error line=${message.lineNumber()}")
-                            return true
-                        }
-                    }
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest): Boolean =
-                            if (request.isForMainFrame) !officialHttps(request.url.toString())
-                            else request.url.scheme != "https"
+                            !officialHttps(request.url.toString())
                         override fun onPageFinished(view: WebView?, url: String?) {
-                            if (url != null && officialHttps(url)) {
-                                view?.evaluateJavascript(SHEET_PRESENTATION_CSS, null)
-                                // SPA score data is asynchronous; sample layout after rendering, not just
-                                // onPageFinished. No document text, score content or URLs are logged.
-                                view?.let { web ->
-                                    listOf(1500L, 6000L).forEach { delay ->
-                                        web.postDelayed({
-                                            if (web.isAttachedToWindow && officialHttps(web.url.orEmpty()))
-                                                web.evaluateJavascript(SHEET_LAYOUT_DIAGNOSTIC) { result ->
-                                                    RuntimeLog.event("sheet.layout", "delayMs=$delay ${result.orEmpty().take(512)}")
-                                                }
-                                        }, delay)
-                                    }
-                                }
-                            }
+                            if (url != null && officialHttps(url)) view?.evaluateJavascript(SHEET_PRESENTATION_CSS, null)
                             loading = false
                         }
                         override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest, errorResponse: android.webkit.WebResourceResponse?) {
-                            if (request.isForMainFrame || resourceErrors++ < 20)
-                                RuntimeLog.event("sheet.http", "main=${request.isForMainFrame} status=${errorResponse?.statusCode}")
                             if (request.isForMainFrame) { failed = true; loading = false }
                         }
                         override fun onReceivedError(view: WebView?, request: WebResourceRequest, error: WebResourceError) {
-                            if (request.isForMainFrame || resourceErrors++ < 20)
-                                RuntimeLog.event("sheet.network", "main=${request.isForMainFrame} code=${error.errorCode}")
                             if (request.isForMainFrame) { failed = true; loading = false }
                         }
                     }
@@ -267,33 +237,11 @@ internal fun KugouMvViewer(song: MusicTrack, mv: JSONObject, onClose: () -> Unit
 
 private const val SHEET_PRESENTATION_CSS = """
 (function() {
-  // MD3Music uses CSS-module substring selectors. Restrict the port to the
-  // top promotional banner; preserve open_pulu_tips, song_info, doc-top-msg-bar,
-  // page_handle, bottom_select and all authorization / purchase / viewing gates.
-  if (!document.getElementById('nlmusic-sheet-presentation')) {
-    var style = document.createElement('style');
-    style.id = 'nlmusic-sheet-presentation';
-    style.textContent = '[class*="mod_navigation_title_bar"][class*="mod_navigation_share"] { display: none !important; }';
-    (document.head || document.documentElement).appendChild(style);
-  }
+  // Preserve official mod_navigation_share, open_pulu_tips, song_info,
+  // doc-top-msg-bar, page_handle and bottom_select (including access controls).
+  // Recompute viewport after WebView layout settles; do not hide or unlock any score.
   requestAnimationFrame(function() {
     window.dispatchEvent(new Event('resize'));
-    requestAnimationFrame(function() { window.dispatchEvent(new Event('resize')); });
   });
-})();
-"""
-
-private const val SHEET_LAYOUT_DIAGNOSTIC = """
-(function() {
-  function visibleCount(selector) {
-    return Array.from(document.querySelectorAll(selector)).slice(0, 500).filter(function(node) {
-      var r = node.getBoundingClientRect();
-      return r.width > 0 && r.height > 0 && getComputedStyle(node).visibility !== 'hidden';
-    }).length;
-  }
-  return JSON.stringify({ viewportW: window.innerWidth, viewportH: window.innerHeight,
-    documentH: document.documentElement.scrollHeight, canvas: visibleCount('canvas'),
-    svg: visibleCount('svg'), images: visibleCount('img'), iframe: visibleCount('iframe'),
-    ready: document.readyState });
 })();
 """

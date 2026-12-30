@@ -2398,8 +2398,6 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
 
 @Composable
 fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: PaddingValues, collapse: () -> Float) {
-    var currentQqDialog by remember { mutableStateOf(false) }
-    if (currentQqDialog) CurrentQqConnectionDialog { currentQqDialog = false }
     var qualityTestOpen by remember { mutableStateOf(false) }
     if (qualityTestOpen) QualityTestDialog { qualityTestOpen = false }
     var sourceDialog by remember { mutableStateOf(false) }
@@ -2474,14 +2472,6 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
                     checked = settings.preferAtmos,
                     onCheckedChange = { user.updateSettings(user.settings.copy(preferAtmos = it)) })
                 InfoNote("Android 按当前网络传输类型及计费属性选择音质；无法可靠识别 Mac 或热点宿主品牌。切换网络不停止当前歌曲。")
-            }
-        }
-        item(key = "current-qq") {
-            AppGroupedList {
-                AppListRow(androidx.compose.ui.res.stringResource(R.string.current_qq_title),
-                    subtitle = androidx.compose.ui.res.stringResource(
-                        if (CurrentQqSession.connectedServer != null) R.string.current_qq_connected else R.string.current_qq_disconnected),
-                    showTopSeparator = false, onClick = { currentQqDialog = true })
             }
         }
         item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.ui_cloud_source_heading)) }

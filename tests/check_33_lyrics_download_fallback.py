@@ -39,9 +39,9 @@ checks = {
     "single-line means one cue; translation gets its own rows": 'if (prefs.singleLine) 1 else prefs.maxLines.coerceIn(1, 5)' in overlay
         and 'val visibleRows = if (bilingual) rows else originalRows' in overlay
         and 'StaticLayout.Builder.obtain' in overlay,
-    "timed sweep never paints translation": 'widget.setCue(string, timed, color, display.timedLength)' in overlay
-        and 'if (offset >= timedLength) break' in overlay
-        and 'coerceAtMost(minOf(timedLength, paragraph.text.length))' in overlay,
+    "timed sweep never paints translation": 'widget.setCue(string, timed, color, display.timedLength, display.primaryStart)' in overlay
+        and 'if (offset >= timedEnd) break' in overlay
+        and 'coerceAtMost(minOf(timedEnd, paragraph.text.length))' in overlay,
     "all seven tiers and descending bounded slice": tiers == ['128k','320k','flac','flac24bit','atmos','atmos_plus','master']
         and 'entries.take(ordinal + 1).asReversed() else listOf(this)' in rules,
     "optional persistent fallback and unchanged default quality": 'val allowLowerQuality: Boolean = true' in rules

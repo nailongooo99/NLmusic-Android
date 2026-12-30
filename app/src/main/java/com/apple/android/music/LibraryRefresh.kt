@@ -197,7 +197,7 @@ internal object LibraryRefresh {
         if (!MusicRuntime.user(context).hasCustomAudioSources && !PlaybackSources.isPreview(track) && probeUrl(track.playableUri)) return AudioMatch(track, qualities.lastIndex)
         // A queued worker must not spend its source timeout waiting for another
         // worker's shared WebView. Direct URL probes, cover and lyric work stay concurrent.
-        if (track.platform == Platform.NETEASE || track.platform == Platform.QISHUI || (track.platform == Platform.QQ && CurrentQqSession.linked())) {
+        if (track.platform == Platform.NETEASE || track.platform == Platform.QISHUI) {
             for ((index, quality) in qualities.withIndex()) {
                 val direct = attempt(15_000) { PlaybackSources.official(track, quality) }
                 if (direct != null && !PlaybackSources.isPreview(direct) && probeUrl(direct.playableUri))

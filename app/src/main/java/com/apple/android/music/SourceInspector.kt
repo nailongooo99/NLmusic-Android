@@ -58,7 +58,7 @@ private suspend fun scanSources(context: android.content.Context, user: UserData
                 pending.add(InspectRow("local:${copy.track.playableUri}", track, copy.quality,
                     local = true, candidate = copy.track))
             }
-            if (track.platform in setOf(Platform.NETEASE, Platform.QISHUI) || (track.platform == Platform.QQ && CurrentQqSession.linked())) {
+            if (track.platform in setOf(Platform.NETEASE, Platform.QISHUI)) {
                 for (quality in AudioQualityPolicy.expected.filterNot { it == "highest" })
                     pending.add(InspectRow("official:${track.libraryKey}:$quality", track, quality, official = true))
             }

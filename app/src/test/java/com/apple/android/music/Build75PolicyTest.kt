@@ -4,13 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class Build75PolicyTest {
-    @Test fun currentQualityStaysExplicit() {
-        assertEquals("lossless", CurrentQqQuality.requested("flac"))
-        assertEquals("flac24bit", CurrentQqQuality.actual("hires"))
-        assertEquals("hd", CurrentQqQuality.actual("qq_studio"))
-        assertEquals("atmos", CurrentQqQuality.actual("dolby"))
-        assertNull(CurrentQqQuality.actual("unknown"))
-        assertNull(CurrentQqQuality.requested("bogus"))
+    @Test fun desktopLyricTransitionUsesAbsoluteActiveIndex() {
+        assertArrayEquals(intArrayOf(0, 1), DesktopLyricWrapPolicy.visibleIndices(0, 5, 2, "continue"))
+        assertArrayEquals(intArrayOf(2, 1), DesktopLyricWrapPolicy.visibleIndices(1, 5, 2, "continue"))
+        assertArrayEquals(intArrayOf(2, 3), DesktopLyricWrapPolicy.visibleIndices(2, 5, 2, "continue"))
+        assertArrayEquals(intArrayOf(4, 3), DesktopLyricWrapPolicy.visibleIndices(3, 5, 2, "continue"))
+        assertArrayEquals(intArrayOf(2, 3), DesktopLyricWrapPolicy.visibleIndices(3, 4, 2, "continue"))
+        assertArrayEquals(intArrayOf(1, 2), DesktopLyricWrapPolicy.visibleIndices(1, 5, 2, "jump"))
+        assertArrayEquals(intArrayOf(3), DesktopLyricWrapPolicy.visibleIndices(3, 5, 1, "continue"))
+        assertEquals("jump", DesktopLyricWrapPolicy.normalize("invalid"))
     }
 
     @Test fun knownEntitlementOnlyForSameOwnerAndMembership() {

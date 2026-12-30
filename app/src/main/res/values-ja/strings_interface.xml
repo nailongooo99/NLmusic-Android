@@ -463,16 +463,6 @@
   <string name="lan_discovery_failed">端末の検出に失敗しました (%1$d)</string>
   <string name="lan_registration_failed">ルーム登録に失敗しました (%1$d)</string>
   <string name="lan_resolution_failed">ルームを解決できません (%1$d)</string>
-  <string name="current_qq_title">Current サーバー · QQ 音楽</string>
-  <string name="current_qq_connected">認証セッション接続済み（今回の起動のみ）</string>
-  <string name="current_qq_disconnected">未接続</string>
-  <string name="current_qq_help">この Current サーバーから発行された Current トークンと QQ セッショントークンを使用します。確認後はメモリにのみ保持し、QQ Cookie の送信や別サーバーへの転送は行いません。楽曲と音質はプラットフォームの権限に従います。</string>
-  <string name="current_qq_disconnect">セッションを切断</string>
-  <string name="current_qq_bearer">Current トークン</string>
-  <string name="current_qq_token">QQ セッショントークン</string>
-  <string name="current_qq_failed">セッションの確認に失敗しました。サーバーとトークンを確認してください。</string>
-  <string name="current_qq_checking">確認中…</string>
-  <string name="current_qq_connect">確認して接続</string>
   <string name="qishui_known_max_quality">確認済みの最高音質：%1$s</string>
   <string name="ui_playing_status">再生中</string>
   <string name="ui_paused_status">一時停止中</string>
@@ -552,4 +542,8 @@
   <string name="ui_system_mix">システムミックスモード</string>
   <string name="ui_record_permission">録音許可モード</string>
   <string name="ui_floating_recognition">フローティング楽曲認識モード</string>
+  <string name="desktop_lyric_wrap_mode">歌詞の行切り替え</string>
+  <string name="desktop_lyric_wrap_jump">ジャンプ</string>
+  <string name="desktop_lyric_wrap_continue">継続</string>
+  <string name="desktop_lyric_wrap_help">ジャンプ：現在の歌詞を先頭に表示。継続：上下の行を交互に強調し、次の歌詞を先に表示。複数行モードで有効。</string>
 </resources>

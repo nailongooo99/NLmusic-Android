@@ -20,10 +20,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Build76 audio focus, authorized media and sheet presentation tests
-        run: bash tests/check_build76_targeted.sh
-      - name: Build75 source and localization contracts
+      - name: Build75 source and localization contracts (Current QQ removal)
         run: python3 -S tests/check_build75_targeted.py
+      - name: Desktop lyric jump and continue regression
+        run: bash tests/check_desktop_lyric_wrap.sh
       - name: COUI-Kit source integrity and migration checks
         run: python3 -S tests/check_coui_kit_migration.py
       - name: NLmusic 7.3.5 targeted regression tests

@@ -319,11 +319,16 @@ class DesktopLyricsOverlay(private val context: Context) {
         val following = if (allowed > 1 && index >= 0) (1 until allowed).mapNotNull { offset ->
             lines.getOrNull(index + offset)?.takeIf { it.text.isNotBlank() }
         } else emptyList()
-        val groups = listOfNotNull(line?.takeIf { it.text.isNotBlank() }) + following
-        // LX passes original and translated cues together at the same media time.
-        // Keep the current translation ahead of any following original line.
+        val alternating = line?.text?.isNotBlank() == true &&
+            DesktopLyricWrapPolicy.alternating(prefs.wrapMode, allowed)
+        val indices = if (alternating) DesktopLyricWrapPolicy.visibleIndices(index, lines.size, allowed, prefs.wrapMode)
+            .filter { lines[it].text.isNotBlank() } else emptyList()
+        val groups = if (alternating) indices.map { lines[it] }
+            else listOfNotNull(line?.takeIf { it.text.isNotBlank() }) + following
+        // Keep each translation with its original cue. The active cue can be the lower one.
         val bilingual = line?.text?.isNotBlank() == true && groups.any { it.translation.isNotBlank() }
-        val display = if (bilingual) translatedCue(widget, groups, allowed)
+        val display = if (alternating) alternatingCue(widget, groups, indices.indexOf(index))
+            else if (bilingual) translatedCue(widget, groups, allowed)
             else DesktopCue(SpannableStringBuilder((listOf(primary) + following.map { it.text }).joinToString("\n")),
                 primary.length, primary.length, allowed, false)
         updateCueLayout(widget, display.rows, display.bilingual)
@@ -337,13 +342,16 @@ class DesktopLyricsOverlay(private val context: Context) {
             rendered = text
             val string = display.text
             if (timed == null && index >= 0 && line != null && display.primaryLength > 0)
-                string.setSpan(ForegroundColorSpan(color), 0, display.primaryLength, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                string.setSpan(ForegroundColorSpan(color), display.primaryStart,
+                    display.primaryStart + display.primaryLength, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             widget.animate().cancel()
             widget.alpha = prefs.opacityPercent.coerceIn(10, 100) / 100f
             // Commit the new line immediately, then animate its opacity. No delayed end action
             // can replace a newer line or be repeatedly cancelled by karaoke progress.
-            widget.setCue(string, timed, color, display.timedLength)
-            if (prefs.animate && previous >= 0 && previous != index) {
+            widget.setCue(string, timed, color, display.timedLength, display.primaryStart)
+            // Do not fade the entire pair when the highlight changes rows: the next cue
+            // must remain readable. The existing jump-mode animation is unchanged.
+            if (prefs.animate && !alternating && previous >= 0 && previous != index) {
                 widget.alpha *= .45f
                 widget.animate().alpha(prefs.opacityPercent.coerceIn(10, 100) / 100f).setDuration(200L).start()
             }
@@ -354,7 +362,80 @@ class DesktopLyricsOverlay(private val context: Context) {
     private data class DesktopCue(
         val text: SpannableStringBuilder, val primaryLength: Int, val timedLength: Int,
         val rows: Int, val bilingual: Boolean,
+        val primaryStart: Int = 0,
     )
+
+    /**
+     * Alternating mode lays out complete cue groups, reserving space for the active
+     * original and its translation even when the upper preview is very long.
+     * The active character range excludes the other cue and every translation.
+     */
+    private fun alternatingCue(widget: TextView, groups: List<LyricLine>, active: Int): DesktopCue {
+        val width = ((lp?.width ?: widget.width) - widget.paddingLeft - widget.paddingRight - 2).coerceAtLeast(1)
+        val pad = widget.paddingTop + widget.paddingBottom
+        val lineHeight = overlayLineHeight(widget)
+        val availableHeight = lastWindowHeight.coerceAtLeast(1)
+        val primaryPaint = TextPaint(widget.paint)
+        val translationPaint = TextPaint(widget.paint).apply { textSize *= .75f }
+        fun clean(value: String) = value.replace('\r', ' ').replace('\n', ' ')
+        fun fit(value: String, paint: TextPaint, maxRows: Int): Pair<String, Int> {
+            val result = StaticLayout.Builder.obtain(value, 0, value.length, paint, width)
+                .setIncludePad(false).setBreakStrategy(widget.breakStrategy)
+                .setHyphenationFrequency(widget.hyphenationFrequency)
+                .setMaxLines(maxRows.coerceAtLeast(1)).setEllipsize(TextUtils.TruncateAt.END).build()
+            val last = result.lineCount - 1
+            val end = if (last >= 0 && result.getEllipsisCount(last) > 0)
+                result.getLineStart(last) + result.getEllipsisStart(last) else value.length
+            return (if (end < value.length) value.take(end) + "…" else value) to result.lineCount.coerceAtLeast(1)
+        }
+        fun minimum(group: LyricLine) = if (group.translation.isNotBlank()) 2 else 1
+        val essential = groups.take(maxOf(2, active + 1)).sumOf { minimum(it) }
+        val cap = maxOf((availableHeight * .36f).toInt(), pad + lineHeight * (essential + 1))
+            .coerceAtMost(availableHeight)
+        // On small windows prioritize original lyrics; translations use remaining rows.
+        val budget = ((cap - pad) / lineHeight - 1).coerceAtLeast(minOf(groups.size, 2))
+        val essentialTranslations = essential - minOf(groups.size, maxOf(2, active + 1))
+        val visibleGroups = groups.take(maxOf(minOf(groups.size, 2), budget - essentialTranslations))
+        val text = SpannableStringBuilder()
+        var rows = 0
+        var primaryStart = 0
+        var primaryLength = 0
+        var timedLength = 0
+        for ((slot, group) in visibleGroups.withIndex()) {
+            val remaining = budget - rows
+            if (remaining <= 0) break
+            // Reserve one row for every remaining original that can fit, then the
+            // active translation before spending spare rows on wrapped preview text.
+            val futureOriginals = minOf(visibleGroups.lastIndex - slot, (remaining - 1).coerceAtLeast(0))
+            val reserveActiveTranslation = if (slot < active && groups[active].translation.isNotBlank() &&
+                remaining > futureOriginals + 1) 1 else 0
+            val available = (remaining - futureOriginals - reserveActiveTranslation).coerceAtLeast(1)
+            val translation = clean(group.translation).trim()
+            val translationRows = if (translation.isNotBlank() && available >= 2)
+                fit(translation, translationPaint, (available / 2).coerceAtLeast(1)).second else 0
+            val original = clean(group.text)
+            val (shown, used) = fit(original, primaryPaint, available - translationRows)
+            if (text.isNotEmpty()) text.append('\n')
+            val start = text.length
+            text.append(shown)
+            rows += used
+            if (slot == active) {
+                primaryStart = start
+                primaryLength = shown.length
+                timedLength = if (shown != original && shown.endsWith("…")) shown.length - 1 else shown.length
+            }
+            if (translationRows > 0) {
+                val (translated, usedTranslation) = fit(translation, translationPaint, translationRows)
+                text.append('\n')
+                val translationStart = text.length
+                text.append(translated)
+                text.setSpan(RelativeSizeSpan(.75f), translationStart, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                rows += usedTranslation
+            }
+        }
+        // Measured rows also size non-bilingual alternating cues, avoiding a clipped lower line.
+        return DesktopCue(text, primaryLength, timedLength, rows.coerceAtLeast(1), true, primaryStart)
+    }
 
     private fun overlayLineHeight(widget: TextView): Int {
         val metrics = widget.paint.fontMetricsInt
@@ -469,7 +550,8 @@ class DesktopLyricsOverlay(private val context: Context) {
 private class DesktopTimedLyricView(context: Context) : TextView(context) {
     private data class Run(val word: Int, val bounds: RectF, val rtl: Boolean, val before: Float)
     private var cue: LyricLine? = null
-    private var timedLength = 0
+    private var timedStart = 0
+    private var timedEnd = 0
     private var ink = Color.WHITE
     private var clock = 0L
     private var cachedLayout: android.text.Layout? = null
@@ -491,9 +573,10 @@ private class DesktopTimedLyricView(context: Context) : TextView(context) {
         invalidate()
     }
 
-    fun setCue(textValue: CharSequence, line: LyricLine?, color: Int, primaryLength: Int) {
+    fun setCue(textValue: CharSequence, line: LyricLine?, color: Int, primaryLength: Int, primaryStart: Int) {
         cue = line
-        timedLength = primaryLength.coerceIn(0, textValue.length)
+        timedStart = primaryStart.coerceIn(0, textValue.length)
+        timedEnd = timedStart + primaryLength.coerceIn(0, textValue.length - timedStart)
         ink = color
         cachedLayout = null
         text = textValue
@@ -509,10 +592,10 @@ private class DesktopTimedLyricView(context: Context) : TextView(context) {
     private fun prepare(paragraph: android.text.Layout, line: LyricLine) {
         val widths = FloatArray(line.words.size)
         val result = mutableListOf<Run>()
-        var offset = 0
+        var offset = timedStart
         for ((index, word) in line.words.withIndex()) {
-            if (offset >= timedLength) break
-            val end = (offset + word.text.length).coerceAtMost(minOf(timedLength, paragraph.text.length))
+            if (offset >= timedEnd) break
+            val end = (offset + word.text.length).coerceAtMost(minOf(timedEnd, paragraph.text.length))
             var cursor = offset
             while (cursor < end) {
                 val row = paragraph.getLineForOffset(cursor)

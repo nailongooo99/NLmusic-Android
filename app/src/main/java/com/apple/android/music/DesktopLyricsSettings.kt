@@ -75,6 +75,15 @@ fun DesktopLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
                 AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_6e6e4295c028)) }, checked = s.singleLine,
                     onCheckedChange = { checked -> update { it.copy(singleLine = checked) } })
             }
+            Text(androidx.compose.ui.res.stringResource(R.string.desktop_lyric_wrap_mode), style = AppTypography.subheadline)
+            AppSegmentedControl(
+                items = listOf(
+                    DesktopLyricWrapPolicy.JUMP to androidx.compose.ui.res.stringResource(R.string.desktop_lyric_wrap_jump),
+                    DesktopLyricWrapPolicy.CONTINUE to androidx.compose.ui.res.stringResource(R.string.desktop_lyric_wrap_continue)),
+                selected = s.wrapMode, onSelected = { value -> update { it.copy(wrapMode = value) } },
+                modifier = Modifier.fillMaxWidth())
+            Text(androidx.compose.ui.res.stringResource(R.string.desktop_lyric_wrap_help),
+                style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
             Text(androidx.compose.ui.res.stringResource(R.string.localized_c42b0ad7e246), style = AppTypography.subheadline)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 listOf("#07C556" to "经典绿", "#42A5F5" to "晴空蓝", "#F7B65E" to "暖金",

@@ -150,7 +150,6 @@ internal object QishuiProvider {
         val requestTransport = if (signer != null)
             transport.newBuilder().retryOnConnectionFailure(false).build() else transport
         return requestTransport.newCall(outgoing).execute().use { response ->
-            RuntimeLog.event("qishui.http", "path=$path http=${response.code} signed=${signer != null}")
             if (!response.isSuccessful) fail("汽水接口 HTTP ${response.code}")
             val source = response.body?.source() ?: fail("汽水接口返回空响应")
             if (source.request(2L * 1024 * 1024 + 1)) fail("汽水接口响应过大")
@@ -168,7 +167,6 @@ internal object QishuiProvider {
             }
             if (businessCheck && data.has("status_code") && data.optInt("status_code", -1) != 0) {
                 val code = data.optInt("status_code", -1)
-                RuntimeLog.event("qishui.http", "path=$path businessStatus=$code")
                 fail(when (code) {
                     1000003 -> "汽水平台返回未登录（1000003），请在账号设置检查会话"
                     1000005 -> "汽水接口拒绝本次请求（1000005）；登录成功不代表该接口已授权。请检查现有签名授权或稍后重试"
@@ -554,52 +552,7 @@ internal object QishuiProvider {
     private fun markStream(song: MusicTrack, url: String, kind: String): MusicTrack {
         val extra = runCatching { JSONObject(song.extra) }.getOrDefault(JSONObject())
         extra.put("qishuiStreamKind", kind)
-        if (kind == "entitled-clear") {
-            extra.remove("nlmusicPreview")
-            extra.remove("qishuiPreviewStartMs")
-            extra.remove("qishuiPreviewLengthMs")
-        }
         return song.copy(playableUri = url, extra = extra.toString())
-    }
-
-    /** CurrentMusicX uses a per-track check-update lookup for mobile QR accounts.
-     * Here use only NLmusic's verified existing same-origin web session. The
-     * request identifies the actual requested track and playback operation, not
-     * a fabricated recommendation queue or a different application's identity.
-     */
-    private fun checkedAccountTrack(song: MusicTrack, cookie: String, quality: String): MusicTrack? {
-        if (MusicAccountVault.qishuiSession() != cookie) return null
-        val payload = JSONObject().put("scene", 1).put("media_list", JSONArray().put(
-            JSONObject().put("id", song.id).put("type", "track")))
-        val response = body(request("/luna/check-update", payload = payload, cookie = cookie,
-            useSigner = false, transport = client.newBuilder().callTimeout(5, TimeUnit.SECONDS).build()))
-        if (MusicAccountVault.qishuiSession() != cookie) return null
-        val rows = response.rows("media_result").take(30)
-        for (row in rows) {
-            if (row.text("type").let { it.isNotBlank() && it != "track" }) continue
-            val entity = row.obj("entity")
-            val media = row.obj("media")
-            val item = entity?.obj("track_wrapper")?.obj("track") ?: entity?.obj("track")
-                ?: row.obj("track") ?: media?.obj("track_entity") ?: media?.obj("track")
-                ?: entity?.obj("media")?.obj("track_entity") ?: row.obj("track_entity")
-                ?: media?.takeIf { it.text("id") == song.id } ?: row
-            if (item.text("id", "track_id") != song.id) continue
-            val context = item.obj("check_context")
-                ?: runCatching { JSONObject(item.text("check_context")) }.getOrNull()
-                ?: row.obj("check_context")
-            // Unlike a public catalog hit, require a positive server account
-            // acknowledgement before trusting this alternate lookup.
-            val uid = context?.text("user_id").orEmpty()
-            if (uid.isBlank() || uid == "0" || uid == "null") {
-                RuntimeLog.event("qishui.play", "check-update: account not acknowledged")
-                return null
-            }
-            val result = selectEntitled(song, JSONObject().put("track", item), quality)
-            RuntimeLog.event("qishui.play", "check-update: account acknowledged fullClear=${result != null}")
-            return result
-        }
-        RuntimeLog.event("qishui.play", "check-update: matching track absent")
-        return null
     }
 
     /**
@@ -611,7 +564,6 @@ internal object QishuiProvider {
         require(song.id.matches(Regex("[0-9]{1,25}")))
         if (MusicAccountVault.qishuiSession() != cookie) return null
         val hasSigner = MusicAccountVault.signerFor(cookie) != null
-        RuntimeLog.event("qishui.play", "authorized lookup signer=$hasSigner quality=$quality")
         val vipHint = runCatching { JSONObject(song.extra).optBoolean("qishuiVip") }.getOrDefault(false)
         val webReady = android.os.SystemClock.elapsedRealtime() >= unsignedTrackCooldown.get()
         val routes = buildList {
@@ -626,15 +578,13 @@ internal object QishuiProvider {
                     payload = JSONObject().put("track_id", song.id).put("media_type", "track")
                         .put("queue_type", "favorite_track_playlist").put("scene_name", "library"),
                     cookie = cookie, useSigner = signed))
-                selectEntitled(song, response, quality).also {
-                    if (it == null) RuntimeLog.event("qishui.play", "no verified full clear grant signed=$signed")
-                }
+                selectEntitled(song, response, quality)
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
               catch (e: Exception) {
                   RuntimeLog.event("qishui.play", "authorized route failed signed=$signed type=${e.javaClass.simpleName}")
                   // An explicit login/entitlement rejection is not a reason to try other credentials.
                   if (e is AccountLoginError && (e.message.orEmpty().contains("1000003") ||
-                          ((signed || !hasSigner) && e.message.orEmpty().contains("1000005")) || e.message.orEmpty().contains("HTTP 401") ||
+                          (signed && e.message.orEmpty().contains("1000005")) || e.message.orEmpty().contains("HTTP 401") ||
                           e.message.orEmpty().contains("HTTP 403"))) return null
                   null
               }
@@ -643,41 +593,19 @@ internal object QishuiProvider {
                 return result
             }
         }
-        if (!hasSigner) {
-            val checked = try { checkedAccountTrack(song, cookie, quality) }
-            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-            catch (e: Exception) {
-                RuntimeLog.event("qishui.play", "check-update failed type=${e.javaClass.simpleName}")
-                // An explicit login/access rejection must not become a different
-                // identity or recommendation request.
-                if (e is AccountLoginError && listOf("1000003", "1000005", "HTTP 401", "HTTP 403")
-                        .any { e.message.orEmpty().contains(it) }) return null
-                null
-            }
-            if (MusicAccountVault.qishuiSession() != cookie) return null
-            if (checked != null) return checked
-        }
         return null
     }
 
     private fun selectEntitled(song: MusicTrack, data: JSONObject, quality: String): MusicTrack? {
         val seo = data.obj("seo_track")
-        val entity = data.obj("entity")
-        val wrapper = data.obj("track_wrapper") ?: entity?.obj("track_wrapper")
-        val media = data.obj("media")
-        // CurrentMusicX handles these nested response shapes as well as top-level tracks.
-        val metadata = data.obj("track") ?: seo?.obj("track") ?: wrapper?.obj("track")
-            ?: entity?.obj("track") ?: media?.obj("track_entity") ?: media?.obj("track")
-            ?: data.obj("track_entity") ?: data.takeIf { it.text("id", "track_id") == song.id }
-            ?: return null
+        val metadata = data.obj("track") ?: seo?.obj("track") ?: data.obj("track_wrapper")?.obj("track") ?: return null
         if (metadata.text("id", "track_id") != song.id) return null
         val full = metadata.optLong("duration", metadata.optLong("duration_ms"))
         if (full <= 0) return null
         val range = metadata.obj("playable_range") ?: data.obj("playable_range")
         if (range != null && (range.optLong("start") != 0L ||
                 (range.optLong("duration") in 1L until (full - 1000L).coerceAtLeast(1L)))) return null
-        val player = data.obj("track_player") ?: seo?.obj("track_player") ?: wrapper?.obj("track_player")
-            ?: metadata.obj("track_player") ?: metadata.obj("player_info") ?: return null
+        val player = data.obj("track_player") ?: seo?.obj("track_player") ?: data.obj("track_wrapper")?.obj("track_player") ?: return null
         if (player.flag("is_preview") || player.flag("preview_only")) return null
         fun expired(node: JSONObject): Boolean {
             val expiry = node.optLong("expire_at").let { if (it > 10_000_000_000L) it / 1000 else it }
@@ -687,7 +615,7 @@ internal object QishuiProvider {
             val encryption = node.obj("encrypt_info") ?: node.obj("EncryptInfo") ?: node.obj("encryptInfo")
             return node.text("play_auth", "PlayAuth", "spade_a", "encrypt_key").isNotBlank() ||
                 (encryption != null && encryption.length() > 0) ||
-                node.flag("encrypted") || node.flag("is_encrypted") || node.flag("Encrypt") || node.flag("encrypt") ||
+                node.flag("encrypted") || node.flag("is_encrypted") || node.flag("Encrypt") ||
                 node.text("drm_type").let { it.isNotBlank() && it.lowercase() !in setOf("0", "none") }
         }
         if (expired(player) || isProtected(player)) return null
@@ -737,13 +665,6 @@ internal object QishuiProvider {
             is String -> runCatching { JSONObject(value) }.getOrNull()
             else -> null
         }
-        // Compare track/preview/model VID as in CurrentMusicX. A preview model is
-        // never promoted merely because a stale catalog item says the song is full.
-        val previewVid = metadata.obj("preview")?.text("vid").orEmpty()
-            .ifBlank { metadata.obj("audition_info")?.text("vid").orEmpty() }
-        val trackVid = metadata.text("vid")
-        val modelVid = (model as? JSONObject)?.text("video_id", "vid").orEmpty()
-        if (QishuiClearGrantPolicy.isPreviewModel(modelVid, previewVid, trackVid)) return null
         val inherited = if (explicitFull) full else 0L
         collect(model, inherited, 0)
         val infoUrl = grant.text("url_player_info")

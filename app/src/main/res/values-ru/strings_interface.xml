@@ -463,16 +463,6 @@
   <string name="lan_discovery_failed">Ошибка обнаружения устройств (%1$d)</string>
   <string name="lan_registration_failed">Ошибка регистрации комнаты (%1$d)</string>
   <string name="lan_resolution_failed">Не удалось найти комнату (%1$d)</string>
-  <string name="current_qq_title">Сервер Current · QQ Music</string>
-  <string name="current_qq_connected">Сеанс авторизован (до выхода)</string>
-  <string name="current_qq_disconnected">Нет подключения</string>
-  <string name="current_qq_help">Используйте токен Current и токен сеанса QQ, выданные этим сервером. После проверки они хранятся только в памяти. Cookie QQ не передаются, перенаправления на другие серверы запрещены. Доступ и качество определяются правами платформы.</string>
-  <string name="current_qq_disconnect">Отключить сеанс</string>
-  <string name="current_qq_bearer">Токен Current</string>
-  <string name="current_qq_token">Токен сеанса QQ</string>
-  <string name="current_qq_failed">Не удалось проверить сеанс. Проверьте сервер и токены.</string>
-  <string name="current_qq_checking">Проверка…</string>
-  <string name="current_qq_connect">Проверить и подключить</string>
   <string name="qishui_known_max_quality">Последнее известное максимальное качество: %1$s</string>
   <string name="ui_playing_status">Воспроизведение</string>
   <string name="ui_paused_status">На паузе</string>
@@ -552,4 +542,8 @@
   <string name="ui_system_mix">Режим системного микса</string>
   <string name="ui_record_permission">Режим разрешения записи</string>
   <string name="ui_floating_recognition">Режим распознавания в плавающем окне</string>
+  <string name="desktop_lyric_wrap_mode">Смена строк текста</string>
+  <string name="desktop_lyric_wrap_jump">Переход</string>
+  <string name="desktop_lyric_wrap_continue">Продолжение</string>
+  <string name="desktop_lyric_wrap_help">Переход: текущая строка всегда первая. Продолжение: подсветка чередуется сверху и снизу, следующая строка видна заранее. Только в многострочном режиме.</string>
 </resources>

@@ -463,16 +463,6 @@
   <string name="lan_discovery_failed">设备发现失败 (%1$d)</string>
   <string name="lan_registration_failed">房间发布失败 (%1$d)</string>
   <string name="lan_resolution_failed">无法解析房间 (%1$d)</string>
-  <string name="current_qq_title">Current 服务器 · QQ 音乐</string>
-  <string name="current_qq_connected">已连接授权会话（仅本次运行）</string>
-  <string name="current_qq_disconnected">尚未连接</string>
-  <string name="current_qq_help">使用该 Current 服务器为你签发的 Current 令牌和 QQ 会话令牌，验证后仅保存在运行内存中。不会上传原生 QQ Cookie，不跨服务器自动转发。歌曲及音质仍由平台授权决定。</string>
-  <string name="current_qq_disconnect">断开会话</string>
-  <string name="current_qq_bearer">Current 令牌</string>
-  <string name="current_qq_token">QQ 会话令牌</string>
-  <string name="current_qq_failed">会话验证失败，请检查服务器和令牌。</string>
-  <string name="current_qq_checking">正在验证…</string>
-  <string name="current_qq_connect">验证并连接</string>
   <string name="qishui_known_max_quality">已知最高音质：%1$s</string>
   <string name="ui_playing_status">正在播放</string>
   <string name="ui_paused_status">已暂停</string>
@@ -552,4 +542,8 @@
   <string name="ui_system_mix">系统混音模式</string>
   <string name="ui_record_permission">录制授权模式</string>
   <string name="ui_floating_recognition">桌面悬浮窗识曲模式</string>
+  <string name="desktop_lyric_wrap_mode">歌词换行机制</string>
+  <string name="desktop_lyric_wrap_jump">跳跃</string>
+  <string name="desktop_lyric_wrap_continue">延续</string>
+  <string name="desktop_lyric_wrap_help">跳跃：当前歌词始终在首句。延续：高亮在上、下句交替，提前显示下一句。仅在多行模式生效。</string>
 </resources>

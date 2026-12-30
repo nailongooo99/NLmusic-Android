@@ -37,6 +37,7 @@ internal object BackupPersonalization {
         "desktopLyric.offsetY" to "Int",
         "desktopLyric.opacity" to "Int",
         "desktopLyric.singleLine" to "Boolean",
+        "desktopLyric.wrapMode" to "String",
         "desktopLyric.unplayedColor" to "String",
         "desktopLyric.vertical" to "String",
         "desktopLyric.width" to "Int",
@@ -135,6 +136,7 @@ internal object BackupPersonalization {
             else -> null
         } ?: return null
         if (!offset) {
+            if (key == "desktopLyric.wrapMode") return DesktopLyricWrapPolicy.normalize(checked as? String)
             if (key.startsWith("playlistSort:") && (checked !is String || checked !in PlaylistSort.entries.map { it.name })) return null
             return checked
         }

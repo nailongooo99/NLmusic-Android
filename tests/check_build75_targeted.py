@@ -21,9 +21,15 @@ for f in locales:
     for k,v in data.items():
         assert placeholders(v)==placeholders(base[k]),(f,k)
 print(f'PASS: {len(base)} interface keys × {len(locales)} locales; indexed placeholders agree')
-qq=s('CurrentQqSession.kt')
-for token in ('followRedirects(false)','followSslRedirects(false)','X-QQ-Session','Authorization','login/status','require(SafeNet.validHttps','SourceAddressPolicy.allowed','raw.optBoolean("drm")','preview'):
-    assert token in qq,token
+# Current QQ authorization was intentionally removed; the NetEase Current route stays.
+for removed in ('CurrentQqSession.kt', 'CurrentQqConnectionDialog.kt', 'CurrentQqQuality.kt'):
+    assert not (src/removed).exists(), removed
+for file in src.rglob('*.kt'):
+    text=file.read_text()
+    assert not re.search(r'CurrentQq(Session|ConnectionDialog|Quality)|R\.string\.current_qq_|"current-qq"',text),file
+assert not any(key.startswith('current_qq_') for key in base)
+assert 'CurrentMusicServices.resolveNetEase' in s('PlaybackSources.kt')
+assert 'MusicRuntime.sources(context).resolve' in s('PlaybackSources.kt')
 assert 'qualityMembershipKey' in s('QishuiProvider.kt') and 'qishuiProfileWithKnownQuality' in s('MusicAccounts.kt')
 assert 'MAX_DEFER_MS = 900L' in s('InteractionNetworkGate.kt')
 assert 'awaitIdleOnWorker()' not in s('SongDownloads.kt')
@@ -33,7 +39,7 @@ assert 'followScroll = false' in s('ColorOsUi.kt')
 assert 'rememberCOUIFlingBehavior' in s('AppScrollPhysics.kt')
 for file in ('COUIFlingBehavior.kt','COUIOverScroller.kt','OverscrollFactory.kt','ScrollEdgeHaptic.kt'):
     assert (src/'coui23'/file).is_file()
-print('PASS: authorized QQ, Qishui retention, bounded deferral and COUI source contracts')
+print('PASS: Current QQ removed, Qishui retention, bounded deferral and COUI source contracts')
 
 # Actions #73: both mini players must lock the axis once and update drag on EVERY
 # event. Explicit braces prevent ambiguous nesting in Android Lint.

@@ -165,6 +165,7 @@ data class DesktopLyricPreferences(
     val offsetX: Int = 0,
     val offsetY: Int = 90,
     val unplayedColor: String = "auto",
+    val wrapMode: String = DesktopLyricWrapPolicy.JUMP,
 )
 
 /** Full-screen lyric appearance; "auto" retains the existing theme-native ink. */
@@ -548,6 +549,7 @@ class UserData(context: Context) {
                 locked = boolPreference("desktopLyric.locked", true),
                 animate = boolPreference("desktopLyric.animate", true),
                 singleLine = boolPreference("desktopLyric.singleLine", false),
+                wrapMode = DesktopLyricWrapPolicy.normalize(stringPreference("desktopLyric.wrapMode", DesktopLyricWrapPolicy.JUMP)),
                 color = stringPreference("desktopLyric.color", "#07C556"),
                 fontSize = intPreference("desktopLyric.fontSize", 80).coerceIn(70, 240),
                 widthPercent = intPreference("desktopLyric.width", 100).coerceIn(30, 100),
@@ -719,6 +721,7 @@ class UserData(context: Context) {
             .putBoolean("desktopLyric.locked", next.desktop.locked)
             .putBoolean("desktopLyric.animate", next.desktop.animate)
             .putBoolean("desktopLyric.singleLine", next.desktop.singleLine)
+            .putString("desktopLyric.wrapMode", DesktopLyricWrapPolicy.normalize(next.desktop.wrapMode))
             .putString("desktopLyric.color", next.desktop.color)
             .putString("desktopLyric.unplayedColor", LyricDisplayPolicy.normalizeColor(next.desktop.unplayedColor))
             .putInt("desktopLyric.fontSize", next.desktop.fontSize.coerceIn(70, 240))
@@ -766,7 +769,8 @@ class UserData(context: Context) {
         settings = next.copy(thirdPartyNetworkProtection = next.thirdPartyNetworkProtection && (customScriptUrls.isNotEmpty() || !dataLoaded),
             refreshRateHz = LyricDisplayPolicy.normalizeRate(next.refreshRateHz),
             playerLyrics = next.playerLyrics.normalized(),
-            desktop = next.desktop.copy(unplayedColor = LyricDisplayPolicy.normalizeColor(next.desktop.unplayedColor)))
+            desktop = next.desktop.copy(unplayedColor = LyricDisplayPolicy.normalizeColor(next.desktop.unplayedColor),
+                wrapMode = DesktopLyricWrapPolicy.normalize(next.desktop.wrapMode)))
         if (previous.listenSaveLimitGb != settings.listenSaveLimitGb ||
             previous.listenSaveEnabled != settings.listenSaveEnabled) ListenSave.onSettingsChanged(appContext, settings)
         SafeNet.configureProtection(settings.thirdPartyNetworkProtection)
