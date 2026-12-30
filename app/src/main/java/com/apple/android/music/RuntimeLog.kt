@@ -42,11 +42,14 @@ internal object RuntimeLog {
 
     @Synchronized fun install(context: Context) {
         if (directory != null) return
-        directory = context.applicationContext.filesDir
+        val dir = context.applicationContext.filesDir
+        config = readConfig(dir)
+        directory = dir
         processLabel = if (Application.getProcessName().endsWith(":passport_verification")) "passport" else "main"
         writer.scheduleWithFixedDelay({
             try { tick() } catch (_: Exception) { lastWriteFailed = true }
         }, 0L, 1500L, TimeUnit.MILLISECONDS)
+        event("diagnostics.lifecycle", "process started Android=${Build.VERSION.SDK_INT} manufacturer=${Build.MANUFACTURER}")
     }
 
     private fun configFile(dir: File) = AtomicFile(File(dir, "runtime_log_control_v2.txt"))
@@ -211,7 +214,7 @@ internal object RuntimeLog {
     /** Call on IO; include current queued records before exporting. */
     @Synchronized fun snapshot(): List<String> {
         val dir = directory ?: return emptyList()
-        runCatching { tick() }
+        runCatching { tick(force = true) }
         val cutoff = readConfig(dir).clearedAt
         val other = if (processLabel == "main") "passport" else "main"
         return (buffer.snapshot().filter { afterClear(it, cutoff) } +

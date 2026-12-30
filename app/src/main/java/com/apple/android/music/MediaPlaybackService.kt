@@ -159,6 +159,7 @@ class MediaPlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        RuntimeLog.event("playback.service", "onCreate")
         player = MusicRuntime.player(this)
         externalLyrics = ExternalLyricPublisher(applicationContext)
         xiaomiIsland = XiaomiIslandPublisher(applicationContext)
@@ -171,12 +172,12 @@ class MediaPlaybackService : Service() {
         session = MediaSession(this, "NailongMusic").apply {
             setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS)
             setCallback(object : MediaSession.Callback() {
-                override fun onPlay() { player.playCurrent() }
-                override fun onPause() { player.pause() }
+                override fun onPlay() { RuntimeLog.event("playback.session", "onPlay"); player.playCurrent() }
+                override fun onPause() { RuntimeLog.event("playback.session", "onPause"); player.pause() }
                 override fun onSkipToNext() { player.skip(1) }
                 override fun onSkipToPrevious() { player.skip(-1) }
                 override fun onSeekTo(pos: Long) { player.seekTo(Build65Policy.safeSeekPosition(pos)) }
-                override fun onStop() { player.pause(); stopSelf() }
+                override fun onStop() { RuntimeLog.event("playback.session", "onStop"); player.pause(); stopSelf() }
             }, handler)
             setSessionActivity(openMainActivity(this@MediaPlaybackService))
             isActive = true
@@ -186,6 +187,7 @@ class MediaPlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        RuntimeLog.event("playback.service", "onStartCommand action=${intent?.action?.substringAfterLast('.')} flags=$flags startId=$startId")
         if (intent?.action == ACTION_STOP) {
             player.pause()
             stopSelf()
@@ -205,6 +207,7 @@ class MediaPlaybackService : Service() {
             return START_NOT_STICKY
         }
         foregroundPromoted = true
+        RuntimeLog.event("playback.service", "foreground promoted")
         when (intent?.action) {
             ACTION_TOGGLE -> player.toggle()
             ACTION_NEXT -> player.skip(1)
@@ -416,11 +419,13 @@ class MediaPlaybackService : Service() {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        RuntimeLog.event("playback.service", "onTaskRemoved")
         ActivityAnalytics.endSession()
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
+        RuntimeLog.event("playback.service", "onDestroy; pausing shared player")
         handler.removeCallbacks(progressTicker)
         active = null
         scope.cancel()

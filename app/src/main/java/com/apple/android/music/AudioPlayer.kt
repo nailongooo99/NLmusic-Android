@@ -245,8 +245,42 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         engine?.let { it.playbackState == Player.STATE_READY && it.isCurrentMediaItemSeekable } == true
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val bluetoothDisconnectHandler = Handler(Looper.getMainLooper())
+    // A delayed focus recovery must never override a subsequent user/system command.
+    private var playbackCommandRevision = 0L
+    private var lastConcurrentFocusRecovery = -10_000L
+
+    private fun playbackDiagnostic(player: ExoPlayer): String =
+        "ready=${player.playWhenReady} playing=${player.isPlaying} state=${player.playbackState} " +
+            "suppression=${player.playbackSuppressionReason} positionMs=${player.currentPosition} " +
+            "concurrent=${library.settings.simultaneousPlayback} audioMode=${runCatching { audioManager.mode }.getOrDefault(-1)} " +
+            "volume=${runCatching { audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(-1)}"
+
+    private fun recoverUnexpectedConcurrentFocusLoss(player: ExoPlayer) {
+        if (!library.settings.simultaneousPlayback || audioManager.mode != AudioManager.MODE_NORMAL) return
+        val now = SystemClock.elapsedRealtime()
+        if (!ConcurrentFocusRecoveryPolicy.cooledDown(now, lastConcurrentFocusRecovery)) return
+        lastConcurrentFocusRecovery = now
+        val revision = playbackCommandRevision
+        bluetoothDisconnectHandler.postDelayed({
+            if (engine !== player || revision != playbackCommandRevision) return@postDelayed
+            if (!ConcurrentFocusRecoveryPolicy.mayRecover(true, true,
+                    library.settings.simultaneousPlayback, audioManager.mode == AudioManager.MODE_NORMAL,
+                    player.playWhenReady, player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING,
+                    disallowedPreview() || library.backupRestoring || library.globalBackup.restoring || lanGuestActive))
+                return@postDelayed
+            // Only a Media3 focus-loss callback can schedule this. Never recover a
+            // noisy-route event, remote pause, explicit pause or service teardown.
+            updateAudioFocusPreference()
+            RuntimeLog.event("playback.focus", "recover stale focus loss ${playbackDiagnostic(player)}")
+            player.play()
+        }, 350L)
+    }
     private val bluetoothDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+            RuntimeLog.event("playback.route", "addedTypes=${addedDevices.joinToString(",") { it.type.toString() }}")
+        }
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+            RuntimeLog.event("playback.route", "removedTypes=${removedDevices.joinToString(",") { it.type.toString() }}")
             if (removedDevices.none(::isBluetoothOutput)) return
             // Let Android finish its route switch first. Some vendor stacks briefly report
             // the old and new Bluetooth endpoints as separate remove/add callbacks.
@@ -255,6 +289,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                     audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any(::isBluetoothOutput)
                 }.getOrDefault(false)
                 if (!anotherBluetoothOutput && library.settings.pauseOnBluetoothDisconnect && playing) {
+                    RuntimeLog.event("playback.route", "pause: Bluetooth output disconnected")
                     pause()
                     message = "蓝牙耳机已断开，已暂停播放"
                 }
@@ -818,8 +853,10 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         engine = next.player
         lyricRhythmSource = 1 - lyricRhythmSource
         lyricRhythmAnalyzer.useSource(lyricRhythmSource)
-        // Transfer audio-focus ownership to the new Media3 player once it becomes
-        // primary; the staged player intentionally did not request focus.
+        // Abandon the outgoing player's focus before the incoming one takes it.
+        // Otherwise two players can interrupt each other during crossfade.
+        fade.outgoing.setAudioAttributes(AudioAttributes.Builder()
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).setUsage(C.USAGE_MEDIA).build(), false)
         updateAudioFocusPreference()
         track = next.song
         VendorAudioEffects.onTrackChanged(context,next.song)
@@ -1069,6 +1106,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                         recoveryNotified = true
                         refreshProgress()
                         message = "在线音源：缓冲超过 25 秒，请求新的可用播放链接"
+                        RuntimeLog.event("playback.buffering", "watchdog 25000ms ${playbackDiagnostic(player)}")
                         Log.w("NailongPlayback", "Buffering timed out for current track")
                         MediaPlaybackService.notifyPlayerChanged()
                         onRemotePlaybackFailure?.invoke(song, message)
@@ -1077,6 +1115,17 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                 bufferingTimeout = watchdog
                 bufferingHandler.postDelayed(watchdog, 25_000L)
             }
+            player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+                override fun onAudioUnderrun(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                    bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) {
+                    if (engine === player) RuntimeLog.event("playback.underrun",
+                        "bytes=$bufferSize bufferMs=$bufferSizeMs elapsedMs=$elapsedSinceLastFeedMs")
+                }
+                override fun onAudioSinkError(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                    audioSinkError: Exception) {
+                    if (engine === player) RuntimeLog.error("playback.audio_sink", "audio sink error", audioSinkError)
+                }
+            })
             player.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
                     if (engine !== player) return
@@ -1123,9 +1172,30 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
 
                 override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                     if (engine !== player) return
+                    val label = when (reason) {
+                        Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST -> "user_request"
+                        Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS -> "audio_focus_loss"
+                        Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY -> "audio_becoming_noisy"
+                        Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE -> "remote"
+                        else -> "other"
+                    }
+                    RuntimeLog.event("playback.intent", "ready=$playWhenReady reason=$reason/$label ${playbackDiagnostic(player)}")
+                    if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
+                        recoverUnexpectedConcurrentFocusLoss(player)
+                    else playbackCommandRevision++
                     if (playWhenReady && player.playbackState == Player.STATE_BUFFERING)
                         armBufferingTimeout()
                     else clearBufferingTimeout()
+                }
+
+                override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+                    if (engine !== player) return
+                    RuntimeLog.event("playback.suppression", "reason=$playbackSuppressionReason ${playbackDiagnostic(player)}")
+                }
+
+                override fun onVolumeChanged(volume: Float) {
+                    if (engine === player && overlap == null)
+                        RuntimeLog.event("playback.volume", "playerVolume=$volume")
                 }
 
                 override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
@@ -1146,7 +1216,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                         library.statistics.observe(track, isPlaying, duration.toLong())
                     }
                     playing = isPlaying
-                    RuntimeLog.event("playback.media3", "platform=${song.platform.key} isPlaying=$isPlaying")
+                    RuntimeLog.event("playback.media3", "platform=${song.platform.key} isPlaying=$isPlaying ${playbackDiagnostic(player)}")
                     platformReporter.observe(song, isPlaying, player.duration.takeIf { it > 0 } ?: duration.toLong())
                     qishuiReporter.observe(song, isPlaying, player.currentPosition.coerceAtLeast(0L),
                         player.duration.takeIf { it > 0L } ?: duration.toLong())
@@ -1206,6 +1276,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     fun play(song: MusicTrack, resumePositionMs: Int? = null, queueOrigin: MusicTrack = song): Boolean {
         if (blockLanPlayback()) return false
         if (library.backupRestoring || library.globalBackup.restoring) return false
+        playbackCommandRevision++
         CrashReportStore.phase("audio.play.${song.platform.key}")
         RuntimeLog.track("playback.request", queueOrigin, "candidatePlatform=${song.platform.key} speed=$playbackSpeed resumeMs=${resumePositionMs ?: -1}")
         val uri = song.playableUri.trim()
@@ -1315,6 +1386,9 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         }
         onPreviewInterrupted?.invoke()
         val player = engine ?: return
+        playbackCommandRevision++
+        updateAudioFocusPreference()
+        RuntimeLog.event("playback.command", "resume ${playbackDiagnostic(player)}")
         if (!MediaPlaybackService.start(context)) { showMessage("系统限制后台媒体服务，请返回应用后重试"); return }
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
         if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
@@ -1337,6 +1411,8 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     fun pause() {
+        playbackCommandRevision++
+        engine?.let { RuntimeLog.event("playback.command", "pause ${playbackDiagnostic(it)}") }
         if (lanGuestActive) { onLanGuestStop?.invoke(); return }
         onPreviewInterrupted?.invoke()
         persistExitProgress()
@@ -1447,9 +1523,15 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     fun updateAudioFocusPreference() {
-        engine?.setAudioAttributes(AudioAttributes.Builder()
-            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).setUsage(C.USAGE_MEDIA).build(),
-            !library.settings.simultaneousPlayback)
+        val attributes = AudioAttributes.Builder()
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).setUsage(C.USAGE_MEDIA).build()
+        val current = engine
+        // Speculative/overlapping players must never own focus.
+        overlap?.outgoing?.takeIf { it !== current }?.setAudioAttributes(attributes, false)
+        staged?.player?.takeIf { it !== current }?.setAudioAttributes(attributes, false)
+        current?.setAudioAttributes(attributes, !library.settings.simultaneousPlayback)
+        RuntimeLog.event("playback.focus", "manageFocus=${!library.settings.simultaneousPlayback} " +
+            "active=${current != null}")
     }
 
     fun seekTo(ms: Int) {
@@ -1476,6 +1558,8 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     }
 
     private fun releaseEngine() {
+        playbackCommandRevision++
+        engine?.let { RuntimeLog.event("playback.command", "release ${playbackDiagnostic(it)}") }
         platformReporter.finish("change_queue")
         qishuiReporter.finish("change_queue")
         clearPreload()

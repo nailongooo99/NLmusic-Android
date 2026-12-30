@@ -50,12 +50,17 @@ internal object PlaybackSources {
                     NativePlaybackRoute.CURRENT -> CurrentMusicServices.resolveNetEase(track, quality)
                         .let { marked(it, quality, "Current") }
                     NativePlaybackRoute.ACCOUNT -> {
-                        val cookie = MusicAccountVault.qishuiSession() ?: return@withTimeoutOrNull null
+                        val cookie = MusicAccountVault.qishuiSession() ?: run {
+                            RuntimeLog.event("qishui.play", "official lookup skipped: no verified account")
+                            return@withTimeoutOrNull null
+                        }
                         val result = withContext(Dispatchers.IO) {
                             QishuiProvider.entitledStream(track, cookie, quality)
                         }
                         if (MusicAccountVault.qishuiSession() != cookie) null
-                        else result?.let { marked(it, quality, "official") }
+                        else result?.let { marked(it, quality, "official") }.also {
+                            RuntimeLog.event("qishui.play", "official result full=${it != null}")
+                        }
                     }
                     // These catalog adapters do not expose a documented authorized playback endpoint.
                     else -> null
@@ -81,6 +86,12 @@ internal object PlaybackSources {
         val extra = runCatching { JSONObject(track.extra) }.getOrDefault(JSONObject())
         extra.remove("nlmusicCachedOnly")
         extra.remove("nlmusicPreview")
+        // A previous preview is not the entitlement of the next request.
+        if (track.platform == Platform.QISHUI) {
+            extra.remove("qishuiStreamKind")
+            extra.remove("qishuiPreviewStartMs")
+            extra.remove("qishuiPreviewLengthMs")
+        }
         val clean = track.copy(playableUri = "", extra = extra.toString())
         // Current is the default NetEase route. Qishui only uses authorized official audio.
         if (clean.platform == Platform.BILIBILI) return try {
