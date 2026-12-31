@@ -25,6 +25,16 @@ class LibraryRefreshTest {
         assertTrue(accepts("#EXTM3U\n#EXTINF:6.0", "application/vnd.apple.mpegurl"))
     }
 
+    @Test fun optionalIsrcMetadataDoesNotAbortVerifiedMatching() {
+        val qq = track(Platform.QQ)
+        val wy = track(Platform.NETEASE)
+        assertTrue(MusicRuntime.verifiedVersionMatch(qq, wy))
+        assertTrue(MusicRuntime.verifiedVersionMatch(qq.copy(extra = "{invalid"), wy))
+        assertTrue(MusicRuntime.verifiedVersionMatch(qq, wy.copy(extra = "{invalid")))
+        assertTrue(MusicRuntime.verifiedVersionMatch(qq.copy(extra = "{}"), wy.copy(extra = "{}")))
+        assertFalse(MusicRuntime.verifiedVersionMatch(qq, wy.copy(artist = "其他歌手", extra = "{invalid")))
+    }
+
     @Test fun directVerifiedSourceWinsOverBorrowedAudio() {
         val qq = track(Platform.QQ)
         val wy = track(Platform.NETEASE)

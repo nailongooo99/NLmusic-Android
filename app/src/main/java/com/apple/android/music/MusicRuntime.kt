@@ -664,11 +664,15 @@ object MusicRuntime {
             return versionWords.filter { it in text }.toSet()
         }
         if (versionTags(original) != versionTags(candidate)) return false
-        fun metadata(track: MusicTrack) = runCatching { org.json.JSONObject(track.extra) }.getOrDefault(org.json.JSONObject())
-        val a = metadata(original)
-        val b = metadata(candidate)
-        val isrcA = a.optString("isrc").trim()
-        val isrcB = b.optString("isrc").trim()
+        // ISRC is optional. Keep both JSON construction and field access inside
+        // the guard: malformed metadata (or the JVM Android JSON stub) must not
+        // abort matching or discard the already verified title/artist/duration.
+        fun isrc(track: MusicTrack): String = runCatching {
+            org.json.JSONObject(track.extra).optString("isrc").trim()
+                .takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+        }.getOrDefault("")
+        val isrcA = isrc(original)
+        val isrcB = isrc(candidate)
         if (isrcA.isNotBlank() && isrcB.isNotBlank() && !isrcA.equals(isrcB, true)) return false
         return true
     }
