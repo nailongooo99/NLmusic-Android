@@ -31,14 +31,54 @@ class CommunityMetadataPolicyTest {
         assertTrue(prefs.coverBackground)
     }
 
-    @Test fun requestedQualityIsCeiling() {
+    @Test fun requestedQualityRemainsExactDuringRecovery() {
         val session = PlaybackRecoverySession("tx:fixture")
-        assertEquals(listOf("flac24bit", "flac", "320k", "128k"), session.qualities("FLAC24bit", true))
-        assertEquals(listOf("flac", "320k", "128k"), session.qualities("FLAC", true))
-        assertEquals(listOf("320k", "128k"), session.qualities("320K", true))
-        assertEquals(listOf("128k"), session.qualities("128K", true))
-        session.rejectFailedStream("https://example.invalid/old", 10)
-        assertEquals(listOf("flac", "320k", "128k"), session.qualities("FLAC", true))
-        assertEquals(listOf("128k", "320k", "flac"), session.qualities("FLAC", false))
+        val fixedTiers = mapOf(
+            "128K" to "128k",
+            "320K" to "320k",
+            "exhigh" to "exhigh",
+            "FLAC" to "flac",
+            "FLAC24bit" to "flac24bit",
+            "Hi-Res" to "flac24bit",
+            "master" to "master",
+            "atmos" to "atmos",
+            "atmos_plus" to "atmos_plus"
+        )
+
+        fun assertFixedTiers() {
+            for ((requested, expected) in fixedTiers) {
+                for (preferHighQuality in listOf(false, true)) {
+                    assertEquals(
+                        "Fixed tier $requested must not change during recovery (preferHighQuality=$preferHighQuality)",
+                        listOf(expected),
+                        session.qualities(requested, preferHighQuality)
+                    )
+                }
+            }
+        }
+
+        assertFixedTiers()
+        assertTrue(session.rejectFailedStream("https://example.invalid/old", 10))
+        assertEquals(1, session.failures)
+        assertFixedTiers()
+    }
+
+    @Test fun highestIsExplicitAutomaticSelection() {
+        val session = PlaybackRecoverySession("tx:fixture")
+        val expected = listOf("master", "flac24bit", "flac", "exhigh", "320k", "128k")
+        for (preferHighQuality in listOf(false, true)) {
+            assertEquals(expected, session.qualities("highest", preferHighQuality))
+        }
+        assertTrue(session.rejectFailedStream("https://example.invalid/old", 10))
+        for (preferHighQuality in listOf(false, true)) {
+            assertEquals(expected, session.qualities("highest", preferHighQuality))
+        }
+    }
+
+    @Test fun unknownQualityDoesNotSilentlyFallBack() {
+        val session = PlaybackRecoverySession("tx:fixture")
+        for (preferHighQuality in listOf(false, true)) {
+            assertTrue(session.qualities("not-a-tier", preferHighQuality).isEmpty())
+        }
     }
 }
