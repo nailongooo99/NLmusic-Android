@@ -2504,7 +2504,6 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
                         scope.launch {
                             try {
                                 val ok = remote.refresh(interactive = true, force = true)
-                                if (ok) user.enableCloudSources(remote.sourceUrls)
                                 cloudStatus = if (ok) "已更新 ${remote.sourceUrls.size} 条音源" else remote.lastRefreshIssue
                             } finally { refreshing = false }
                         }
@@ -2513,7 +2512,8 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
                     java.text.DateFormat.getDateTimeInstance().format(java.util.Date(cloudIndex.lastSuccess))
                     else "尚未成功读取")
                 if (cloudStatus.isNotBlank()) InfoNote(cloudStatus)
-                else if (remote.lastRefreshIssue.isNotBlank()) InfoNote(remote.lastRefreshIssue)
+                else if (cloudIndex.issue.isNotBlank()) InfoNote(cloudIndex.issue)
+                if (cloudIndex.cached) InfoNote("正在使用上次成功读取的缓存清单")
                 if (cloudLinks.isEmpty()) InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_no_sources))
             }
         }

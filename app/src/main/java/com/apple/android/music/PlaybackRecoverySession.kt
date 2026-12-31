@@ -53,17 +53,9 @@ internal class PlaybackRecoverySession(
         return failures <= maxStreamFailures
     }
 
-    fun qualities(selected: String, highQualityFirst: Boolean = false): List<String> {
-        val preferred = selected.lowercase().takeIf { it in setOf("128k", "320k", "flac", "flac24bit") } ?: "128k"
-        // Requested quality is a ceiling, not a claim about the returned stream's real bitrate.
-        if (highQualityFirst) {
-            val descending = listOf("flac24bit", "flac", "320k", "128k")
-            return descending.drop(descending.indexOf(preferred))
-        }
-        // Prefer faster, universally available streams after a failed CDN request.
-        return (if (failures > 0) listOf("128k", "320k", preferred)
-            else listOf(preferred, "320k", "128k")).distinct()
-    }
+    @Suppress("UNUSED_PARAMETER")
+    fun qualities(selected: String, highQualityFirst: Boolean = false): List<String> =
+        AudioQualityPolicy.attempts(selected)
 
     /** Retry a stale cached index once, never on every individual media URL error. */
     fun shouldRefreshIndex(indexIsEmpty: Boolean): Boolean {

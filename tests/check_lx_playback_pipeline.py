@@ -29,7 +29,7 @@ checks = {
     'same-URL cloud update invalidates script cache and WebView': 'revision++' in source and 'it.revision == revision' in engine and 'activeDigest != bundle.digest' in engine and 'activeRevision != revision' in engine,
     'foreground playback does not wait for the interaction gate': 'cloud.refresh(interactive = true)' in engine and 'readLimited(it, limit, false)' in transport,
     'source failures are surfaced after initialization': 'pending.values.forEach { it.completeExceptionally(error) }' in engine,
-    'outer budget uses shared resolution policy': 'SourceResolutionPolicy.LOOKUP_MS' in runtime and 'SourceResolutionPolicy.GROUP_MS' in engine,
+    'outer budget uses shared resolution policy': 'SourceResolutionPolicy.PLAYBACK_MS' in runtime and 'SourceResolutionPolicy.GROUP_MS' in engine,
     'cross-platform alternatives require song/artist/duration match': 'verifiedVersionMatch(' in runtime,
     'NetEase 128/320/FLAC quality maps to actual request levels': 'quality.lowercase(java.util.Locale.ROOT)' in current and '"128k" -> "standard"' in current and '"320k", "exhigh" -> "exhigh"' in current,
     'Media3 accepts HTTP(S) and evicts invalid cache': 'SafeNet.validAudio(uri)' in player and 'invalidateAudioUrl(context, song.playableUri)' in player and 'fun invalidateAudioUrl' in cache,

@@ -20,7 +20,14 @@ internal enum class DownloadQuality(val id: String, val label: String) {
         if (allowLowerQuality) entries.take(ordinal + 1).asReversed() else listOf(this)
 
     companion object {
-        fun fromId(id: String) = entries.firstOrNull { it.id == id } ?: HIGH
+        fun fromIdOrNull(id: String): DownloadQuality? = entries.firstOrNull { it.id == when (id.trim().lowercase(Locale.ROOT)) {
+            "hires", "hi-res", "24bit" -> "flac24bit"
+            "lossless" -> "flac"
+            "standard" -> "128k"
+            "high" -> "320k"
+            else -> id.trim().lowercase(Locale.ROOT)
+        } }
+        fun fromId(id: String) = fromIdOrNull(id) ?: STANDARD
     }
 }
 

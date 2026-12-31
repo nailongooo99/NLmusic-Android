@@ -174,11 +174,10 @@ internal object AudioProbe {
             }
             if (!SafeNet.validAudio(uri)) return@withContext null
             // No account cookies or signer credentials are ever sent to an arbitrary script CDN.
-            val request = Request.Builder().url(uri).header("Range", "bytes=0-${LIMIT - 1}")
-                .header("Accept-Encoding", "identity").build()
+            val request = SourceTransport.mediaRequest(uri, track.platform, range = "bytes=0-${LIMIT - 1}")
             SourceTransport.client(5_000, 8_000, redirects = true).newBuilder()
                 .callTimeout(10, java.util.concurrent.TimeUnit.SECONDS).build().newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext null
+                if (!response.isSuccessful || MediaResponsePolicy.isErrorType(response.header("Content-Type"))) return@withContext null
                 val size = if (response.code == 206) response.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
                     else response.header("Content-Length")?.toLongOrNull()
                 val header = response.body?.byteStream()?.use { readHeader(it) } ?: return@withContext null

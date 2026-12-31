@@ -20,8 +20,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: NLmusic 7.3.6-1 local archive and source scheduling contracts
+      - name: NLmusic 7.3.7 local archive and source scheduling contracts
         run: python3 -S tests/check_7361_playback.py
+      - name: NLmusic 7.3.7 HTTP and LX callback fixtures
+        run: bash tests/check_737_http.sh
       - name: Build77 playback and overlay regression checks
         run: |
           python3 -S tests/check_build77_targeted.py

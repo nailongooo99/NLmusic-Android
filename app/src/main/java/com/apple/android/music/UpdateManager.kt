@@ -20,7 +20,6 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.Proxy
 import java.net.URL
 import java.security.MessageDigest
 
@@ -36,7 +35,7 @@ data class UpdateRelease(val message: String, val channels: List<UpdateChannel>,
 /** Metadata, verified download and Android PackageInstaller Session self-update. */
 class UpdateManager(private val context: Context) {
     companion object {
-        const val VERSION_URL = "https://www.nailong.link/nlmusic/7.3.6-1banbenhao.md"
+        const val VERSION_URL = "https://www.nailong.link/nlmusic/7.3.7banbenhao.md"
         const val RELEASE_URL = "https://www.nailong.link/nlmusic/gengxindizhi.json"
         val FOLDER = "${Environment.DIRECTORY_DOWNLOADS}/"
         private const val MAX_APK_BYTES = 500L * 1024 * 1024
@@ -335,16 +334,9 @@ class UpdateManager(private val context: Context) {
 /** Bounded HTTPS transport for official endpoints, with redirect and URL validation.
  * Third-party script and media DNS restrictions are enforced by SourceTransport. */
 internal object SafeNet {
-    /** The official Nailong API is reached directly even when Android's global VPN/proxy is on.
-     * Other providers keep the system's normal routing and proxy behavior. */
-    internal fun openConnection(url: String): HttpURLConnection {
-        val parsed = URL(url)
-        val host = parsed.host.lowercase()
-        val connection = if (host == "www.nailong.link" || host == "nailong.link")
-            parsed.openConnection(Proxy.NO_PROXY)
-        else parsed.openConnection()
-        return connection as? HttpURLConnection ?: throw IOException("不支持的网络连接类型")
-    }
+    /** Use the system default network and proxy for fixed HTTPS endpoints too. */
+    internal fun openConnection(url: String): HttpURLConnection =
+        URL(url).openConnection() as? HttpURLConnection ?: throw IOException("不支持的网络连接类型")
 
     fun validHttps(value: String): Boolean = try {
         val uri = Uri.parse(value)

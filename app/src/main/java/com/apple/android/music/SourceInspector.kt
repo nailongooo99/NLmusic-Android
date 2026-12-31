@@ -26,7 +26,7 @@ private data class InspectRow(val key: String, val track: MusicTrack, val qualit
 private data class ScanSnapshot(val rows: List<InspectRow> = emptyList(), val progress: Int = 0,
     val total: Int = 0, val complete: Boolean = false, val note: String = "")
 
-private suspend fun scanSources(context: android.content.Context, user: UserData, tracks: List<MusicTrack>,
+private suspend fun scanSources(context: android.content.Context, user: UserData, tracks: List<MusicTrack>, requestedQuality: String,
                                 update: (ScanSnapshot) -> Unit) {
     val engine = MusicRuntime.sources(context)
     val cloudLinks = MusicRuntime.remote(context).sourceUrls.toList()
@@ -58,16 +58,15 @@ private suspend fun scanSources(context: android.content.Context, user: UserData
                 pending.add(InspectRow("local:${copy.track.playableUri}", track, copy.quality,
                     local = true, candidate = copy.track))
             }
-            run {
-                for (quality in AudioQualityPolicy.expected.filterNot { it == "highest" })
-                    pending.add(InspectRow("official:${track.libraryKey}:$quality", track, quality, official = true))
-            }
+            val requested = requestedQuality
+            val quality = AudioQualityPolicy.attempts(requested, user.settings.preferAtmos).firstOrNull() ?: continue
+            pending.add(InspectRow("official:${track.libraryKey}:$quality", track, quality, official = true))
             if (PlaybackSources.allowsScriptPlayback(track.platform)) {
                 // Preserve the existing platform authorization boundary.
                 for (link in (cloudLinks + customLinks).distinct().filter(user::sourceEnabled)) {
                     val declared = engine.declaredFor(track, link)
-                    val qualities = declared.ifEmpty { setOf("128k", "320k", "flac", "flac24bit", "master", "atmos", "atmos_plus") }
-                    for (quality in qualities) pending.add(InspectRow("${track.libraryKey}:$link:$quality", track, quality, link = link))
+                    if (declared != null && SourceResolutionPolicy.offeredQuality(quality, declared) == null) continue
+                    pending.add(InspectRow("${track.libraryKey}:$link:$quality", track, quality, link = link))
                 }
             }
         }
@@ -113,11 +112,11 @@ private object SourceInspection {
         if (!snapshot.value.complete) key = null
     }
 
-    private fun acquire(context: android.content.Context, song: MusicTrack, user: UserData, force: Boolean = false):
+    private fun acquire(context: android.content.Context, song: MusicTrack, user: UserData, quality: String, force: Boolean = false):
         kotlinx.coroutines.flow.StateFlow<ScanSnapshot> {
-        val id = fingerprint(context, song, user)
+        val id = fingerprint(context, song, user) + "|" + quality + "|" + SourceNetworkEpoch.current()
         val now = android.os.SystemClock.elapsedRealtime()
-        if (!force && key == id && (job?.isActive == true || (snapshot.value.complete && now - startedAt < 30 * 60_000L))) return snapshot
+        if (!force && key == id && (job?.isActive == true || (snapshot.value.complete && now - startedAt < 60_000L))) return snapshot
         job?.cancel()
         key = id
         startedAt = now
@@ -125,7 +124,7 @@ private object SourceInspection {
         snapshot = state
         job = scope.launch {
             try {
-                scanSources(context.applicationContext, user, listOf(song)) { state.value = it }
+                scanSources(context.applicationContext, user, listOf(song), quality) { state.value = it }
             } catch (c: CancellationException) {
                 state.value = state.value.copy(complete = true, note = "检测已取消")
                 throw c
@@ -137,9 +136,11 @@ private object SourceInspection {
         return state
     }
 
-    suspend fun await(context: android.content.Context, song: MusicTrack, user: UserData, force: Boolean,
+    suspend fun await(context: android.content.Context, song: MusicTrack, user: UserData, quality: String, force: Boolean,
                              update: (ScanSnapshot) -> Unit) {
-        acquire(context, song, user, force).first { update(it); it.complete }
+        val state = acquire(context, song, user, quality, force)
+        try { state.first { update(it); it.complete } }
+        finally { if (snapshot === state && job?.isActive == true) cancelForPlayback() }
     }
 
 }
@@ -149,6 +150,9 @@ internal fun cancelSourceInspection() = SourceInspection.cancelForPlayback()
 internal fun SourceInspectorDialog(song: MusicTrack, user: UserData, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val defaultQuality = PlaybackNetwork.expected(context, user.settings)
+    var selectedQuality by remember(song.libraryKey, defaultQuality) { mutableStateOf(defaultQuality) }
+    var choosingQuality by remember(song.libraryKey) { mutableStateOf(false) }
     val rows = remember(song.libraryKey) { mutableStateListOf<InspectRow>() }
     var busy by remember(song.libraryKey) { mutableStateOf(true) }
     var note by remember(song.libraryKey) { mutableStateOf("") }
@@ -169,10 +173,11 @@ internal fun SourceInspectorDialog(song: MusicTrack, user: UserData, onDismiss: 
         progress = value.progress; total = value.total; note = value.note
     }
     suspend fun loadRows(tracks: List<MusicTrack>) {
-        scanSources(context.applicationContext, user, tracks, ::updateSnapshot)
+        scanSources(context.applicationContext, user, tracks, selectedQuality, ::updateSnapshot)
     }
     fun play(row: InspectRow) {
         val candidate = row.candidate ?: return
+        val accountAtSelection = MusicAccountVault.sessionRevision
         RuntimeLog.track("source.selected", row.track, "quality=${row.quality} source=${label(row)}")
         if (row.link != null && !user.sourceEnabled(row.link)) { note = "此音源已停用"; return }
         if (row.official) user.updateSettings(PlaybackNetwork.setExpected(context, user.settings, row.quality))
@@ -182,32 +187,48 @@ internal fun SourceInspectorDialog(song: MusicTrack, user: UserData, onDismiss: 
             scope.launch {
                 try {
                     val fresh = PlaybackSources.official(row.track, row.quality)
-                    if (fresh == null || PlaybackSources.isPreview(fresh) || !SourceMediaCheck.ready(context, fresh)) note = "账号未返回可准备的完整授权音频"
+                    if (fresh == null || PlaybackSources.isPreview(fresh) || !SourceMediaCheck.ready(context, fresh) ||
+                        MusicAccountVault.sessionRevision != accountAtSelection) note = "账号未返回可准备的完整授权音频"
                     else { MusicRuntime.playSelectedSource(context, origin, fresh); onDismiss() }
                 } catch (c: CancellationException) { throw c }
                 catch (e: Exception) { note = "重新验证音源失败"; RuntimeLog.error("source.inspect", "refresh authorization", e) }
                 finally { busy = false }
             }
         } else {
-            MusicRuntime.playSelectedSource(context, origin, candidate)
-            onDismiss()
+            busy = true
+            scope.launch {
+                try {
+                    val fresh = if (row.local) candidate else row.link?.let { MusicRuntime.sources(context).exact(row.track, row.quality, it) }
+                        ?: if (row.official) PlaybackSources.authorizedNative(row.track, row.quality) else null
+                    if (fresh != null && !PlaybackSources.isPreview(fresh) && SourceMediaCheck.ready(context, fresh) &&
+                        MusicAccountVault.sessionRevision == accountAtSelection &&
+                        (row.link == null || user.sourceEnabled(row.link) && row.link in (MusicRuntime.remote(context).sourceUrls + user.customScriptUrls))) {
+                        MusicRuntime.playSelectedSource(context, origin, fresh); onDismiss()
+                    } else note = "音源已过期或媒体不可用，请重新检测"
+                } catch (c: CancellationException) { throw c }
+                catch (e: Exception) { note = "重新验证音源失败"; RuntimeLog.error("source.inspect", "selection revalidate", e) }
+                finally { busy = false }
+            }
         }
     }
-    LaunchedEffect(song.libraryKey) {
+    LaunchedEffect(song.libraryKey, user.disabledSourceUrls, MusicRuntime.remote(context).revision, MusicAccountVault.sessionRevision, selectedQuality) {
         busy = true
-        try { SourceInspection.await(context, song, user, false, ::updateSnapshot) }
+        try { SourceInspection.await(context, song, user, selectedQuality, false, ::updateSnapshot) }
         catch (cancel: CancellationException) { throw cancel }
         catch (e: Exception) { note = "音源检测失败"; RuntimeLog.error("source.inspect", "initial scan", e) }
         finally { busy = false }
     }
     AppAlertDialog(onDismissRequest = onDismiss, title = "音源优选") {
         Column(Modifier.fillMaxWidth().heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { choosingQuality = true }) {
+                Text("检测音质：${AudioQualityPolicy.label(selectedQuality)}")
+            }
             if (busy) InfoNote("正在检测 $progress / $total")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 AppButton(modifier = Modifier.weight(1f), enabled = !busy, onClick = {
                     busy = true; note = ""
                     scope.launch {
-                        try { SourceInspection.await(context, song, user, true, ::updateSnapshot) }
+                        try { SourceInspection.await(context, song, user, selectedQuality, true, ::updateSnapshot) }
                         catch (c: CancellationException) { throw c }
                         catch (e: Exception) { note = "音源检测失败"; RuntimeLog.error("source.inspect", "rescan", e) }
                         finally { busy = false }
@@ -250,4 +271,13 @@ internal fun SourceInspectorDialog(song: MusicTrack, user: UserData, onDismiss: 
             }
         }
     }
+    if (choosingQuality) AppAlertDialog(onDismissRequest = { choosingQuality = false }, title = "按需检测其他音质") {
+        AppGroupedList {
+            AudioQualityPolicy.expected.filter { it != "highest" }.forEach { quality ->
+                AppListRow(AudioQualityPolicy.label(quality), showTopSeparator = false,
+                    onClick = { selectedQuality = quality; choosingQuality = false })
+            }
+        }
+    }
+
 }

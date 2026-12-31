@@ -216,6 +216,8 @@ internal object SongDownloads {
 
     private suspend fun resolve(context: Context, song: MusicTrack, quality: DownloadQuality,
                                 source: String?, listenSave: Boolean = false, rejected: Set<String> = emptySet(), playbackRecovery: Boolean = false): Selection {
+        if (song.platform != Platform.BILIBILI && !PlaybackSources.allowsScriptPlayback(song.platform))
+            throw DownloadQualityUnavailable("DOWNLOAD_AUTHORIZATION_REQUIRED：该平台未提供经过验证的下载权限")
         val resolved = try {
             withTimeoutOrNull(SourceResolutionPolicy.LOOKUP_MS) {
                 if (song.platform == Platform.BILIBILI) runInterruptible(Dispatchers.IO) {
@@ -240,7 +242,7 @@ internal object SongDownloads {
         if (cacheEligible) {
             val cachedSize = withContext(Dispatchers.IO) { MusicResourceCache.completeLength(context, url) }
             if (cachedSize != null) return Selection(url, cachedSize,
-                DownloadRules.extension(url, quality.id, ""), quality.id, true)
+                DownloadRules.extension(url, quality.id, ""), "unknown", true)
         }
         // As in Pride-lee, HEAD is optional. Never download an audio body just to measure size.
         return withContext(Dispatchers.IO) {
@@ -258,7 +260,7 @@ internal object SongDownloads {
             catch (_: IOException) { /* some CDNs refuse HEAD */ }
             if (DownloadRules.badType(type)) type = "" // GET is authoritative; some CDNs return a synthetic HEAD response.
             Selection(url, size, DownloadRules.extension(url, quality.id, type),
-                runCatching { JSONObject(resolved.extra).optString("nlmusicActualQuality").ifBlank { quality.id } }.getOrDefault(quality.id),
+                runCatching { JSONObject(resolved.extra).optString("nlmusicActualQuality").ifBlank { "unknown" } }.getOrDefault("unknown"),
                 cacheEligible)
         }
     }
@@ -266,20 +268,11 @@ internal object SongDownloads {
     // Provider-specific headers are the same as Pride-lee downloadInfo.ts; public
     // host validation and bounded redirects reuse Nailong's existing SafeNet guard.
     private fun connect(url: String, platform: Platform, method: String, timeout: Int, listenSave: Boolean = false): okhttp3.Response {
-        val referer = when (platform) {
-            Platform.NETEASE -> "https://music.163.com/"
-            Platform.KUGOU -> "https://www.kugou.com/"
-            Platform.KUWO -> "https://www.kuwo.cn/"
-            Platform.QQ -> "https://y.qq.com/portal/player.html"
-            Platform.MIGU -> "https://music.migu.cn/v3"
-            Platform.QISHUI -> "https://music.douyin.com/"
-            Platform.BILIBILI -> "https://www.bilibili.com/"
-        }
-        val request = okhttp3.Request.Builder().url(url).method(method, null)
-            .apply { if (platform == Platform.BILIBILI && method == "GET") header("Range", "bytes=0-") }
-            .header("User-Agent", if (platform == Platform.BILIBILI) BilibiliProvider.UA else "Mozilla/5.0 (Linux; Android 10; Pixel 3) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/79.0.3945.79 Mobile Safari/537.36")
-            .header("Referer", referer).header("Accept-Encoding", "identity").build()
-        val call = SourceTransport.client(timeout, timeout, redirects = true).newCall(request)
+        val request = SourceTransport.mediaRequest(url, platform, method,
+            if (platform == Platform.BILIBILI && method == "GET") "bytes=0-" else null)
+        val call = SourceTransport.client(timeout, timeout, redirects = true).newBuilder()
+            .callTimeout(if (method == "HEAD") timeout.toLong() else 300_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .build().newCall(request)
         if (listenSave) ListenSave.registerCall(call)
         return call.execute()
     }
@@ -296,7 +289,7 @@ internal object SongDownloads {
                                          rejectedUrls: Set<String> = emptySet()): MusicTrack? {
         val app = context.applicationContext
         if (!canDownload(song)) return null
-        val candidates = (qualities.map { DownloadQuality.fromId(it) } + DownloadQuality.STANDARD).distinct()
+        val candidates = qualities.mapNotNull { DownloadQuality.fromIdOrNull(it) }.distinct()
         return recoveryMutex.withLock {
             val activeUri = withContext(Dispatchers.Main.immediate) { MusicRuntime.player(app).track?.playableUri }
             withContext(Dispatchers.IO) { PlaybackRecoveryFiles.clear(app, activeUri) }
@@ -317,22 +310,30 @@ internal object SongDownloads {
                 try {
                     val settings = DownloadPreferences(quality = quality, writeTags = false,
                         embedPicture = false, embedLyrics = false, allowLowerQuality = false)
+                    attempts++
+                    RuntimeLog.count("downloadRecoveries")
+                    RuntimeLog.event("playback.downloadFallback", "task=recovery attempt=$attempts stage=resolve platform=${song.platform.key} quality=${quality.id}")
                     val selected = resolve(app, song, quality, null, rejected = rejected, playbackRecovery = true)
                     selection = selected
-                    attempts++
+                    RuntimeLog.event("playback.downloadFallback", "task=recovery attempt=$attempts stage=transfer address=${RuntimeLog.sourceId(selected.url)}")
                     val saved = transferQuality(app, song, settings, quality, "recovery:${key(song)}",
                         AtomicReference<Pair<String, List<String>>?>(null), false, selected, playbackRecovery = true)
                     val extra = runCatching { JSONObject(song.extra) }.getOrDefault(JSONObject())
                     extra.remove("nlmusicCachedOnly")
                     extra.remove("nlmusicPreview")
-                    extra.put("nlmusicActualQuality", selected.actualQuality)
+                    extra.put("nlmusicRequestedQuality", quality.id)
+                    extra.put("nlmusicActualQuality", "unknown")
                     extra.put("nlmusicPlaybackRecovery", true)
                     val candidate = song.copy(playableUri = saved.first, extra = extra.toString())
                     var usable = false
                     try {
                         usable = SourceMediaCheck.ready(app, candidate)
                         currentCoroutineContext().ensureActive()
-                        if (usable) return@withLock candidate
+                        if (usable) {
+                            val evidence = AudioProbe.inspect(app, candidate)
+                            return@withLock candidate.copy(extra = JSONObject(candidate.extra)
+                                .put("nlmusicActualQuality", evidence?.actual ?: "unknown").toString())
+                        }
                         rejected += selected.url
                         FailedAudioAddresses.mark(song, selected.url)
                     } finally {
@@ -342,9 +343,9 @@ internal object SongDownloads {
                     }
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (error: Exception) {
-                    RuntimeLog.error("playback.downloadFallback", "platform=${song.platform.key} quality=${quality.id}", error)
+                    RuntimeLog.error("playback.downloadFallback", "task=recovery attempt=$attempts stage=${if (selection == null) "resolve" else "transfer_or_verify"} code=${LxHttpPolicy.failure(error)} platform=${song.platform.key} quality=${quality.id}", error)
                     val failed = selection
-                    if (error.message.orEmpty().contains("请求过于频繁")) return@withLock null
+                    if (LxHttpPolicy.failure(error) == "HTTP_RATE_LIMITED") return@withLock null
                     if (failed == null) break
                     rejected += failed.url
                     FailedAudioAddresses.mark(song, failed.url)
@@ -381,7 +382,7 @@ internal object SongDownloads {
                                    published: AtomicReference<Pair<String, List<String>>?>, listenSave: Boolean = false): Pair<String, List<String>> {
         val rejected = mutableSetOf<String>()
         var lastFailure: DownloadQualityUnavailable? = null
-        repeat(if (listenSave || song.platform == Platform.BILIBILI) 3 else 1) {
+        repeat(3) {
             val selected = resolve(context, song, settings.quality, source, listenSave, rejected)
             try {
                 return transferQuality(context, song, settings, requestedQuality, id, published, listenSave, selected)
@@ -453,18 +454,11 @@ internal object SongDownloads {
                 try {
                     RuntimeLog.event("download.audio", "task=" + if (listenSave) "archive HTTP=" + connection.code else "download HTTP=" + connection.code)
                     // Rate limiting applies to the source, not to a particular quality.
-                    if (connection.code == 429) throw IOException("音源请求过于频繁，请稍后重试")
-                    val fullRange = connection.header("Content-Range")?.let {
-                        Regex("bytes 0-([0-9]+)/([0-9]+)", RegexOption.IGNORE_CASE).matchEntire(it.trim())
-                    }?.let { match ->
-                        val end = match.groupValues[1].toLongOrNull()
-                        val total = match.groupValues[2].toLongOrNull()
-                        end != null && total != null && total > 0 && end == total - 1
-                    } == true
-                    if (connection.code != 200 && !(connection.code == 206 && fullRange))
-                        throw DownloadQualityUnavailable("音频下载 HTTP ${connection.code}（非完整响应）")
+                    if (connection.code == 429) throw LxHttpPolicy.RateLimited()
+                    if (!MediaTransferPolicy.completeResponse(connection.code, connection.header("Content-Range"), connection.header("Content-Length")))
+                        throw DownloadQualityUnavailable("DOWNLOAD_HTTP_${connection.code}_INCOMPLETE")
                     val type = connection.header("Content-Type").orEmpty()
-                    if (DownloadRules.badType(type)) throw DownloadQualityUnavailable("音源返回了非音频文件")
+                    if (DownloadRules.badType(type) || MediaTransferPolicy.errorType(type)) throw DownloadQualityUnavailable("DOWNLOAD_NON_AUDIO_RESPONSE")
                     val length = DownloadRules.contentLength(connection.header("Content-Range"), connection.header("Content-Length"))
                         ?: selected.size
                     if (playbackRecovery && length != null && length > 256L * 1024 * 1024)
@@ -524,14 +518,15 @@ internal object SongDownloads {
                         }
                     }
                     val expected = DownloadRules.contentLength(connection.header("Content-Range"), connection.header("Content-Length"))
-                    if (downloaded <= 0 || expected != null && expected >= 0 && downloaded != expected)
+                    if (!MediaTransferPolicy.completeBytes(downloaded, expected))
                         throw DownloadQualityUnavailable("音频文件下载不完整")
                 } finally { connection.close() }
                 }
                 currentCoroutineContext().ensureActive()
                 val original = requireNotNull(raw)
-                verifyAudio(original, song, settings.quality)
-                if(song.platform == Platform.BILIBILI || ext == "m4a") verifyBilibiliAudio(original, if (song.platform == Platform.BILIBILI) selected.actualQuality else "")
+                RuntimeLog.event("download.audio", "task=${if (playbackRecovery) "recovery" else if (listenSave) "archive" else "download"} phase=verify bytes=$downloaded format=$ext")
+                val verifiedEvidence = verifyAudio(original, song, settings.quality)
+                if(song.platform == Platform.BILIBILI || ext == "m4a") verifyBilibiliAudio(original, if (song.platform == Platform.BILIBILI) settings.quality.id else "")
                 if (playbackRecovery) {
                     val directory = File(context.cacheDir, "playback-recovery")
                     check(directory.isDirectory || directory.mkdirs())
@@ -577,10 +572,7 @@ internal object SongDownloads {
                     }
                 }
                 currentCoroutineContext().ensureActive()
-                val actualArchiveQuality = if (listenSave) {
-                    val header = original.inputStream().use { it.readNBytes(64 * 1024) }
-                    AudioHeader.inspect(header, original.length(), song.duration).actual ?: "unknown"
-                } else selected.actualQuality
+                val actualArchiveQuality = verifiedEvidence.actual ?: "unknown"
                 val baseName = DownloadRules.fileBase(settings.template, song.title, song.artist, song.albumName,
                     song.platform.key, song.id, actualArchiveQuality)
                 val file = tagged ?: original
@@ -589,7 +581,7 @@ internal object SongDownloads {
                     reserveLyrics = lyrics.isNotBlank() || listenSave, requireIndex = listenSave,
                     onCommitted = { uri ->
                          if (listenSave) ListenSave.remember(context, song.copy(extra = runCatching { JSONObject(song.extra) }.getOrDefault(JSONObject()).put("nlmusicActualQuality", actualArchiveQuality).put("nlmusicArchiveFormat", ext).toString()), uri, file.length())
-                         else DownloadedAudioIndex.remember(context, song, selected.actualQuality, uri, file.length())
+                         else DownloadedAudioIndex.remember(context, song, actualArchiveQuality, uri, file.length())
                      })
                 // The audio is committed: cancellation/fallback failures must not turn it into a failed download.
                 published.set(savedName to (warnings.toList() +
@@ -656,7 +648,7 @@ internal object SongDownloads {
         finally { extractor.release() }
     }
 
-    private fun verifyAudio(file: File, song: MusicTrack, quality: DownloadQuality) {
+    private fun verifyAudio(file: File, song: MusicTrack, quality: DownloadQuality): AudioEvidence {
         // ID3 by itself is not evidence of FLAC/AAC. Read the real stream header
         // after the tag before accepting an opaque URL as a higher-quality file.
         if (file.extension in setOf("flac", "aac")) java.io.RandomAccessFile(file, "r").use { input ->
@@ -673,6 +665,14 @@ internal object SongDownloads {
                     throw DownloadQualityUnavailable("实际音频格式与所选音质不一致")
             }
         }
+        val extractor = android.media.MediaExtractor()
+        try {
+            extractor.setDataSource(file.absolutePath)
+            if ((0 until extractor.trackCount).none { extractor.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME).orEmpty().startsWith("audio/") })
+                throw DownloadQualityUnavailable("DOWNLOAD_NO_AUDIO_TRACK")
+        } catch (e: DownloadQualityUnavailable) { throw e }
+        catch (e: Exception) { throw DownloadQualityUnavailable("DOWNLOAD_CONTAINER_UNVERIFIED", e) }
+        finally { extractor.release() }
         val retriever = android.media.MediaMetadataRetriever()
         try {
             val metadata = try {
@@ -680,13 +680,18 @@ internal object SongDownloads {
                 val duration = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
                 val bitrate = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toLongOrNull()
                 duration to bitrate
-            } catch (_: Exception) { null } // Android may not decode APE or other valid formats.
-            val duration = metadata?.first
-            if (duration != null && song.duration >= 30_000 && duration < song.duration * 0.80)
+            } catch (e: Exception) { throw DownloadQualityUnavailable("DOWNLOAD_METADATA_UNVERIFIED", e) }
+            val duration = metadata.first
+            if (duration == null || duration <= 0L) throw DownloadQualityUnavailable("DOWNLOAD_DURATION_UNVERIFIED")
+            if (PreviewDurationPolicy.isPreview(duration, song.duration) || (song.duration >= 30_000 && duration < song.duration * 0.80))
                 throw DownloadQualityUnavailable("音源返回的音频明显短于完整歌曲，未保存试听片段")
-            val bitrate = metadata?.second
+            val bitrate = metadata.second
+            val evidence = AudioHeader.inspect(file.inputStream().use { it.readNBytes(64 * 1024) }, file.length(), duration)
+            if (quality == DownloadQuality.HIRES && (evidence.bitDepth ?: 0) < 24)
+                throw DownloadQualityUnavailable("DOWNLOAD_HIRES_UNVERIFIED")
             if (quality == DownloadQuality.HIGH && file.extension == "mp3" && bitrate != null && bitrate < 256_000)
                 throw DownloadQualityUnavailable("音源返回的码率低于所选高品音质")
+            return evidence.copy(estimated = false)
         } finally { runCatching { retriever.release() } }
     }
 

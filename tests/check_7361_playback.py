@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""7.3.6-1 source integration checks, not a substitute for Android tests."""
+"""7.3.7 source integration checks, not a substitute for Android tests."""
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 p = root / "app/src/main/java/com/apple/android/music"
@@ -19,13 +19,13 @@ checks = {
     "no unconditional scans": "preloadSourceInspection(" not in player and "fun cancelForPlayback()" in inspect,
     "foreground preemption and single optional lane": "PlaybackTaskPriority.preempt()" in runtime and "Semaphore(1)" in priority and "ListenSave.pauseForPlayback()" in runtime,
     "bounded dynamic scheduling": "workers.withPermit" in engine and "attemptBudget" in engine and "ranked(available) + ranked" in engine,
-    "media-ready winner and retained candidates": "SourceMediaCheck.ready(context, address)" in engine and "backupGraceMs" in engine and "knownQueries(track).filter" in engine,
-    "exact rejected URL ledger": "song.libraryKey to address" in bad and "FailedAudioAddresses.contains(track.libraryKey, uri)" in engine and "FailedAudioAddresses.mark(song, failed.url)" in download,
+    "media-ready winner and retained candidates": "SourceMediaCheck.check(context, address)" in engine and "backupGraceMs" in engine and "knownQueries(track, downloadOnly).filter" in engine,
+    "exact rejected URL ledger": "key(song.libraryKey, address)" in bad and "FailedAudioAddresses.contains(track.libraryKey, uri)" in engine and "FailedAudioAddresses.mark(song, failed.url)" in download,
     "download fallback has separate lane": "Foreground recovery has its own serialized lane" in download and "rejected = rejected" in download and "attempts >= 8" in download,
     "remaining verified alternative chain": "session.rememberAlternatives" in runtime and "session.nextAlternative()" in runtime and "verifiedVersionMatch" in runtime,
     "authorization preserved": "entitledStream" in local and "explicitlyDeclared" in engine and "SafeNet.validAudio" in download and "isPreview(resolved)" in download,
-    "version and R8": all(x in (root/"app/build.gradle.kts").read_text() for x in ['versionName = "7.3.6-1"', "versionCode = 7360", "minSdk = 33", "isMinifyEnabled = true"]) and "android.enableR8.fullMode=true" in (root/"gradle.properties").read_text(),
-    "version update URL": "https://www.nailong.link/nlmusic/7.3.6-1banbenhao.md" in t("UpdateManager"),
+    "version and R8": all(x in (root/"app/build.gradle.kts").read_text() for x in ['versionName = "7.3.7"', "versionCode = 7370", "minSdk = 33", "isMinifyEnabled = true"]) and "android.enableR8.fullMode=true" in (root/"gradle.properties").read_text(),
+    "version update URL": "https://www.nailong.link/nlmusic/7.3.7banbenhao.md" in t("UpdateManager"),
 }
 for name, passed in checks.items(): print(("PASS " if passed else "FAIL ") + name)
 assert all(checks.values())

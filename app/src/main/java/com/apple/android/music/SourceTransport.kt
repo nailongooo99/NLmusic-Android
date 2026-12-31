@@ -29,15 +29,9 @@ internal object SourceTransport {
         cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
     }.getOrDefault(false)
 
-    private fun create(protect: Boolean, network: android.net.Network? = null): OkHttpClient = OkHttpClient.Builder()
-        .apply {
-            if (network != null) {
-                proxy(java.net.Proxy.NO_PROXY)
-                socketFactory(network.socketFactory)
-            }
-        }
+    private fun create(): OkHttpClient = OkHttpClient.Builder()
         .eventListenerFactory {
-            val route = if (network != null) "指定非VPN网络" else "系统网络"
+            val route = "系统网络"
             object : okhttp3.EventListener() {
                 private var started = 0L
                 override fun callStart(call: Call) { started = android.os.SystemClock.elapsedRealtime(); SourceRouteDiagnostics.record(route, "请求开始") }
@@ -51,49 +45,59 @@ internal object SourceTransport {
                     SourceRouteDiagnostics.record(route, "响应", android.os.SystemClock.elapsedRealtime() - started, response.code)
                 }
                 override fun callFailed(call: Call, ioe: IOException) {
-                    SourceRouteDiagnostics.record(route, "连接失败 ${ioe.javaClass.simpleName}", android.os.SystemClock.elapsedRealtime() - started)
+                    if (!call.isCanceled()) SourceRouteDiagnostics.record(route, "连接失败 ${LxHttpPolicy.failure(ioe)}", android.os.SystemClock.elapsedRealtime() - started)
                 }
             }
         }
         .followRedirects(false).followSslRedirects(false)
         .dns(object : Dns {
             override fun lookup(hostname: String): List<java.net.InetAddress> {
-                val addresses = network?.getAllByName(hostname)?.toList() ?: Dns.SYSTEM.lookup(hostname)
-                if (protect && (addresses.isEmpty() || addresses.any { !SourceAddressPolicy.allowed(it, network == null && trustedVpn()) }))
+                val addresses = Dns.SYSTEM.lookup(hostname)
+                if (addresses.isEmpty() || addresses.any { !SourceAddressPolicy.allowed(it, trustedVpn()) })
                     throw UnknownHostException("第三方音源网络防护：拒绝非公网 DNS 解析结果")
                 return addresses
             }
         })
         .addInterceptor(Interceptor { chain ->
             if (!SafeNet.validAudio(chain.request().url.toString())) throw IOException("无效的音源网络地址")
-            chain.proceed(chain.request())
+            checkRate(chain.request().url.host)
+            chain.proceed(chain.request()).also(::noteRate)
         }).build()
 
-    // Keep separate connection pools for protected/unprotected traffic. A connection
-    // established with protection disabled cannot be borrowed by a protected request.
-    private val normal by lazy { create(false) }
-    private val guarded by lazy { create(true) }
-    private val directClients = linkedMapOf<Pair<android.net.Network, Boolean>, OkHttpClient>()
-    @Synchronized private fun directClient(protect: Boolean): OkHttpClient {
-        val network = DirectSourceNetwork.select()
-        val key = network to protect
-        return directClients.getOrPut(key) { create(protect, network) }.also {
-            while (directClients.size > 4) {
-                val old = directClients.keys.first()
-                directClients.remove(old)?.connectionPool?.evictAll()
-            }
-        }
+    // All untrusted source traffic uses the guarded connection pool.
+    private val guarded by lazy { create() }
+    private var poolEpoch = -1L
+    @Synchronized private fun evictOnRouteChange() {
+        val epoch = SourceNetworkEpoch.current()
+        if (epoch != poolEpoch) { guarded.connectionPool.evictAll(); poolEpoch = epoch }
     }
+    private val rateLimits = LinkedHashMap<String, Long>(32, .75f, true)
+    @Synchronized private fun checkRate(host: String) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        rateLimits.entries.removeAll { it.value <= now }
+        if ((rateLimits[host] ?: 0L) > now) throw LxHttpPolicy.RateLimited()
+    }
+    @Synchronized private fun noteRate(response: Response) {
+        if (response.code != 429) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        val delay = LxHttpPolicy.retryAfterMs(response.header("Retry-After"), System.currentTimeMillis()).coerceAtLeast(1_000L)
+        rateLimits[response.request.url.host] = now + delay.coerceAtMost(Long.MAX_VALUE - now)
+        while (rateLimits.size > 256) rateLimits.remove(rateLimits.keys.first())
+    }
+    // The legacy direct flag is intentionally ignored: the app must not bypass the
+    // active Android VPN/proxy or select an underlying physical network.
+    @Suppress("UNUSED_PARAMETER")
     fun client(connectMs: Int, readMs: Int, redirects: Boolean = false, direct: Boolean = false): OkHttpClient {
-        val base = if (direct) directClient(SafeNet.protectionEnabled)
-            else if (SafeNet.protectionEnabled) guarded else normal
+        val base = guarded
+        evictOnRouteChange()
         val builder = base.newBuilder().connectTimeout(connectMs.toLong(), TimeUnit.MILLISECONDS)
             .readTimeout(readMs.toLong(), TimeUnit.MILLISECONDS).writeTimeout(readMs.toLong(), TimeUnit.MILLISECONDS)
         if (redirects) builder.addInterceptor(Interceptor { chain ->
             var request = chain.request()
             repeat(5) {
                 if (!SafeNet.validAudio(request.url.toString())) throw IOException("音源重定向地址无效")
-                val result = chain.proceed(request)
+                checkRate(request.url.host)
+                val result = chain.proceed(request).also(::noteRate)
                 if (result.code !in listOf(301, 302, 303, 307, 308)) return@Interceptor result
                 val destination = result.header("Location")?.let { request.url.resolve(it) }
                 result.close()
@@ -151,6 +155,16 @@ internal object SourceTransport {
         }
     }
 
+    private fun mediaAgent(platform: Platform?) = if (platform == Platform.BILIBILI) BilibiliProvider.UA else MEDIA_USER_AGENT
+
+    fun mediaRequest(url: String, platform: Platform?, method: String = "GET", range: String? = null): Request {
+        val request = Request.Builder().url(url).method(method, null)
+            .header("User-Agent", mediaAgent(platform)).header("Accept", "*/*").header("Accept-Encoding", "identity")
+        MediaResponsePolicy.referer(platform, java.net.URL(url).host)?.let { request.header("Referer", it) }
+        range?.let { request.header("Range", it) }
+        return request.build()
+    }
+
     /** Resolve policy at open time, not at player creation, so changing the switch
      * also affects future HLS segments and future cache misses. */
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -180,7 +194,7 @@ internal object SourceTransport {
                             }
                             response
                         }.build().newCall(request)
-            }).setUserAgent(MEDIA_USER_AGENT)
+            }).setUserAgent(mediaAgent(platform))
                 .setDefaultRequestProperties(mapOf("Accept" to "*/*")).createDataSource()
         }
 }

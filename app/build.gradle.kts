@@ -9,6 +9,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 // Fixed deployment endpoint; the existing analytics preference still controls reporting.
+val sourceCommit = providers.environmentVariable("GITHUB_SHA").orNull.orEmpty().takeIf { it.matches(Regex("[a-fA-F0-9]{7,64}")) } ?: "local-unidentified"
 val analyticsEndpoint = "https://www.nailong.link/nlmusic/nailong-analytics/public/api.php?action=ingest"
 val analyticsEndpointLiteral = "\"" + analyticsEndpoint.replace("\\", "\\\\").replace("\"", "\\\"")
     .replace("\n", "\\n").replace("\r", "\\r") + "\""
@@ -51,9 +52,10 @@ android {
         applicationId = "com.apple.android.music"
         minSdk = 33
         targetSdk = 37
-        versionCode = 7360
-        versionName = "7.3.6-1"
+        versionCode = 7370
+        versionName = "7.3.7"
         buildConfigField("String", "ANALYTICS_ENDPOINT", analyticsEndpointLiteral)
+        buildConfigField("String", "SOURCE_COMMIT", "\"$sourceCommit\"")
         buildConfigField("String", "SODAM_PUBLIC_CLIENT_TOKEN", "\"\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

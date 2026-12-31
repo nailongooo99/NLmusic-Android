@@ -44,7 +44,7 @@ internal object NativeProviderAdapter {
             if (!SafeNet.validAudio(stream.uri) || !SafeNet.validHttps(stream.uri) || stream.uri in rejected || FailedAudioAddresses.contains(track.libraryKey, stream.uri)) continue
             val metadata = runCatching { JSONObject(track.extra) }.getOrDefault(JSONObject())
             metadata.put("nlmusicSource", "NativeProvider").put("nlmusicRequestedQuality", quality)
-                .put("nlmusicActualQuality", stream.actualQuality)
+                .put("nlmusicDeclaredQuality", stream.actualQuality).put("nlmusicActualQuality", "unknown")
                 .put("nlmusicPreview", stream.preview)
                 .put("nlmusicAccountBound", track.platform in setOf(Platform.NETEASE, Platform.QQ, Platform.KUGOU, Platform.QISHUI))
             val result = track.copy(playableUri = stream.uri, extra = metadata.toString())

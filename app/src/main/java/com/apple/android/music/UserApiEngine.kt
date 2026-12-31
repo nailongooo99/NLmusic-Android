@@ -63,6 +63,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
     private class ScriptRequestControl {
         private val cancelled = AtomicBoolean(false)
         private val connection = AtomicReference<Call?>(null)
+        fun isCancelled(): Boolean = cancelled.get() || Thread.currentThread().isInterrupted
         fun check() {
             if (cancelled.get() || Thread.currentThread().isInterrupted) throw IOException("音源请求已取消")
         }
@@ -101,24 +102,57 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
     private data class ResolutionKey(
         val track: MusicTrack, val qualities: List<String>, val rejected: Set<String>,
         val download: Boolean, val downloadSource: String?, val mode: SourceRunMode,
-        val custom: List<String>, val cloudRevision: Long, val accountRevision: Long,
+        val custom: List<String>, val cloudRevision: Long, val accountRevision: Long, val network: Long, val disabled: Set<String>,
     )
     private data class InFlight(val deferred: Deferred<MusicTrack?>, var waiters: Int = 0)
     private val inFlight = mutableMapOf<ResolutionKey, InFlight>()
     private val registryMutex = Mutex()
     private val resolvePermits = Semaphore(3)
+    // Global active HTTP cap; each isolated runtime has a separate bounded waiting ledger.
+    private val httpScheduler = BoundedHttpScheduler(SourceResolutionPolicy.HTTP_ACTIVE) { android.os.SystemClock.elapsedRealtime() }
     internal data class QueryResult(
         val link: String, val trackKey: String, val quality: String,
-        val track: MusicTrack?, val error: String, val elapsedMs: Long, val at: Long
+        val track: MusicTrack?, val error: String, val elapsedMs: Long, val at: Long, val verified: Boolean = false
     )
     private data class QueryKey(val link: String, val digest: String, val revision: Long,
-                                val trackKey: String, val quality: String, val accountRevision: Long)
+                                val trackKey: String, val quality: String, val accountRevision: Long, val download: Boolean, val network: Long)
     private val queryResults = LinkedHashMap<QueryKey, QueryResult>(32, .75f, true)
     private val queryLocks = Array(32) { Mutex() }
+    private data class MetadataEntry(val at: Long, val track: MusicTrack, val status: LxTrackMetadata.State)
+    private val metadata = LinkedHashMap<String, MetadataEntry>(16, .75f, true)
+    private val metadataLocks = Array(16) { Mutex() }
+
+    private suspend fun metadataFor(track: MusicTrack): MetadataEntry {
+        val initial = LxTrackMetadata.assess(track)
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (initial == LxTrackMetadata.State.MISSING_ID || initial == LxTrackMetadata.State.COMPLETE || track.platform != Platform.QQ)
+            return MetadataEntry(now, track, initial)
+        val key = "${track.libraryKey}:${RuntimeLog.sourceId(track.extra)}:${SourceNetworkEpoch.current()}"
+        return metadataLocks[(key.hashCode() and Int.MAX_VALUE) % metadataLocks.size].withLock {
+            synchronized(metadata) {
+                metadata[key]?.takeIf { now - it.at in 0..(if (it.status == LxTrackMetadata.State.ENRICHED) 300_000L else 20_000L) }
+            }?.let { return@withLock it }
+            val result = try {
+                val full = withTimeoutOrNull(8_000L) { runInterruptible(Dispatchers.IO) { MusicCatalogAdapters.completeQqMetadata(track) } }
+                if (full == null) MetadataEntry(now, track, LxTrackMetadata.State.COMPLETION_FAILED)
+                else MetadataEntry(now, full, if (LxTrackMetadata.assess(full) == LxTrackMetadata.State.COMPLETE)
+                    LxTrackMetadata.State.ENRICHED else if (full.extra != track.extra) LxTrackMetadata.State.PARTIAL else LxTrackMetadata.State.COMPLETION_FAILED)
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (error: Exception) {
+                RuntimeLog.error("source.metadata", "code=METADATA_COMPLETION_FAILED", error)
+                MetadataEntry(now, track, LxTrackMetadata.State.COMPLETION_FAILED)
+            }
+            synchronized(metadata) {
+                metadata[key] = result
+                while (metadata.size > 128) metadata.remove(metadata.keys.first())
+            }
+            result
+        }
+    }
     private val declaredQualities = mutableMapOf<String, Pair<Long, Map<String, Set<String>>>>()
     private fun recent(key: QueryKey): QueryResult? {
         val value = queryResults[key] ?: return null
-        if (key.accountRevision != MusicAccountVault.sessionRevision ||
+        if (key.accountRevision != MusicAccountVault.sessionRevision || key.network != SourceNetworkEpoch.current() ||
             value.track?.let { FailedAudioAddresses.contains(key.trackKey, it.playableUri) } == true) {
             queryResults.remove(key)
             return null
@@ -135,18 +169,28 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
         queryResults[key] = QueryResult(key.link, key.trackKey, key.quality, track, error, now - started, now)
         while (queryResults.size > 384) queryResults.remove(queryResults.keys.first())
     }
-    internal suspend fun knownQueries(track: MusicTrack): List<QueryResult> = onMain {
+    private fun markVerified(link: String, track: MusicTrack, downloadOnly: Boolean) {
+        queryResults.entries.filter { (key, value) ->
+            key.link == link && key.trackKey == track.libraryKey && key.download == downloadOnly &&
+                value.track?.playableUri == track.playableUri
+        }.forEach { it.setValue(it.value.copy(verified = true)) }
+    }
+    internal suspend fun knownQueries(track: MusicTrack, downloadOnly: Boolean = false): List<QueryResult> = onMain {
         val allowed = (cloud.sourceUrls + user.customScriptUrls).filter(user::sourceEnabled).toSet()
         // Do not extend URL lifetime by opening the UI. Old revisions are not displayed.
-        val digests = synchronized(bundles) { bundles.mapValues { it.value.bundle.digest } }
-        queryResults.keys.toList().filter { it.trackKey == track.libraryKey && it.link in allowed &&
+        val now = android.os.SystemClock.elapsedRealtime()
+        val digests = synchronized(bundles) { bundles.filterValues { now - it.at in 0..SourceResolutionPolicy.SCRIPT_TTL_MS }.mapValues { it.value.bundle.digest } }
+        queryResults.keys.toList().filter { it.trackKey == track.libraryKey && it.download == downloadOnly && it.link in allowed &&
             (it.revision == -1L || it.revision == cloud.revision) && digests[it.link] == it.digest }
-            .mapNotNull { recent(it) }.distinctBy { it.link to it.quality }
+            .mapNotNull { recent(it) }.filter { it.verified }.distinctBy { it.link to it.quality }
     }
-    internal suspend fun declaredFor(track: MusicTrack, link: String): Set<String> = onMain {
+    internal suspend fun declaredFor(track: MusicTrack, link: String): Set<String>? = onMain {
         val entry = declaredQualities[link]
-        if (entry != null && (entry.first == -1L || entry.first == cloud.revision))
-            entry.second[track.platform.key].orEmpty() else emptySet()
+        val live = synchronized(bundles) {
+            bundles[link]?.takeIf { android.os.SystemClock.elapsedRealtime() - it.at in 0..SourceResolutionPolicy.SCRIPT_TTL_MS }
+        }
+        if (entry != null && live != null && entry.first == live.revision &&
+            (entry.first == -1L || entry.first == cloud.revision)) entry.second[track.platform.key].orEmpty() else null
     }
     internal suspend fun exact(track: MusicTrack, quality: String, link: String): MusicTrack? =
         if (PlaybackSources.allowsScriptPlayback(track.platform))
@@ -194,7 +238,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                     MusicCatalogAdapters.search(platform, "晴天", 1).items.firstOrNull()
                 }
                 if (sample == null) "无测试歌曲"
-                else if (PlaybackTaskPriority.background { exact(sample, "128k", link) } != null)
+                else if (PlaybackTaskPriority.background { exact(sample, "128k", link)?.takeUnless(PlaybackSources::isPreview) } != null)
                     (android.os.SystemClock.elapsedRealtime() - started).toString() + " ms"
                 else "未找到可播放音源"
             } catch (cancel: CancellationException) { throw cancel }
@@ -209,13 +253,13 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
     suspend fun resolve(track: MusicTrack, quality: String, rejectedUrls: Set<String> = emptySet(),
                         downloadOnly: Boolean = false, downloadSource: String? = null,
                         fallbackQualities: List<String> = emptyList()): MusicTrack? {
-        if (closed) return null
+        if (closed || !PlaybackSources.allowsScriptPlayback(track.platform)) return null
         val (custom, mode) = onMain { user.customScriptUrls.filter(user::sourceEnabled) to SourceRunMode.CLOUD_FIRST }
         val normalized = (listOf(quality) + if (downloadOnly) emptyList() else fallbackQualities)
             .map(SourceResolutionPolicy::normalizedQuality).distinct()
         val rejected = rejectedUrls.toSet()
         val key = ResolutionKey(track.copy(playableUri = ""), normalized, rejected, downloadOnly,
-            downloadSource, mode, custom, cloud.revision, MusicAccountVault.sessionRevision)
+            downloadSource, mode, custom, cloud.revision, MusicAccountVault.sessionRevision, SourceNetworkEpoch.current(), onMain { user.disabledSourceUrls.toSet() })
         // Retain the existing bounded concurrency and per-request merge.
         val flight = registryMutex.withLock {
             val existing = inFlight[key]
@@ -251,16 +295,19 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
         // held on the screen must not consume the entire music URL deadline.
         if (closed) return@withContext null
         val failures = mutableListOf<String>()
+        val firstPreview = AtomicReference<Triple<String, Long, MusicTrack>?>(null)
         CrashReportStore.phase("lx.resolve.${track.platform.key}")
         val correlation = onMain { MusicRuntime.correlationFor(track) }
             ?: java.util.UUID.randomUUID().toString().take(12)
         RuntimeLog.event("source.resolve", "request=$correlation platform=${track.platform.key} qualities=${qualities.joinToString()} mode=${mode.name} slots=$slotCount download=$downloadOnly")
         val accountRevision = MusicAccountVault.sessionRevision
+        val networkEpoch = SourceNetworkEpoch.current()
+        val disabled = onMain { user.disabledSourceUrls.toSet() }
         // A bounded ledger of already resolved alternatives avoids another full
         // race on media failure. Revalidate the address and current source policy.
-        if (!downloadOnly && rejectedUrls.isNotEmpty() && !closed) {
-            val backups = knownQueries(track).filter {
-                it.track != null && it.quality in qualities &&
+        if (rejectedUrls.isNotEmpty() && !closed) {
+            val backups = knownQueries(track, downloadOnly).filter {
+                it.track != null && qualities.any { q -> AudioQualityPolicy.normalize(q) == AudioQualityPolicy.normalize(it.quality) } &&
                     (downloadSource == null || it.link == downloadSource) &&
                     it.track.playableUri !in rejectedUrls
             }.distinctBy { it.track?.playableUri }.take(2)
@@ -269,22 +316,18 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                 if (accountRevision != MusicAccountVault.sessionRevision || !onMain { user.sourceEnabled(backup.link) }) break
                 RuntimeLog.event("source.backup", "id=" + RuntimeLog.sourceId(backup.link) + " task=recovery validating")
                 if (SourceMediaCheck.ready(context, candidate) && accountRevision == MusicAccountVault.sessionRevision &&
+                    networkEpoch == SourceNetworkEpoch.current() &&
                     onMain { user.sourceEnabled(backup.link) }) return@withContext candidate
                 FailedAudioAddresses.mark(candidate)
             }
         }
-        val lxTrack = if (track.platform == Platform.QQ) {
-            try { withTimeoutOrNull(7_000L) { runInterruptible { MusicCatalogAdapters.completeQqMetadata(track) } } ?: track }
-            catch (cancel: CancellationException) { throw cancel }
-            catch (error: Exception) {
-                RuntimeLog.error("source.metadata", "QQ metadata completion failed", error)
-                track
-            }
-        } else track
-        RuntimeLog.event("source.metadata", "platform=${track.platform.key} enriched=${lxTrack.extra != track.extra}")
+        val meta = metadataFor(track)
+        val lxTrack = meta.track
+        RuntimeLog.event("source.metadata", "request=$correlation platform=${track.platform.key} state=${meta.status}")
+        if (meta.status == LxTrackMetadata.State.MISSING_ID) throw IOException("METADATA_MISSING_ID")
         val attempted = ConcurrentHashMap.newKeySet<String>()
         suspend fun policyCurrent(): Boolean = onMain {
-            !closed && accountRevision == MusicAccountVault.sessionRevision && user.customScriptUrls.filter(user::sourceEnabled) == custom
+            !closed && accountRevision == MusicAccountVault.sessionRevision && SourceNetworkEpoch.current() == networkEpoch && user.disabledSourceUrls == disabled && user.customScriptUrls.filter(user::sourceEnabled) == custom
         }
         for (isCloud in mode.groups(custom.isNotEmpty())) {
             currentCoroutineContext().ensureActive()
@@ -318,17 +361,17 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                 scheduledLinks = candidates
                 val ordinal = candidates.withIndex().associate { it.value to it.index + 1 }
                 val workers = Semaphore(slotCount)
-                // Allocate the group's existing budget across worker waves. A
-                // slow first wave may not monopolize the entire group deadline.
-                val waves = ((candidates.size + slotCount - 1) / slotCount).coerceAtLeast(1)
-                val attemptBudget = ((SourceResolutionPolicy.GROUP_MS - 3_000L) / waves)
-                    .coerceIn(7_000L, SourceResolutionPolicy.SOURCE_MS)
+                // Each started source receives its own phase budgets. Waiting for a worker
+                // consumes only the group deadline, not an artificially divided URL timeout.
+                val attemptBudget = SourceResolutionPolicy.SCRIPT_MS + SourceResolutionPolicy.SOURCE_MS +
+                    SourceResolutionPolicy.MEDIA_MS + 2_000L
                 RuntimeLog.event("source.group", "cloud=$isCloud candidates=${candidates.size} revision=$revision")
                 val result = firstSourceResult(candidates, attempt = { link ->
                     workers.withPermit {
                         if (!policyCurrent()) throw CancellationException("音源运行逻辑已更改")
                         if (!onMain { user.sourceEnabled(link) }) return@withPermit SourceAttempt(link, null, "音源已停用")
                         attempted.add(link)
+                        RuntimeLog.count("sourceAttempts")
                         val sourceId = RuntimeLog.sourceId(link)
                         val started = android.os.SystemClock.elapsedRealtime()
                         val healthKey = track.platform.key + ":" + sourceId
@@ -343,7 +386,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                             RuntimeLog.event("source.script", "id=$sourceId prepared digest=${bundle.digest.take(12)}")
                             val address = slotPool.borrow({ it.matches(link) }) { slot ->
                                 slot.resolveOne(link, bundle, revision, lxTrack,
-                                    qualities, rejectedUrls, downloadOnly) {
+                                    qualities, rejectedUrls, downloadOnly, "$correlation:$sourceId:${ordinal[link]}") {
                                     phase = it
                                     MusicRuntime.reportResolutionPhase(track, it)
                                     RuntimeLog.event("source.phase", "id=$sourceId platform=${track.platform.key} phase=$phase")
@@ -351,13 +394,20 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                             }
                             // A URL is only a candidate. Playback races are won by a
                             // media-ready, non-preview full stream, not a callback.
-                            if (!downloadOnly) {
-                                phase = "媒体准备验证"
-                                if (!SourceMediaCheck.ready(context, address)) {
-                                    FailedAudioAddresses.mark(address)
-                                    throw IOException("媒体准备验证失败")
+                            phase = "媒体准备验证"
+                            val validation = SourceMediaCheck.check(context, address)
+                            if (validation == SourceMediaCheck.Result.PREVIEW) {
+                                if (!downloadOnly) {
+                                    val info = JSONObject(address.extra).put("nlmusicPreview", true)
+                                    firstPreview.compareAndSet(null, Triple(link, revision, address.copy(extra = info.toString())))
                                 }
+                                throw IOException("MEDIA_PREVIEW")
                             }
+                            if (validation != SourceMediaCheck.Result.FULL) {
+                                FailedAudioAddresses.mark(address, kind = validation.quarantineKind())
+                                throw IOException("MEDIA_${validation.name}")
+                            }
+                            onMain { markVerified(link, address, downloadOnly) }
                             address
                             }
                             RuntimeLog.event("source.attempt", "request=$correlation id=$sourceId resolved elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
@@ -368,8 +418,6 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                         } catch (timeout: TimeoutCancellationException) {
                             currentCoroutineContext().ensureActive()
                             RuntimeLog.event("source.attempt", "request=$correlation id=$sourceId timeout phase=$phase elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
-                            if (phase == "脚本下载" || phase == "脚本初始化") SourceHealth.record(healthKey, false,
-                                android.os.SystemClock.elapsedRealtime()-started, 0, android.os.SystemClock.elapsedRealtime())
                             SourceAttempt(link, null, "$phase 超时")
                         } catch (cancel: CancellationException) {
                             RuntimeLog.event("source.attempt", "request=$correlation id=$sourceId cancelled phase=$phase")
@@ -378,7 +426,9 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                             val diagnostic = SourceResolutionPolicy.safeDiagnostic(e.message)
                             RuntimeLog.error("source.attempt", "request=$correlation id=$sourceId phase=$phase detail=$diagnostic", e)
                             if ((phase == "脚本下载" || phase == "脚本初始化") &&
-                                e is IOException && !diagnostic.contains("不支持") && !diagnostic.contains("授权"))
+                                e is IOException && LxHttpPolicy.failure(e) == "REQUEST_FAILED" &&
+                                !diagnostic.contains("不支持") && !diagnostic.contains("授权") &&
+                                !diagnostic.contains("HTTP ") && !diagnostic.contains("超时"))
                                 SourceHealth.record(healthKey, false, android.os.SystemClock.elapsedRealtime()-started, 0, android.os.SystemClock.elapsedRealtime())
                             SourceAttempt(link, null, "$phase：$diagnostic")
                         }
@@ -387,14 +437,14 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                     MusicRuntime.reportResolutionPhase(track, "正在尝试备用线路")
                     failures.add("${if (isCloud) "云端" else "自定义"}音源 #${ordinal[attempt.link]}：${attempt.failure}")
                     // A single song/quality failure is not a source-wide fault.
-                }, backupGraceMs = if (downloadOnly) 0L else 350L, onBackup = { backup ->
+                }, backupGraceMs = 750L, onBackup = { backup ->
                     RuntimeLog.event("source.backup", "id=" + RuntimeLog.sourceId(backup.link) + " retained=true")
                 })
                 if (result?.track != null) {
                     candidates.filterNot { it in attempted }.forEach { link ->
                         RuntimeLog.event("source.skipped", "id=" + RuntimeLog.sourceId(link) + " reason=validated_candidate")
                     }
-                    if (!policyCurrent() || !onMain { user.sourceEnabled(result.link) })
+                    if (!policyCurrent() || (isCloud && revision != cloud.revision) || !onMain { user.sourceEnabled(result.link) && (result.link in cloud.sourceUrls || result.link in user.customScriptUrls) })
                         throw CancellationException("音源运行逻辑已更改")
                     onMain {
                         preferred[track.platform] = result.link
@@ -413,6 +463,13 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                 }
                 RuntimeLog.event("source.group", "cloud=$isCloud deadline reached; queued/running attempts cancelled")
                 failures.add(if (isCloud) "云端音源解析总时限已到" else "自定义音源解析总时限已到")
+            }
+        }
+        if (!downloadOnly && policyCurrent()) {
+            firstPreview.get()?.let { (link, revision, sample) ->
+                if ((revision == -1L || revision == cloud.revision) &&
+                    onMain { user.sourceEnabled(link) && (link in cloud.sourceUrls || link in user.customScriptUrls) })
+                    return@withContext sample
             }
         }
         if (attempted.isEmpty()) throw IOException("暂无符合音源运行逻辑的可用音源：${cloud.lastRefreshIssue}")
@@ -434,7 +491,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
             }?.let { return it.bundle }
         }
         val bytes = if (LocalSourceScripts.isLocal(link)) runInterruptible { LocalSourceScripts.read(context, link) }
-            else SourceTransport.readScript(link, SourceResolutionPolicy.MAX_SCRIPT_BYTES, direct = link in cloud.sourceUrls)
+            else SourceTransport.readScript(link, SourceResolutionPolicy.MAX_SCRIPT_BYTES)
         val js = SourceResolutionPolicy.scriptBody(bytes.toString(Charsets.UTF_8))
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") {
             "%02x".format(it.toInt() and 255)
@@ -484,9 +541,10 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
         private var activeRevision = -1L
         private var supported = emptyMap<String, Set<String>>()
         private var explicitlyDeclared = emptySet<String>()
+        private var attemptId = ""
 
         suspend fun resolveOne(link: String, bundle: ScriptBundle, revision: Long, track: MusicTrack,
-                               qualities: List<String>, rejectedUrls: Set<String>, downloadOnly: Boolean,
+                               qualities: List<String>, rejectedUrls: Set<String>, downloadOnly: Boolean, correlation: String,
                                freshProbe: Boolean = false,
                                probeElapsed: ((Long) -> Unit)? = null,
                                phase: (String) -> Unit): MusicTrack = webMutex.withLock {
@@ -496,6 +554,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                 withTimeout(SourceResolutionPolicy.SOURCE_MS) {
                     onMain {
                         if (closed) throw IOException("音源引擎已关闭")
+                        attemptId = correlation
                         phase("脚本初始化")
                         CrashReportStore.phase("lx.slot.init")
                         if (activeScript != link || activeDigest != bundle.digest ||
@@ -511,7 +570,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                             throw IOException("音源不支持${track.platform.title}请求的音质")
                         var failure = "未返回播放地址"
                         for (requested in requests) {
-                            val key = QueryKey(link, bundle.digest, revision, track.libraryKey, requested, MusicAccountVault.sessionRevision)
+                            val key = QueryKey(link, bundle.digest, revision, track.libraryKey, requested, MusicAccountVault.sessionRevision, downloadOnly, SourceNetworkEpoch.current())
                             val gate = queryLocks[(key.hashCode() and Int.MAX_VALUE) % queryLocks.size]
                             val result = gate.withLock query@{
                                 if (!user.sourceEnabled(link)) return@query null
@@ -544,6 +603,8 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                                     val metadata = runCatching { JSONObject(track.extra) }.getOrDefault(JSONObject())
                                     metadata.remove("nlmusicCachedOnly")
                                     metadata.put("nlmusicRequestedQuality", requested)
+                                    metadata.put("nlmusicDeclaredQuality", requested)
+                                    metadata.put("nlmusicActualQuality", "unknown")
                                     metadata.put("nlmusicSource", RuntimeLog.sourceId(link))
                                     val found = track.copy(playableUri = uri, extra = metadata.toString())
                                     if (freshProbe) probeElapsed?.invoke(android.os.SystemClock.elapsedRealtime() - queryStarted)
@@ -631,7 +692,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                 if (web == null || initialization !== ready) throw IOException("音源引擎已重建")
                 supported = capabilities
             }
-            if (capabilities.isEmpty()) throw IOException("音源初始化未声明受支持的音乐平台及音质")
+            // Empty accepted declaration means known unsupported; do not create speculative quality jobs.
         }
 
         private fun evaluate(script: String) { web?.evaluateJavascript(script, null) }
@@ -685,9 +746,9 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                                 // Older scripts omitted qualitys; keep compatibility with their
                                 // declared musicUrl support, but honor explicit restrictions.
                                 val offered = if (qualitys == null)
-                                    setOf("128k", "320k", "flac", "flac24bit")
+                                    setOf("128k", "320k")
                                 else (0 until qualitys.length()).map { SourceResolutionPolicy.normalizedQuality(qualitys.optString(it)) }
-                                    .filter { it in setOf("128k", "320k", "flac", "flac24bit", "hires", "atmos", "atmos_plus", "master") }.toSet()
+                                    .filter { it in setOf("64k", "128k", "192k", "320k", "exhigh", "flac", "flac24bit", "hires", "atmos", "atmos_plus", "master", "hd") }.toSet()
                                 if (offered.isEmpty()) null else platform.key to offered
                             }.toMap()
                             RuntimeLog.event("source.bridge", "id=${RuntimeLog.sourceId(activeScript)} initialized platforms=${enabled.keys.sorted().joinToString()} status=${info.optBoolean("status", true)}")
@@ -707,17 +768,27 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                             val request = runCatching { JSONObject(raw) }.getOrNull() ?: return@launch
                             val key = request.optString("requestKey")
                             if (key.isBlank() || key.length > 128 || httpTasks.containsKey(key)) return@launch
-                            if (httpTasks.size >= 6) {
-                                runCatching { owner.evaluateJavascript("__nailongHttpResponse(${JSONObject.quote(key)}, {error:'Too many pending requests'});", null) }
+                            if (httpTasks.size >= SourceResolutionPolicy.HTTP_PENDING_PER_SLOT) {
+                                runCatching { owner.evaluateJavascript("__nailongHttpResponse(${JSONObject.quote(key)}, {error:'HTTP_QUEUE_FULL'});", null) }
                                     .onFailure { error -> pending.values.forEach { it.completeExceptionally(error) } }
                                 return@launch
                             }
                             val control = ScriptRequestControl()
+                            val enqueuedAt = android.os.SystemClock.elapsedRealtime()
+                            val deadline = enqueuedAt + request.optJSONObject("options")
+                                .let { it?.optInt("timeout", 13_000) ?: 13_000 }.coerceIn(1_000, 60_000)
                             val job = scope.launch(start = CoroutineStart.LAZY) {
                                 try {
                                     val sourceId = RuntimeLog.sourceId(activeScript)
-                                    val direct = activeScript in cloud.sourceUrls
-                                    val result = runInterruptible(Dispatchers.IO) { fetchScriptRequest(request, control, sourceId, direct) }
+                                    val httpId = RuntimeLog.sourceId(key)
+                                    val httpAttempt = attemptId
+                                    val result = httpScheduler.execute(deadline) {
+                                        RuntimeLog.event("source.http.queue", "id=$sourceId attemptId=$httpAttempt httpId=$httpId waitMs=${android.os.SystemClock.elapsedRealtime() - enqueuedAt}")
+                                        // Explicit script/slot cancellation closes the active OkHttp Call.
+                                        try {
+                                            runInterruptible(Dispatchers.IO) { fetchScriptRequest(request, control, sourceId, deadline, httpId, httpAttempt) }
+                                        } finally { control.cancel() }
+                                    } ?: JSONObject().put("error", "HTTP_REQUEST_DEADLINE")
                                     if (web === owner && httpTasks[key]?.control === control) {
                                         httpTasks.remove(key)
                                         try { owner.evaluateJavascript("__nailongHttpResponse(${JSONObject.quote(key)}, $result);", null) }
@@ -780,7 +851,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
     }
 
     /** Source requests follow LX UserApi v2: public HTTP(S), JSON/form/multipart and bounded binary responses. */
-    private fun fetchScriptRequest(request: JSONObject, control: ScriptRequestControl, sourceId: String, direct: Boolean): JSONObject {
+    private fun fetchScriptRequest(request: JSONObject, control: ScriptRequestControl, sourceId: String, deadline: Long, httpId: String, attemptId: String): JSONObject {
         val result = JSONObject()
         val started = android.os.SystemClock.elapsedRealtime()
         try {
@@ -789,8 +860,8 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                 ?: throw IOException("音源请求必须使用有效公网 HTTP/HTTPS（地址格式或安全策略拒绝）")
             val options = request.optJSONObject("options") ?: JSONObject()
             val verb = options.optString("method", "GET").uppercase(java.util.Locale.ROOT)
-            RuntimeLog.event("source.http", "id=$sourceId method=${if (verb in setOf("GET", "POST")) verb else "unsupported"} start")
-            if (verb !in setOf("GET", "POST")) throw IOException("仅支持 GET / POST")
+            RuntimeLog.event("source.http", "id=$sourceId attemptId=$attemptId httpId=$httpId method=${if (verb in LxHttpPolicy.METHODS) verb else "unsupported"} start")
+            if (verb !in LxHttpPolicy.METHODS) throw IOException("HTTP_METHOD_UNSUPPORTED")
             val headerJson = options.optJSONObject("headers") ?: JSONObject()
             val headers = mutableMapOf(
                 "user-agent" to "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/69.0.3497.100 Safari/537.36",
@@ -803,7 +874,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                     headers[key] = headerJson.optString(name).take(4096)
             }
             var body: ByteArray? = null
-            if (verb == "POST") {
+            if (verb !in setOf("GET", "HEAD")) {
                 val form = options.optJSONObject("form")
                 val formData = options.optJSONObject("formData")
                 if (formData != null) {
@@ -841,8 +912,6 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
             var currentBody = body
             var activeCall: Call? = null
             var response: Response? = null
-            val timeout = options.optInt("timeout", 13_000).coerceIn(1_000, 60_000)
-            val deadline = android.os.SystemClock.elapsedRealtime() + timeout
             try {
                 for (redirect in 0..4) {
                     control.check()
@@ -851,9 +920,10 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                     if (remaining <= 0) throw java.net.SocketTimeoutException("音源 HTTP 请求超时")
                     val requestBuilder = Request.Builder().url(target)
                     headers.forEach { (name, value) -> requestBuilder.header(name, value) }
-                    requestBuilder.method(currentMethod, if (currentMethod == "POST")
+                    requestBuilder.method(currentMethod, if (currentMethod !in setOf("GET", "HEAD") &&
+                        (currentBody != null || currentMethod in setOf("POST", "PUT", "PATCH")))
                         (currentBody ?: byteArrayOf()).toRequestBody(null) else null)
-                    val call = SourceTransport.client(minOf(remaining, 10_000), remaining, direct = direct).newBuilder()
+                    val call = SourceTransport.client(minOf(remaining, 10_000), remaining).newBuilder()
                         .callTimeout(remaining.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
                         .build().newCall(requestBuilder.build())
                     activeCall = call
@@ -866,7 +936,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                         val redirectLocation = c.header("Location") ?: throw IOException("音源请求重定向缺少 Location")
                         val destination = URL(URL(target), redirectLocation).toString()
                         if (!SafeNet.validAudio(destination)) throw IOException("音源请求重定向到无效地址")
-                        if (code in setOf(301, 302, 303) && currentMethod == "POST") {
+                        if ((code == 303 && currentMethod != "HEAD") || (code in setOf(301, 302) && currentMethod == "POST")) {
                             currentMethod = "GET"; currentBody = null
                             headers.keys.removeAll { it.equals("Content-Type", true) }
                         }
@@ -883,19 +953,21 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                 result.put("statusCode", c.code)
                 result.put("statusMessage", c.message)
                 result.put("ok", c.isSuccessful)
+                result.put("failureCode", LxHttpPolicy.status(c.code))
                 result.put("url", c.request.url.toString())
                 val bytes = c.body?.byteStream()?.use {
                     InteractionNetworkGate.readLimited(it, 2 * 1024 * 1024, false)
                 } ?: byteArrayOf()
                 if (bytes.size > 2 * 1024 * 1024) throw IOException("音源响应过大")
-                if (options.optBoolean("binary", false)) {
+                if (options.optBoolean("binary", false) || options.optString("responseType") in setOf("arraybuffer", "buffer")) {
                     // JSON cannot encode Uint8Array. JS rebuilds its byte array from
                     // the bounded base64 field before invoking the LX callback.
                     result.put("binaryBase64", Base64.getEncoder().encodeToString(bytes))
                 } else {
                     val text = bytes.toString(Charsets.UTF_8)
                     // The LX response wrapper accepts JSON objects, arrays, primitives or text.
-                    val json = runCatching {
+                    val json = if (text.isBlank() || options.optString("responseType") == "text" ||
+                        c.header("Content-Type").orEmpty().startsWith("text/plain", true)) text else runCatching {
                         val tokener = org.json.JSONTokener(text)
                         val value = tokener.nextValue()
                         if (tokener.nextClean() == '\u0000') value else text
@@ -908,11 +980,12 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                         responseHeaders.put(name.lowercase(), values.first().take(1024))
                 }
                 result.put("headers", responseHeaders)
-                RuntimeLog.event("source.http", "id=$sourceId HTTP=${c.code} bytes=${bytes.size} binary=${options.optBoolean("binary", false)} elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
+                RuntimeLog.event("source.http", "id=$sourceId attemptId=$attemptId httpId=$httpId HTTP=${c.code} code=${LxHttpPolicy.status(c.code)} bytes=${bytes.size} binary=${options.optBoolean("binary", false)} elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
             } finally { response?.close(); activeCall?.let(control::detach) }
         } catch (e: Exception) {
-            RuntimeLog.error("source.http", "id=$sourceId failed elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}", e)
-            result.put("error", e.message.orEmpty().take(180))
+            val code = LxHttpPolicy.failure(e)
+            if (!control.isCancelled()) RuntimeLog.error("source.http", "id=$sourceId attemptId=$attemptId httpId=$httpId code=$code elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}", e)
+            result.put("error", "$code: ${SourceResolutionPolicy.safeDiagnostic(e.message).take(120)}")
         }
         return result
     }
@@ -927,7 +1000,7 @@ private fun MusicTrack.toLxInfo(): JSONObject {
     if (platform == Platform.QQ) {
         val mid = LxProtocol.qqMid(storedMid.orEmpty()) ?: LxProtocol.qqMid(id)
         val numeric = LxProtocol.qqNumericId(storedId.orEmpty()) ?: LxProtocol.qqNumericId(id)
-        if (mid != null) fields.put("songmid", mid)
+        if (mid != null) fields.put("songmid", mid) else fields.remove("songmid")
         if (numeric != null) fields.put("songId", numeric) else fields.remove("songId")
         val types = fields.optJSONArray("types")
         if (types != null) for (i in 0 until types.length()) {
@@ -939,7 +1012,14 @@ private fun MusicTrack.toLxInfo(): JSONObject {
             val type = qualities.optJSONObject(key)
             type?.optString("size")?.toLongOrNull()?.let { bytes -> type.put("size", LxProtocol.displaySize(bytes)) }
         } }
-    } else fields.put("songId", storedId ?: id)
+    } else {
+        val nativeId = when (platform) {
+            Platform.KUGOU -> fields.optString("audioId").takeIf { it.isNotBlank() && it.all(Char::isDigit) }
+            Platform.MIGU -> fields.optString("nativeSongId").takeIf { it.isNotBlank() && it != "null" }
+            else -> id.takeIf { it.isNotBlank() && it != "null" }
+        }
+        (storedId ?: nativeId)?.let { fields.put("songId", it) } ?: fields.remove("songId")
+    }
     fields.put("name", title)
     fields.put("singer", artist)
     fields.put("source", platform.key)
@@ -955,9 +1035,8 @@ private fun MusicTrack.toLxInfo(): JSONObject {
         fields.put("_interval", duration / 1000)
     // Do not erase LX metadata quality entries or per-quality hashes. Some providers
     // require _types[quality].hash instead of the top-level song ID.
-    if (!fields.has("types")) fields.put("types", JSONArray()
-        .put(JSONObject().put("type", "128k")))
-    if (!fields.has("_types")) fields.put("_types", JSONObject().put("128k", JSONObject()))
+    if (!fields.has("types")) fields.put("types", JSONArray())
+    if (!fields.has("_types")) fields.put("_types", JSONObject())
     if (!fields.has("typeUrl")) fields.put("typeUrl", JSONObject())
     return fields
 }

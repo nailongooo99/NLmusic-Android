@@ -101,9 +101,14 @@ internal object PlaybackSources {
         suspend fun vetted(candidate: MusicTrack?): MusicTrack? {
             if (candidate == null || candidate.playableUri in rejected ||
                 FailedAudioAddresses.contains(candidate.libraryKey, candidate.playableUri)) return null
-            if (isPreview(candidate)) { onPreview(candidate); return null }
-            if (SourceMediaCheck.ready(context, candidate)) return candidate
-            FailedAudioAddresses.mark(candidate)
+            when (val validation = SourceMediaCheck.check(context, candidate)) {
+                SourceMediaCheck.Result.FULL -> return candidate
+                SourceMediaCheck.Result.PREVIEW -> {
+                    onPreview(candidate.copy(extra = JSONObject(candidate.extra).put("nlmusicPreview", true).toString()))
+                    return null
+                }
+                else -> FailedAudioAddresses.mark(candidate, kind = validation.quarantineKind())
+            }
             return null
         }
         suspend fun nativeFallback(): MusicTrack? {
@@ -127,7 +132,6 @@ internal object PlaybackSources {
             for (quality in if (clean.platform == Platform.QISHUI) qualities.take(1) else qualities) {
                 val found = official(clean, quality) ?: continue
                 if (found.playableUri in rejected || FailedAudioAddresses.contains(found.libraryKey, found.playableUri)) continue
-                if (isPreview(found)) { onPreview(found); continue }
                 vetted(found)?.let { return it }
             }
             return nativeFallback()

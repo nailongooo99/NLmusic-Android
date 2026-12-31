@@ -5,11 +5,14 @@ internal object SourceResolutionPolicy {
     const val INDEX_MS = 10_000L
     const val SCRIPT_MS = 12_000L
     const val INIT_MS = 10_000L
-    const val URL_MS = 12_000L
+    const val URL_MS = 18_000L
     const val SOURCE_MS = 30_000L
-    const val GROUP_MS = 45_000L // bounded group including queue time
-    const val LOOKUP_MS = 90_000L // at most two bounded source groups
-    const val PLAYBACK_MS = 110_000L
+    const val MEDIA_MS = 12_000L
+    const val HTTP_ACTIVE = 6
+    const val HTTP_PENDING_PER_SLOT = 32
+    const val GROUP_MS = 75_000L // bounded group including queue time
+    const val LOOKUP_MS = 150_000L // at most two bounded source groups
+    const val PLAYBACK_MS = 165_000L
     const val SCRIPT_TTL_MS = 60_000L
     const val MAX_SCRIPT_BYTES = 1024 * 1024
 
@@ -18,9 +21,9 @@ internal object SourceResolutionPolicy {
     fun offeredQuality(request: String, offered: Set<String>): String? {
         val quality = normalizedQuality(request)
         if (quality in offered) return quality
-        // LX hosts often expose this exact alias. Never promote 128k/320k to a higher tier.
-        if (quality == "flac24bit" && "hires" in offered) return "hires"
-        return null
+        // Preserve the provider's declared wire alias, never promote to another tier.
+        val canonical = AudioQualityPolicy.normalize(quality)
+        return offered.firstOrNull { AudioQualityPolicy.normalize(it) == canonical }
     }
 
     fun safeDiagnostic(raw: String?): String {

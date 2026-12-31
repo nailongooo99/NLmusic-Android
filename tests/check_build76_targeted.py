@@ -19,7 +19,7 @@ checks = {
     "QQ/NetEase/AMLL/Kugou/Qishui priority and verified identity":
         "listOf(Platform.QQ, Platform.NETEASE, Platform.KUGOU," in repo and
         "ordered += amll.await()" in repo and "MusicRuntime.verifiedVersionMatch(song, it)" in repo and
-        "LyricSourcePolicy.preferred" in repo and "complete-v7" in repo,
+        "LyricSourcePolicy.preferred" in repo and "complete-v8" in repo,
     "CurrentMusic/LRCLIB explicit source and real words": 'LyricSourcePolicy.CURRENT' in repo and
         'LyricSourcePolicy.PUBLIC' in repo and 'row.optBoolean("wSynth")' in current and
         "else LyricsParser.parse(base)" in current and 'query.replace("ncm/lyric?", "ncm/lyric/new?")' in current,

@@ -1070,7 +1070,13 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         val requestId = runCatching { org.json.JSONObject(song.extra).optString("nlmusicPlaybackRequestId") }.getOrDefault("")
         val healthKey = sourceId.takeIf { it.matches(Regex("[0-9a-f]{12}")) }?.let { "${song.platform.key}:$it" }
         fun reportHealth(success: Boolean) {
-            if (!local && success) healthKey?.let { SourceHealth.recordPlayback(it, true, SystemClock.elapsedRealtime()) }
+            if (!local && success) healthKey?.let { key ->
+                val positionAtStart = player.currentPosition
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    if (engine === player && player.isPlaying && player.currentPosition > positionAtStart &&
+                        !PlaybackSources.isPreview(song)) SourceHealth.recordPlayback(key, true, SystemClock.elapsedRealtime())
+                }, 2_000L)
+            }
         }
             var recoveryNotified = false
             fun armBufferingTimeout() {
@@ -1201,6 +1207,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                     refreshProgress() // LX retries URLs from the current playback position.
                     message = describeFailure(error, local)
                     // Keep the diagnostic in logcat rather than erasing the underlying error.
+                    RuntimeLog.count("playerFailures")
                     RuntimeLog.error("playback.media3", "request=$requestId source=$sourceId platform=${song.platform.key} error=${error.errorCodeName} HTTP=${httpStatus(error)} local=$local", error)
                     Log.e("NailongPlayback", "${error.errorCodeName} status=${httpStatus(error)} local=$local")
                     if (!local && error.errorCode in 2000..4999) FailedAudioAddresses.mark(song)

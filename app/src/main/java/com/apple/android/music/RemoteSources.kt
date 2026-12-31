@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
@@ -29,12 +30,17 @@ class RemoteSources(context: Context) {
     @Volatile internal var revision = 0L
         private set
     val sourceUrls: List<String> get() = entries.toList()
-    data class IndexSnapshot(val urls: List<String>, val lastSuccess: Long)
+    data class IndexSnapshot(val urls: List<String>, val lastSuccess: Long, val issue: String = "", val cached: Boolean = false)
     private val indexState = MutableStateFlow(IndexSnapshot(entries,
-        prefs.getLong("lastSuccessWallMs", 0L)))
+        prefs.getLong("lastSuccessWallMs", 0L), cached = entries.isNotEmpty()))
     val indexUpdates = indexState.asStateFlow()
     @Volatile var lastRefreshIssue: String = ""
         private set
+
+    private fun reportIssue(issue: String) {
+        lastRefreshIssue = issue
+        indexState.value = indexState.value.copy(issue = issue, cached = entries.isNotEmpty())
+    }
 
     suspend fun refresh(interactive: Boolean = false, force: Boolean = false): Boolean =
         withContext(Dispatchers.IO) {
@@ -51,11 +57,11 @@ class RemoteSources(context: Context) {
                         .header("User-Agent", "NLmusic/Android LX UserApi")
                         .header("Accept", "text/markdown,text/plain,*/*")
                         .header("Cache-Control", "no-cache").build()
-                    SourceTransport.client(7_000, 9_000, redirects = true, direct = true).newBuilder()
+                    SourceTransport.client(7_000, 9_000, redirects = true).newBuilder()
                         .callTimeout(SourceResolutionPolicy.INDEX_MS, TimeUnit.MILLISECONDS)
                         .build().newCall(request).execute().use { response ->
                             if (!response.isSuccessful) {
-                                lastRefreshIssue = "云端音源清单返回 HTTP ${response.code}"
+                                reportIssue("云端音源清单返回 HTTP ${response.code}")
                                 RuntimeLog.event("source.index", "HTTP=${response.code} cacheRetained=${entries.size}")
                                 return@withLock false
                             }
@@ -66,13 +72,15 @@ class RemoteSources(context: Context) {
                             if (bytes.size > 128 * 1024) throw java.io.IOException("云端音源清单超出 128 KiB 限制")
                             val parsed = parseIndex(bytes.toString(Charsets.UTF_8))
                             if (parsed.isEmpty()) {
-                                lastRefreshIssue = "云端音源清单没有有效 HTTPS .js 地址"
+                                reportIssue("云端音源清单没有有效 HTTPS .js 地址")
                                 RuntimeLog.event("source.index", "no valid script links; retained=${entries.size}")
                                 return@withLock false
                             }
-                            val changed = entries != parsed
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
                             entries = parsed
-                            if (changed || force) revision++
+                            // The same list URL can serve new script bytes; each actual refresh invalidates old bundles.
+                            revision++
+                            FailedAudioAddresses.clear()
                             RuntimeLog.event("source.index", "HTTP=${response.code} entries=${parsed.size} revision=$revision")
                             lastSuccessMs = android.os.SystemClock.elapsedRealtime()
                             lastRefreshIssue = ""
@@ -85,7 +93,7 @@ class RemoteSources(context: Context) {
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (error: Exception) {
                     RuntimeLog.error("source.index", "refresh failed retained=${entries.size}", error)
-                    lastRefreshIssue = "云端音源清单访问失败：" + (error.javaClass.simpleName)
+                    reportIssue("云端音源清单访问失败：" + LxHttpPolicy.failure(error))
                     false
                 }
             }

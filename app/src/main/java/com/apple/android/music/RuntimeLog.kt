@@ -28,7 +28,16 @@ internal object RuntimeLog {
     private val buffer = RuntimeLogBuffer(LIMIT)
     private val queue = ArrayBlockingQueue<Entry>(4096)
     private val sequence = AtomicLong()
+    private val processSession = java.util.UUID.randomUUID().toString().take(12)
     private val dropped = AtomicLong()
+    private val counters = java.util.concurrent.ConcurrentHashMap<String, AtomicLong>()
+    fun count(category: String) {
+        if (category in setOf("sourceAttempts", "mediaChecks", "playerFailures", "downloadRecoveries"))
+            counters.computeIfAbsent(category) { AtomicLong() }.incrementAndGet()
+    }
+    fun counts(): String = listOf("sourceAttempts", "mediaChecks", "playerFailures", "downloadRecoveries").joinToString(" ") {
+        "$it=${counters[it]?.get() ?: 0}"
+    }
     private val writer = Executors.newSingleThreadScheduledExecutor { task ->
         Thread(task, "NLmusic-runtime-log").apply { isDaemon = true }
     }
@@ -84,6 +93,7 @@ internal object RuntimeLog {
         queue.clear()
         buffer.clear()
         dropped.set(0)
+        counters.clear()
         listOf("main", "passport").forEach { AtomicFile(File(dir, "runtime_log_$it.txt")).delete() }
         dirty = false
     }
@@ -145,7 +155,7 @@ internal object RuntimeLog {
                     }
                 }
         }.orEmpty()
-        return prefix + RuntimeLogText.clean(entry.area) + " | " +
+        return prefix + RuntimeLogText.clean(entry.area) + " | build=${BuildConfig.VERSION_NAME}(${BuildConfig.VERSION_CODE}) commit=${BuildConfig.SOURCE_COMMIT} session=$processSession " +
             RuntimeLogText.clean(entry.detail + if (errorDetails.isEmpty()) "" else " exception=$errorDetails")
     }
 

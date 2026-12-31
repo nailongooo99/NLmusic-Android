@@ -29,9 +29,21 @@ import kotlin.coroutines.resume
 internal object SourceMediaCheck {
     private val permits = Semaphore(2)
 
-    suspend fun ready(context: Context, song: MusicTrack): Boolean = permits.withPermit {
+    enum class Result {
+        FULL, PREVIEW, INVALID, TIMEOUT, NETWORK_ERROR, AUTH_ERROR, FORMAT_ERROR, PLAYER_ERROR;
+        fun quarantineKind() = when (this) {
+            TIMEOUT, NETWORK_ERROR -> FailedAudioAddresses.Kind.TEMP_NETWORK
+            AUTH_ERROR -> FailedAudioAddresses.Kind.AUTH
+            FORMAT_ERROR -> FailedAudioAddresses.Kind.FORMAT
+            INVALID -> FailedAudioAddresses.Kind.INVALID_MEDIA
+            else -> FailedAudioAddresses.Kind.UNKNOWN
+        }
+    }
+    suspend fun ready(context: Context, song: MusicTrack): Boolean = check(context, song) == Result.FULL
+    suspend fun check(context: Context, song: MusicTrack): Result = permits.withPermit {
         val uri = song.playableUri
-        if (!uri.startsWith("content://") && !SafeNet.validAudio(uri)) return@withPermit false
+        RuntimeLog.count("mediaChecks")
+        if (!uri.startsWith("content://") && !SafeNet.validAudio(uri)) return@withPermit Result.INVALID
         val cacheOnly = runCatching { org.json.JSONObject(song.extra).optBoolean("nlmusicCachedOnly") }.getOrDefault(false)
         val cache = if (cacheOnly) withContext(Dispatchers.IO) { MusicResourceCache.audioCache(context) } else null
         withContext(Dispatchers.Main.immediate) {
@@ -49,9 +61,9 @@ internal object SourceMediaCheck {
                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
-                withTimeoutOrNull(12_000L) {
-                    suspendCancellableCoroutine<Boolean> { result ->
-                        fun finish(value: Boolean) {
+                withTimeoutOrNull(SourceResolutionPolicy.MEDIA_MS) {
+                    suspendCancellableCoroutine<Result> { result ->
+                        fun finish(value: Result) {
                             if (result.isActive) result.resume(value)
                         }
                         player.addListener(object : Player.Listener {
@@ -62,8 +74,16 @@ internal object SourceMediaCheck {
                                     val preview = (!uri.startsWith("content://") || PlaybackRecoveryFiles.isUri(uri)) && actual != C.TIME_UNSET &&
                                         actual > 0 && PreviewDurationPolicy.isPreview(actual, song.duration)
                                     val buffered = player.bufferedPosition > 0 || player.totalBufferedDuration > 0
-                                    finish(hasAudio && !preview && buffered)
-                                } else if (state == Player.STATE_ENDED) finish(false)
+                                    finish(when {
+                                        !hasAudio || !buffered -> Result.INVALID
+                                        preview || PlaybackSources.isPreview(song) -> Result.PREVIEW
+                                        (!uri.startsWith("content://") || PlaybackRecoveryFiles.isUri(uri)) &&
+                                            song.duration > 0 && (actual == C.TIME_UNSET || actual <= 0L) -> Result.INVALID
+                                        (!uri.startsWith("content://") || PlaybackRecoveryFiles.isUri(uri)) &&
+                                            song.duration >= 30_000L && actual < song.duration * 0.80 -> Result.INVALID
+                                        else -> Result.FULL
+                                    })
+                                } else if (state == Player.STATE_ENDED) finish(Result.INVALID)
                             }
                             override fun onPlayerError(error: PlaybackException) {
                                 val http = generateSequence(error as Throwable) { it.cause?.takeUnless { cause -> cause === it } }
@@ -72,7 +92,14 @@ internal object SourceMediaCheck {
                                 RuntimeLog.error("source.media", "platform=" + song.platform.key +
                                     " address=" + RuntimeLog.sourceId(song.playableUri) +
                                     " error=" + error.errorCodeName + " HTTP=" + (http ?: "-"), error)
-                                finish(false)
+                                finish(when {
+                                    http == 401 || http == 403 -> Result.AUTH_ERROR
+                                    http == 429 || (http != null && http >= 500) -> Result.NETWORK_ERROR
+                                    http != null -> Result.INVALID
+                                    LxHttpPolicy.failure(error).startsWith("NETWORK_") -> Result.NETWORK_ERROR
+                                    error.errorCodeName.contains("DECOD", true) || error.errorCodeName.contains("FORMAT", true) -> Result.FORMAT_ERROR
+                                    else -> Result.PLAYER_ERROR
+                                })
                             }
                         })
                         player.setMediaItem(MediaItem.Builder().setUri(Uri.parse(uri)).apply {
@@ -82,7 +109,7 @@ internal object SourceMediaCheck {
                         }.build())
                         player.prepare()
                     }
-                } ?: false
+                } ?: Result.TIMEOUT
             } finally { player.release() }
         }
     }

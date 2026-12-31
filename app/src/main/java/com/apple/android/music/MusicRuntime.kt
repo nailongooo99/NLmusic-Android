@@ -7,6 +7,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.async
 import android.net.ConnectivityManager
 import android.os.PowerManager
 import kotlinx.coroutines.CoroutineScope
@@ -42,6 +44,8 @@ object MusicRuntime {
         }
     }
     internal fun onAccountSessionChanged(provider: MusicAccountProvider) {
+        cancelSourceInspection()
+        PlaybackTaskPriority.preempt()
         // All pending resolutions may depend on provider sessions, including alternative sources.
         cancelPendingPlaybackForSleep()
         pendingRequestKey = null
@@ -56,6 +60,9 @@ object MusicRuntime {
         audio?.invalidateAccountPlayback(platform)
     }
     fun onSourceRunPolicyChanged() {
+        cancelSourceInspection()
+        PlaybackTaskPriority.preempt()
+        FailedAudioAddresses.clear()
         if (resolving) {
             requestGeneration++
             request?.cancel(); request = null
@@ -101,7 +108,6 @@ object MusicRuntime {
         startupCloudRefresh = scope.launch {
             val remote = remote(app)
             remote.refresh(interactive = true, force = true)
-            user(app).enableCloudSources(remote.sourceUrls)
         }
     }
     // Service-only process starts must not assume a foreground Activity exists.
@@ -243,14 +249,12 @@ object MusicRuntime {
                     val allow = user(context).settings.allowPreviewPlayback
                     // Once the bounded six-second recovery is exhausted, allow the already
                     // available sample to play. Explicit provider previews still obey settings.
-                    if (preview?.complete == true && preview.firstSampleSixSeconds && sixSeconds &&
-                        preview.firstSample?.playableUri == ready.playableUri &&
-                        allow) return@onPreviewReady false
+                    if (preview?.complete == true && knownPreview && allow) return@onPreviewReady false
                     if (PlaybackSources.isPreview(ready) && !allow) {
                         showMessage("平台仅提供试听，当前设置不允许试听")
                         return@onPreviewReady true
                     }
-                    if (knownPreview && allow && (!sixSeconds || PlaybackSources.isPreview(ready))) {
+                    if (knownPreview && allow && PlaybackSources.isPreview(ready)) {
                         showMessage("${ready.platform.title} · 平台试听")
                         return@onPreviewReady false
                     }
@@ -267,7 +271,7 @@ object MusicRuntime {
                         pendingPreferred = null
                         tryAnotherPreviewPlatform(context.applicationContext, this, preview)
                         true
-                    } else if (!allow && knownPreview && !sixSeconds) {
+                    } else if (!allow && knownPreview) {
                         showMessage("当前设置不允许试听片段，请重新选择可用音源")
                         true
                     } else false
@@ -555,7 +559,7 @@ object MusicRuntime {
                     if (full != null && tryPlay(full)) return@withTimeoutOrNull true
                     if (!current()) return@withTimeoutOrNull false
                     // Refresh once on failure, using new script bytes rather than stale URLs.
-                    if (origin.platform != Platform.BILIBILI && origin.platform != Platform.QISHUI && origin.platform != Platform.NETEASE &&
+                    if (sample == null && origin.platform != Platform.BILIBILI && origin.platform != Platform.QISHUI && origin.platform != Platform.NETEASE &&
                         user(app).allowsCloudAudioSources && session.shouldRefreshIndex(true) &&
                         remote(app).refresh(interactive = true, force = true)) {
                         val refreshed = PlaybackSources.online(app, origin, order, session.rejectedUrls)
@@ -572,8 +576,10 @@ object MusicRuntime {
                         while (true) {
                             val alternative = session.nextAlternative() ?: break
                             if (!current()) return@withTimeoutOrNull false
-                            val candidate = PlaybackSources.online(app, alternative, order, session.rejectedUrls) {
-                                if (sample == null) sample = it
+                            val candidate = withTimeoutOrNull(25_000L) {
+                                PlaybackSources.online(app, alternative, order, session.rejectedUrls) {
+                                    if (sample == null) sample = it
+                                }
                             } ?: continue
                             pendingPreferred = origin to alternative
                             if (tryPlay(candidate)) return@withTimeoutOrNull true
@@ -583,7 +589,7 @@ object MusicRuntime {
                     false
                 } == true
                 if (played || !current()) return@launch
-                if (tryDownloadFallback() || !current()) return@launch
+                if (((sample == null || !user(app).settings.allowPreviewPlayback) && tryDownloadFallback()) || !current()) return@launch
                 // A full-track result is preferred; explicit public preview is the final audio fallback.
                 val preview = if (user(app).settings.allowPreviewPlayback)
                     sample ?: withTimeoutOrNull(10_000L) { PlaybackSources.preview(origin) } else null
@@ -622,7 +628,7 @@ object MusicRuntime {
         if (activeSession !== session) return
         failedQueueKeys.add(origin.libraryKey)
         val music = player(context)
-        RuntimeLog.event("playback.failed", "request=$requestGeneration stage=$resolutionPhase attempts=" + session.failures + " track=" + origin.libraryKey)
+        RuntimeLog.event("playback.failed", "request=$requestGeneration stage=$resolutionPhase streamFailures=" + session.failures + " " + RuntimeLog.counts() + " track=" + origin.libraryKey)
         music.showMessage("没有符合当前播放设置的可用音源：${origin.title}")
         if (failedQueueKeys.size >= 3) {
             music.showMessage("连续三首歌曲无法播放，已停止自动跳歌，请检查音源或网络")
@@ -658,9 +664,8 @@ object MusicRuntime {
                     // Original platform + at most three alternate platform attempts.
                     if (preview.tried.size - 1 >= PreviewDurationPolicy.MAX_OTHER_PLATFORMS) break
                     preview.tried.add(platform)
-                    InteractionNetworkGate.awaitIdle()
                     val resolved = try {
-                        withTimeoutOrNull(SourceResolutionPolicy.LOOKUP_MS) {
+                        withTimeoutOrNull(25_000L) {
                             val alternative = MusicApi.search(platform, "${preview.origin.title} ${preview.origin.artist}", 1)
                                 .items.firstOrNull { verifiedVersionMatch(preview.origin, it) } ?: return@withTimeoutOrNull null
                             val settings = user(context).settings
@@ -684,7 +689,7 @@ object MusicRuntime {
                     pendingPreferred = null
                     val exhausted = PlaybackRecoverySession(first.libraryKey)
                     activeSession = exhausted
-                    if (OfflineMode.online(context) && exhausted.beginDownloadFallback()) {
+                    if (!user(context).settings.allowPreviewPlayback && OfflineMode.online(context) && exhausted.beginDownloadFallback()) {
                         resolutionPhase = context.getString(R.string.playback_recovery_download)
                         music.showMessage(resolutionPhase)
                         val settings = user(context).settings
@@ -767,15 +772,22 @@ object MusicRuntime {
         val (title, artists) = recordingKey(original)
         if (title.isEmpty() || artists.isEmpty() || original.duration <= 0 ||
             original.playableUri.startsWith("content://")) return matches
-        for (platform in Platform.entries.filterNot { it == Platform.BILIBILI || it == original.platform || it == attempted.platform }) {
-            try {
-                val candidates = withTimeoutOrNull(6_000L) {
-                    MusicApi.search(platform, "${original.title} ${original.artist}", 1).items
-                }.orEmpty()
-                matches += candidates.filter { verifiedVersionMatch(original, it) }.take(2)
-            } catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { /* A failed catalog endpoint must not stop remaining providers. */ }
+        val platforms = Platform.entries.filterNot { it == Platform.BILIBILI || it == original.platform || it == attempted.platform }
+        val found = kotlinx.coroutines.coroutineScope {
+            val permits = kotlinx.coroutines.sync.Semaphore(3)
+            platforms.map { platform -> async {
+                permits.withPermit {
+                    try {
+                        val candidates = withTimeoutOrNull(6_000L) {
+                            MusicApi.search(platform, "${original.title} ${original.artist}", 1).items.take(40)
+                        }.orEmpty()
+                        candidates.filter { verifiedVersionMatch(original, it) }.take(2)
+                    } catch (cancel: CancellationException) { throw cancel }
+                    catch (_: Exception) { emptyList() }
+                }
+            } }.map { it.await() }.flatten()
         }
+        matches.addAll(found)
         return matches.distinctBy { "${it.platform.key}:${it.id}" }.take(8)
     }
 

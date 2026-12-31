@@ -10,6 +10,7 @@
   const pending = new Map();
   const events = { request: null };
   let initialized = false;
+  let requestSerial = 0;
   const EVENT_NAMES = Object.freeze({ request: 'request', inited: 'inited', updateAlert: 'updateAlert' });
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
@@ -72,7 +73,19 @@
   const request = (url, options, callback) => {
     if (typeof options === 'function') { callback = options; options = {}; }
     if (typeof callback !== 'function') throw new Error('HTTP request callback required');
-    const key = String(Math.random()) + String(Date.now());
+    const key = String(Date.now()) + ':' + String(++requestSerial);
+    // Admission bound mirrors the native per-slot ledger; >6 remains legal.
+    if (pending.size >= 32) {
+      let cancelled = false, done = false;
+      Promise.resolve().then(() => {
+        done = true;
+        if (!cancelled) callback(new Error('HTTP_QUEUE_FULL'), null, null);
+      });
+      const cancel = () => { cancelled = true; };
+      cancel.abort = cancel;
+      Object.defineProperty(cancel, 'aborted', { get: () => cancelled || done });
+      return cancel;
+    }
     pending.set(key, callback);
     try {
       // Preserve exact signed path/query and normalize URL-like input.
@@ -85,8 +98,9 @@
       if (raw.length > 2_000_000) throw new Error('HTTP request exceeds bridge limit');
       NailongJsBridge.post('http', raw);
     } catch (error) {
-      pending.delete(key);
-      Promise.resolve().then(() => callback(error, null, null));
+      Promise.resolve().then(() => {
+        if (pending.delete(key)) callback(error, null, null);
+      });
     }
     // LX returns a cancellation function; also support scripts using an abort method.
     const cancel = () => { if (pending.delete(key)) NailongJsBridge.post('cancel', key); };
@@ -119,7 +133,7 @@
     pending.delete(key);
     if (payload.error) { cb(new Error(payload.error), null, null); return; }
     const response = { statusCode: payload.statusCode, statusMessage: payload.statusMessage || '',
-      headers: payload.headers || {}, url: payload.url || '',
+      headers: payload.headers || {}, url: payload.url || '', failureCode: payload.failureCode || '',
       ok: typeof payload.ok === 'boolean' ? payload.ok : payload.statusCode >= 200 && payload.statusCode < 300,
       body: typeof payload.binaryBase64 === 'string'
         ? b64ToBytes(payload.binaryBase64) : payload.body };
