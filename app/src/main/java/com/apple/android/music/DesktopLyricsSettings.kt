@@ -307,7 +307,7 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
                     AppSwitchPreference(title = { Text(draft.animation.decorationLabel) }, checked = draft.stageDecoration,
                         onCheckedChange = { draft = draft.copy(stageDecoration = it) })
                 AppSwitchPreference(title = { Text("公共歌词与封面补全") }, checked = draft.publicMetadata,
-                    description = "缺失时查询 LRCLIB / iTunes，仅发送歌名、歌手、专辑等歌曲信息",
+                    description = "缺失时查询 AMLL / LRCLIB / iTunes，仅发送歌曲编号、歌名、歌手、专辑等歌曲信息",
                     onCheckedChange = { draft = draft.copy(publicMetadata = it) })
             }
             DesktopSlider("歌词字体大小", "${size ?: draft.fontSize} sp", size ?: draft.fontSize, 1, 200) {

@@ -96,9 +96,19 @@ internal object CommunityMetadata {
 
     suspend fun lyrics(song: MusicTrack): List<LyricLine> = withContext(Dispatchers.IO) {
         if (!eligible(song)) return@withContext emptyList()
-        val result = get("https://lrclib.net/api/search", mapOf("track_name" to song.title,
-            "artist_name" to song.artist, "album_name" to song.albumName)) ?: return@withContext emptyList()
-        runCatching { selectLyrics(song, JSONArray(result)) }.getOrDefault(emptyList())
+        // myMusic: structured search first, then a broad query if album/artist
+        // formatting differs. Every returned recording still passes the strict matcher.
+        val queries = listOf(
+            mapOf("track_name" to song.title, "artist_name" to song.artist, "album_name" to song.albumName),
+            mapOf("q" to "${song.artist} ${song.title}"),
+            mapOf("track_name" to song.title, "artist_name" to song.artist)
+        ).distinct()
+        for (query in queries) {
+            val result = get("https://lrclib.net/api/search", query) ?: continue
+            val lines = runCatching { selectLyrics(song, JSONArray(result)) }.getOrDefault(emptyList())
+            if (lines.isNotEmpty()) return@withContext lines
+        }
+        emptyList()
     }
 
     suspend fun cover(song: MusicTrack): String = withContext(Dispatchers.IO) {
@@ -109,11 +119,15 @@ internal object CommunityMetadata {
                 covers[key]?.takeIf { System.currentTimeMillis() - it.first in 0..TTL }
                     ?.let { return@withLock it.second }
             }
-            val result = get("https://itunes.apple.com/search", mapOf("term" to "${song.title} ${song.artist}",
-                "media" to "music", "entity" to "song", "limit" to "10")) ?: return@withLock ""
-            val selected = runCatching {
-                selectCover(song, JSONObject(result).optJSONArray("results") ?: JSONArray())
-            }.getOrDefault("")
+            var selected = ""
+            for (term in listOf("${song.title} ${song.artist}", "${song.artist} ${song.title}").distinct()) {
+                val result = get("https://itunes.apple.com/search", mapOf("term" to term,
+                    "media" to "music", "entity" to "song", "limit" to "20")) ?: continue
+                selected = runCatching {
+                    selectCover(song, JSONObject(result).optJSONArray("results") ?: JSONArray())
+                }.getOrDefault("")
+                if (selected.isNotBlank()) break
+            }
             synchronized(covers) {
                 covers[key] = System.currentTimeMillis() to selected
                 while (covers.size > 256) covers.remove(covers.keys.first())

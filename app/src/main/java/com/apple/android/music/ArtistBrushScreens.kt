@@ -69,7 +69,7 @@ import io.github.neoruaa.glasmio.ui.GlasmioButtonSize
 import org.json.JSONObject
 
 private enum class BrushSource(val key: String, val label: String) {
-    DAILY("daily", "每日推荐"), SAVED("saved", "我的歌单"), PLATFORM("platform", "平台歌单"), QISHUI("qishui", "汽水推荐")
+    DAILY("daily", "每日推荐"), SAVED("saved", "我的歌单"), FAVORITES("favorites", "我的收藏"), PLATFORM("platform", "平台歌单"), QISHUI("qishui", "汽水推荐")
 }
 
 @Composable
@@ -125,10 +125,15 @@ internal fun BrushScreen(
     val feedback = rememberTapFeedback()
     val personalizedQishui = effectivePlatform == Platform.QISHUI &&
         source in setOf(BrushSource.DAILY.key, BrushSource.QISHUI.key) && !cookie.isNullOrBlank()
-    val feedKey = "${source}:${platform.key}:${chosen?.platform?.key.orEmpty()}:${chosen?.kind}:${chosen?.id.orEmpty()}:${accountKey}:${if (personalizedQishui) qishuiMode else ""}"
+    val feedKey = "${source}:${platform.key}:${chosen?.platform?.key.orEmpty()}:${chosen?.kind}:${chosen?.id.orEmpty()}:${accountKey}:${if (effectivePlatform == Platform.QISHUI && source in setOf(BrushSource.DAILY.key, BrushSource.QISHUI.key)) qishuiMode else ""}"
     val sourceKey = "$feedKey:$refresh"
+    val favoritesMode = source == BrushSource.FAVORITES.key
+    val favoritesSnapshot = if (favoritesMode) user.favorites.toList().distinctBy { it.libraryKey } else emptyList()
+    fun favoritesPage() = ResultPage(favoritesSnapshot,
+        if (favoritesSnapshot.isEmpty()) "我的收藏暂无歌曲" else "我的收藏 · ${favoritesSnapshot.size} 首", true,
+        total = favoritesSnapshot.size)
     var feed by remember(sourceKey) { mutableStateOf(
-        (if (refresh == 0) user.brushFeedMemory.feed(feedKey) else null)
+        (if (favoritesMode) favoritesPage() else if (refresh == 0) user.brushFeedMemory.feed(feedKey) else null)
             ?: ResultPage<MusicTrack>(emptyList(), "", false)) }
     var loading by remember(sourceKey) { mutableStateOf(feed.items.isEmpty()) }
     var loadingMoreFeed by remember(sourceKey) { mutableStateOf(false) }
@@ -137,7 +142,12 @@ internal fun BrushScreen(
         if (personalizedQishui) (if (refresh == 0) user.brushFeedMemory.session(feedKey) else null)
             ?: QishuiFeedSession(qishuiMode) else null
     }
-    LaunchedEffect(sourceKey, pageActive, foreground) {
+    LaunchedEffect(sourceKey, pageActive, foreground, favoritesSnapshot) {
+        if (favoritesMode) {
+            feed = favoritesPage()
+            loading = false
+            return@LaunchedEffect
+        }
         if (!pageActive || !foreground) return@LaunchedEffect
         if (feed.items.isNotEmpty()) { loading = false; return@LaunchedEffect }
         if (refresh == 0) user.brushFeedMemory.feed(feedKey)?.let {
@@ -152,11 +162,11 @@ internal fun BrushScreen(
                 withContext(Dispatchers.IO) { QishuiProvider.continueFeed(cookie, qishuiFeedSession) }
             } else when (source) {
                 BrushSource.DAILY.key -> MusicApi.dailyRecommendations(platform, force = refresh > 0,
-                    accountCookie = cookie)
+                    accountCookie = cookie, qishuiMode = qishuiMode)
                 BrushSource.SAVED.key, BrushSource.PLATFORM.key -> chosen?.let {
                     MusicApi.tracks(it, force = refresh > 0, priority = true)
                 } ?: ResultPage(emptyList(), "请先选择歌单", false)
-                BrushSource.QISHUI.key -> MusicApi.dailyRecommendations(Platform.QISHUI, force = refresh > 0, accountCookie = cookie)
+                BrushSource.QISHUI.key -> MusicApi.dailyRecommendations(Platform.QISHUI, force = refresh > 0, accountCookie = cookie, qishuiMode = qishuiMode)
                 else -> ResultPage(emptyList(), "请选择刷歌来源", false)
             }
             // A missing artwork is not a missing song; use the same bounded cover fallback
@@ -245,7 +255,7 @@ internal fun BrushScreen(
             pager.settledPage >= (tracks.lastIndex - 2).coerceAtLeast(0)
         else (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= (tracks.lastIndex - 2).coerceAtLeast(0)
         LaunchedEffect(nearEnd, tracks.size, moreRetry, active, sourceKey, verticalMode) {
-            if (!active || !nearEnd || !feed.hasMore || loadingMoreFeed) return@LaunchedEffect
+            if (favoritesMode || !active || !nearEnd || !feed.hasMore || loadingMoreFeed) return@LaunchedEffect
             if (qishuiFeedSession == null && chosen == null) return@LaunchedEffect
             loadingMoreFeed = true
             CrashReportStore.phase("brush.feed.page")
@@ -454,7 +464,8 @@ internal fun BrushScreen(
                 }, modifier = Modifier.fillMaxWidth())
             if (source == BrushSource.QISHUI.key || (source == BrushSource.DAILY.key && platform == Platform.QISHUI)) {
                 if (qishuiModesNote.isNotBlank()) Text(qishuiModesNote, style = AppTypography.subheadline)
-                AppWrappingChoices(qishuiModes.map { it.key to it.title }, qishuiMode, onSelected = {
+                AppWrappingChoices(qishuiModes.map { it.key to it.title },
+                    qishuiModes.firstOrNull { sameQishuiMode(it.key, qishuiMode) }?.key ?: qishuiMode, onSelected = {
                     qishuiMode = normalizeQishuiFeedMode(it)
                     user.saveBrushChoice("qishuiMode", qishuiMode)
                 }, modifier = Modifier.fillMaxWidth())

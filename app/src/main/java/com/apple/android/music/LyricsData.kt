@@ -26,6 +26,7 @@ enum class LyricFormat { LRC, YRC, QRC, KRC, LRCX, MRC }
  */
 internal object LyricsParser {
     private val lrcTime = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
+    private val clockAngle = Regex("""<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>""")
     private val msTime = Regex("""\[(\d{1,9}),(\d{1,9})]""")
     private val offsetTag = Regex("""\[offset:([+-]?\d+)]""", RegexOption.IGNORE_CASE)
     private val angle = Regex("""<(-?\d+),(-?\d+)(?:,-?\d+)?>""")
@@ -96,10 +97,19 @@ internal object LyricsParser {
                 val body = if (format == LyricFormat.LRC) cleanBody(segment) else
                     segment.substring(0, jsonFragment.find(segment)?.range?.first ?: segment.length).trimStart()
                 if (format == LyricFormat.LRC) {
-                    val plainBody = angle.replace(body, "").trim()
+                    val plainBody = clockAngle.replace(angle.replace(body, ""), "").trim()
                     if (useful(plainBody)) {
+                        val clocks = clockAngle.findAll(body).take(4096).toList()
+                        val timedWords = clocks.zipWithNext().mapNotNull { (from, to) ->
+                            val value = body.substring(from.range.last + 1, to.range.first)
+                            val duration = lrcMs(to) - lrcMs(from)
+                            LyricWord(value, (lrcMs(from) + offset).coerceAtLeast(0), duration)
+                                .takeIf { value.isNotEmpty() && duration > 0L }
+                        }.takeIf { it.joinToString("") { word -> word.text } == plainBody }.orEmpty()
                         (repeated + label).forEach { tag ->
-                            out.add(LyricLine((lrcMs(tag) + offset).coerceIn(0L, 86_400_000L), plainBody))
+                            val shift = lrcMs(tag) - lrcMs(label)
+                            out.add(LyricLine((lrcMs(tag) + offset).coerceIn(0L, 86_400_000L), plainBody,
+                                timedWords.map { it.copy(startMs = (it.startMs + shift).coerceAtLeast(0L)) }))
                         }
                         repeated.clear()
                     } else if (segment.isBlank()) repeated.add(label)
@@ -289,7 +299,10 @@ internal object LyricsParser {
             val closest = listOfNotNull(values.getOrNull(at), values.getOrNull(at - 1))
                 .minByOrNull { abs(it.startMs - line.startMs) }
             val value = closest?.takeIf { abs(it.startMs - line.startMs) < 200L }?.text.orEmpty()
-            if (roman) line.copy(romanization = value) else line.copy(translation = value)
+            // A sparse auxiliary track must not erase text already carried by the line.
+            val usable = value.takeUnless { it.trim() in setOf("//", "null", "NULL") }.orEmpty()
+            if (roman) line.copy(romanization = usable.ifBlank { line.romanization })
+            else line.copy(translation = usable.ifBlank { line.translation })
         }
     }
 

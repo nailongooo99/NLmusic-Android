@@ -920,31 +920,52 @@ fun HomeScreen(
         if (catalogPlatform == Platform.QISHUI) {
             item(key = "qishui-scenes-heading") { SectionHeader("听歌场景") }
             if (qishuiModesNote.isNotBlank()) item(key = "qishui-scenes-note") { InfoNote(qishuiModesNote) }
-            if (grid) {
-                val rows = qishuiModes.chunked(columns.coerceIn(2, 4))
-                items(rows.size, key = { "scene-grid-$it" }) { index ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        rows[index].forEach { mode ->
-                            AppCard(Modifier.weight(1f), onClick = { onQishuiMode(mode.key) }) {
-                                Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    QishuiSceneArtwork(mode)
-                                    Text(mode.title + if (mode.key == qishuiMode) " · 当前" else "", style = AppTypography.caption1, maxLines = 2)
+            qishuiModes.groupBy { it.group }.entries.forEachIndexed { groupIndex, (group, modes) ->
+                if (group.isNotBlank()) item(key = "qishui-group-$groupIndex") { SectionHeader(group) }
+                if (grid) {
+                    val rows = modes.chunked(columns.coerceIn(2, 4))
+                    items(rows.size, key = { "scene-grid-$groupIndex-$it" }) { index ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            rows[index].forEach { mode ->
+                                AppCard(Modifier.weight(1f), onClick = { onQishuiMode(mode.key) }) {
+                                    Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        QishuiSceneArtwork(mode)
+                                        Text(mode.title + if (sameQishuiMode(mode.key, qishuiMode)) " · 当前" else "",
+                                            style = AppTypography.caption1, maxLines = 2)
+                                    }
                                 }
                             }
+                            repeat(columns.coerceIn(2, 4) - rows[index].size) { Spacer(Modifier.weight(1f)) }
                         }
-                        repeat(columns.coerceIn(2, 4) - rows[index].size) { Spacer(Modifier.weight(1f)) }
+                    }
+                } else {
+                    items(modes.size, key = { "scene-list-${modes[it].key}" }) { index ->
+                        val mode = modes[index]
+                        AppCard(Modifier.fillMaxWidth(), onClick = { onQishuiMode(mode.key) }) {
+                            Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(56.dp)) { QishuiSceneArtwork(mode) }
+                                Spacer(Modifier.width(12.dp))
+                                Text(mode.title + if (sameQishuiMode(mode.key, qishuiMode)) " · 当前" else "", style = AppTypography.body)
+                            }
+                        }
                     }
                 }
-            } else {
-                items(qishuiModes.size, key = { "scene-list-${qishuiModes[it].key}" }) { index ->
-                    val mode = qishuiModes[index]
-                    AppCard(Modifier.fillMaxWidth(), onClick = { onQishuiMode(mode.key) }) {
-                        Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(56.dp)) { QishuiSceneArtwork(mode) }
-                            Spacer(Modifier.width(12.dp))
-                            Text(mode.title + if (mode.key == qishuiMode) " · 当前" else "", style = AppTypography.body)
-                        }
-                    }
+            }
+            val sceneTitle = qishuiModes.firstOrNull { sameQishuiMode(it.key, qishuiMode) }?.title ?: "场景推荐"
+            item(key = "qishui-feed-heading") { SectionHeader(sceneTitle) }
+            if (dailyLoading && daily.items.isEmpty()) item(key = "qishui-feed-loading") { LoadingNote("正在获取汽水场景推荐…") }
+            else if (daily.items.isEmpty()) item(key = "qishui-feed-empty") {
+                AppGroupedList { AppListRow(daily.note.ifBlank { "暂无场景推荐" }, onClick = onDailyRetry, showTopSeparator = false) }
+            }
+            else items(daily.items.size, key = { "qishui-feed-${daily.items[it].libraryKey}" }) { index ->
+                val song = daily.items[index]
+                AppGroupedList {
+                    AppListRow(song.title, subtitle = song.artist, onClick = { onDailyPlay(daily.items, index) },
+                        leading = { Artwork(song.cover, song.platform, song.title, Modifier.size(46.dp), track = song) },
+                        showTopSeparator = false, trailing = {
+                            AppIcon(if (currentTrack?.sameSong(song) == true && playing) "pause.fill" else "play.fill",
+                                null, size = 18.dp)
+                        })
                 }
             }
         } else {
@@ -2553,7 +2574,7 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
         item {
             AppGroupedList {
                 GlasmioCascadeChoiceRow("歌词来源", settings.lyricSource,
-                    listOf("自动择优·逐字优先", "平台原生歌词", "CurrentMusic歌词", "LRCLIB歌词"),
+                    LyricSourcePolicy.choices,
                     showTopSeparator = false) { user.updateSettings(user.settings.copy(lyricSource = it)) }
             }
         }

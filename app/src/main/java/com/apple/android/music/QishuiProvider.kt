@@ -40,6 +40,7 @@ internal object QishuiProvider {
         "odin_tt", "passport_csrf_token", "passport_csrf_token_default")
     private val baseQuery = mapOf("aid" to "386088")
     private val unsignedTrackCooldown = java.util.concurrent.atomic.AtomicLong(0L)
+    private val feedRequestTotal = java.util.concurrent.atomic.AtomicLong(0L)
     private const val TRACK_COOLDOWN_MS = 10 * 60_000L
     private val passport = baseQuery + mapOf("passport_jssdk_version" to "2.4.13",
         "passport_jssdk_type" to "normal", "is_from_ttaccountsdk" to "1")
@@ -204,26 +205,31 @@ internal object QishuiProvider {
     }
     private fun entityTrack(resource: JSONObject): JSONObject? {
         val entity = resource.obj("entity") ?: resource
-        return entity.obj("track_wrapper")?.obj("track") ?: entity.obj("track")
+        return entity.obj("media")?.obj("track_entity") ?: entity.obj("track_entity")
+            ?: entity.obj("track_wrapper")?.obj("track") ?: entity.obj("track")
+            ?: entity.takeIf { it.has("base_info") }
             ?: entity.takeIf { it.text("id").isNotBlank() && it.has("name") && (it.has("artists") || it.has("album")) }
     }
     internal fun track(resource: JSONObject): MusicTrack? {
-        val item = entityTrack(resource) ?: return null
+        val entry = entityTrack(resource) ?: return null
+        val item = entry.obj("base_info") ?: entry
+        val related = entry.obj("related_info")
         val id = item.text("id").takeIf { it.matches(Regex("[0-9]{1,25}")) } ?: return null
         val title = item.text("name").ifBlank { return null }
-        val album = item.obj("album")
-        val artist = item.rows("artists").map {
+        val album = item.obj("album") ?: related?.obj("album_link")
+        val artistRows = item.rows("artists").ifEmpty { related?.rows("artist_links").orEmpty() }
+        val artist = artistRows.map {
             it.text("name", "simple_display_name").ifBlank { it.obj("user_info")?.text("nickname").orEmpty() }
         }.filter(String::isNotBlank).joinToString(" / ")
         val entity = resource.obj("entity") ?: resource
         val wrapper = entity.obj("track_wrapper")
         val cover = listOf(album?.opt("url_cover"), album?.opt("cover_url"), item.opt("url_cover"),
             item.opt("cover_url"), wrapper?.opt("url_cover"), wrapper?.opt("cover_url"),
-            resource.obj("style")?.opt("cover_url_list"))
+            entry.obj("display_info")?.opt("cover_url"), resource.obj("style")?.opt("cover_url_list"))
             .asSequence().map { image(it) }.firstOrNull(String::isNotBlank).orEmpty()
         return MusicTrack(id, title, artist, Platform.QISHUI, cover,
-            duration = item.optLong("duration", item.optLong("duration_ms")).coerceAtLeast(0),
-            extra = JSONObject().put("artistRefs", nativeArtistRefs(item.optJSONArray("artists")))
+            duration = item.optLong("duration_ms", item.optLong("duration")).coerceAtLeast(0),
+            extra = JSONObject().put("artistRefs", nativeArtistRefs(item.optJSONArray("artists") ?: related?.optJSONArray("artist_links")))
                 .put("albumName", album?.text("name").orEmpty())
                 .put("albumId", album?.text("id").orEmpty())
                  .put("qishuiVip", item.flag("is_vip") || item.flag("vip") || item.flag("vip_required") ||
@@ -431,20 +437,32 @@ internal object QishuiProvider {
         val data = body(request("/luna/pc/feed/mode", payload = JSONObject(), cookie = cookie))
         check(MusicAccountVault.qishuiSession() == cookie) { "汽水账号授权已变化" }
         if (!data.has("feed_mode_block")) fail("汽水未返回场景列表")
-        val seen = QISHUI_BASE_MODES.map { it.modeName }.toMutableSet()
-        val scenes = data.rows("feed_mode_block").flatMap { it.rows("feed_mode") }.mapNotNull { entry ->
-            val entity = entry.obj("entity") ?: return@mapNotNull null
-            val scene = entity.obj("feed_scene_mode") ?: return@mapNotNull null
-            val mode = scene.text("sub_queue_type")
-            val title = entry.text("text")
-            val key = QishuiScenePolicy.key(scene.optLong("scene_mode_id", -1L), mode) ?: return@mapNotNull null
-            if (title.isBlank() || !seen.add(mode)) return@mapNotNull null
-            val cover = listOf(entry, entity, scene).asSequence().flatMap { row ->
-                sequenceOf("image", "cover", "icon", "background", "image_url").map { image(row.opt(it)) }
-            }.firstOrNull(String::isNotBlank).orEmpty()
-            QishuiListeningMode(key, title, cover, mode)
-        }
-        return QISHUI_BASE_MODES + scenes
+        return QISHUI_BASE_MODES + parseListeningScenes(data)
+    }
+
+    // CurrentMusicX: entity.feed_mode.scene_mode.scene_mode_id and block.title.
+    // Retain compatibility with the older PC entity.feed_scene_mode envelope.
+    internal fun parseListeningScenes(data: JSONObject): List<QishuiListeningMode> {
+        return data.rows("feed_mode_block").flatMap { block ->
+            val group = block.text("title")
+            block.rows("feed_mode").mapNotNull { entry ->
+                val entity = entry.obj("entity") ?: return@mapNotNull null
+                val mode = entity.obj("feed_mode") ?: entity.obj("feed_scene_mode") ?: return@mapNotNull null
+                val scene = mode.obj("scene_mode") ?: mode
+                val id = scene.text("scene_mode_id").ifBlank { mode.text("scene_mode_id") }
+                    .takeIf { it.matches(Regex("[0-9]{1,18}")) }?.toLongOrNull() ?: return@mapNotNull null
+                val name = scene.text("sub_queue_type").ifBlank { mode.text("sub_queue_type") }
+                val canonical = name.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,80}")) } ?: "mode"
+                val key = QishuiScenePolicy.key(id, canonical) ?: return@mapNotNull null
+                val title = mode.text("text", "name").ifBlank { entry.text("text", "name") }
+                if (title.isBlank()) return@mapNotNull null
+                val cover = listOf(mode, entry, entity, scene).asSequence().flatMap { row ->
+                    sequenceOf("cover_url", "url_info", "image", "cover", "icon", "background", "image_url")
+                        .map { image(row.opt(it)) }
+                }.firstOrNull(String::isNotBlank).orEmpty()
+                QishuiListeningMode(key, title, cover, canonical, group)
+            }
+        }.distinctBy { QishuiScenePolicy.id(it.key) }
     }
 
     /**
@@ -463,14 +481,20 @@ internal object QishuiProvider {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (!session.hasMore || result.size >= target || MusicAccountVault.qishuiSession() != cookie) break
             val first = session.requests == 0
+            val sceneId = QishuiScenePolicy.id(session.mode)
+            val preference = session.mode.takeIf { it == "familiar" || it == "fresh" }
             val payload = JSONObject().put("played_media", JSONArray())
                 .put("did_first_use_time", session.startedAt)
-                .put("is_first_request", first).put("is_did_first_request", first)
+                .put("is_first_request", first).put("is_did_first_request", false)
+                .put("with_client_cache", !first).put("count", (target - result.size).coerceIn(1, 30))
                 .put("feed_counts", JSONObject().put("mix_session_count", session.requests + 1))
-            val sceneId = QishuiScenePolicy.id(session.mode)
-            if (sceneId != null) payload.put("feed_preference", JSONObject().put("scene_mode_id", sceneId))
-            else if (session.mode != "default") payload.put("feed_preference",
-                JSONObject().put("preference_mode", session.mode))
+                .put("feed_preference", JSONObject()
+                    .put("scene_mode_id", sceneId ?: JSONObject.NULL)
+                    .put("scene_mode_select_time", if (sceneId != null) session.selectedAtMs else JSONObject.NULL)
+                    .put("preference_mode", preference ?: JSONObject.NULL)
+                    .put("total_request_count", feedRequestTotal.incrementAndGet())
+                    .put("preference_mode_request_count", session.requests + 1)
+                    .put("current_mode_request_count", session.requests + 1))
             try {
                 CrashReportStore.phase("qishui.feed.request")
                 val data = body(request("/luna/pc/feed/song-tab", payload = payload, cookie = cookie))
@@ -481,7 +505,7 @@ internal object QishuiProvider {
                 if (!data.has("items")) fail("汽水推荐未返回歌曲列表")
                 session.requests++
                 session.hasMore = if (data.has("has_more")) data.flag("has_more") else true
-                val batch = rawItems.mapNotNull(::track)
+                val batch = rawItems.filter { it.text("type").let { type -> type.isBlank() || type == "track" } }.mapNotNull(::track)
                 result.addAll(batch.filter { seen.add(it.id) })
                 RuntimeLog.event("brush.feed", "batch=${session.requests} raw=${rawItems.size} valid=${batch.size} accumulated=${result.size} hasMore=${session.hasMore}")
                 if (!session.hasMore) break
@@ -507,6 +531,8 @@ internal object QishuiProvider {
             // chart or imply that the previously verified account was logged out.
             return continueFeed(cookie, QishuiFeedSession(mode))
         }
+        if (normalizeQishuiFeedMode(mode) != "default")
+            return ResultPage(emptyList(), "请登录汽水账号以获取所选场景的真实推荐", false, failed = true)
         val result = tracks(baselineCharts()[1], 1, null)
         return result.copy(note = listOf("汽水音乐 · 公开新歌榜（未启用账号个性化推荐）", result.note)
             .filter(String::isNotBlank).joinToString("；"))
@@ -540,7 +566,36 @@ internal object QishuiProvider {
         require(song.id.matches(Regex("[0-9]{1,25}")))
         return request("/luna/h5/seo_track", mapOf("track_id" to song.id, "device_platform" to "web"), app = true)
     }
-    fun lyrics(song: MusicTrack): String = body(seo(song)).obj("lyric")?.text("content").orEmpty()
+    /** Parse the provider's published lyric metadata only; never request/decrypt audio for lyrics. */
+    fun lyrics(song: MusicTrack): List<LyricLine> = parseLyricsResponse(body(seo(song)), song.id)
+
+    internal fun parseLyricsResponse(data: JSONObject, expectedId: String): List<LyricLine> {
+        val raw = data.obj("seo_track") ?: data.obj("track") ?: data
+        val entry = entityTrack(raw) ?: raw
+        val returnedId = (entry.obj("base_info") ?: entry).text("id")
+        if (returnedId.isNotBlank() && returnedId != expectedId) return emptyList()
+        val info = entry.obj("display_info")?.obj("lyric_info") ?: raw.obj("lyric_info")
+            ?: data.obj("lyric_info")
+        fun decode(entity: JSONObject?): List<LyricLine> {
+            if (entity == null) return emptyList()
+            val text = entity.text("content").replace("\u0000", "")
+            return when (entity.text("type").lowercase(java.util.Locale.ROOT)) {
+                "krc" -> LyricsParser.parse(text, LyricFormat.KRC).ifEmpty { LyricsParser.parse(text) }
+                "", "lrc", "ttml" -> LyricsParser.parse(text)
+                else -> emptyList()
+            }
+        }
+        val rich = decode(info?.obj("lyric_entity"))
+        val plain = decode(data.obj("lyric") ?: raw.obj("lyric"))
+        val lines = LyricsParser.completeWithBase(rich, plain)
+        val translations = info?.obj("lang_translations") ?: return lines
+        val key = translations.keys().asSequence().firstOrNull {
+            it.equals("zh-CN", true) || it.equals("ZH-HANS-CN", true)
+        } ?: return lines
+        val byTime = decode(translations.obj(key)).associateBy { it.startMs }
+        return lines.map { line -> line.copy(translation = byTime[line.startMs]?.text
+            ?.takeIf(String::isNotBlank) ?: line.translation) }
+    }
     private fun authorizedMediaUrl(value: String): Boolean {
         val parsed = runCatching { value.toHttpUrl() }.getOrNull() ?: return false
         val allowed = listOf("douyin.com", "qishui.com", "douyinvod.com", "bytecdn.cn",

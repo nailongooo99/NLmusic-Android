@@ -134,8 +134,11 @@ internal object CurrentMusicServices {
     suspend fun lyrics(context: Context, song: MusicTrack): List<LyricLine> = withContext(Dispatchers.IO) {
         if (song.platform != Platform.NETEASE || !song.id.matches(Regex("[0-9]{1,20}"))) return@withContext emptyList()
         val query = "ncm/lyric?id=${URLEncoder.encode(song.id, "UTF-8")}"
-        val response = requestFromCurrentService(context, query)
-        parseLyrics(response)
+        val lines = try { parseLyrics(requestFromCurrentService(context, query)) }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { emptyList() }
+        if (lines.isNotEmpty()) lines else parseLyrics(requestFromCurrentService(context,
+            query.replace("ncm/lyric?", "ncm/lyric/new?")))
     }
 
     suspend fun chorus(context: Context, song: MusicTrack): List<ChorusSegment> = withContext(Dispatchers.IO) {
@@ -177,31 +180,62 @@ internal object CurrentMusicServices {
         return JSONObject(bytes.toString(Charsets.UTF_8))
     }
 
-    private fun parseLyrics(root: JSONObject): List<LyricLine> {
+    internal fun parseLyrics(root: JSONObject): List<LyricLine> {
+        val baseText = lyricField(root, "lrc", "lyric").ifBlank { lyricField(root, "lrc", "lrc") }
+        val actualYrc = LyricsParser.parse(lyricField(root, "yrc", "lyric").ifBlank { lyricField(root, "yrc", "yrc") }, LyricFormat.YRC)
+        if (actualYrc.isNotEmpty()) return LyricsParser.romanized(LyricsParser.translated(
+            LyricsParser.completeWithBase(actualYrc, LyricsParser.parse(baseText)),
+            lyricField(root, "ytlrc", "lyric").ifBlank { lyricField(root, "tlyric", "lyric") }),
+            lyricField(root, "yromalrc", "lyric").ifBlank { lyricField(root, "romalrc", "lyric") })
+        if (root.optBoolean("instrumental") || root.optString("source") == "ncm:inst" ||
+            root.optBoolean("pureMusic") || root.optJSONObject("lrc")?.optBoolean("pureMusic") == true)
+            return listOf(LyricLine(0, "纯音乐，请欣赏"))
         val rows = root.optJSONArray("lines")
         if (rows != null) {
             val normalized = (0 until rows.length()).mapNotNull { index ->
                 val row = rows.optJSONObject(index) ?: return@mapNotNull null
                 val start = row.optLong("t", row.optLong("startMs", -1))
-                val text = row.optString("txt", row.optString("text")).trim()
+                val text = row.optString("txt", row.optString("text"))
                 if (start < 0 || text.isBlank()) return@mapNotNull null
                 val wordsArray = row.optJSONArray("words")
-                val words = if (wordsArray == null) emptyList() else (0 until wordsArray.length()).mapNotNull { wordIndex ->
-                    val word = wordsArray.optJSONObject(wordIndex) ?: return@mapNotNull null
+                val words = if (row.optBoolean("wSynth") || root.optBoolean("wSynth") || wordsArray == null) emptyList() else (0 until wordsArray.length()).mapNotNull wordLoop@{ wordIndex ->
+                    val word = wordsArray.optJSONObject(wordIndex) ?: return@wordLoop null
                     val token = word.optString("text")
                     val from = word.optLong("start", -1)
                     val until = word.optLong("end", -1)
-                    if (token.isBlank() || from < 0 || until <= from) null
+                    if (token.isEmpty() || from < 0 || until <= from) null
                     else LyricWord(token, from, until - from)
                 }
-                LyricLine(start, text, words, row.optString("trans"),
-                    row.optString("romanization").ifBlank { row.optString("roma") })
+                val realWords = if (words.isNotEmpty() || row.optBoolean("wSynth") || root.optBoolean("wSynth")) words else {
+                    val tokens = row.optJSONArray("w")
+                    val pairs = if (tokens == null) emptyList() else (0 until tokens.length()).mapNotNull tokenLoop@{ i ->
+                        val pair = tokens.optJSONArray(i) ?: return@tokenLoop null
+                        val at = pair.optLong(0, -1)
+                        val token = pair.optString(1)
+                        (at to token).takeIf { at >= start && token.isNotEmpty() }
+                    }
+                    val end = row.optLong("end", -1)
+                    if (pairs.joinToString("") { it.second } == text && pairs.zipWithNext().all { it.first.first < it.second.first })
+                        pairs.mapIndexedNotNull { i, (at, token) ->
+                            val until = pairs.getOrNull(i + 1)?.first ?: end
+                            LyricWord(token, at, until - at).takeIf { until > at }
+                        } else emptyList()
+                }
+                LyricLine(start, text, realWords.takeIf { it.joinToString("") { word -> word.text } == text }.orEmpty(),
+                    row.optString("trans"), row.optString("romanization").ifBlank { row.optString("roma") })
             }
-            if (normalized.isNotEmpty()) return normalized.sortedBy { it.startMs }
+            if (normalized.isNotEmpty()) {
+                val enhanced = LyricsParser.completeWithBase(normalized.sortedBy { it.startMs },
+                    LyricsParser.parse(lyricField(root, "lrc", "lyric")))
+                return LyricsParser.romanized(LyricsParser.translated(enhanced,
+                    lyricField(root, "ytlrc", "lyric").ifBlank { lyricField(root, "tlyric", "lyric") }),
+                    lyricField(root, "yromalrc", "lyric").ifBlank { lyricField(root, "romalrc", "lyric") })
+            }
         }
-        val timed = lyricField(root, "yrc", "yrc")
-        val base = lyricField(root, "lrc", "lrc")
-        var lines = LyricsParser.parse(timed, if (timed.isNotBlank()) LyricFormat.YRC else LyricFormat.LRC)
+        val timed = lyricField(root, "yrc", "lyric").ifBlank { lyricField(root, "yrc", "yrc") }
+        val base = lyricField(root, "lrc", "lyric").ifBlank { lyricField(root, "lrc", "lrc") }
+        var lines = if (timed.isNotBlank()) LyricsParser.parse(timed, LyricFormat.YRC)
+            else LyricsParser.parse(base)
         if (timed.isNotBlank()) lines = LyricsParser.completeWithBase(lines, LyricsParser.parse(base))
         lines = LyricsParser.translated(lines, lyricField(root, "ytlrc", "lyric")
             .ifBlank { lyricField(root, "tlyric", "lyric") })

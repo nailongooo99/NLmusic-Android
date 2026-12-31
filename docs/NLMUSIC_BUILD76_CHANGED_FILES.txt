@@ -1,0 +1,30 @@
+Modified existing files:
+.github/workflows/build.yml
+README.md
+app/src/main/java/com/apple/android/music/ArtistBrushScreens.kt
+app/src/main/java/com/apple/android/music/CommunityMetadata.kt
+app/src/main/java/com/apple/android/music/CurrentMusicServices.kt
+app/src/main/java/com/apple/android/music/DesktopLyricsSettings.kt
+app/src/main/java/com/apple/android/music/LyricRepository.kt
+app/src/main/java/com/apple/android/music/LyricsData.kt
+app/src/main/java/com/apple/android/music/MainActivity.kt
+app/src/main/java/com/apple/android/music/MusicDetailApi.kt
+app/src/main/java/com/apple/android/music/MusicModels.kt
+app/src/main/java/com/apple/android/music/MusicRuntime.kt
+app/src/main/java/com/apple/android/music/PreviewDurationPolicy.kt
+app/src/main/java/com/apple/android/music/QishuiFeedSession.kt
+app/src/main/java/com/apple/android/music/QishuiProvider.kt
+app/src/main/java/com/apple/android/music/Screens.kt
+
+New files:
+app/src/androidTest/java/com/apple/android/music/Build76ResponseFixtureTest.kt
+app/src/main/java/com/apple/android/music/AmllMetadata.kt
+app/src/main/java/com/apple/android/music/LyricRecordingMatch.kt
+app/src/main/java/com/apple/android/music/LyricSourcePolicy.kt
+app/src/test/java/com/apple/android/music/Build76TargetedTest.kt
+docs/NLMUSIC_BUILD76_DELIVERY.zh-CN.md
+docs/NLMUSIC_BUILD76_TEST_LOG.txt
+tests/check_build76_targeted.py
+docs/NLMUSIC_BUILD76_CHANGED_FILES.txt
+
+No original files removed. Remaining original file contents unchanged.

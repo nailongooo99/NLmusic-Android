@@ -20,6 +20,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Build76 lyrics, favorites, six-second recovery and Qishui scenes
+        run: python3 -S tests/check_build76_targeted.py
       - name: Build75 source and localization contracts (Current QQ removal)
         run: python3 -S tests/check_build75_targeted.py
       - name: Desktop lyric jump and continue regression

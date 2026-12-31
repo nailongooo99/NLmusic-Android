@@ -492,8 +492,7 @@ class UserData(context: Context) {
             launchAnimation = safeLaunchAnimationPreference(),
             musicSource = "Current平台直连"
                 .takeIf { it in setOf("Current平台直连", "Nailong平台直连") } ?: "Current平台直连",
-            lyricSource = stringPreference("lyricSource", "自动择优·逐字优先")
-                .takeIf { it in setOf("自动择优·逐字优先", "平台原生歌词", "CurrentMusic歌词", "LRCLIB歌词") } ?: "自动择优·逐字优先",
+            lyricSource = LyricSourcePolicy.normalize(stringPreference("lyricSource", LyricSourcePolicy.AUTO)),
             autoSelectCurrentService = true,
             pauseOnBluetoothDisconnect = boolPreference("pauseOnBluetoothDisconnect", true),
             transitionMode = SongTransition.entries.firstOrNull {
@@ -671,7 +670,7 @@ class UserData(context: Context) {
             .putInt("glassClarityLevel", next.glassClarityLevel.coerceIn(0, 4))
             .putString("launchAnimation", "Nailong Music")
             .putString("musicSource", next.musicSource.takeIf { it in setOf("Current平台直连", "Nailong平台直连") } ?: "Current平台直连")
-            .putString("lyricSource", next.lyricSource.takeIf { it in setOf("自动择优·逐字优先", "CurrentMusic歌词") } ?: "自动择优·逐字优先")
+            .putString("lyricSource", LyricSourcePolicy.normalize(next.lyricSource))
             .putBoolean("autoSelectCurrentService", next.autoSelectCurrentService)
             .putBoolean("pauseOnBluetoothDisconnect", next.pauseOnBluetoothDisconnect)
             .putString("transitionMode", next.transitionMode.name)

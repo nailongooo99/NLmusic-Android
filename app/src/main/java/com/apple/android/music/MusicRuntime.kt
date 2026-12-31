@@ -160,6 +160,7 @@ object MusicRuntime {
     private class PreviewRecovery(val origin: MusicTrack) {
         val tried = linkedSetOf<Platform>()
         var firstSample: MusicTrack? = null
+        var firstSampleSixSeconds = false
         var candidate: MusicTrack? = null
         var complete = false
         var attempt = 0L
@@ -230,24 +231,34 @@ object MusicRuntime {
                 onPreviewReady = onPreviewReady@{ ready, actual ->
                     if (request?.isActive == true && pendingRequestKey != ready.libraryKey &&
                         activeSession?.trackKey != ready.libraryKey) return@onPreviewReady false
-                    val knownPreview = PlaybackSources.isPreview(ready) || PreviewDurationPolicy.isPreview(actual, ready.duration)
-                    if (knownPreview && user(context).settings.allowPreviewPlayback) {
+                    val preview = previewRecovery
+                    val catalogDuration = maxOf(ready.duration, preview?.origin?.duration ?: 0L)
+                    val sixSeconds = PreviewDurationPolicy.isSixSecond(actual, catalogDuration)
+                    val knownPreview = PlaybackSources.isPreview(ready) || PreviewDurationPolicy.isPreview(actual, catalogDuration)
+                    val allow = user(context).settings.allowPreviewPlayback
+                    // Once the bounded six-second recovery is exhausted, allow the already
+                    // available sample to play. Explicit provider previews still obey settings.
+                    if (preview?.complete == true && preview.firstSampleSixSeconds && sixSeconds &&
+                        preview.firstSample?.playableUri == ready.playableUri &&
+                        (allow || !PlaybackSources.isPreview(ready))) return@onPreviewReady false
+                    if (knownPreview && allow && !sixSeconds) {
                         showMessage("${ready.platform.title} · 平台试听")
                         return@onPreviewReady false
                     }
-                    val preview = previewRecovery
                     if (preview != null && !preview.complete &&
                         activeSession?.trackKey == "${ready.platform.key}:${ready.id}" &&
-                        (knownPreview || PreviewDurationPolicy.isPreview(actual, preview.origin.duration)) &&
-                        SafeNet.validAudio(ready.playableUri)) {
+                        knownPreview && SafeNet.validAudio(ready.playableUri)) {
                         if (preview.firstSample?.playableUri == ready.playableUri && preview.candidate == null && previewJob?.isActive == true) return@onPreviewReady true
-                        if (preview.firstSample == null) preview.firstSample = ready
+                        if (preview.firstSample == null) {
+                            preview.firstSample = ready
+                            preview.firstSampleSixSeconds = sixSeconds
+                        }
                         preview.tried.add(ready.platform)
                         preview.candidate = null
                         pendingPreferred = null
                         tryAnotherPreviewPlatform(context.applicationContext, this, preview)
                         true
-                    } else if (!user(context).settings.allowPreviewPlayback && knownPreview) {
+                    } else if (!allow && knownPreview && !sixSeconds) {
                         showMessage("当前设置不允许试听片段，请重新选择可用音源")
                         true
                     } else false
@@ -565,11 +576,12 @@ object MusicRuntime {
             if (previewRecovery !== preview || preview.complete || generation != requestGeneration) return@launch
             resolutionPhase = "正在获取音源"
             resolving = true
-            music.showMessage("检测到约30秒或44秒试听，正在尝试其他平台的相同歌曲…")
+            music.showMessage(if (preview.firstSampleSixSeconds) "检测到约6秒音频，正在尝试其他平台的相同歌曲…"
+                else "检测到平台试听，正在尝试其他平台的相同歌曲…")
             try {
                 val first = preview.firstSample ?: return@launch
                 val platforms = (listOf(Platform.QQ) + Platform.entries).distinct()
-                    .filterNot { it in preview.tried || it == first.platform }
+                    .filterNot { it in preview.tried || it == first.platform || it == Platform.BILIBILI }
                 for (platform in platforms) {
                     // Original platform + at most three alternate platform attempts.
                     if (preview.tried.size - 1 >= PreviewDurationPolicy.MAX_OTHER_PLATFORMS) break
@@ -601,7 +613,8 @@ object MusicRuntime {
                     pendingPreferred = null
                     val exhausted = PlaybackRecoverySession(first.libraryKey)
                     activeSession = exhausted
-                    if (!user(context).settings.allowPreviewPlayback) {
+                    if (!user(context).settings.allowPreviewPlayback &&
+                        (!preview.firstSampleSixSeconds || PlaybackSources.isPreview(first))) {
                         skipUnavailable(context, preview.origin, exhausted)
                         return@launch
                     }

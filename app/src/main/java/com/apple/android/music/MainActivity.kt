@@ -708,7 +708,10 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
         val cookie = qishuiAccountCookie ?: run { qishuiModesNote = "登录汽水账号后可加载全部场景"; return@LaunchedEffect }
         try {
             val modes = withContext(Dispatchers.IO) { QishuiProvider.listeningModes(cookie) }
-            if (MusicAccountVault.qishuiSession() == cookie) { qishuiModes = modes; qishuiModesNote = "" }
+            if (MusicAccountVault.qishuiSession() == cookie) {
+                qishuiModes = modes
+                qishuiModesNote = if (modes.size <= QISHUI_BASE_MODES.size) "汽水暂未返回更多音乐风格与生活场景" else ""
+            }
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { qishuiModesNote = "场景列表暂不可用，保留已读取的模式" }
     }
@@ -2040,6 +2043,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
                                 qishuiModes = qishuiModes, qishuiModesNote = qishuiModesNote,
                                 catalogPlatform = platform, qishuiMode = dailyQishuiMode, onQishuiMode = {
                                     dailyQishuiMode = normalizeQishuiFeedMode(it)
+                                    dailyRefreshGeneration++
                                     user.saveBrushChoice("homeQishuiMode", dailyQishuiMode)
                                 },
                                 playing = player.playing,

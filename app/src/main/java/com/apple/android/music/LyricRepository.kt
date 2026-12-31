@@ -24,6 +24,7 @@ internal object LyricRepository {
     private data class CachedLyrics(val loadedAt: Long, val match: Match)
 
     private const val LYRIC_TTL = 7L * 24 * 60 * 60 * 1000
+    private fun ttl(lines: List<LyricLine>) = if (lines.any { it.hasTimedWords }) LYRIC_TTL else 2L * 60 * 60 * 1000
     // [PERF-P0-4] One overall budget bounds the previously cumulative native/current/alternate
     // timeouts so a single slow song cannot stall every later lookup.
     private const val TOTAL_TIMEOUT_MS = 26_000L
@@ -37,10 +38,10 @@ internal object LyricRepository {
 
     // Versioned keys also let the player and media session share the selected source
     // without a late response from a different source overwriting the selection.
-    private fun key(song: MusicTrack, source: String, publicMetadata: Boolean, alternate: String?) = "${if (song.playableUri.startsWith("content://") || song.playableUri.startsWith("file://")) "local-v2" else "complete-v6"}:${song.platform.key}:${song.id}:${song.duration}:$source:public=$publicMetadata:alternate=${alternate.orEmpty()}"
+    private fun key(song: MusicTrack, source: String, publicMetadata: Boolean, alternate: String?) = "${if (song.playableUri.startsWith("content://") || song.playableUri.startsWith("file://")) "local-v2" else "complete-v7"}:${song.platform.key}:${song.id}:${song.duration}:$source:public=$publicMetadata:alternate=${alternate.orEmpty()}"
 
     @Synchronized private fun cachedMatch(song: MusicTrack, source: String, publicMetadata: Boolean, alternate: String?): Match? =
-        memory[key(song, source, publicMetadata, alternate)]?.takeIf { System.currentTimeMillis() - it.loadedAt in 0..LYRIC_TTL }?.match
+        memory[key(song, source, publicMetadata, alternate)]?.takeIf { System.currentTimeMillis() - it.loadedAt in 0..ttl(it.match.lines) }?.match
 
     fun cached(song: MusicTrack, source: String, publicMetadata: Boolean, alternate: String? = null): List<LyricLine>? =
         cachedMatch(song, source, publicMetadata, alternate)?.lines
@@ -127,8 +128,10 @@ internal object LyricRepository {
                     !line.text.contains("\"tx\":") && !line.text.contains("{\"t\":") &&
                     line.text.length <= 4096
                 }
+                if (System.currentTimeMillis() - stored.optLong("loadedAt", 0) !in 0..ttl(lines))
+                    return@runCatching null
                 val donor = stored.optJSONObject("alternate")?.let(MusicTrack::fromJson)
-                    ?.takeIf { MusicRuntime.verifiedVersionMatch(song, it) }
+                    ?.takeIf { matchScore(song, it) != null }
                 lines.takeIf { it.isNotEmpty() }?.let { Match(it, donor) }
             }.getOrNull()
         }
@@ -160,68 +163,94 @@ internal object LyricRepository {
     private fun validated(song: MusicTrack, lines: List<LyricLine>): List<LyricLine> =
         lines.filter { it.startMs >= 0 && it.text.isNotBlank() && !it.text.contains('\uFFFD') &&
             (song.duration <= 0 || it.startMs <= song.duration + 3000L) }
+            .map { line -> if (line.words.isNotEmpty() && !line.hasTimedWords) line.copy(words = emptyList()) else line }
             .distinctBy { it.startMs to it.text }.sortedBy { it.startMs }
+
+    private fun matchScore(song: MusicTrack, candidate: MusicTrack): Int? {
+        if (candidate.platform == song.platform || candidate.platform == Platform.BILIBILI ||
+            candidate.playableUri.startsWith("content://") || candidate.playableUri.startsWith("file://")) return null
+        if (MusicRuntime.verifiedVersionMatch(song, candidate)) return 100
+        return LyricRecordingMatch.score(song.title, song.artist, song.albumName, song.duration,
+            candidate.title, candidate.artist, candidate.albumName, candidate.duration)
+    }
 
     private suspend fun fetchBest(context: Context, song: MusicTrack, source: String,
                                   knownAlternates: List<MusicTrack>,
                                   alternatives: suspend () -> List<MusicTrack>, publicMetadata: Boolean, selectedAlternate: MusicTrack?): Match {
         if (song.playableUri.startsWith("content://") || song.playableUri.startsWith("file://"))
             return Match(validated(song, LocalAudioMetadata.lyrics(context, song)))
-        suspend fun native(track: MusicTrack) = withTimeoutOrNull(12_000L) {
+        if (source == LyricSourcePolicy.LOCAL) return Match(emptyList())
+        suspend fun native(track: MusicTrack) = withTimeoutOrNull(9_000L) {
             loadLyrics { MusicDetailApi.lyrics(context, track) }
         }.orEmpty()
         suspend fun current(track: MusicTrack) = withTimeoutOrNull(8_000L) {
             loadLyrics { CurrentMusicServices.lyrics(context, track) }
         }.orEmpty()
-        // Preserve the richer-timeline preference without unbounded waits.
-        val result = validated(song, when {
-            source == "平台原生歌词" -> native(song)
-            source == "LRCLIB歌词" -> withTimeoutOrNull(8_000L) { loadLyrics { CommunityMetadata.lyrics(song) } }.orEmpty()
-            source == "CurrentMusic歌词" -> current(song).ifEmpty { native(song) }
-            song.platform == Platform.NETEASE -> coroutineScope {
-                val a = async { native(song) }
-                val b = async { current(song) }
-                val first = validated(song, a.await())
-                val second = validated(song, b.await())
-                listOf(first, second).maxWithOrNull(compareBy<List<LyricLine>>(
-                    { it.count { line -> line.words.isNotEmpty() } }, { it.size },
-                    { it.count { line -> line.translation.isNotBlank() } }
-                )).orEmpty()
+        suspend fun community() = withTimeoutOrNull(9_000L) {
+            loadLyrics { CommunityMetadata.lyrics(song) }
+        }.orEmpty()
+        suspend fun match(track: MusicTrack, project: Boolean = false): Match =
+            Match(validated(song, if (project) current(track) else native(track)),
+                track.takeUnless { it.sameSong(song) })
+
+        if (source == LyricSourcePolicy.NATIVE) return match(song)
+        if (source == LyricSourcePolicy.PUBLIC) return Match(validated(song, community()))
+
+        // A library repair remembers a verified recording, not a source choice.
+        // Respect the global explicit source; in automatic mode reuse the ID
+        // without blindly replacing higher-quality timing from other sources.
+        val remembered = (listOfNotNull(selectedAlternate) + knownAlternates)
+            .filter { matchScore(song, it) != null }.distinctBy { it.libraryKey }
+        suspend fun matchedTrack(platform: Platform): MusicTrack? {
+            if (platform == song.platform) return song
+            remembered.firstOrNull { it.platform == platform }?.let { return it }
+            return withTimeoutOrNull(4_000L) {
+                try {
+                    MusicApi.search(platform, "${song.title} ${song.artist}", 1).items.take(20)
+                        .mapNotNull { candidate -> matchScore(song, candidate)?.let { it to candidate } }
+                        .maxByOrNull { it.first }?.second
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { null }
             }
-            else -> native(song)
-        })
-        if (result.isNotEmpty()) return Match(result)
-        if (song.platform == Platform.NETEASE && source != "CurrentMusic歌词") {
-            val same = validated(song, withTimeoutOrNull(3_000L) { current(song) }.orEmpty())
-            if (same.isNotEmpty()) return Match(same)
         }
-        val saved = selectedAlternate
-            ?.takeIf { MusicRuntime.verifiedVersionMatch(song, it) }
-        val tried = mutableSetOf<String>()
-        suspend fun lookup(tracks: List<MusicTrack>): Match? {
-            for (alternate in tracks) {
-                if (!MusicRuntime.verifiedVersionMatch(song, alternate) || !tried.add(alternate.libraryKey)) continue
-                val candidate = validated(song, native(alternate))
-                if (candidate.isNotEmpty()) return Match(candidate, alternate)
+        if (source == LyricSourcePolicy.CURRENT || source == LyricSourcePolicy.NETEASE)
+            return matchedTrack(Platform.NETEASE)?.let { match(it, source == LyricSourcePolicy.CURRENT) } ?: Match(emptyList())
+
+        // CurrentMusicX Folia ordering: QQ, NetEase, AMLL, Kugou, Qishui,
+        // CurrentMusic; retain the first line fallback if real word timing is absent.
+        // Each platform is searched in parallel, using a verified recording
+        // identity instead of the first search result. Local files never leave the device.
+        return coroutineScope {
+            val preferred = listOf(Platform.QQ, Platform.NETEASE, Platform.KUGOU,
+                Platform.QISHUI, song.platform, Platform.KUWO, Platform.MIGU).distinct()
+            val tasks = preferred.associateWith { platform -> async { matchedTrack(platform) } }
+            val netease = tasks.getValue(Platform.NETEASE)
+            val project = async { netease.await()?.let { match(it, true) } ?: Match(emptyList()) }
+            val nativeTasks = preferred.map { platform -> async {
+                tasks.getValue(platform).await()?.let { match(it) } ?: Match(emptyList())
+            } }
+            val amll = async {
+                if (!publicMetadata) return@async Match(emptyList())
+                netease.await()?.let { track ->
+                    Match(validated(song, AmllMetadata.lyrics(track)), track.takeUnless { it.sameSong(song) })
+                } ?: Match(emptyList())
             }
-            return null
+            val public = async { if (publicMetadata) Match(validated(song, community())) else Match(emptyList()) }
+            val ordered = mutableListOf<Match>()
+            nativeTasks.forEachIndexed { index, task ->
+                if (index == 2) ordered += amll.await()
+                ordered += task.await()
+            }
+            ordered += project.await()
+            ordered += public.await()
+            val index = LyricSourcePolicy.preferred(ordered.map { it.lines })
+            if (index >= 0) ordered[index] else ordered.firstOrNull { it.lines.isNotEmpty() }
+                ?: withTimeoutOrNull(3_000L) {
+                    val more = alternatives().firstOrNull { MusicRuntime.verifiedVersionMatch(song, it) &&
+                        it.libraryKey !in remembered.map { old -> old.libraryKey } }
+                    more?.let { match(it) }
+                } ?: Match(emptyList())
         }
-        val remembered = listOfNotNull(saved) + knownAlternates.take(3)
-        if (publicMetadata) {
-            // Race independent metadata requests, but retain verified provider lyrics when they
-            // arrive within the short alternate budget. The overall 20-second limit remains.
-            val fallback = coroutineScope {
-                val communityTask = async { withTimeoutOrNull(6_000L) { CommunityMetadata.lyrics(song) }.orEmpty() }
-                val verified = withTimeoutOrNull(3_000L) { lookup(remembered) }
-                if (verified != null) {
-                    communityTask.cancel()
-                    verified
-                } else validated(song, communityTask.await()).takeIf { it.isNotEmpty() }?.let { Match(it) }
-            }
-            if (fallback != null) return fallback
-        } else lookup(remembered)?.let { return it }
-        val alternates = withTimeoutOrNull(5_000L) { alternatives() }.orEmpty()
-        return lookup(alternates.take(3)) ?: Match(emptyList())
     }
 
     private suspend fun loadLyrics(fetch: suspend () -> List<LyricLine>): List<LyricLine> = try {

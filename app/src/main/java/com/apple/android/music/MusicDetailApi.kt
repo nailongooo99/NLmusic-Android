@@ -268,7 +268,7 @@ internal object MusicDetailApi {
                     parsed(fetch(false), LyricFormat.LRC)
                 }
             }
-            Platform.QISHUI -> parsed(QishuiProvider.lyrics(song), LyricFormat.LRC)
+            Platform.QISHUI -> QishuiProvider.lyrics(song)
             Platform.BILIBILI -> BilibiliProvider.lyrics(context, song)
             Platform.MIGU -> {
                 val info = mgInfo(song)
