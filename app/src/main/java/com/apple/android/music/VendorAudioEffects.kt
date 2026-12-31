@@ -471,7 +471,7 @@ internal fun VendorEffectsDialog(onClose:()->Unit){
             AdaptiveAudioControls()
             AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_4de29ecff19d),detail="酷狗 / 网易云")
             InfoNote(VendorAudioEffects.status)
-            if(!VendorAudioEffects.supported())InfoNote("设备不满足 ARM64 / 4KiB 内存页条件；为防止原版厂商库崩溃，保留原始音频。")
+            if(!VendorAudioEffects.supported())InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_5f1cf229ef1d))
             AdaptiveChoiceRows(VendorEffect.entries.toList(), 2, 118) { choice, modifier ->
                 AppButton(modifier=modifier,enabled=!busy&&(VendorAudioEffects.supported()||choice==VendorEffect.NONE),
                     onClick={apply(choice)}){
@@ -484,8 +484,8 @@ internal fun VendorEffectsDialog(onClose:()->Unit){
                     Text(preset.displayName+if(eq==preset&&VendorAudioEffects.selected==VendorEffect.EQ)" ✓" else "")
                 }
             }
-            InfoNote("会员音效先核验对应账号权益，再按需获取官方 DTS、Plus 模型及 Livehouse 配置并校验缓存；网易云智能音效按当前歌曲匹配。下载失败不会绕过权益或伪造音效。")
-            AppButton(modifier=Modifier.fillMaxWidth(),enabled=!busy,onClick={importer.launch(arrayOf("application/zip","application/octet-stream"))}){Text("导入原版授权资源 ZIP")}
+            InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_2687a509ff9f))
+            AppButton(modifier=Modifier.fillMaxWidth(),enabled=!busy,onClick={importer.launch(arrayOf("application/zip","application/octet-stream"))}){Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_550b46acf9f2))}
             if(notice.isNotBlank())InfoNote(notice)
             AppButton(modifier=Modifier.fillMaxWidth(),enabled=!busy,onClick=onClose){Text(androidx.compose.ui.res.stringResource(R.string.ui_close))}
         }

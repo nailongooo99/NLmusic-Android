@@ -80,21 +80,21 @@ fun UpdateRequiredScreen(manager: UpdateManager, version: String) {
         }
         if (manager.downloaded != null) {
             Spacer(Modifier.height(22.dp))
-            Text("安装包所在目录：手机内部存储 / Download",
+            Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_02a781633066),
                 style = AppTypography.caption1)
             Spacer(Modifier.height(12.dp))
             AppButton(onClick = { scope.launch { manager.openInstaller() } }, modifier = Modifier.fillMaxWidth(), enabled = !manager.busy) {
-                Text("提交系统安装")
+                Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_38d9881602cb))
             }
             if (manager.status.contains("系统要求确认安装")) {
                 Spacer(Modifier.height(8.dp))
                 AppButton(onClick = { if (!manager.continueInstallConfirmation()) scope.launch { manager.openInstaller(otherApps = true) } },
-                    modifier = Modifier.fillMaxWidth()) { Text("继续确认安装") }
+                    modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_8e6bfe413387)) }
             }
             Spacer(Modifier.height(8.dp))
             AppButton(onClick = { scope.launch { manager.openInstaller(otherApps = true) } },
                 modifier = Modifier.fillMaxWidth()) {
-                Text("采用其他方式打开")
+                Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_697fbbb91c4f))
             }
         }
         if (manager.remainingDeferrals(version) > 0) {

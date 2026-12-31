@@ -59,7 +59,7 @@ internal object SourceMediaCheck {
                                 if (state == Player.STATE_READY) {
                                     val hasAudio = player.currentTracks.groups.any { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
                                     val actual = player.duration
-                                    val preview = !uri.startsWith("content://") && actual != C.TIME_UNSET &&
+                                    val preview = (!uri.startsWith("content://") || PlaybackRecoveryFiles.isUri(uri)) && actual != C.TIME_UNSET &&
                                         actual > 0 && PreviewDurationPolicy.isPreview(actual, song.duration)
                                     finish(hasAudio && !preview)
                                 } else if (state == Player.STATE_ENDED) finish(false)

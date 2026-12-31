@@ -399,20 +399,20 @@ internal class PassportVerificationActivity : ComponentActivity() {
         Column(Modifier.fillMaxSize().background(colors.groupedBackground)
             .statusBarsPadding().navigationBarsPadding().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("汽水音乐 · 官方安全验证", style = AppTypography.title2, color = colors.content)
+            Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_2a8d11a1f3f9), style = AppTypography.title2, color = colors.content)
             Text(status, style = AppTypography.subheadline, color = colors.secondaryContent)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 view?.let { browser -> AndroidView(factory = { browser }, modifier = Modifier.fillMaxSize()) }
             }
             if (!sdkMode) {
                 AppButton(onClick = { returnVerification() }, enabled = pageReady,
-                    modifier = Modifier.fillMaxWidth()) { Text("返回并检查登录状态") }
+                    modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_ef8706240c54)) }
                 if (view != null && !pageReady && (status.contains("加载失败") ||
                         status.contains("加载超时") || status.contains("页面不可用"))) {
                     AppButton(onClick = {
                         val address = initialPage ?: return@AppButton
                         if (SystemClock.elapsedRealtime() < deadline) view?.loadUrl(address)
-                    }, modifier = Modifier.fillMaxWidth()) { Text("重新加载验证页面") }
+                    }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_d86cc5ed4ec9)) }
                 }
             }
             AppButton(onClick = { finish() }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.localized_11228b61c529)) }

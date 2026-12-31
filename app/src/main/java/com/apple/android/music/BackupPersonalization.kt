@@ -82,6 +82,7 @@ internal object BackupPersonalization {
         "playerLyric.animationIntensity" to "Int",
         "playerLyric.animationSpeed" to "Int",
         "playerLyric.clearBlurWhileBrowsing" to "Boolean",
+        "playerLyric.retainMetadataWhenIdle" to "Boolean",
         "playerLyric.coverBackground" to "Boolean",
         "playerLyric.fontSize" to "Int",
         "playerLyric.neverBlur" to "Boolean",

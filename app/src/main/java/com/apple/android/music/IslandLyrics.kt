@@ -68,7 +68,7 @@ internal fun IslandLyricSettings(user: UserData, xiaomi: Boolean) {
     fun config(value: IslandTextSettings) = update(user.settings.lyricPush.copy(islandSettings = value))
     val c = push.islandSettings
     if (xiaomi) {
-        AppSwitchPreference(title = { Text("启用小米超级岛歌词") },
+        AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_300bef0d2f59)) },
             description = "默认开启；只在支持 HyperOS 焦点通知的设备发布。",
             checked = push.xiaomiIsland, onCheckedChange = { enabled ->
                 update(user.settings.lyricPush.copy(xiaomiIsland = enabled))
@@ -80,20 +80,20 @@ internal fun IslandLyricSettings(user: UserData, xiaomi: Boolean) {
                 if (!granted) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 else runCatching { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }
             })
-        AppListRow("系统通知与超级岛设置", subtitle = "从系统配置通知显示、锁屏显示以及超级岛权限", onClick = {
+        AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_a48a27b4feff), subtitle = "从系统配置通知显示、锁屏显示以及超级岛权限", onClick = {
             runCatching { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }
         })
         Text(androidx.compose.ui.res.stringResource(R.string.localized_40457dfc0d5d), modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = AppTypography.headline)
         AppWrappingChoices(listOf(0 to "原文", 1 to "翻译优先", 2 to "罗马音优先"), c.textMode, { config(c.copy(textMode = it)) }, modifier = Modifier.padding(horizontal = 16.dp))
         Text(androidx.compose.ui.res.stringResource(R.string.localized_8250f9af451f), modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = AppTypography.headline)
         AppWrappingChoices(listOf(false to "歌名 + 歌词", true to "双区域完整歌词"), c.full, { config(c.copy(full = it)) }, modifier = Modifier.padding(horizontal = 16.dp))
-        AppSwitchPreference(title = { Text("显示左侧封面") }, checked = c.leftCover, onCheckedChange = { config(c.copy(leftCover = it)) })
-        AppSwitchPreference(title = { Text("长歌词滚动") }, checked = c.scrolling, onCheckedChange = { config(c.copy(scrolling = it)) })
+        AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_6f193b0b651a)) }, checked = c.leftCover, onCheckedChange = { config(c.copy(leftCover = it)) })
+        AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_fe82361f6afd)) }, checked = c.scrolling, onCheckedChange = { config(c.copy(scrolling = it)) })
         IslandLengthRow("右侧文字长度", c.rightChars, 6..14) { config(c.copy(rightChars = it)) }
         IslandLengthRow("左侧文字长度（有封面）", c.leftCoverChars, 4..10) { config(c.copy(leftCoverChars = it)) }
         IslandLengthRow("左侧文字长度（无封面）", c.leftChars, 6..14) { config(c.copy(leftChars = it)) }
-        AppSwitchPreference(title = { Text("歌词强调色") }, checked = c.textColor, onCheckedChange = { config(c.copy(textColor = it)) })
-        AppSwitchPreference(title = { Text("进度条使用强调色") }, checked = c.progressColor, onCheckedChange = { config(c.copy(progressColor = it)) })
+        AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_c18537ee9b86)) }, checked = c.textColor, onCheckedChange = { config(c.copy(textColor = it)) })
+        AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_659b37bb99b3)) }, checked = c.progressColor, onCheckedChange = { config(c.copy(progressColor = it)) })
         if (c.textColor || c.progressColor) {
             Text(androidx.compose.ui.res.stringResource(R.string.localized_afa47d443488), modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = AppTypography.headline)
             AppWrappingChoices(listOf(true to "封面取色", false to "自定义"), c.albumColor, { config(c.copy(albumColor = it)) }, modifier = Modifier.padding(horizontal = 16.dp))
@@ -109,16 +109,16 @@ internal fun IslandLyricSettings(user: UserData, xiaomi: Boolean) {
         }
         AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_7e3d7eceec1c)) }, checked = c.mediaControls, onCheckedChange = { config(c.copy(mediaControls = it)) })
         if (c.mediaControls) AppWrappingChoices(listOf(false to "两键", true to "三键"), c.threeButtons, { config(c.copy(threeButtons = it)) }, modifier = Modifier.padding(horizontal = 16.dp))
-        AppListRow("点击超级岛", detail = if (c.tapPlayPause) "播放 / 暂停" else "打开 NLmusic", showDisclosure = false)
+        AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_a48a041c8d78), detail = if (c.tapPlayPause) "播放 / 暂停" else "打开 NLmusic", showDisclosure = false)
         AppWrappingChoices(listOf(false to "打开软件", true to "播放 / 暂停"), c.tapPlayPause,
             { config(c.copy(tapPlayPause = it)) }, modifier = Modifier.padding(horizontal = 16.dp))
-        AppSwitchPreference(title = { Text("系统分享歌词") }, checked = c.share, onCheckedChange = { config(c.copy(share = it)) })
+        AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_8c1bbe9ed716)) }, checked = c.share, onCheckedChange = { config(c.copy(share = it)) })
         if (c.share) AppWrappingChoices(listOf(0 to "歌词与歌名", 1 to "单行分享", 2 to "歌手与歌名"), c.shareFormat, { config(c.copy(shareFormat = it)) }, modifier = Modifier.padding(horizontal = 16.dp))
-        Text("暂停后消失时间", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = AppTypography.headline)
+        Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_d0a75c5177ec), modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = AppTypography.headline)
         AppWrappingChoices(listOf(0 to "立即", 1000 to "1 秒", 3000 to "3 秒", 5000 to "5 秒"), c.dismissMs, { config(c.copy(dismissMs = it)) }, modifier = Modifier.padding(horizontal = 16.dp))
-        InfoNote("不需要 Root。部分 HyperOS 版本限制第三方焦点通知，请在系统设置授权；不自动更改系统服务或网络规则。")
+        InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_292d50faf10c))
     } else {
-        AppSwitchPreference(title = { Text("启用 ColorOS 锁屏岛歌词") },
+        AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_3ae95983c9b7)) },
             description = "通过 MediaSession 发送逐行、逐字、翻译及播放进度。",
             checked = push.colorOsLockscreen || (push.protocol == LyricPushProtocol.LYRIC_INFO && push.colorOs),
             onCheckedChange = { update(user.settings.lyricPush.copy(colorOsLockscreen = it, colorOs = it)) })
@@ -132,7 +132,7 @@ internal fun IslandLyricSettings(user: UserData, xiaomi: Boolean) {
         })
         AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_d9abc390f696)) }, checked = push.translation, onCheckedChange = { update(user.settings.lyricPush.copy(translation = it)) })
         AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_b6691a1083d0)) }, checked = push.romanization, onCheckedChange = { update(user.settings.lyricPush.copy(romanization = it)) })
-        InfoNote("此模式不修改系统数据库、白名单或系统 UI。需固件本身允许接收第三方歌词；无法确认时请通过锁屏实际测试。")
+        InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_78e766f3c516))
     }
     AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_0a4531376140), onClick = {
         if (xiaomi) update(user.settings.lyricPush.copy(xiaomiIsland = true, islandSettings = IslandTextSettings()))

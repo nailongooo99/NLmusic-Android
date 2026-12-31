@@ -286,13 +286,13 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
             verticalArrangement = Arrangement.Center) {
             Text(androidx.compose.ui.res.stringResource(R.string.ui_safe_start), color = earlyForeground, fontSize = 24.sp)
             Spacer(Modifier.height(16.dp))
-            Text("检测到连续启动中断。已关闭自定义开屏动画和液态玻璃。为避免反复闪退，暂不自动加载复杂界面。",
+            Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_9b63f35605a3),
                 color = earlyForeground)
             Spacer(Modifier.height(12.dp))
-            Text("建议使用 adb logcat 导出闪退原因；不会清除歌单、收藏或音源设置。",
+            Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_ba3a672ee08f),
                 color = earlySecondary)
             Spacer(Modifier.height(22.dp))
-            Button(onClick = { tryCompatibleUi = true }) { Text("尝试进入兼容界面") }
+            Button(onClick = { tryCompatibleUi = true }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_8b7082b185df)) }
         }
         return
     }
@@ -320,7 +320,7 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
     }
     if (user == null) {
         Box(Modifier.fillMaxSize().background(earlyBackground), contentAlignment = Alignment.Center) {
-            Text("本地设置初始化异常，请导出 Logcat 日志排查。音乐数据未被清除。", color = earlyForeground,
+            Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_46afa0dc2cf7), color = earlyForeground,
                 modifier = Modifier.padding(24.dp))
         }
         return
@@ -338,7 +338,7 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
     if (player == null) {
         Box(Modifier.fillMaxSize().background(earlyBackground),
             contentAlignment = Alignment.Center) {
-            Text("播放器初始化异常，请导出 Logcat 日志排查。", color = earlyForeground)
+            Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_b617c42a3149), color = earlyForeground)
         }
         return
     }
@@ -355,7 +355,7 @@ private fun NailongApplication(rootViewModel: NailongRootViewModel, onFirstScree
     if (entry == null) {
         Box(Modifier.fillMaxSize().background(earlyBackground).padding(24.dp),
             contentAlignment = Alignment.Center) {
-            Text("应用初始化失败。请导出启动日志；本地歌单和账号未被清除。", color = earlyForeground)
+            Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_1e3d25e4977d), color = earlyForeground)
         }
         return
     }
@@ -2421,7 +2421,7 @@ private fun MusicRoot(user: UserData, player: AudioPlayer, updater: UpdateManage
             message = "正在保存数据，请勿强制结束应用。",
             properties = androidx.compose.ui.window.DialogProperties(dismissOnBackPress = false,
                 dismissOnClickOutside = false, usePlatformDefaultWidth = false)) {
-            LoadingNote("正在校验并恢复…")
+            LoadingNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_74a56ecf95ea))
         }
     }
     artistSelection?.let { song ->

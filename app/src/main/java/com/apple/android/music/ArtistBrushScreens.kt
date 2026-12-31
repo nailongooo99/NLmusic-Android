@@ -452,7 +452,7 @@ internal fun BrushScreen(
                     user.saveBrushChoice("animation", brushAnimation.name)
                 })
             LyricAnimationPreview(user.settings.playerLyrics.selectAnimation(brushAnimation))
-            Text("字号、歌词颜色和翻译设置沿用播放页；刷歌动画单独保存。", style = AppTypography.footnote)
+            Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_c386f2f831a6), style = AppTypography.footnote)
         }
     }
     if (modeDialog) AppAlertDialog(onDismissRequest = { modeDialog = false }, title = androidx.compose.ui.res.stringResource(R.string.localized_74c1caf728a1),
@@ -816,7 +816,7 @@ internal fun ArtistScreen(
                 onSelected = { artistTab = it }, modifier = Modifier.fillMaxWidth())
         }
         if (artistTab == "albums") {
-            item { SectionHeader("已收录专辑") }
+            item { SectionHeader(androidx.compose.ui.res.stringResource(R.string.ui_audit_a09ce0bd5b66)) }
             items(displayedAlbums.distinctBy { "${it.platform.key}:${it.id}" }, key = { "album:${it.platform.key}:${it.id}" }) { album ->
                 AppGroupedList {
                     AppListRow(album.name, subtitle = album.artist, showTopSeparator = false,
@@ -884,7 +884,7 @@ internal fun AlbumScreen(ref: AlbumReference, user: UserData, state: LazyListSta
         }
         if (loading) item { LoadingNote(androidx.compose.ui.res.stringResource(R.string.ui_loading_album_details)) }
         if (!loading && result == null) item { AppButton(onClick = { retry++ }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_retry)) } }
-        item { SectionHeader("专辑曲目") }
+        item { SectionHeader(androidx.compose.ui.res.stringResource(R.string.ui_audit_29e2d4d46346)) }
         items(songs.distinctBy { it.libraryKey }, key = { it.libraryKey }) { song ->
             SongRow(song, user, { player.setQueue(songs); onSong(it) }, player = player)
         }

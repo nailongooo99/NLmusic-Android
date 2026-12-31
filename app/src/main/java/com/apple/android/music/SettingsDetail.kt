@@ -177,7 +177,7 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
                 AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_6fd29579ab66), subtitle = "查看并选择恢复版本 · ${sync.versions.size} 个",
                     onClick = { backupAction { sync.refreshVersions(); showVersions = true } })
                 if (sync.needsDecision && !sync.pendingRecovery) {
-                    AppListRow("保留当前数据并开始同步", subtitle = "不会删除其他安装留下的历史备份",
+                    AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_9f4a44b484aa), subtitle = "不会删除其他安装留下的历史备份",
                         onClick = { if (!busy && !sync.busy) confirmKeep = true })
                 }
                 if (sync.pendingRecovery) {
@@ -206,7 +206,7 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
             }
         }
         item {
-            Text("v5 备份包含收藏、历史、歌单、搜索历史、听歌统计、优选音源以及主题、显示、歌词、刷歌、排序、下载等可移植个性化设置。不包含音频文件、缓存、账号凭据、音源脚本或系统授权。v1–v4 仍可恢复，旧版缺少的设置不会覆盖当前设置。",
+            Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_c195a2349dc0),
                 style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
         }
         if (busy || status.isNotBlank()) item {
@@ -219,21 +219,21 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                 showRecoveryWizard = false; pickDirectory()
-            }) { Text("授权旧备份目录（SAF）") }
+            }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_5912604125e5)) }
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                 showRecoveryWizard = false
                 if (!sync.pendingRecovery) importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
             }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_2fba9df4a000)) }
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                 showRecoveryWizard = false; backupAction { sync.refreshVersions(); showVersions = true }
-            }) { Text("检查当前目录历史版本") }
+            }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_8486359fd45b)) }
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = { showRecoveryWizard = false }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_bf639a51feec)) }
         }
     }
     if (confirmDiscardRecovery) AppAlertDialog(onDismissRequest = { confirmDiscardRecovery = false },
         title = "放弃恢复日志？", message = "音乐库可能处于部分恢复状态。历史文件和操作前检查点将保留，自动同步会关闭。建议优先尝试继续恢复或回退。") {
         AppButton(onClick = { confirmDiscardRecovery = false; backupAction { sync.discardPending() } },
-            modifier = Modifier.fillMaxWidth()) { Text("放弃恢复日志") }
+            modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_3889fc002653)) }
         AppButton(onClick = { confirmDiscardRecovery = false }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
     }
     if (confirmKeep) AppAlertDialog(onDismissRequest = { confirmKeep = false }, title = "保留当前数据？",
@@ -244,7 +244,7 @@ fun BackupScreen(user: UserData, state: LazyListState, padding: PaddingValues, c
     }
     if (showVersions) AppAlertDialog(onDismissRequest = { showVersions = false }, title = "历史备份版本",
         fixedHeader = true, headerContent = { AppDoneDialogHeader("历史备份版本") { showVersions = false } }) {
-        if (sync.versions.isEmpty()) Text("目录中没有可识别的历史版本。")
+        if (sync.versions.isEmpty()) Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_0695ee421ff7))
         else LazyColumn(Modifier.fillMaxWidth().heightIn(max = 350.dp), flingBehavior = appScrollFlingBehavior()) {
             items(sync.versions, key = { it.uri.toString() }) { version ->
                 AppListRow(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(version.timestamp)),
@@ -347,7 +347,7 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
                 }, update = { applyNativeFrameRate(it, refreshRate) }, modifier = Modifier.size(80.dp))
                 Text("NLmusic", style = AppTypography.title1, fontWeight = FontWeight.SemiBold)
                 Text("版本 $version", style = AppTypography.subheadline, color = LocalGlassColors.current.secondaryContent)
-                Text("全网音乐 · 用心聆听", style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
+                Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_8cfa4a3ddc3f), style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
             }
         }
         item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_0fe8acdee57b)) }
@@ -436,7 +436,7 @@ fun AboutScreen(state: LazyListState, padding: PaddingValues, collapse: () -> Fl
             }
         }
         item {
-            Text("本软件由 酷安@nailongooo 开发，ChatGPT 辅助生成代码。非官方音乐客户端；请尊重音乐平台及版权所有者的合法权益。",
+            Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_2edbc1394794),
                 style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
         }
     }
@@ -573,7 +573,7 @@ private fun PolicyDocumentScreen(title: String, documentUrl: String,
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp), flingBehavior = appScrollFlingBehavior()) {
         item { LargeTitle(title, collapse) }
         item {
-            Text("来源：NLmusic官网", style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
+            Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_227d36d47780), style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
         }
         if (loading) item { Text("正在获取$title…", style = AppTypography.subheadline) }
         if (error.isNotBlank()) item {
@@ -625,7 +625,7 @@ fun LicenseScreen(state: LazyListState, padding: PaddingValues, collapse: () -> 
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp), flingBehavior = appScrollFlingBehavior()) {
         item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_ef9454bff0b4), collapse) }
-        if (loading) item { Text("正在获取开源协议…", style = AppTypography.subheadline) }
+        if (loading) item { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_4e89a30225c3), style = AppTypography.subheadline) }
         if (error.isNotBlank()) item {
             AppGroupedList {
                 AppListRow(error, showTopSeparator = false)

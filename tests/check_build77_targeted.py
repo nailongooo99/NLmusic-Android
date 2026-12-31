@@ -6,8 +6,8 @@ src=root/"app/src/main/java/com/apple/android/music"
 def read(name): return (src/name).read_text()
 m,d,o,c,u,a,r,q,h,p,s=map(read,["MusicModels.kt","DesktopLyricsSettings.kt","DesktopLyricsOverlay.kt","ListenSave.kt","MyDownloadsScreen.kt","AudioPlayer.kt","MusicRuntime.kt","AudioQualityPolicy.kt","UserApiEngine.kt","MusicResourceCache.kt","SourceResolutionPolicy.kt"])
 checks={
-"secure overlay only": "val hideOnCapture: Boolean = true" in m and 'boolPreference("desktopLyric.hideOnCapture", true)' in m and '.putBoolean("desktopLyric.hideOnCapture"' in m and "s.hideOnCapture" in d and o.count("FLAG_SECURE")==2,
-"calendar cleanup and protected files": "minusMonths" in c and "it.created < cutoff" in c and "entry.key == activeKey || entry.uri.toString() == protectedUri" in c and "清理边听边存" in u and "下次播放时可能增加解析耗时" in u,
+"secure overlay only": "val hideOnCapture: Boolean = false" in m and 'boolPreference("desktopLyric.hideOnCapture", false)' in m and '.putBoolean("desktopLyric.hideOnCapture"' in m and "s.hideOnCapture" in d and "setSecure(true)" in o and "FLAG_SECURE" not in o,
+"calendar cleanup and protected files": "minusMonths" in c and "it.created < cutoff" in c and "entry.key == activeKey || entry.uri.toString() == protectedUri" in c and "R.string.cleanup_title" in u and "cleanupConfirmMonths" in u,
 "quality ceiling": "ordered.drop(ordered.indexOf(exact)" in q and 'exact == "highest"' in q,
 "actual playback feedback": "SourceHealth.recordPlayback" in a and "if (isPlaying)" in a and "RuntimeLog.sourceId(it)" in h,
 "finite fallback": "maxStreamFailures = 5" in r and "failedQueueKeys.size >= 3" in r and ".take(PreviewDurationPolicy.MAX_OTHER_PLATFORMS)" in r,

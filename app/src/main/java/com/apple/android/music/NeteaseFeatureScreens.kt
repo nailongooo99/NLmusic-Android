@@ -51,8 +51,8 @@ internal fun NeteaseTasksScreen(controller: NeteaseTaskController, uid: String?,
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp), flingBehavior = appScrollFlingBehavior()) {
-        item { LargeTitle("网易云任务", collapse) }
-        if (uid == null) item { InfoNote("请先返回账号设置，登录并启用网易云音乐账号。") }
+        item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.ui_audit_81a7c7739157), collapse) }
+        if (uid == null) item { InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_49d3cf9e1dda)) }
         else {
             item {
                 AppGroupedList {
@@ -61,7 +61,7 @@ internal fun NeteaseTasksScreen(controller: NeteaseTaskController, uid: String?,
                         enabled = active && !loading && !controller.busy, onClick = { refresh++ })
                 }
             }
-            item { InfoNote("自动签到按账号和任务分别授权，默认关闭，仅在应用前台使用时尝试。签到日期以北京时间为准。会员、音乐人任务需要对应平台资格；不模拟听歌、不代做其他任务。") }
+            item { InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_7444b31b0a49)) }
             items(NeteaseTaskKind.entries.toList(), key = { it.name }) { kind ->
                 val page = pages[kind]
                 val receipt = controller.lastResult(uid, kind)
@@ -151,7 +151,7 @@ internal fun NeteaseCloudScreen(vault: MusicAccountVault, uid: String?, state: L
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(8.dp), flingBehavior = appScrollFlingBehavior()) {
         item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_f9731c14985c), collapse) }
-        if (uid == null) item { InfoNote("请登录并启用网易云音乐账号。") }
+        if (uid == null) item { InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_0c40b4ee7467)) }
         else {
             item {
                 AppGroupedList {
@@ -175,7 +175,7 @@ internal fun NeteaseCloudScreen(vault: MusicAccountVault, uid: String?, state: L
                 AppButton(onClick = { requestedOffset = nextOffset; request++ }, enabled = active && !loading && error.isBlank(),
                     modifier = Modifier.fillMaxWidth()) { Text("加载更多（已同步 ${entries.size} 首）") }
             }
-            item { InfoNote("此页仅同步并展示个人云盘歌曲与文件信息，不上传、删除或下载云盘文件，也不会向其他音源发送私有歌曲编号。") }
+            item { InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_a595fe212c16)) }
         }
     }
 }

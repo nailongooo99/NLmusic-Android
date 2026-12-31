@@ -40,6 +40,8 @@ class DesktopLyricsOverlay(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var view: DesktopTimedLyricView? = null
+    private var overlayRoot: android.widget.FrameLayout? = null
+    private var secureSurface: android.view.SurfaceView? = null
     private var lp: WindowManager.LayoutParams? = null
     private var song: MusicTrack? = null
     private var lyricJob: Job? = null
@@ -106,7 +108,7 @@ class DesktopLyricsOverlay(private val context: Context) {
                 lp?.let { params ->
                     runCatching {
                         if (applyDesktopWindowFrameRate(params, widget, rate, active))
-                            window.updateViewLayout(widget, params)
+                            overlayRoot?.let { window.updateViewLayout(it, params) }
                     }
                 }
                 updateUnplayedInk(widget, now, sample = true)
@@ -116,6 +118,7 @@ class DesktopLyricsOverlay(private val context: Context) {
         if (player.track != song) onTrackChanged(player.track)
         val position = player.positionForLyrics()
         render(position)
+        drawSecureLyrics()
         if (view == null) return
         if (player.playing && previewLines.getOrNull(lastIndex)?.hasTimedWords == true) {
             Choreographer.getInstance().postFrameCallback(frameTicker)
@@ -160,6 +163,7 @@ class DesktopLyricsOverlay(private val context: Context) {
             lastBackdropSample = 0L
             backdropGeneration++
         }
+        if (prefs.hideOnCapture != next.hideOnCapture && view != null) dismiss()
         prefs = next
         if (!next.enabled || !Settings.canDrawOverlays(context)) { dismiss(); return }
         if (view == null) attach()
@@ -185,8 +189,7 @@ class DesktopLyricsOverlay(private val context: Context) {
             .coerceAtMost(maxHeight)
         params.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            (if (next.locked) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0) or
-            (if (next.hideOnCapture) WindowManager.LayoutParams.FLAG_SECURE else 0)
+            (if (next.locked) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0)
         // Android 12+ rejects touches passing through an opaque untrusted overlay.
         // An alpha below the system's 0.8 obscuring threshold preserves click-through.
         params.alpha = if (next.locked) .79f else 1f
@@ -207,7 +210,7 @@ class DesktopLyricsOverlay(private val context: Context) {
         }
         widget.setPadding((8 * density).toInt(), (10 * density).toInt(),
             (8 * density).toInt(), (10 * density).toInt())
-        runCatching { window.updateViewLayout(widget, params) }
+        runCatching { overlayRoot?.let { window.updateViewLayout(it, params) } }
         updateUnplayedInk(widget, android.os.SystemClock.elapsedRealtime(), sample = false)
         lastIndex = -2
         if (song == null || (lines.isEmpty() && lyricJob?.isActive != true))
@@ -226,14 +229,13 @@ class DesktopLyricsOverlay(private val context: Context) {
             setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
             setSingleLine(false)
             isClickable = true
-            contentDescription = "NLmusic桌面歌词，未锁定时可拖动"
+            contentDescription = context.getString(R.string.desktop_lyric_accessibility)
         }
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            (density * 200).toInt(),
+            (density * 80).toInt(),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                (if (prefs.hideOnCapture) WindowManager.LayoutParams.FLAG_SECURE else 0),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         )
         var downX = 0f
@@ -258,7 +260,7 @@ class DesktopLyricsOverlay(private val context: Context) {
                     backdropGeneration++
                     lastBackdropSample = android.os.SystemClock.elapsedRealtime()
                     updateUnplayedInk(widget, lastBackdropSample, sample = false)
-                    runCatching { window.updateViewLayout(widget, params) }
+                    runCatching { overlayRoot?.let { window.updateViewLayout(it, params) } }
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -271,14 +273,55 @@ class DesktopLyricsOverlay(private val context: Context) {
             }
         }
         try {
-            window.addView(widget, params)
+            val container = android.widget.FrameLayout(context)
+            container.addView(widget, android.widget.FrameLayout.LayoutParams(-1, -1))
+            // Only the lyric pixels are secure. Never mark the containing window secure.
+            if (prefs.hideOnCapture) {
+                widget.secureDrawingOnly = true
+                val surface = android.view.SurfaceView(context).apply {
+                    setZOrderOnTop(true)
+                    setSecure(true)
+                    holder.setFormat(PixelFormat.TRANSLUCENT)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    holder.addCallback(object : android.view.SurfaceHolder.Callback {
+                        override fun surfaceCreated(holder: android.view.SurfaceHolder) { drawSecureLyrics() }
+                        override fun surfaceChanged(holder: android.view.SurfaceHolder, format: Int, width: Int, height: Int) { drawSecureLyrics() }
+                        override fun surfaceDestroyed(holder: android.view.SurfaceHolder) {}
+                    })
+                }
+                container.addView(surface, android.widget.FrameLayout.LayoutParams(-1, -1))
+                secureSurface = surface
+            }
+            overlayRoot = container
+            window.addView(container, params)
             view = widget
             lp = params
             stopTicker()
             main.post(idleTicker)
         } catch (error: Exception) {
             android.util.Log.w("NailongDesktopLyrics", "Overlay permission or OEM restriction", error)
-            view = null; lp = null
+            overlayRoot?.let { runCatching { window.removeViewImmediate(it) } }
+            overlayRoot = null; secureSurface = null; view = null; lp = null
+        }
+    }
+
+    private fun drawSecureLyrics() {
+        val widget = view ?: return
+        val holder = secureSurface?.holder ?: return
+        if (!holder.surface.isValid || widget.width <= 0 || widget.height <= 0) return
+        var canvas: Canvas? = null
+        try {
+            val frame = holder.lockCanvas() ?: return
+            canvas = frame
+            frame.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
+            val save = frame.saveLayerAlpha(0f, 0f, widget.width.toFloat(), widget.height.toFloat(),
+                (widget.alpha * 255).toInt().coerceIn(0, 255))
+            widget.drawSecure(frame)
+            frame.restoreToCount(save)
+        } catch (error: Exception) {
+            android.util.Log.w("NailongDesktopLyrics", "Secure surface unavailable", error)
+        } finally {
+            canvas?.let { runCatching { holder.unlockCanvasAndPost(it) } }
         }
     }
 
@@ -316,7 +359,7 @@ class DesktopLyricsOverlay(private val context: Context) {
         // Never fall back to the track title. If the endpoint has no genuine timed
         // lyric, show an honest status rather than pretending the title is karaoke.
         val primary = line?.text?.takeIf { it.isNotBlank() }
-            ?: if (lyricJob?.isActive == true) "正在加载歌词…" else if (lines.isNotEmpty()) "等待歌词开始" else "暂无可用逐字歌词"
+            ?: if (lyricJob?.isActive == true) context.getString(R.string.desktop_lyric_loading) else if (lines.isNotEmpty()) context.getString(R.string.desktop_lyric_waiting) else context.getString(R.string.desktop_lyric_unavailable)
         val allowed = if (prefs.singleLine) 1 else prefs.maxLines.coerceIn(1, 5)
         val following = if (allowed > 1 && index >= 0) (1 until allowed).mapNotNull { offset ->
             lines.getOrNull(index + offset)?.takeIf { it.text.isNotBlank() }
@@ -528,14 +571,16 @@ class DesktopLyricsOverlay(private val context: Context) {
         sampledInk = null
         lastBackdropSample = 0L
         backdropGeneration++
-        runCatching { window.updateViewLayout(widget, params) }
+        runCatching { overlayRoot?.let { window.updateViewLayout(it, params) } }
         updateUnplayedInk(widget, android.os.SystemClock.elapsedRealtime(), sample = false)
     }
 
     private fun dismiss() {
         lyricJob?.cancel()
         stopTicker()
-        view?.let { runCatching { window.removeViewImmediate(it) } }
+        overlayRoot?.let { runCatching { window.removeViewImmediate(it) } }
+        overlayRoot = null
+        secureSurface = null
         view = null
         lp = null
         lastWindowWidth = -1
@@ -625,7 +670,15 @@ private class DesktopTimedLyricView(context: Context) : TextView(context) {
         cachedTextSize = textSize
     }
 
+    var secureDrawingOnly = false
+    private var drawingSecure = false
+    fun drawSecure(canvas: Canvas) {
+        drawingSecure = true
+        try { draw(canvas) } finally { drawingSecure = false }
+    }
+
     override fun onDraw(canvas: Canvas) {
+        if (secureDrawingOnly && !drawingSecure) return
         super.onDraw(canvas)
         val line = cue ?: return
         val paragraph = layout ?: return

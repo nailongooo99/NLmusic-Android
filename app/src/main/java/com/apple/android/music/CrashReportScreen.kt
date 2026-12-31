@@ -42,8 +42,8 @@ internal fun CrashReportScreen(report: CrashReportStore.Pending, background: Col
     }
     Column(Modifier.fillMaxSize().background(background).safeDrawingPadding().padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("NLmusic · 闪退报告", fontSize = 24.sp, color = foreground)
-        Text("检测到上次异常退出。报告仅保存在本机；可导出供分析，不会自动上传。", color = secondary)
+        Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_bc8a5f258aab), fontSize = 24.sp, color = foreground)
+        Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_fd765e40d277), color = secondary)
         Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState(), flingBehavior = appScrollFlingBehavior())) {
             SelectionContainer { Text(report.text, color = foreground, fontFamily = FontFamily.Monospace, fontSize = 12.sp) }
         }

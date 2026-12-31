@@ -918,7 +918,7 @@ fun HomeScreen(
             }
         }
         if (catalogPlatform == Platform.QISHUI) {
-            item(key = "qishui-scenes-heading") { SectionHeader("听歌场景") }
+            item(key = "qishui-scenes-heading") { SectionHeader(androidx.compose.ui.res.stringResource(R.string.ui_audit_d91ffb87fe65)) }
             if (qishuiModesNote.isNotBlank()) item(key = "qishui-scenes-note") { InfoNote(qishuiModesNote) }
             qishuiModes.groupBy { it.group }.entries.forEachIndexed { groupIndex, (group, modes) ->
                 if (group.isNotBlank()) item(key = "qishui-group-$groupIndex") { SectionHeader(group) }
@@ -953,7 +953,7 @@ fun HomeScreen(
             }
             val sceneTitle = qishuiModes.firstOrNull { sameQishuiMode(it.key, qishuiMode) }?.title ?: "场景推荐"
             item(key = "qishui-feed-heading") { SectionHeader(sceneTitle) }
-            if (dailyLoading && daily.items.isEmpty()) item(key = "qishui-feed-loading") { LoadingNote("正在获取汽水场景推荐…") }
+            if (dailyLoading && daily.items.isEmpty()) item(key = "qishui-feed-loading") { LoadingNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_e594a0b7985d)) }
             else if (daily.items.isEmpty()) item(key = "qishui-feed-empty") {
                 AppGroupedList { AppListRow(daily.note.ifBlank { "暂无场景推荐" }, onClick = onDailyRetry, showTopSeparator = false) }
             }
@@ -969,7 +969,7 @@ fun HomeScreen(
                 }
             }
         } else {
-        item(key = "board-heading") { Column { SectionHeader("音乐排行榜"); HomeUpdatedAt(charts.updatedAt) } }
+        item(key = "board-heading") { Column { SectionHeader(androidx.compose.ui.res.stringResource(R.string.ui_audit_c2c2b02885d5)); HomeUpdatedAt(charts.updatedAt) } }
         if (charts.note.isNotBlank()) item(key = "board-note") { InfoNote(charts.note) }
         collectionGrid("charts-$currentChartPage-$columns", chartCards, columns, grid, isSaved, onSave, onOpen)
         if (charts.items.isNotEmpty()) item(key = "board-pagination") {
@@ -1368,7 +1368,7 @@ internal fun CollectionScreen(
             if (collection.kind == CollectionKind.PLAYLIST && player != null && visibleSongs.isNotEmpty()) {
                 item(key = "record-shelf") {
                     AppGroupedList {
-                        AppListRow("CD 唱片架", subtitle = "浏览、试听与收藏歌单中的唱片",
+                        AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_b8d70f719b55), subtitle = "浏览、试听与收藏歌单中的唱片",
                             leading = { AppIcon("opticaldisc", null) }, showTopSeparator = false,
                             onClick = { shelfDialog = true })
                     }
@@ -1408,7 +1408,7 @@ internal fun CollectionScreen(
                                     batchKeys = emptySet()
                                 }
                             }) { Text("加入待下载列表（${batchKeys.size}）") }
-                        if (page.hasMore) InfoNote("可先加载更多歌曲，再继续选择。")
+                        if (page.hasMore) InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_00cac249d7d6))
                     }
                 }
             }
@@ -1429,7 +1429,7 @@ internal fun CollectionScreen(
                         }) { Text("全选 / 取消全选（已选 ${selectedKeys.size}）") }
                         val selectedLocal = page.items.filter { songKey(it) in selectedKeys && it.playableUri.startsWith("content://") }
                         if (page.items.any { it.playableUri.startsWith("content://") }) {
-                            if (selectedLocal.size > 100) InfoNote("试听列表最多保留 100 首，请减少本次选择数量")
+                            if (selectedLocal.size > 100) InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_44257d6a6682))
                             AppButton(modifier = Modifier.fillMaxWidth(), enabled = !localBusy && selectedLocal.size in 1..100,
                                 onClick = {
                                     val added = user.addRecentBatch(selectedLocal)
@@ -1439,7 +1439,7 @@ internal fun CollectionScreen(
                         AppButton(modifier = Modifier.fillMaxWidth(), enabled = !localBusy && selectedKeys.isNotEmpty(),
                             onClick = { editLocal(page.items.filterNot { songKey(it) in selectedKeys }) }) { Text(androidx.compose.ui.res.stringResource(R.string.localized_988e38fa7561)) }
                         AppButton(modifier = Modifier.fillMaxWidth(), enabled = !localBusy && selectedKeys.isNotEmpty() &&
-                            user.localPlaylists.any { it.id != collection.id }, onClick = { destinationDialog = true }) { Text("复制选中歌曲到其他本地歌单") }
+                            user.localPlaylists.any { it.id != collection.id }, onClick = { destinationDialog = true }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_197f0f516f95)) }
                     }
                 }
             }
@@ -1448,18 +1448,18 @@ internal fun CollectionScreen(
                 onSortedSong(song, visibleSongs, songSort, localQuery.isBlank())
             }
             item(key = "detail-sort") {
-                PlaylistSortChoiceRow("歌曲排序", songSort.label, PlaylistSort.entries.map { it.label }) {
+                PlaylistSortChoiceRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_4abdef1f2424), songSort.label, PlaylistSort.entries.map { it.label }) {
                     songSort = PlaylistSort.entries.first { sort -> sort.label == it }
                     user.savePlaylistSort(sortKey, songSort)
                 }
-                PlaylistSortChoiceRow("次级排序", secondSort.label, PlaylistSort.entries.map { it.label }) {
+                PlaylistSortChoiceRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_c935e4c0dbfa), secondSort.label, PlaylistSort.entries.map { it.label }) {
                     secondSort=PlaylistSort.entries.first { entry -> entry.label==it }
                     user.savePlaylistSecondarySort(sortKey,secondSort)
                 }
-                if (songSort != PlaylistSort.DEFAULT && page.hasMore) InfoNote("当前按已加载歌曲排序，加载更多后自动重新排序")
+                if (songSort != PlaylistSort.DEFAULT && page.hasMore) InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_5a064d2bfb2a))
             }
             if (page.items.isNotEmpty()) item(key = "detail-header") {
-                SectionHeader("歌曲列表", "${visibleSongs.size} / ${maxOf(page.items.size, page.total)} 首")
+                SectionHeader(androidx.compose.ui.res.stringResource(R.string.ui_audit_bddc2e5c320e), "${visibleSongs.size} / ${maxOf(page.items.size, page.total)} 首")
             }
             if (landscape && !editMode && !batchMode && visibleSongs.isNotEmpty()) item(key = "detail-coverflow") {
                 LandscapeCoverFlow(visibleSongs, { "${it.platform.key}:${it.id}" }, { it.title }, { it.artist },
@@ -1706,7 +1706,7 @@ internal fun MineScreen(
             }
         }
         if (landscape) item(key = "landscape-library") {
-            if (libraryItems.isEmpty()) InfoNote("收藏或导入歌单后，将在此显示封面流")
+            if (libraryItems.isEmpty()) InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_be16f7aadb22))
             else LandscapeCoverFlow(libraryItems, { "${it.platform.key}:${it.kind}:${it.id}" }, { it.name },
                 { it.subtitle.ifBlank { it.platform.title } },
                 { item, modifier -> Artwork(item.cover, item.platform, item.name, modifier) }, onOpenPlaylist)
@@ -1730,10 +1730,10 @@ internal fun MineScreen(
             }
         }
         if (localStatus.isNotBlank()) item(key = "local-status") { InfoNote(localStatus) }
-        if (!landscape) item(key = "imported-heading") { SectionHeader("我的歌单", "${user.importedPlaylists.size + user.localPlaylists.size} 个", playlistsExpanded) { playlistsExpanded = !playlistsExpanded; user.saveMineSectionExpanded("playlists", playlistsExpanded) } }
+        if (!landscape) item(key = "imported-heading") { SectionHeader(androidx.compose.ui.res.stringResource(R.string.ui_audit_c2dd14825672), "${user.importedPlaylists.size + user.localPlaylists.size} 个", playlistsExpanded) { playlistsExpanded = !playlistsExpanded; user.saveMineSectionExpanded("playlists", playlistsExpanded) } }
         if (!landscape && playlistsExpanded) {
             if (user.importedPlaylists.isEmpty() && user.localPlaylists.isEmpty()) item(key = "imported-empty") {
-                InfoNote("收藏歌单或排行榜后，会显示在这里")
+                InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_2daf9f9d094c))
             }
             items(localItems.distinctBy { "${it.platform.key}:${it.kind}:${it.id}" }, key = { "import:${it.platform.key}:${it.id}:${it.kind}" }) { list ->
                 AppListRow(list.name, subtitle = list.subtitle,
@@ -1803,11 +1803,11 @@ internal fun MineScreen(
         }
         item(key = "favorite-heading") { SectionHeader(androidx.compose.ui.res.stringResource(R.string.localized_9385bfefca58), "${favoriteItems.size} 首", favoritesExpanded) { favoritesExpanded = !favoritesExpanded; user.saveMineSectionExpanded("favorites", favoritesExpanded) } }
         if (favoritesExpanded) {
-            item(key = "favorite-secondary-sort") { PlaylistSortChoiceRow("次级排序", favoriteSecondSort.label, PlaylistSort.entries.map { it.label }) {
+            item(key = "favorite-secondary-sort") { PlaylistSortChoiceRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_c935e4c0dbfa), favoriteSecondSort.label, PlaylistSort.entries.map { it.label }) {
                 favoriteSecondSort=PlaylistSort.entries.first { entry -> entry.label==it }
                 user.savePlaylistSecondarySort("mine:favorites",favoriteSecondSort)
             } }
-            item(key = "favorite-sort") { PlaylistSortChoiceRow("歌曲排序", favoriteSort.label, PlaylistSort.entries.map { it.label }) {
+            item(key = "favorite-sort") { PlaylistSortChoiceRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_4abdef1f2424), favoriteSort.label, PlaylistSort.entries.map { it.label }) {
                 favoriteSort = PlaylistSort.entries.first { sort -> sort.label == it }
                 user.savePlaylistSort("mine:favorites", favoriteSort)
             } }
@@ -1841,9 +1841,9 @@ internal fun MineScreen(
                 } else SongRow(song, user, { player.setQueue(favoriteItems); onSong(it) }, favorite = true, shortSource = true, sortDetail = playlistSortDetail(song, favoriteSort, favoriteSecondSort, playCounts, favoriteTimes))
             }
         }
-        item(key = "recent-heading") { SectionHeader("试听列表", "${recentItems.size} 首", recentExpanded) { recentExpanded = !recentExpanded; user.saveMineSectionExpanded("recent", recentExpanded) } }
+        item(key = "recent-heading") { SectionHeader(androidx.compose.ui.res.stringResource(R.string.ui_audit_d6cabce99666), "${recentItems.size} 首", recentExpanded) { recentExpanded = !recentExpanded; user.saveMineSectionExpanded("recent", recentExpanded) } }
         if (recentExpanded) {
-            item(key = "recent-sort") { PlaylistSortChoiceRow("歌曲排序", recentSort.label, PlaylistSort.entries.map { it.label }) {
+            item(key = "recent-sort") { PlaylistSortChoiceRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_4abdef1f2424), recentSort.label, PlaylistSort.entries.map { it.label }) {
                 recentSort = PlaylistSort.entries.first { sort -> sort.label == it }
                 user.savePlaylistSort("mine:recent", recentSort)
             } }
@@ -2029,14 +2029,14 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
         item {
             AppGroupedList {
                 val experimental = "iOS液态玻璃（试验性）"
-                GlasmioCascadeChoiceRow("UI样式",
+                GlasmioCascadeChoiceRow(androidx.compose.ui.res.stringResource(R.string.localized_ff2347ed4de2),
                     if (s.uiStyle == "iOS液态玻璃") experimental else s.uiStyle,
                     listOf(experimental, "ColorOS流体"), showTopSeparator = false) {
                     if (it == experimental) {
                         if (s.uiStyle != "iOS液态玻璃") experimentalStyleWarning = true
                     } else user.updateSettings(user.settings.copy(uiStyle = "ColorOS流体"))
                 }
-                GlasmioCascadeChoiceRow("明暗外观", s.theme, listOf("跟随系统", "亮色", "暗色"),
+                GlasmioCascadeChoiceRow(androidx.compose.ui.res.stringResource(R.string.localized_3a983954d6e8), s.theme, listOf("跟随系统", "亮色", "暗色"),
                     showTopSeparator = true) { user.updateSettings(user.settings.copy(theme = it)) }
                 InterfaceLanguagePreference()
                 AppListRow(stringResource(R.string.theme_color_title), detail = if (s.monetEnabled) "Monet" else stringResource(when (s.themeColor) {
@@ -2059,7 +2059,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                     onCheckedChange = { user.updateSettings(user.settings.copy(predictiveBack = it)) })
                 AppSwitchPreference(searchTitle = "点按震动触感反馈", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_56105334d28d)) }, checked = s.tapHaptics,
                     onCheckedChange = { user.updateSettings(user.settings.copy(tapHaptics = it)) })
-                GlasmioCascadeChoiceRow("悬浮底栏标签显示方式", s.floatingBarLabelMode,
+                GlasmioCascadeChoiceRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_d438ed8e274d), s.floatingBarLabelMode,
                     listOf("图标+文本", "仅图标", "仅文本")) {
                     user.updateSettings(user.settings.copy(floatingBarLabelMode = it))
                 }
@@ -2091,19 +2091,19 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                         })
                     if (s.couiBlurEnabled && !MusicRuntime.startupCompatibilityFallback) {
                         when {
-                            !supported -> InfoNote("设备不支持 COUI 模糊所需的运行时着色器，当前使用原生兼容材质。")
+                            !supported -> InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_f1fa16ef24ee))
                             MusicRuntime.couiRetryBlocked -> {
-                                InfoNote("连续异常退出或安全标记不可用，已暂停自动重试以避免循环闪退。可手动重试，也可关闭模糊效果。")
+                                InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_8eb447073bca))
                                 AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_retry_coui_blur), onClick = {
                                     user.updateSettings(user.settings.copy(couiBlurEnabled = true), retryCoui = true)
                                 })
                             }
                             !MusicRuntime.couiBlurReady || MusicRuntime.couiCompatibilityFallback ->
-                                InfoNote("当前使用原生兼容材质，前台空闲时每隔 5 秒尝试恢复 COUI 模糊效果。")
+                                InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_d9e4d995f898))
                         }
                     }
                     if (MusicRuntime.startupCompatibilityFallback) {
-                        AppListRow("下次启动重新尝试完整视觉效果", onClick = {
+                        AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_05e884d4603f), onClick = {
                             val store = AndroidGlassStartupStore(context.getSharedPreferences(
                                 "nailong_music_v1", Context.MODE_PRIVATE))
                             safeRecoveryMessage = if (AppStartupGuard.allowNextLaunch(store))
@@ -2152,8 +2152,8 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                     }
                 }
                 if (MusicRuntime.startupCompatibilityFallback) {
-                    InfoNote("上次首屏或开屏动画没有完成，已启用稳定启动模式：关闭自定义开屏动画和玻璃采样。不会自动重试，音乐数据不会被清除。")
-                    AppListRow("下次启动重新尝试完整视觉效果",
+                    InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_6244810f12d2))
+                    AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_05e884d4603f),
                         detail = "确认运行稳定后手动恢复，不会立即启动动画",
                         onClick = {
                             val store = AndroidGlassStartupStore(context.getSharedPreferences(
@@ -2164,7 +2164,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                         })
                 }
                 if (MusicRuntime.glassCompatibilityFallback && !MusicRuntime.startupCompatibilityFallback && s.liquidGlassEnabled)
-                    InfoNote("检测到上次液态玻璃运行可能异常退出，已自动切换 Glasmio 兼容材质，不会自动反复重试。需要时可通过上方开关手动重新开启。")
+                    InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_dd2a86721753))
                 }
                 if (safeRecoveryMessage.isNotBlank()) InfoNote(safeRecoveryMessage)
             }
@@ -2188,7 +2188,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                     description = "自动保存有下载权限的完整歌曲，可能额外消耗流量。",
                     checked = s.listenSaveEnabled,
                     onCheckedChange = { user.updateSettings(user.settings.copy(listenSaveEnabled = it)) })
-                AppListRow("边听边存存储上限", detail = "${s.listenSaveLimitGb} GB",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_c3e19025714a), detail = "${s.listenSaveLimitGb} GB",
                     subtitle = "超出上限自动删除最早保存的歌曲",
                     onClick = { picker = "listenSaveLimit" })
                 AppSwitchPreference(searchTitle = "允许播放试听片段", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_f6b7ed124ddd)) },
@@ -2239,7 +2239,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                     description = "蓝牙音频设备断开后暂停当前歌曲，切换到其他蓝牙设备时继续播放",
                     checked = s.pauseOnBluetoothDisconnect,
                     onCheckedChange = { user.updateSettings(user.settings.copy(pauseOnBluetoothDisconnect = it)) })
-                GlasmioCascadeChoiceRow("歌曲衔接", s.transitionMode.label,
+                GlasmioCascadeChoiceRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_e6ee09e560c4), s.transitionMode.label,
                     SongTransition.entries.map { it.label }) { label ->
                     val mode = SongTransition.entries.first { it.label == label }
                     user.updateSettings(user.settings.copy(transitionMode = mode))
@@ -2249,7 +2249,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
         item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_d2598dc08bfe)) }
         item {
             AppGroupedList {
-                GlasmioCascadeChoiceRow("播放器样式", if (s.conceptPlayer) "概念模式" else "经典模式",
+                GlasmioCascadeChoiceRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_519eeb294714), if (s.conceptPlayer) "概念模式" else "经典模式",
                     listOf("概念模式", "经典模式"), showTopSeparator = false) {
                     user.updateSettings(user.settings.copy(conceptPlayer = it == "概念模式"))
                 }
@@ -2297,7 +2297,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                     checked = s.hotSearch,
                     showTopSeparator = false,
                     onCheckedChange = { user.updateSettings(s.copy(hotSearch = it)) })
-                GlasmioCascadeChoiceRow("默认搜索范围",
+                GlasmioCascadeChoiceRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_3ed65480c7a1),
                     if (s.lastSearchAllPlatforms ?: s.defaultSearchAllPlatforms) "全部平台" else "搜索页右上角选择的音乐平台",
                     listOf("搜索页右上角选择的音乐平台", "全部平台"), showTopSeparator = true) {
                     user.updateSettings(user.settings.copy(defaultSearchAllPlatforms = it == "全部平台", lastSearchAllPlatforms = it == "全部平台"))
@@ -2344,7 +2344,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
     if (desktopLyricsDialog) DesktopLyricsSettingsDialog(user) { desktopLyricsDialog = false }
     if (experimentalStyleWarning) AppAlertDialog(
         onDismissRequest = { experimentalStyleWarning = false }, title = "试验性 UI 样式") {
-        Text("iOS液态玻璃UI样式目前仍处于测试阶段、页面仍存在卡顿掉帧、显示异常等现象，如有介意请勿启用。",
+        Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_89f1499b3c55),
             modifier = Modifier.fillMaxWidth(), style = AppTypography.body,
             color = if (LocalGlassColors.current.isDark) Color(0xFFFF6961) else Color(0xFFC62828),
             fontWeight = FontWeight.SemiBold)
@@ -2363,7 +2363,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                 AppButton(onClick = {
                     bluetoothWarning = false
                     user.updateSettings(user.settings.copy(bluetoothFullLyrics = true))
-                }, modifier = Modifier.fillMaxWidth()) { Text("我已了解风险，仍要启用") }
+                }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_02e85408d8c1)) }
                 AppButton(onClick = { bluetoothWarning = false }, modifier = Modifier.fillMaxWidth()) {
                     Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel))
                 }
@@ -2379,7 +2379,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                 parsed?.let { user.updateSettings(user.settings.copy(listenSaveLimitGb = it)) }
                 picker = null
             }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_save)) }
-            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { limit = "20" }) { Text("恢复默认 20 GB") }
+            AppButton(modifier = Modifier.fillMaxWidth(), onClick = { limit = "20" }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_2912f3fec856)) }
         }
     }
     if (picker == "themeColor") ThemeColorDialog(user) { picker = null }
@@ -2407,7 +2407,7 @@ internal fun SettingsScreen(user: UserData, state: LazyListState, padding: Paddi
                     user.updateSettings(user.settings.copy(uiScalePercent = 90))
                     scaleDraft = 90f
                     picker = null
-                }, modifier = Modifier.fillMaxWidth()) { Text("恢复默认（90%）") }
+                }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_234ba762819a)) }
                 AppButton(onClick = {
                     user.updateSettings(user.settings.copy(uiScalePercent = scaleDraft.roundToInt().coerceIn(60, 120)))
                     picker = null
@@ -2479,20 +2479,20 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
             AppGroupedList {
                 GlasmioCascadeChoiceRow("Wi-Fi", AudioQualityPolicy.label(settings.wifiQuality), choices,
                     showTopSeparator = false) { user.updateSettings(user.settings.copy(wifiQuality = selectedQuality(it))) }
-                GlasmioCascadeChoiceRow("蜂窝网络", AudioQualityPolicy.label(settings.cellularQuality), choices) {
+                GlasmioCascadeChoiceRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_2d05ff08f511), AudioQualityPolicy.label(settings.cellularQuality), choices) {
                     user.updateSettings(user.settings.copy(cellularQuality = selectedQuality(it)))
                 }
-                GlasmioCascadeChoiceRow("计费网络／个人热点", AudioQualityPolicy.label(settings.meteredQuality), choices) {
+                GlasmioCascadeChoiceRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_d65b7290465f), AudioQualityPolicy.label(settings.meteredQuality), choices) {
                     user.updateSettings(user.settings.copy(meteredQuality = selectedQuality(it)))
                 }
-                GlasmioCascadeChoiceRow("其他非计费网络", AudioQualityPolicy.label(settings.otherQuality), choices) {
+                GlasmioCascadeChoiceRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_dea1b876aeb2), AudioQualityPolicy.label(settings.otherQuality), choices) {
                     user.updateSettings(user.settings.copy(otherQuality = selectedQuality(it)))
                 }
                 AppSwitchPreference(searchTitle = "优先全景声", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_6932716b57d7)) },
                     description = "仅尝试音源真实声明支持的空间音频档位",
                     checked = settings.preferAtmos,
                     onCheckedChange = { user.updateSettings(user.settings.copy(preferAtmos = it)) })
-                InfoNote("Android 按当前网络传输类型及计费属性选择音质；无法可靠识别 Mac 或热点宿主品牌。切换网络不停止当前歌曲。")
+                InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_4c1173e0ff39))
             }
         }
         item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.ui_cloud_source_heading)) }
@@ -2573,7 +2573,7 @@ fun NetworkSettingsScreen(user: UserData, state: LazyListState, padding: Padding
         item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_a0a01cc0db95)) }
         item {
             AppGroupedList {
-                GlasmioCascadeChoiceRow("歌词来源", settings.lyricSource,
+                GlasmioCascadeChoiceRow(androidx.compose.ui.res.stringResource(R.string.localized_a0a01cc0db95), settings.lyricSource,
                     LyricSourcePolicy.choices,
                     showTopSeparator = false) { user.updateSettings(user.settings.copy(lyricSource = it)) }
             }
@@ -2767,7 +2767,7 @@ internal fun SearchOverlay(
                 }
             } else {
                 if (playlists.items.isNotEmpty()) item(key = "playlist-result-title") {
-                    SectionHeader("歌单搜索结果", "已加载 ${playlists.items.size} 个 · 第 ${playlists.page} 页")
+                    SectionHeader(androidx.compose.ui.res.stringResource(R.string.ui_audit_739dee18e6da), "已加载 ${playlists.items.size} 个 · 第 ${playlists.page} 页")
                 }
                 items(playlists.items.distinctBy { "${it.platform.key}:${it.id}:${it.kind}" }, key = { "playlist:${it.platform.key}:${it.id}:${it.kind}" }) { collection ->
                     CollectionQuickRow(collection, { onOpenPlaylist(collection) },
@@ -3294,7 +3294,7 @@ internal fun DownloadSettingsScreen(user: UserData, state: LazyListState, paddin
                 AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_84a96891f215), subtitle = settings.path, showTopSeparator = false,
                     onClick = { editing = "path"; draft = settings.path; issue = "" },
                     trailing = { AppIcon("chevron.right", null, size = 14.dp) })
-                GlasmioCascadeChoiceRow("默认下载音质", settings.quality.label,
+                GlasmioCascadeChoiceRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_8a9f6ff62653), settings.quality.label,
                     DownloadQuality.entries.map { it.label }) { label ->
                     val quality = DownloadQuality.entries.first { it.label == label }
                     user.updateDownloadSettings(user.downloadSettings.copy(quality = quality))
@@ -3309,18 +3309,18 @@ internal fun DownloadSettingsScreen(user: UserData, state: LazyListState, paddin
             }
         }
         item {
-            InfoNote("Android 13 及以上使用系统下载目录（Download）及其子目录。仅下载拥有授权的音频；开启自动降低下载音质后，仅在本次任务内依次尝试更低档位，不更改默认音质或切换音源。关闭时严格使用所选音质。")
+            InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_884b8c3a8d8b))
         }
         item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_caeae79bda30)) }
         item {
             AppGroupedList {
-                AppSwitchPreference(searchTitle = "写入歌曲标签（标题、歌手、专辑）", title = { Text("写入歌曲标签（标题、歌手、专辑）") },
+                AppSwitchPreference(searchTitle = "写入歌曲标签（标题、歌手、专辑）", title = { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_46501417ae9d)) },
                     checked = settings.writeTags, showTopSeparator = false,
                     onCheckedChange = { user.updateDownloadSettings(user.downloadSettings.copy(writeTags = it)) })
-                AppSwitchPreference(searchTitle = "下载后写入专辑图片（如果可用）", title = { Text("下载后写入专辑图片（如果可用）") },
+                AppSwitchPreference(searchTitle = "下载后写入专辑图片（如果可用）", title = { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_7570751f17d7)) },
                     checked = settings.embedPicture,
                     onCheckedChange = { user.updateDownloadSettings(user.downloadSettings.copy(embedPicture = it)) })
-                AppSwitchPreference(searchTitle = "下载后写入歌词（如果可用）", title = { Text("下载后写入歌词（如果可用）") },
+                AppSwitchPreference(searchTitle = "下载后写入歌词（如果可用）", title = { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_8cdc43f39203)) },
                     checked = settings.embedLyrics,
                     onCheckedChange = { user.updateDownloadSettings(user.downloadSettings.copy(embedLyrics = it)) })
                 AppSwitchPreference(searchTitle = "写入歌词翻译", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_21a2aa7b1310)) },
@@ -3329,12 +3329,12 @@ internal fun DownloadSettingsScreen(user: UserData, state: LazyListState, paddin
                 AppSwitchPreference(searchTitle = "写入歌词罗马音", title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_55722a68df91)) },
                     checked = settings.embedRomanization, isEnabled = settings.embedLyrics,
                     onCheckedChange = { user.updateDownloadSettings(user.downloadSettings.copy(embedRomanization = it)) })
-                AppSwitchPreference(searchTitle = "写入增强歌词信息", title = { Text("写入增强歌词信息") },
+                AppSwitchPreference(searchTitle = "写入增强歌词信息", title = { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_1b64b7920368)) },
                     checked = settings.embedEnhanced, isEnabled = settings.embedLyrics,
                     onCheckedChange = { user.updateDownloadSettings(user.downloadSettings.copy(embedEnhanced = it)) })
             }
         }
-        item { InfoNote("部分音频格式不支持某些标签。写入失败会保留原始音频并提示；音质以音源实际提供为准。") }
+        item { InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_d4482954ec26)) }
         item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_ea215a153743)) }
         item {
             AppGroupedList {
@@ -3391,7 +3391,7 @@ internal fun DownloadSettingsScreen(user: UserData, state: LazyListState, paddin
                                 trailing = { if (draft == preset) AppIcon("checkmark", androidx.compose.ui.res.stringResource(R.string.ui_selected), size = 16.dp) })
                         }
                     }
-                    if (DownloadRules.validTemplate(draft)) Text("预览：" + DownloadRules.fileBase(draft,
+                    if (DownloadRules.validTemplate(draft)) Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_e628f1c80e48) + DownloadRules.fileBase(draft,
                         "示例歌曲", "示例歌手", "示例专辑", "wy", "123", settings.quality.id) +
                         "." + DownloadRules.extension("", settings.quality.id, ""),
                         style = AppTypography.caption1)

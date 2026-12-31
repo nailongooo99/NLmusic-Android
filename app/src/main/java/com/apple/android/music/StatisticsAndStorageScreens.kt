@@ -95,7 +95,7 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
         item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.listening_stats), collapse) }
         if (statsNote.isNotBlank()) item { InfoNote(statsNote) }
         item {
-            Text("每一首，都留下聆听的痕迹", style = AppTypography.subheadline,
+            Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_8634eeda617e), style = AppTypography.subheadline,
                 color = LocalGlassColors.current.secondaryContent)
         }
         item(key = "unified-history-summary") {
@@ -104,7 +104,7 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
                     detail = if (remoteHistoryExpanded) "收起" else "展开",
                     showTopSeparator = false, onClick = { remoteHistoryExpanded = !remoteHistoryExpanded })
                 if (remoteLibrary.status.isNotBlank()) AccountSyncNote(remoteLibrary.status)
-                InfoNote("本机时长为实际收听；云端近期记录、排行次数单独标注，不重复相加。平台未提供的历史与时长不会编造。")
+                InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_c3527ce3fe94))
             }
         }
         if (remoteHistoryExpanded) items(mergedSongs.take(150), key = { "unified:${it.identity}" }) { entry ->
@@ -120,9 +120,9 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
                     Modifier.size(40.dp), track = entry.track) })
         }
         if (stats == null) {
-            item { Text("正在读取本地听歌记录…", style = AppTypography.subheadline) }
+            item { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_f83c559d319a), style = AppTypography.subheadline) }
         } else {
-            item { AppPreferenceGroupTitle("本机实际累计听歌时长") }
+            item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.ui_audit_36f243220efd)) }
             item {
                 AppGroupedList {
                     Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -139,12 +139,12 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
             item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_72d14937a939)) }
             item {
                 AppGroupedList {
-                    AppListRow("有效听过的不同歌曲", detail = "${stats.uniqueSongs} 首", showTopSeparator = false)
+                    AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_b75bb3ba6fb9), detail = "${stats.uniqueSongs} 首", showTopSeparator = false)
                     AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_1ff8a4d967d6), detail = "${stats.plays} 次")
                     AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_134406236653), detail = "${stats.streak} 天")
                 }
             }
-            item { AppPreferenceGroupTitle("每日听歌趋势 · 最近 14 天") }
+            item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.ui_audit_a998603a0631)) }
             item {
                 AppGroupedList {
                     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -180,11 +180,11 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
                     }
                 }
             }
-            item { AppPreferenceGroupTitle("听歌日历 · 最近 16 周") }
+            item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.ui_audit_6c8a8cba250b)) }
             item {
                 AppGroupedList {
                     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Text("颜色越深，代表当天听歌时间越长", style = AppTypography.caption1,
+                        Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_6ff25c7138f5), style = AppTypography.caption1,
                             color = LocalGlassColors.current.secondaryContent)
                         val maxTime = stats.calendar.maxOfOrNull { it.millis }?.coerceAtLeast(1L) ?: 1L
                         val weeks = stats.calendar.chunked(7)
@@ -203,12 +203,12 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
                             verticalAlignment = Alignment.CenterVertically) {
-                            Text("少", style = AppTypography.caption2)
+                            Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_62f99c9a0c50), style = AppTypography.caption2)
                             (1..4).forEach { n ->
                                 Box(Modifier.padding(start = 4.dp).size(10.dp)
                                     .clip(RoundedCornerShape(2.dp)).background(green.copy(alpha = n / 4f)))
                             }
-                            Text("多", style = AppTypography.caption2, modifier = Modifier.padding(start = 4.dp))
+                            Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_1940119f0571), style = AppTypography.caption2, modifier = Modifier.padding(start = 4.dp))
                         }
                     }
                 }
@@ -238,10 +238,10 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
             if (exportMessage.isNotBlank()) item(key = "wall-export-message") {
                 InfoNote(exportMessage)
             }
-            item { AppPreferenceGroupTitle("全平台听歌记录排行 · TOP 10") }
+            item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.ui_audit_e7bee55b4335)) }
             item {
                 AppGroupedList {
-                    if (mergedSongs.isEmpty()) AppListRow("还没有有效播放记录", showTopSeparator = false)
+                    if (mergedSongs.isEmpty()) AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_1e8ab7915a86), showTopSeparator = false)
                     mergedSongs.take(10).forEachIndexed { idx, song ->
                         AppListRow("${idx + 1}. ${song.track.title}", subtitle = song.track.artist,
                             detail = "本机 ${song.localPlays} 次 · 云端 ${song.cloudRecords} 条",
@@ -249,7 +249,7 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
                     }
                 }
             }
-            item { AppPreferenceGroupTitle("本机最爱歌手榜 · TOP 10") }
+            item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.ui_audit_80056f05f300)) }
             item {
                 AppGroupedList {
                     if (stats.artists.isEmpty()) AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_no_history), showTopSeparator = false)
@@ -281,7 +281,7 @@ internal fun ListeningStatisticsScreen(user: UserData, state: LazyListState,
                 }
             }
             item {
-                Text("统计基于实际播放时长；暂停、缓冲、拖动进度条不会累计时长。歌曲听满 30 秒（短歌按一半时长，至少 5 秒）计为一次有效播放。数据仅存储在设备本地，可随备份文件导出。",
+                Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_d9cf8a253348),
                     style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
             }
         }
@@ -378,13 +378,13 @@ fun StorageManagerScreen(state: LazyListState, padding: PaddingValues, collapse:
         item { AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.localized_786910188ba9)) }
         item {
             AppGroupedList {
-                AppListRow("音乐、歌单及素材缓存", detail = formatBytes(stats?.resources ?: 0L),
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_d93593bfd80c), detail = formatBytes(stats?.resources ?: 0L),
                     showTopSeparator = false)
-                AppListRow("已播放及预取音频片段", detail = formatBytes(stats?.resourceCategories?.get("audio") ?: 0L))
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_4e0493f29b5c), detail = formatBytes(stats?.resourceCategories?.get("audio") ?: 0L))
                 AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_f2c991f6ad8a), detail = formatBytes(stats?.resourceCategories?.get("artworks") ?: 0L))
                 AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_006d30a619e8), detail = formatBytes(stats?.resourceCategories?.get("lyrics") ?: 0L))
-                AppListRow("已访问歌单详情", detail = formatBytes(stats?.resourceCategories?.get("catalog") ?: 0L))
-                AppListRow("临时 UI 素材", detail = formatBytes(stats?.resourceCategories?.get("ui") ?: 0L))
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_da705ec70dd8), detail = formatBytes(stats?.resourceCategories?.get("catalog") ?: 0L))
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_0b079e2a937b), detail = formatBytes(stats?.resourceCategories?.get("ui") ?: 0L))
                 AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_aa673a81e6ab), detail = "20 GB")
                 AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_d6593f3c54da), detail = formatBytes(entries.filter { it.category == "listenSave" }.sumOf { it.bytes }),
                     subtitle = "音频、封面及歌词 · 独立容量上限")
@@ -435,7 +435,7 @@ fun StorageManagerScreen(state: LazyListState, padding: PaddingValues, collapse:
             }
         }
         item {
-            Text("已缓存的网络歌曲、歌单、封面与歌词按最近使用情况自动淘汰。音频按歌曲归组，保留不同编码/链接的实际字节边界；历史未识别片段集中展示。选中一组会删除该组已列出的资源。Android 系统可能主动回收缓存。本地导入、收藏、备份及听歌记录不受影响。",
+            Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_999f23c64bc4),
                 style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
         }
         if (clearing || message.isNotEmpty()) item {

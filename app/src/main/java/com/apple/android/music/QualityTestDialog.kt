@@ -103,7 +103,7 @@ internal fun QualityTestDialog(onDismiss: () -> Unit) {
     AppAlertDialog(onDismissRequest = ::close, title = androidx.compose.ui.res.stringResource(R.string.localized_d5d5d2b15144)) {
         Column(Modifier.fillMaxWidth().heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             AppTextField(keyword, { keyword = it }, Modifier.fillMaxWidth(), placeholder = "测试歌曲 / 歌手")
-            InfoNote("测试会消耗网络流量，每档最多读取 128 KiB 音频样本，另有搜索和解析请求；建议连接 Wi-Fi。测速包含连接时间，档位以实际音频头核验为准。")
+            InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_4a7178911618))
             AppButton(modifier = Modifier.fillMaxWidth(), enabled = busy || keyword.isNotBlank(), onClick = {
                 if (busy) { job?.cancel(); return@AppButton }
                 val query = keyword.trim()

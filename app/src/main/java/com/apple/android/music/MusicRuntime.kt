@@ -315,13 +315,16 @@ object MusicRuntime {
                     } else {
                     val session = activeSession
                     if (session != null && session.trackKey == "${failed.platform.key}:${failed.id}") {
-                        if (session.rejectFailedStream(failed.playableUri, position)) {
+                        val mayRetry = session.rejectFailedStream(failed.playableUri, position)
+                        if (PlaybackRecoveryFiles.isUri(failed.playableUri)) {
+                            resolveInternal(context.applicationContext, failed.copy(playableUri = ""), session, downloadOnlyRecovery = true)
+                        } else if (mayRetry) {
                             showMessage("$diagnostic；正在刷新播放链接并尝试其他已配置音源…")
                             resolveInternal(context.applicationContext,
                                 failed.copy(playableUri = ""), session)
                         } else {
                             showMessage("$diagnostic；已达到有限重试次数")
-                            skipUnavailable(context.applicationContext, preferredOrigin ?: failed, session)
+                            resolveInternal(context.applicationContext, failed.copy(playableUri = ""), session, downloadOnlyRecovery = true)
                         }
                     }
                     }
@@ -449,7 +452,7 @@ object MusicRuntime {
     /** Resolve from the selected queue identity, never from stale account/CDN URLs.
      * A failed local file or CDN stream enters the same recovery chain.
      */
-    private fun resolveInternal(context: Context, song: MusicTrack, session: PlaybackRecoverySession, validatedNext: MusicTrack? = null) {
+    private fun resolveInternal(context: Context, song: MusicTrack, session: PlaybackRecoverySession, validatedNext: MusicTrack? = null, downloadOnlyRecovery: Boolean = false) {
         val app = context.applicationContext
         val music = player(app)
         val origin = preferredOrigin ?: song
@@ -473,13 +476,26 @@ object MusicRuntime {
                 if (!ok) session.rejectFailedStream(candidate.playableUri, 0)
                 return ok
             }
+            suspend fun tryDownloadFallback(): Boolean {
+                if (!current() || !OfflineMode.online(app) ||
+                    origin.playableUri.startsWith("content://") && !PlaybackRecoveryFiles.isUri(origin.playableUri) ||
+                    !session.beginDownloadFallback()) return false
+                resolutionPhase = app.getString(R.string.playback_recovery_download)
+                music.showMessage(resolutionPhase)
+                val settings = user(app).settings
+                val order = AudioQualityPolicy.attempts(PlaybackNetwork.expected(app, settings), settings.preferAtmos)
+                val candidate = withTimeoutOrNull(150_000L) {
+                    SongDownloads.recoverPlayback(app, origin.copy(playableUri = ""), order)
+                }
+                return candidate != null && tryPlay(candidate)
+            }
             try {
                 // LX-style latest selection wins. Allow the cancelled predecessor to clean
                 // up its request; rapid taps within this short window never start network work.
                 delay(120)
                 withTimeoutOrNull(1_500L) { previous?.join() }
                 if (!current()) return@launch
-                val played = withTimeoutOrNull(SourceResolutionPolicy.PLAYBACK_MS) {
+                val played = !downloadOnlyRecovery && withTimeoutOrNull(SourceResolutionPolicy.PLAYBACK_MS) {
                     val settings = user(app).settings
                     val quality = PlaybackNetwork.expected(app, settings)
                     val order = AudioQualityPolicy.attempts(quality, settings.preferAtmos)
@@ -531,6 +547,7 @@ object MusicRuntime {
                     false
                 } == true
                 if (played || !current()) return@launch
+                if (tryDownloadFallback() || !current()) return@launch
                 // A full-track result is preferred; explicit public preview is the final audio fallback.
                 val preview = if (user(app).settings.allowPreviewPlayback)
                     sample ?: withTimeoutOrNull(10_000L) { PlaybackSources.preview(origin) } else null
@@ -543,7 +560,15 @@ object MusicRuntime {
             } catch (cancel: CancellationException) { throw cancel }
             catch (error: Exception) {
                 RuntimeLog.error("playback.resolve", "platform=${origin.platform.key}", error)
-                if (current()) skipUnavailable(app, origin, session)
+                if (current()) {
+                    val recovered = try { tryDownloadFallback() }
+                        catch (cancel: CancellationException) { throw cancel }
+                        catch (fallbackError: Exception) {
+                            RuntimeLog.error("playback.downloadFallback", "platform=${origin.platform.key}", fallbackError)
+                            false
+                        }
+                    if (!recovered && current()) skipUnavailable(app, origin, session)
+                }
             } finally {
                 if (requestGeneration == generation) {
                     resolving = false
@@ -620,6 +645,24 @@ object MusicRuntime {
                     pendingPreferred = null
                     val exhausted = PlaybackRecoverySession(first.libraryKey)
                     activeSession = exhausted
+                    if (OfflineMode.online(context) && exhausted.beginDownloadFallback()) {
+                        resolutionPhase = context.getString(R.string.playback_recovery_download)
+                        music.showMessage(resolutionPhase)
+                        val settings = user(context).settings
+                        val order = AudioQualityPolicy.attempts(PlaybackNetwork.expected(context, settings), settings.preferAtmos)
+                        val candidate = try {
+                            withTimeoutOrNull(150_000L) {
+                                SongDownloads.recoverPlayback(context, preview.origin.copy(playableUri = ""), order)
+                            }
+                        } catch (cancel: CancellationException) { throw cancel }
+                        catch (error: Exception) { null }
+                        if (previewRecovery !== preview || generation != requestGeneration) return@launch
+                        if (candidate != null) {
+                            exhausted.adoptAlternative(candidate)
+                            if (music.play(candidate, 0, queueOrigin = preview.origin)) return@launch
+                            exhausted.rejectFailedStream(candidate.playableUri, 0)
+                        }
+                    }
                     if (!user(context).settings.allowPreviewPlayback) {
                         skipUnavailable(context, preview.origin, exhausted)
                         return@launch

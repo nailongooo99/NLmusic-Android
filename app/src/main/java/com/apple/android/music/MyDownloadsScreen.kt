@@ -31,6 +31,7 @@ internal fun MyDownloadsScreen(user: UserData, player: AudioPlayer, state: LazyL
     var busy by remember { mutableStateOf(false) }
     var cleanupOpen by remember { mutableStateOf(false) }
     var cleanupMonths by remember { mutableIntStateOf(3) }
+    var cleanupConfirmMonths by remember { mutableStateOf<Int?>(null) }
     var message by remember { mutableStateOf("") }
     val playCounts by produceState<Map<String, Int>>(emptyMap(), sort, revision, user.statistics.playCountRevision) {
         value = if (sort == PlaylistSort.PLAYS) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -62,7 +63,7 @@ internal fun MyDownloadsScreen(user: UserData, player: AudioPlayer, state: LazyL
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AppButton(onClick = { refresh++ }, modifier = Modifier.weight(1f), enabled = !busy) { Text(androidx.compose.ui.res.stringResource(R.string.localized_27f3be58e9ff)) }
                 if (listenSave) AppButton(modifier = Modifier.weight(1f), enabled = !busy,
-                    onClick = { cleanupOpen = true }) { Text("清理") }
+                    onClick = { cleanupOpen = true }) { Text(androidx.compose.ui.res.stringResource(R.string.cleanup_button)) }
                 if (!listenSave) AppButton(modifier = Modifier.weight(1f), enabled = !busy && (batchMode || available.isNotEmpty()),
                     onClick = { batchMode = !batchMode; selected = emptySet(); message = "" }) {
                     Text(if (batchMode) "退出批量操作" else "批量操作")
@@ -84,7 +85,7 @@ internal fun MyDownloadsScreen(user: UserData, player: AudioPlayer, state: LazyL
                 }
             }
         }
-        item { PlaylistSortChoiceRow("歌曲排序", sort.label, PlaylistSort.entries.map { it.label }) { label ->
+        item { PlaylistSortChoiceRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_4abdef1f2424), sort.label, PlaylistSort.entries.map { it.label }) { label ->
             sort = PlaylistSort.entries.first { it.label == label }
             user.savePlaylistSort(sortKey, sort)
         } }
@@ -110,7 +111,7 @@ internal fun MyDownloadsScreen(user: UserData, player: AudioPlayer, state: LazyL
         if (current == null) item { LoadingNote(androidx.compose.ui.res.stringResource(R.string.ui_loading_downloads)) }
         else if (current.isEmpty()) item { InfoNote(if (listenSave) "暂无自动保存的歌曲" else "暂无可读取的已下载音乐，请检查下载目录权限。") }
         else {
-            item { SectionHeader("已下载歌曲", "${current.size} 首") }
+            item { SectionHeader(androidx.compose.ui.res.stringResource(R.string.ui_audit_03a898f30b19), "${current.size} 首") }
             items(current.distinctBy(::copyKey), key = { "copy:${it.libraryKey}:${it.playableUri}" }) { song ->
                 if (batchMode && !listenSave) {
                     val key = copyKey(song)
@@ -129,22 +130,33 @@ internal fun MyDownloadsScreen(user: UserData, player: AudioPlayer, state: LazyL
         }
     }
     if (cleanupOpen && listenSave) {
-        AppAlertDialog(onDismissRequest = { if (!busy) cleanupOpen = false }, title = "清理边听边存",
-            message = "按自动保存日期清理音频及其附属文件，不影响收藏、歌单和手动下载。下次播放时可能增加解析耗时。正在使用或保存的文件将跳过。") {
-            AppWrappingChoices(listOf(1, 3, 6, 12).map { it.toString() to "${it}个月前" },
+        AppAlertDialog(onDismissRequest = { if (!busy) cleanupOpen = false }, title = androidx.compose.ui.res.stringResource(R.string.cleanup_title),
+            message = androidx.compose.ui.res.stringResource(R.string.cleanup_description)) {
+            AppWrappingChoices(listOf(1, 3, 6, 12).map { it.toString() to context.getString(R.string.cleanup_months, it) },
                 cleanupMonths.toString(), onSelected = { cleanupMonths = it.toInt() }, enabled = !busy)
+            AppButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = {
+                cleanupConfirmMonths = cleanupMonths
+                cleanupOpen = false
+            }) { Text(androidx.compose.ui.res.stringResource(R.string.cleanup_continue)) }
+            AppButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { cleanupOpen = false }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
+        }
+    }
+    cleanupConfirmMonths?.takeIf { listenSave }?.let { confirmedMonths ->
+        AppAlertDialog(onDismissRequest = { if (!busy) cleanupConfirmMonths = null },
+            title = androidx.compose.ui.res.stringResource(R.string.cleanup_confirm_title),
+            message = androidx.compose.ui.res.stringResource(R.string.cleanup_confirm_message, confirmedMonths)) {
             AppButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, destructive = true, onClick = {
                 busy = true
                 scope.launch {
                     try {
-                        val result = ListenSave.clearOlderThan(context, cleanupMonths)
-                        message = "清理 ${result.removed} 首 · 跳过 ${result.skipped} 首 · 失败 ${result.failed} 首 · 释放 ${result.bytes / 1024 / 1024} MB"
+                        val result = ListenSave.clearOlderThan(context, confirmedMonths)
+                        message = context.getString(R.string.cleanup_result, result.removed, result.skipped, result.failed, result.bytes / 1024 / 1024)
                     } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                    catch (_: Exception) { message = "清理未完成，请刷新后重试。" }
-                    finally { refresh++; busy = false; cleanupOpen = false }
+                    catch (_: Exception) { message = context.getString(R.string.cleanup_failed) }
+                    finally { refresh++; busy = false; cleanupConfirmMonths = null }
                 }
-            }) { Text(if (busy) "正在清理…" else "确认清理") }
-            AppButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { cleanupOpen = false }) { Text("取消") }
+            }) { Text(androidx.compose.ui.res.stringResource(if (busy) R.string.cleanup_working else R.string.cleanup_confirm_action)) }
+            AppButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { cleanupConfirmMonths = null; cleanupOpen = true }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
         }
     }
     if (deleting.isNotEmpty()) {

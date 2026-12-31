@@ -133,10 +133,13 @@ data class MusicTrack(
     val cover: String = "", val playableUri: String = "", val duration: Long = 0L,
     val extra: String = ""
 ) {
-    fun toJson() = JSONObject().put("id", id).put("title", title).put("artist", artist)
-        .put("platform", platform.key).put("cover", cover)
-        .put("playableUri", if (platform in setOf(Platform.QISHUI, Platform.BILIBILI) && !playableUri.startsWith("content://")) "" else playableUri)
-        .put("duration", duration).put("extra", extra)
+    fun toJson(): JSONObject {
+        val stable = PlaybackRecoveryFiles.stable(this)
+        return JSONObject().put("id", stable.id).put("title", stable.title).put("artist", stable.artist)
+            .put("platform", stable.platform.key).put("cover", stable.cover)
+            .put("playableUri", if (stable.platform in setOf(Platform.QISHUI, Platform.BILIBILI) && !stable.playableUri.startsWith("content://")) "" else stable.playableUri)
+            .put("duration", stable.duration).put("extra", stable.extra)
+    }
     companion object {
         fun fromJson(j: JSONObject): MusicTrack = MusicTrack(
             id = j.optString("id"), title = j.optString("title"),
@@ -166,7 +169,7 @@ data class DesktopLyricPreferences(
     val offsetY: Int = 90,
     val unplayedColor: String = "auto",
     val wrapMode: String = DesktopLyricWrapPolicy.JUMP,
-    val hideOnCapture: Boolean = true,
+    val hideOnCapture: Boolean = false,
 )
 
 /** Full-screen lyric appearance; "auto" retains the existing theme-native ink. */
@@ -175,6 +178,7 @@ data class PlayerLyricPreferences(
     val playedColor: String = "auto",
     val unplayedColor: String = "auto",
     val clearBlurWhileBrowsing: Boolean = true,
+    val retainMetadataWhenIdle: Boolean = true,
     val neverBlur: Boolean = false,
     val animation: LyricAnimation = LyricAnimation.WAVE,
     val animationSpeed: Int = 100,
@@ -523,6 +527,7 @@ class UserData(context: Context) {
                 playedColor = stringPreference("playerLyric.playedColor", "auto"),
                 unplayedColor = stringPreference("playerLyric.unplayedColor", "auto"),
                 clearBlurWhileBrowsing = boolPreference("playerLyric.clearBlurWhileBrowsing", true),
+                retainMetadataWhenIdle = boolPreference("playerLyric.retainMetadataWhenIdle", true),
                 neverBlur = boolPreference("playerLyric.neverBlur", false),
                 animation = LyricAnimation.fromStored(stringPreference("playerLyric.animation", "WAVE")),
                 animationSpeed = intPreference("playerLyric.animationSpeed", 100),
@@ -547,7 +552,7 @@ class UserData(context: Context) {
             desktop = DesktopLyricPreferences(
                 enabled = boolPreference("desktopLyric.enabled", false),
                 locked = boolPreference("desktopLyric.locked", true),
-                hideOnCapture = boolPreference("desktopLyric.hideOnCapture", true),
+                hideOnCapture = boolPreference("desktopLyric.hideOnCapture", false),
                 animate = boolPreference("desktopLyric.animate", true),
                 singleLine = boolPreference("desktopLyric.singleLine", false),
                 wrapMode = DesktopLyricWrapPolicy.normalize(stringPreference("desktopLyric.wrapMode", DesktopLyricWrapPolicy.JUMP)),
@@ -700,6 +705,7 @@ class UserData(context: Context) {
             .putString("playerLyric.playedColor", LyricDisplayPolicy.normalizeColor(next.playerLyrics.playedColor))
             .putString("playerLyric.unplayedColor", LyricDisplayPolicy.normalizeColor(next.playerLyrics.unplayedColor))
             .putBoolean("playerLyric.clearBlurWhileBrowsing", next.playerLyrics.clearBlurWhileBrowsing)
+            .putBoolean("playerLyric.retainMetadataWhenIdle", next.playerLyrics.retainMetadataWhenIdle)
             .putBoolean("playerLyric.neverBlur", next.playerLyrics.neverBlur)
             .putString("playerLyric.animation", next.playerLyrics.animation.name)
             .putInt("playerLyric.animationSpeed", next.playerLyrics.animationSpeed.coerceIn(25, 200))
@@ -828,7 +834,7 @@ class UserData(context: Context) {
             favorites.removeAt(existing)
             prefs.edit().remove("added:mine:favorites:${song.libraryKey}").apply()
         } else {
-            favorites.add(0, song)
+            favorites.add(0, PlaybackRecoveryFiles.stable(song))
             prefs.edit().putLong("added:mine:favorites:${song.libraryKey}",System.currentTimeMillis()).apply()
         }
         saveTracks("favorites", favorites)
@@ -854,7 +860,7 @@ class UserData(context: Context) {
     /** Batch edit is atomic from the user's perspective, reusing the existing recent list limit. */
     fun addRecentBatch(songs: List<MusicTrack>): Int {
         if (!libraryMutationAllowed()) return 0
-        val selected = songs.distinctBy { it.libraryKey }.take(100)
+        val selected = songs.map(PlaybackRecoveryFiles::stable).distinctBy { it.libraryKey }.take(100)
         if (selected.isEmpty()) return 0
         val keys = selected.map { it.libraryKey }.toSet()
         val merged = (selected + recent.filterNot { it.libraryKey in keys }).take(100)
@@ -1102,7 +1108,8 @@ class UserData(context: Context) {
             val existing = localStore.songs(collection.id)
             if (existing.any { it.sameSong(song) }) return@withContext false
             require(existing.size < 10_000) { "歌单已达上限" }
-            val clean = if (song.playableUri.startsWith("content://") || song.playableUri.startsWith("file://")) song else song.copy(playableUri = "")
+            val stable = PlaybackRecoveryFiles.stable(song)
+            val clean = if (stable.playableUri.startsWith("content://") || stable.playableUri.startsWith("file://")) stable else stable.copy(playableUri = "")
             localStore.save(collection, existing + clean)
             prefs.edit().putLong("added:${collection.sortPreferenceKey}:${song.libraryKey}", System.currentTimeMillis()).apply()
             true

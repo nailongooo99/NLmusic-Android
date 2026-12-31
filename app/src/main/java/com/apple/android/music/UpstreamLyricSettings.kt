@@ -63,7 +63,7 @@ internal fun UpstreamLyricSettings(prefs: PlayerLyricPreferences, onChange: (Pla
         setting.summary?.let { Text(it, style = AppTypography.caption1, color = LocalGlassColors.current.secondaryContent) }
     }
     AppButton(onClick = { onChange(prefs.copy(stageSettings = prefs.stageSettings - mode.id)) },
-        modifier = Modifier.fillMaxWidth(), sampleBackdrop = false) { Text("恢复当前动画默认配置") }
+        modifier = Modifier.fillMaxWidth(), sampleBackdrop = false) { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_6a2271e6a8fe)) }
     if (mode.hiddenSettings > 0)
         Text("原模组还有 ${mode.hiddenSettings} 项保持其原始默认值。", style = AppTypography.caption1,
             color = LocalGlassColors.current.secondaryContent)

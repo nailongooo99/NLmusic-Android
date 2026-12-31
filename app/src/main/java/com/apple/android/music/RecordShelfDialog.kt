@@ -364,7 +364,7 @@ internal fun RecordShelfDialog(songs: List<MusicTrack>, user: UserData, player: 
                 checked = mode == ShelfPreviewMode.LOOP,
                 onCheckedChange = { mode = if (it) ShelfPreviewMode.LOOP else ShelfPreviewMode.ONCE },
                 modifier = Modifier.testTag("record_shelf_preview_loop"))
-            AppSwitchPreference(title = { Text("试听结束自动下一首") },
+            AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_619d71252e69)) },
                 checked = mode in setOf(ShelfPreviewMode.NEXT, ShelfPreviewMode.RANDOM),
                 onCheckedChange = { mode = if (it) ShelfPreviewMode.NEXT else ShelfPreviewMode.ONCE },
                 modifier = Modifier.testTag("record_shelf_preview_next"))
@@ -372,7 +372,7 @@ internal fun RecordShelfDialog(songs: List<MusicTrack>, user: UserData, player: 
                 isEnabled = mode in setOf(ShelfPreviewMode.NEXT, ShelfPreviewMode.RANDOM),
                 onCheckedChange = { mode = if (it) ShelfPreviewMode.RANDOM else ShelfPreviewMode.NEXT },
                 modifier = Modifier.testTag("record_shelf_preview_random"))
-            AppListRow("当前试听方式", detail = mode.label)
+            AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_6947f4dee265), detail = mode.label)
         }
         AppButton(onClick = { optionsOpen = false }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_done)) }
         AppButton(onClick = { optionsOpen = false; close() }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.localized_959e0ed39476)) }

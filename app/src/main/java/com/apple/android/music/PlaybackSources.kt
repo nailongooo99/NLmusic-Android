@@ -27,7 +27,7 @@ internal object PlaybackSources {
 
     suspend fun local(context: Context, track: MusicTrack): List<LocalCopy> = withContext(Dispatchers.IO) {
         val clean = track.copy(playableUri = "")
-        val direct = if (track.playableUri.startsWith("content://") && runCatching {
+        val direct = if (track.playableUri.startsWith("content://") && !PlaybackRecoveryFiles.isUri(track.playableUri) && runCatching {
             context.contentResolver.openFileDescriptor(android.net.Uri.parse(track.playableUri), "r")?.use {
                 it.statSize != 0L
             } == true

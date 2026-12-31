@@ -45,16 +45,16 @@ internal fun DailyTrafficChart(first: LocalDate, last: LocalDate,
     val scale = maxValue.coerceAtLeast(1.0)
     val detail = points.getOrNull(selected)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        AppPreferenceGroupTitle("最近7日用量趋势")
+        AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.ui_audit_7a6f1c89ebc9))
         AppGroupedList {
-            AppListRow("统计图样式", detail = if (line) "折线图" else "柱状图",
+            AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_d0a8e811a7f0), detail = if (line) "折线图" else "柱状图",
                 showTopSeparator = false, onClick = { line = !line })
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("最近7日（含今天） · 系统 UID 历史统计", style = AppTypography.caption1, color = colors.secondaryContent)
+                Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_cf6ee7e76e71), style = AppTypography.caption1, color = colors.secondaryContent)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("● Wi-Fi", color = wifiColor, style = AppTypography.caption1)
-                    Text("● 移动数据", color = mobileColor, style = AppTypography.caption1)
+                    Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_6adfd59bde21), color = mobileColor, style = AppTypography.caption1)
                 }
                 Text("峰值 ${Formatter.formatFileSize(context, maxValue.toLong())}", style = AppTypography.caption1,
                     color = colors.secondaryContent)
@@ -117,7 +117,7 @@ internal fun DailyTrafficChart(first: LocalDate, last: LocalDate,
                         Text(days.last().toString(), style = AppTypography.caption2, color = colors.secondaryContent)
                     }
                 }
-                if (points.none { it != null }) Text("此区间暂无本机每日采样记录", color = colors.secondaryContent, style = AppTypography.caption1)
+                if (points.none { it != null }) Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_75457643d643), color = colors.secondaryContent, style = AppTypography.caption1)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     AppIconButton(onClick = { selected-- }, enabled = selected > 0, size = 44.dp) { AppIcon("chevron.left", androidx.compose.ui.res.stringResource(R.string.localized_8b0f9494ec48)) }
                     Text(days[selected].toString(), style = AppTypography.subheadline)
@@ -127,9 +127,9 @@ internal fun DailyTrafficChart(first: LocalDate, last: LocalDate,
                     style = AppTypography.caption1, color = wifiColor)
                 Text("移动数据：${detail?.mobile?.let { Formatter.formatFileSize(context, it.total) } ?: "不可读取"}",
                     style = AppTypography.caption1, color = mobileColor)
-                if (detail != null && !detail.complete) InfoNote("部分网络数据不可读取，柱体仅显示已知用量。")
+                if (detail != null && !detail.complete) InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_296e8a6534e7))
             }
         }
-        InfoNote("点击图表或日期箭头查看当天数据。柱体为两种网络各自的发送与接收总量；灰线或折线断点表示数据不完整。不与本地 UID 增量重复相加。")
+        InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_56bbf9d9ae56))
     }
 }

@@ -188,7 +188,8 @@ fun FullPlayerSheet(player: AudioPlayer, user: UserData, visible: Boolean, onDis
     val effective = (expansion.value * (1f - drag)).coerceIn(0f, 1f)
     val target = visible && song != null
     val present = target || effective > .001f
-    val waveOpening = target && tapWave && drag == 0f && expansion.value < .999f
+    val waveOpening = tapWave && effective < .999f && present && android.animation.ValueAnimator.areAnimatorsEnabled() &&
+        !MusicRuntime.startupCompatibilityFallback && !MusicRuntime.glassCompatibilityFallback && !MusicRuntime.couiCompatibilityFallback
     val waveAllowed = android.animation.ValueAnimator.areAnimatorsEnabled() && !MusicRuntime.startupCompatibilityFallback
     val wave = brushWaveModifier({ if (waveOpening) effective else 1f },
         { dockBounds?.value?.center?.let { center -> viewport?.topLeft?.let { center - it } ?: center } },
@@ -204,9 +205,9 @@ fun FullPlayerSheet(player: AudioPlayer, user: UserData, visible: Boolean, onDis
         drag = 0f
         backChanged(0f)
         val end = if (target) 1f else 0f
-        if (target && tapWave && waveAllowed)
+        if (tapWave && waveAllowed && !MusicRuntime.glassCompatibilityFallback && !MusicRuntime.couiCompatibilityFallback)
             expansion.animateTo(end, tween(2400, easing = androidx.compose.animation.core.CubicBezierEasing(.22f, .8f, .36f, 1f)))
-        else if (android.animation.ValueAnimator.areAnimatorsEnabled() && !(target && tapWave))
+        else if (waveAllowed)
             expansion.animateTo(end, spring(dampingRatio = 1f, stiffness = 500f))
         else expansion.snapTo(end)
     }
@@ -319,14 +320,15 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
     // Landscape uses this lyric/cover layout, not ImmersivePlayerScreen's portrait branch.
     val landscapeAutoHide = landscapePlayer && LocalNLFold.current?.separating != true &&
         !touchExploration && MusicRuntime.isForeground && !artworkTransitionActive
-    LaunchedEffect(showLyrics, landscapePlayer, landscapeAutoHide, modal, touchEpoch, touching) {
+    LaunchedEffect(showLyrics, landscapePlayer, landscapeAutoHide, modal, touchEpoch, touching, touchExploration, visible) {
         chromeVisible = true
-        if (showLyrics && (!landscapePlayer || landscapeAutoHide) && !modal && !touching) {
+        if (visible && showLyrics && !touchExploration && (!landscapePlayer || landscapeAutoHide) && !modal && !touching) {
             delay(3_000)
             chromeVisible = false
         }
     }
     val hideLyricStatus = showLyrics && !chromeVisible && !modal
+    val retainMetadata = settings.playerLyrics.retainMetadataWhenIdle && !pureLyrics
     val motion = LocalPageMotionAllowed.current && android.animation.ValueAnimator.areAnimatorsEnabled() &&
         !MusicRuntime.startupCompatibilityFallback && !modal
     val returnToCover = { portraitPure = false; portraitLyrics = false }
@@ -482,8 +484,8 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                 // moving pixels behind the chrome. Protect only the chrome bands.
                 val chrome = if (stageOwnBackground) Modifier.background(lyricSurface) else Modifier
                 val header: @Composable () -> Unit = {
-                    if (chromeVisible) Column(Modifier.fillMaxWidth().then(chrome)) {
-                        if (landscapePlayer) {
+                    if (chromeVisible || retainMetadata) Column(Modifier.fillMaxWidth().then(chrome)) {
+                        if (chromeVisible && landscapePlayer) {
                             ImmersiveActionStrip(slots = if (settings.conceptPlayer) 3 else 2) {
                                 ImmersiveAction("chevron.down", "收起播放器", lyricInk, 24.dp,
                                     Modifier.weight(1f), onClick = onDismiss)
@@ -491,7 +493,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                                     Modifier.weight(1f), onClick = returnToCover)
                                 PlayerDownloadAction(favoriteSong, user, tint = lyricInk, modifier = Modifier.weight(1f))
                             }
-                        } else ImmersiveActionStrip(slots = 3 + (if (pureLyrics) 0 else 1) + (if (tabletop && !pureLyrics) 1 else 0)) {
+                        } else if (chromeVisible) ImmersiveActionStrip(slots = 3 + (if (pureLyrics) 0 else 1) + (if (tabletop && !pureLyrics) 1 else 0)) {
                             ImmersiveAction("chevron.down", "收起播放器", lyricInk, 22.dp,
                                 Modifier.weight(1f), onClick = onDismiss)
                             ImmersiveAction("music.note", "返回沉浸式封面", lyricInk, 23.dp,
@@ -513,7 +515,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                                 if (bitmap != null) Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                                 else AppIcon("music.note", null, tint = lyricInk, size = 34.dp)
                             }
-                            Column(Modifier.weight(1f).clickable { onArtistClick(song) }) {
+                            Column(Modifier.weight(1f).then(if (chromeVisible) Modifier.clickable { onArtistClick(song) } else Modifier)) {
                                 Text(song.title, style = AppTypography.headline, color = lyricInk,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(song.artist, style = AppTypography.caption1, color = lyricSecondary,
@@ -553,22 +555,24 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                 // A compact, full-width landscape header. All actions keep 48dp hit targets;
                 // narrower landscape windows can scroll only the shortcut strip, not the lyrics.
                 val landscapeHeader: @Composable () -> Unit = {
-                    if (chromeVisible) Row(Modifier.fillMaxWidth().then(chrome),
+                    if (chromeVisible || retainMetadata) Row(Modifier.fillMaxWidth().then(chrome),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        ImmersiveAction("chevron.down", "收起播放器", lyricInk, 24.dp, onClick = onDismiss)
+                        if (chromeVisible) ImmersiveAction("chevron.down", "收起播放器", lyricInk, 24.dp, onClick = onDismiss)
                         Box(Modifier.size(40.dp).onGloballyPositioned { onArtworkBoundsChanged(it.boundsInRoot()) }
                             .graphicsLayer { alpha = if (artworkTransitionActive) 0f else 1f }) {
                             if (bitmap != null) Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             else AppIcon("music.note", null, tint = lyricInk, size = 26.dp)
                         }
-                        Column(Modifier.weight(1f).clickable { onArtistClick(song) }) {
+                        Column(Modifier.weight(1f).then(if (chromeVisible) Modifier.clickable { onArtistClick(song) } else Modifier)) {
                             Text(song.title, style = AppTypography.headline, color = lyricInk,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(song.artist, style = AppTypography.caption1, color = lyricSecondary,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (song.albumName.isNotBlank()) Text(song.albumName, style = AppTypography.caption1,
+                                color = lyricSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         // The shortcut rail occupies only the top edge and scrolls on compact windows.
-                        Box(Modifier.width(minOf(336.dp, (width - 260.dp).coerceAtLeast(96.dp)))) {
+                        if (chromeVisible) Box(Modifier.width(minOf(336.dp, (width - 260.dp).coerceAtLeast(96.dp)))) {
                             ImmersiveActionStrip(slots = 7) {
                                 PlayerDownloadAction(favoriteSong, user, tint = lyricInk, modifier = Modifier.weight(1f))
                                 shortcutActions(this)
@@ -609,7 +613,12 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                 }
                 Box(Modifier.fillMaxSize().safeDrawingPadding()) {
                     when {
-                        !chromeVisible && !split && !tabletop -> lyricPanel(Modifier.fillMaxSize().padding(horizontal = 12.dp))
+                        !chromeVisible && !retainMetadata && !split && !tabletop -> lyricPanel(Modifier.fillMaxSize().padding(horizontal = 12.dp))
+                        !chromeVisible && retainMetadata && !split && !tabletop ->
+                            Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+                                if (landscapePlayer) landscapeHeader() else header()
+                                lyricPanel(Modifier.weight(1f).fillMaxWidth())
+                            }
                         (split && fold?.vertical == false) || fold?.posture == Posture.Tabletop ->
                             FoldColumn(Modifier.fillMaxSize(), top = { lyricPanel(Modifier.fillMaxSize()) }, bottom = controlsPanel)
                         landscapePlayer && !split -> Column(Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
@@ -640,7 +649,7 @@ private fun FullPlayerContent(player: AudioPlayer, user: UserData, song: MusicTr
                 if (landscapePlayer && !chromeVisible && !modal) {
                     Box(Modifier.matchParentSize().clickable(
                         interactionSource = remember { MutableInteractionSource() }, indication = null,
-                        onClickLabel = "显示播放器控制", onClick = {
+                        onClickLabel = androidx.compose.ui.res.stringResource(R.string.player_controls_reveal), onClick = {
                             touching = false
                             chromeVisible = true
                             touchEpoch++
@@ -1326,7 +1335,7 @@ private fun SleepTimerDialog(player: AudioPlayer, onClose: () -> Unit) {
         else "设置播放时长，时间结束后自动停止播放。") {
         AppTextField(minutesText, { minutesText = it.filter(Char::isDigit).take(4) },
             Modifier.fillMaxWidth(), placeholder = "自定义时间（1–1440 分钟）")
-        AppSwitchPreference(title = { Text("自动延长到整首歌播完") }, checked = extend,
+        AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_2c05fd6aeef0)) }, checked = extend,
             onCheckedChange = { extend = it })
         listOf(listOf(15, 30, 45), listOf(60, 90)).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

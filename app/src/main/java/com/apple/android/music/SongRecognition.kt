@@ -182,7 +182,7 @@ internal fun RecognitionDialog(player:AudioPlayer,onPlay:(MusicTrack)->Unit,onCl
             horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
             val colors=LocalGlassColors.current
             when(state.phase){
-                "waiting" -> InfoNote("悬浮窗已开启，切换到音乐应用后点击悬浮窗的开始识曲。")
+                "waiting" -> InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_c3795fb2d1fb))
                 "listening"->{
                     Box(Modifier.size(132.dp),contentAlignment=Alignment.Center){
                         Box(Modifier.size((92+28*state.level).dp).background(colors.accent.copy(alpha=.14f),CircleShape))
@@ -194,7 +194,7 @@ internal fun RecognitionDialog(player:AudioPlayer,onPlay:(MusicTrack)->Unit,onCl
                     Text("剩余 ${((1f-state.progress)*12).toInt().coerceAtLeast(0)} 秒")
                 }
                 "decoding"->Text(androidx.compose.ui.res.stringResource(R.string.ui_recognition_decoding))
-                "matching"->{Text(androidx.compose.ui.res.stringResource(R.string.localized_660640f5b06f),style=AppTypography.headline);InfoNote("网易云和酷狗两个通道同时查询")}
+                "matching"->{Text(androidx.compose.ui.res.stringResource(R.string.localized_660640f5b06f),style=AppTypography.headline);InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_8cfc230620b2))}
                 "done"->{
                     Text("找到 ${state.songs.size} 个结果",style=AppTypography.headline)
                     state.songs.forEach { song ->
@@ -208,7 +208,7 @@ internal fun RecognitionDialog(player:AudioPlayer,onPlay:(MusicTrack)->Unit,onCl
                 AppButton(modifier=Modifier.fillMaxWidth(),onClick={selectMode("mix")}){Text(androidx.compose.ui.res.stringResource(R.string.ui_system_mix))}
                 AppButton(modifier=Modifier.fillMaxWidth(),onClick={selectMode("projection")}){Text(androidx.compose.ui.res.stringResource(R.string.ui_record_permission))}
                 AppButton(modifier=Modifier.fillMaxWidth(),onClick={selectMode("desktop")}){Text(androidx.compose.ui.res.stringResource(R.string.ui_floating_recognition))}
-                InfoNote("系统混音受设备限制；录制授权只能采集允许捕获的音频。悬浮窗需单独授权。")
+                InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_df33ae463612))
                 AppButton(modifier=Modifier.fillMaxWidth(),onClick={
                     if(ContextCompat.checkSelfPermission(context,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)start(null)
                     else mic.launch(Manifest.permission.RECORD_AUDIO)

@@ -98,7 +98,7 @@ internal fun KugouCloudScreen(vault: MusicAccountVault, uid: String?, state: Laz
     LazyColumn(state = state, modifier = Modifier.fillMaxSize().consumeWindowInsets(padding),
         contentPadding = padding, verticalArrangement = Arrangement.spacedBy(8.dp), flingBehavior = appScrollFlingBehavior()) {
         item { LargeTitle(androidx.compose.ui.res.stringResource(R.string.localized_28928e9be2d5), collapse) }
-        if (uid == null) item { InfoNote("请登录、启用酷狗音乐账号，并打开云盘显示。") }
+        if (uid == null) item { InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_9dedf133eb50)) }
         else {
             item {
                 AppGroupedList {

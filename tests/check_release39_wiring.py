@@ -1,7 +1,8 @@
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
 app=root/'app/src/main/java/com/apple/android/music'
-def read(name): return (app/name).read_text()
+from ui_resource_source import resolve_static_ui
+def read(name): return resolve_static_ui((app/name).read_text())
 checks={
  'Bilibili extended DASH': ('BilibiliProvider.kt', ['"4048"', 'optJSONObject("flac")', 'optJSONObject("dolby")','BilibiliAudioPolicy.eligible','nlmusicActualQuality']),
  'Bilibili archive dedicated audio': ('SongDownloads.kt',['BilibiliProvider.resolve(song','audioOnly = true','verifyBilibiliAudio','selected.actualQuality']),

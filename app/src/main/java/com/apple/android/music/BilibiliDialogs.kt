@@ -62,7 +62,7 @@ internal fun BilibiliAccountDialog(onChanged:()->Unit,onClose:()->Unit) {
                 Artwork(profile.avatar, Platform.BILIBILI, profile.nickname, Modifier.size(56.dp), circular = true)
                 Text(profile.nickname.ifBlank { "哔哩哔哩" })
             }
-            InfoNote("登录态由 Android Keystore 加密保存在本机，不写入备份、日志或 Git。平台会话失效后需重新授权。")
+            InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_003ec7471010))
             if (loggedIn && !adding) {
                 profiles.filter { it.id != BilibiliProvider.accountProfile?.id }.forEach { profile ->
                     AppButton(modifier=Modifier.fillMaxWidth(), onClick={
@@ -71,7 +71,7 @@ internal fun BilibiliAccountDialog(onChanged:()->Unit,onClose:()->Unit) {
                             catch (c: CancellationException) { throw c }
                             catch (_: Exception) { status="账号验证失败，请重新登录" }
                         }
-                    }) { Text("切换至 "+profile.nickname) }
+                    }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_f682cd084851)+profile.nickname) }
                 }
                 AppButton(modifier=Modifier.fillMaxWidth(),onClick={adding=true; generation++}) { Text(androidx.compose.ui.res.stringResource(R.string.ui_add_account_scan)) }
             }
@@ -79,7 +79,7 @@ internal fun BilibiliAccountDialog(onChanged:()->Unit,onClose:()->Unit) {
             if(loggedIn && !adding) AppButton(modifier=Modifier.fillMaxWidth(),onClick={
                 try { BilibiliProvider.logout();loggedIn=false;onChanged();onClose() }
                 catch (_: Exception) { status="退出登录失败，请重试" }
-            }) { Text("退出并清除所有哔哩哔哩账号") }
+            }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_ae03bb23edf4)) }
             else AppButton(modifier=Modifier.fillMaxWidth(),onClick={generation++}) { Text(androidx.compose.ui.res.stringResource(R.string.ui_refresh_qr)) }
             AppButton(modifier=Modifier.fillMaxWidth(),onClick=onClose) { Text(androidx.compose.ui.res.stringResource(R.string.ui_close)) }
         }

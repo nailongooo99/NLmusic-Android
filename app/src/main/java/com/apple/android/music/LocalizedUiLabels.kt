@@ -461,6 +461,185 @@ internal fun localizedLabelId(label: String): Int? = when (label) {
     "麦克风识曲" -> R.string.localized_bfb60b5a84eb
     "默认" -> R.string.localized_844b8cc8dff7
     "默认白色" -> R.string.theme_white
+    "登录态由 Android Keystore 加密保存在本机，不写入备份、日志或 Git。平台会话失效后需重新授权。" -> R.string.ui_audit_003ec7471010
+    "切换至 " -> R.string.ui_audit_f682cd084851
+    "退出并清除所有哔哩哔哩账号" -> R.string.ui_audit_ae03bb23edf4
+    "网易云任务" -> R.string.ui_audit_81a7c7739157
+    "汽水天天送会员" -> R.string.ui_audit_9edb58a7ff3d
+    "汽水播放签名器" -> R.string.ui_audit_29673febfa8f
+    "关闭签名器" -> R.string.ui_audit_71c2417cd089
+    "同意并扫码" -> R.string.ui_audit_6d1c093ca6d1
+    "仅扫码，不启用签名器" -> R.string.ui_audit_e801aba7e15f
+    "复制本次登录诊断" -> R.string.ui_audit_8d9293d78b74
+    "继续授权将使用本次扫码确认的 QQ 音乐账号，读取你的账号资料、歌单及听歌排行；凭证仅保存在本机。" -> R.string.ui_audit_cef48c129a8f
+    "确认继续授权" -> R.string.ui_audit_052af12a2e97
+    "检测到连续启动中断。已关闭自定义开屏动画和液态玻璃。为避免反复闪退，暂不自动加载复杂界面。" -> R.string.ui_audit_9b63f35605a3
+    "建议使用 adb logcat 导出闪退原因；不会清除歌单、收藏或音源设置。" -> R.string.ui_audit_ba3a672ee08f
+    "尝试进入兼容界面" -> R.string.ui_audit_8b7082b185df
+    "本地设置初始化异常，请导出 Logcat 日志排查。音乐数据未被清除。" -> R.string.ui_audit_46afa0dc2cf7
+    "播放器初始化异常，请导出 Logcat 日志排查。" -> R.string.ui_audit_b617c42a3149
+    "应用初始化失败。请导出启动日志；本地歌单和账号未被清除。" -> R.string.ui_audit_1e3d25e4977d
+    "正在校验并恢复…" -> R.string.ui_audit_74a56ecf95ea
+    "请选择设备已支持的歌词协议。Lyricon / SuperLyric 需要对应接收端；LyricInfo 通过系统媒体会话提供歌词。" -> R.string.ui_audit_d980eab47f9f
+    "ColorOSBridge 兼容字段" -> R.string.ui_audit_e5c7e28beaaf
+    "听歌场景" -> R.string.ui_audit_d91ffb87fe65
+    "正在获取汽水场景推荐…" -> R.string.ui_audit_e594a0b7985d
+    "音乐排行榜" -> R.string.ui_audit_c2c2b02885d5
+    "CD 唱片架" -> R.string.ui_audit_b8d70f719b55
+    "可先加载更多歌曲，再继续选择。" -> R.string.ui_audit_00cac249d7d6
+    "试听列表最多保留 100 首，请减少本次选择数量" -> R.string.ui_audit_44257d6a6682
+    "复制选中歌曲到其他本地歌单" -> R.string.ui_audit_197f0f516f95
+    "歌曲排序" -> R.string.ui_audit_4abdef1f2424
+    "次级排序" -> R.string.ui_audit_c935e4c0dbfa
+    "当前按已加载歌曲排序，加载更多后自动重新排序" -> R.string.ui_audit_5a064d2bfb2a
+    "歌曲列表" -> R.string.ui_audit_bddc2e5c320e
+    "收藏或导入歌单后，将在此显示封面流" -> R.string.ui_audit_be16f7aadb22
+    "我的歌单" -> R.string.ui_audit_c2dd14825672
+    "收藏歌单或排行榜后，会显示在这里" -> R.string.ui_audit_2daf9f9d094c
+    "试听列表" -> R.string.ui_audit_d6cabce99666
+    "悬浮底栏标签显示方式" -> R.string.ui_audit_d438ed8e274d
+    "设备不支持 COUI 模糊所需的运行时着色器，当前使用原生兼容材质。" -> R.string.ui_audit_f1fa16ef24ee
+    "连续异常退出或安全标记不可用，已暂停自动重试以避免循环闪退。可手动重试，也可关闭模糊效果。" -> R.string.ui_audit_8eb447073bca
+    "当前使用原生兼容材质，前台空闲时每隔 5 秒尝试恢复 COUI 模糊效果。" -> R.string.ui_audit_d9e4d995f898
+    "下次启动重新尝试完整视觉效果" -> R.string.ui_audit_05e884d4603f
+    "上次首屏或开屏动画没有完成，已启用稳定启动模式：关闭自定义开屏动画和玻璃采样。不会自动重试，音乐数据不会被清除。" -> R.string.ui_audit_6244810f12d2
+    "检测到上次液态玻璃运行可能异常退出，已自动切换 Glasmio 兼容材质，不会自动反复重试。需要时可通过上方开关手动重新开启。" -> R.string.ui_audit_dd2a86721753
+    "边听边存存储上限" -> R.string.ui_audit_c3e19025714a
+    "歌曲衔接" -> R.string.ui_audit_e6ee09e560c4
+    "播放器样式" -> R.string.ui_audit_519eeb294714
+    "默认搜索范围" -> R.string.ui_audit_3ed65480c7a1
+    "iOS液态玻璃UI样式目前仍处于测试阶段、页面仍存在卡顿掉帧、显示异常等现象，如有介意请勿启用。" -> R.string.ui_audit_89f1499b3c55
+    "我已了解风险，仍要启用" -> R.string.ui_audit_02e85408d8c1
+    "恢复默认 20 GB" -> R.string.ui_audit_2912f3fec856
+    "恢复默认（90%）" -> R.string.ui_audit_234ba762819a
+    "蜂窝网络" -> R.string.ui_audit_2d05ff08f511
+    "计费网络／个人热点" -> R.string.ui_audit_d65b7290465f
+    "其他非计费网络" -> R.string.ui_audit_dea1b876aeb2
+    "Android 按当前网络传输类型及计费属性选择音质；无法可靠识别 Mac 或热点宿主品牌。切换网络不停止当前歌曲。" -> R.string.ui_audit_4c1173e0ff39
+    "歌单搜索结果" -> R.string.ui_audit_739dee18e6da
+    "默认下载音质" -> R.string.ui_audit_8a9f6ff62653
+    "Android 13 及以上使用系统下载目录（Download）及其子目录。仅下载拥有授权的音频；开启自动降低下载音质后，仅在本次任务内依次尝试更低档位，不更改默认音质或切换音源。关闭时严格使用所选音质。" -> R.string.ui_audit_884b8c3a8d8b
+    "写入歌曲标签（标题、歌手、专辑）" -> R.string.ui_audit_46501417ae9d
+    "下载后写入专辑图片（如果可用）" -> R.string.ui_audit_7570751f17d7
+    "下载后写入歌词（如果可用）" -> R.string.ui_audit_8cdc43f39203
+    "写入增强歌词信息" -> R.string.ui_audit_1b64b7920368
+    "部分音频格式不支持某些标签。写入失败会保留原始音频并提示；音质以音源实际提供为准。" -> R.string.ui_audit_d4482954ec26
+    "预览：" -> R.string.ui_audit_e628f1c80e48
+    "最近7日用量趋势" -> R.string.ui_audit_7a6f1c89ebc9
+    "统计图样式" -> R.string.ui_audit_d0a8e811a7f0
+    "最近7日（含今天） · 系统 UID 历史统计" -> R.string.ui_audit_cf6ee7e76e71
+    "● 移动数据" -> R.string.ui_audit_6adfd59bde21
+    "此区间暂无本机每日采样记录" -> R.string.ui_audit_75457643d643
+    "部分网络数据不可读取，柱体仅显示已知用量。" -> R.string.ui_audit_296e8a6534e7
+    "点击图表或日期箭头查看当天数据。柱体为两种网络各自的发送与接收总量；灰线或折线断点表示数据不完整。不与本地 UID 增量重复相加。" -> R.string.ui_audit_56bbf9d9ae56
+    "字号、歌词颜色和翻译设置沿用播放页；刷歌动画单独保存。" -> R.string.ui_audit_c386f2f831a6
+    "已收录专辑" -> R.string.ui_audit_a09ce0bd5b66
+    "专辑曲目" -> R.string.ui_audit_29e2d4d46346
+    "自定义已播放歌词颜色" -> R.string.ui_audit_994c58a6073c
+    "未播放的歌词的颜色" -> R.string.ui_audit_0fd86cf84658
+    "自定义未播放歌词颜色" -> R.string.ui_audit_4bc1d54f42bc
+    "歌词字体大小" -> R.string.ui_audit_438d48d41b25
+    "窗口百分比宽度" -> R.string.ui_audit_78fd51da72c6
+    "最大行数" -> R.string.ui_audit_eda53a9cf5c1
+    "歌词字体透明度" -> R.string.ui_audit_2143cfc46233
+    "尚未授予悬浮窗权限。点击“显示桌面歌词”后，将前往系统设置完成授权。部分品牌还需要开启“显示在其他应用上层”。" -> R.string.ui_audit_846719d043a7
+    "请先播放一首歌曲，再设置该录音版本的时间偏移。" -> R.string.ui_audit_57e6901eea2a
+    "时间偏移（仅此歌曲）" -> R.string.ui_audit_cb20c6f0848b
+    "提前0.1秒" -> R.string.ui_audit_897921afc4ca
+    "延后0.1秒" -> R.string.ui_audit_7dfd2e715a41
+    "请输入 -60000 至 60000 的整数" -> R.string.ui_audit_6aa2dfc5f2a2
+    "动画速度" -> R.string.ui_audit_27f40db6d3e4
+    "动画强度" -> R.string.ui_audit_90e5c5a4a6a4
+    "公共歌词与封面补全" -> R.string.ui_audit_2f02e33e3f76
+    "请输入 1–200 之间的整数" -> R.string.ui_audit_0e22d79f6286
+    "歌词模糊虚化设置" -> R.string.ui_audit_e8944761da5a
+    "未播放歌词虚化" -> R.string.ui_audit_9e6c240670b9
+    "开始日期（年-月-日）" -> R.string.ui_audit_372898adc113
+    "结束日期（含当天）" -> R.string.ui_audit_e102f6ddfbb2
+    "查询指定区间" -> R.string.ui_audit_05f55e754750
+    "正在读取系统流量统计…" -> R.string.ui_audit_957c1aa3312c
+    "请选择有效日期区间后查询" -> R.string.ui_audit_8b1cccfa6928
+    "仅统计本应用 UID 的系统网络用量（包含前后台发送与接收）。系统保留周期、统计分桶、VPN 和厂商限制会影响历史完整性；不可读取不会显示为 0。实时累计从本版本首次有效采样起记录全部网络的 UID 增量，跨日间隔归入后一日；不与系统历史重复相加，不能追溯旧版本数据。" -> R.string.ui_audit_8bd229b080a8
+    "长按右侧拖动柄，上下移动歌曲。保存后使用默认排序播放。" -> R.string.ui_audit_f10d88414c34
+    "正在读取完整本地歌单…" -> R.string.ui_audit_46b815463a3a
+    "每一首，都留下聆听的痕迹" -> R.string.ui_audit_8634eeda617e
+    "本机时长为实际收听；云端近期记录、排行次数单独标注，不重复相加。平台未提供的历史与时长不会编造。" -> R.string.ui_audit_c3527ce3fe94
+    "正在读取本地听歌记录…" -> R.string.ui_audit_f83c559d319a
+    "本机实际累计听歌时长" -> R.string.ui_audit_36f243220efd
+    "有效听过的不同歌曲" -> R.string.ui_audit_b75bb3ba6fb9
+    "每日听歌趋势 · 最近 14 天" -> R.string.ui_audit_a998603a0631
+    "听歌日历 · 最近 16 周" -> R.string.ui_audit_6c8a8cba250b
+    "颜色越深，代表当天听歌时间越长" -> R.string.ui_audit_6ff25c7138f5
+    "少" -> R.string.ui_audit_62f99c9a0c50
+    "多" -> R.string.ui_audit_1940119f0571
+    "全平台听歌记录排行 · TOP 10" -> R.string.ui_audit_e7bee55b4335
+    "还没有有效播放记录" -> R.string.ui_audit_1e8ab7915a86
+    "本机最爱歌手榜 · TOP 10" -> R.string.ui_audit_80056f05f300
+    "统计基于实际播放时长；暂停、缓冲、拖动进度条不会累计时长。歌曲听满 30 秒（短歌按一半时长，至少 5 秒）计为一次有效播放。数据仅存储在设备本地，可随备份文件导出。" -> R.string.ui_audit_d9cf8a253348
+    "音乐、歌单及素材缓存" -> R.string.ui_audit_d93593bfd80c
+    "已播放及预取音频片段" -> R.string.ui_audit_4e0493f29b5c
+    "已访问歌单详情" -> R.string.ui_audit_da705ec70dd8
+    "临时 UI 素材" -> R.string.ui_audit_0b079e2a937b
+    "已缓存的网络歌曲、歌单、封面与歌词按最近使用情况自动淘汰。音频按歌曲归组，保留不同编码/链接的实际字节边界；历史未识别片段集中展示。选中一组会删除该组已列出的资源。Android 系统可能主动回收缓存。本地导入、收藏、备份及听歌记录不受影响。" -> R.string.ui_audit_999f23c64bc4
+    "音色方向" -> R.string.ui_audit_9e96fa20c813
+    "马达驱动模式" -> R.string.ui_audit_0d6a46829042
+    "自适应音效由 PCM 软件处理，厂商授权音效仍独立校验。暂停、静音、停止及不支持振动的设备不会持续驱动马达。" -> R.string.ui_audit_8a025e2077db
+    "屏幕刷新率与应用渲染帧率分别测量。实际表现受系统、省电和温控策略限制。" -> R.string.ui_audit_e175ca803825
+    "自动签到领取概念版 VIP" -> R.string.ui_audit_1dbf4b02a467
+    "业务线 VIP" -> R.string.ui_audit_a4de88c484b4
+    "签到由酷狗服务端核验。概念版会员资格、有效期及领取结果以官方记录为准。" -> R.string.ui_audit_af9545e9e592
+    "请登录、启用酷狗音乐账号，并打开云盘显示。" -> R.string.ui_audit_9dedf133eb50
+    "启用小米超级岛歌词" -> R.string.ui_audit_300bef0d2f59
+    "系统通知与超级岛设置" -> R.string.ui_audit_a48a27b4feff
+    "显示左侧封面" -> R.string.ui_audit_6f193b0b651a
+    "长歌词滚动" -> R.string.ui_audit_fe82361f6afd
+    "歌词强调色" -> R.string.ui_audit_c18537ee9b86
+    "进度条使用强调色" -> R.string.ui_audit_659b37bb99b3
+    "点击超级岛" -> R.string.ui_audit_a48a041c8d78
+    "系统分享歌词" -> R.string.ui_audit_8c1bbe9ed716
+    "暂停后消失时间" -> R.string.ui_audit_d0a75c5177ec
+    "不需要 Root。部分 HyperOS 版本限制第三方焦点通知，请在系统设置授权；不自动更改系统服务或网络规则。" -> R.string.ui_audit_292d50faf10c
+    "启用 ColorOS 锁屏岛歌词" -> R.string.ui_audit_3ae95983c9b7
+    "此模式不修改系统数据库、白名单或系统 UI。需固件本身允许接收第三方歌词；无法确认时请通过锁屏实际测试。" -> R.string.ui_audit_78e766f3c516
+    "NLmusic · 闪退报告" -> R.string.ui_audit_bc8a5f258aab
+    "检测到上次异常退出。报告仅保存在本机；可导出供分析，不会自动上传。" -> R.string.ui_audit_fd765e40d277
+    "汽水音乐 · 官方安全验证" -> R.string.ui_audit_2a8d11a1f3f9
+    "返回并检查登录状态" -> R.string.ui_audit_ef8706240c54
+    "重新加载验证页面" -> R.string.ui_audit_d86cc5ed4ec9
+    "请先返回账号设置，登录并启用网易云音乐账号。" -> R.string.ui_audit_49d3cf9e1dda
+    "自动签到按账号和任务分别授权，默认关闭，仅在应用前台使用时尝试。签到日期以北京时间为准。会员、音乐人任务需要对应平台资格；不模拟听歌、不代做其他任务。" -> R.string.ui_audit_7444b31b0a49
+    "请登录并启用网易云音乐账号。" -> R.string.ui_audit_0c40b4ee7467
+    "此页仅同步并展示个人云盘歌曲与文件信息，不上传、删除或下载云盘文件，也不会向其他音源发送私有歌曲编号。" -> R.string.ui_audit_a595fe212c16
+    "试听结束自动下一首" -> R.string.ui_audit_619d71252e69
+    "当前试听方式" -> R.string.ui_audit_6947f4dee265
+    "悬浮窗已开启，切换到音乐应用后点击悬浮窗的开始识曲。" -> R.string.ui_audit_c3795fb2d1fb
+    "网易云和酷狗两个通道同时查询" -> R.string.ui_audit_8cfc230620b2
+    "系统混音受设备限制；录制授权只能采集允许捕获的音频。悬浮窗需单独授权。" -> R.string.ui_audit_df33ae463612
+    "恢复当前动画默认配置" -> R.string.ui_audit_6a2271e6a8fe
+    "保留当前数据并开始同步" -> R.string.ui_audit_9f4a44b484aa
+    "v5 备份包含收藏、历史、歌单、搜索历史、听歌统计、优选音源以及主题、显示、歌词、刷歌、排序、下载等可移植个性化设置。不包含音频文件、缓存、账号凭据、音源脚本或系统授权。v1–v4 仍可恢复，旧版缺少的设置不会覆盖当前设置。" -> R.string.ui_audit_c195a2349dc0
+    "授权旧备份目录（SAF）" -> R.string.ui_audit_5912604125e5
+    "检查当前目录历史版本" -> R.string.ui_audit_8486359fd45b
+    "放弃恢复日志" -> R.string.ui_audit_3889fc002653
+    "目录中没有可识别的历史版本。" -> R.string.ui_audit_0695ee421ff7
+    "全网音乐 · 用心聆听" -> R.string.ui_audit_8cfa4a3ddc3f
+    "本软件由 酷安@nailongooo 开发，ChatGPT 辅助生成代码。非官方音乐客户端；请尊重音乐平台及版权所有者的合法权益。" -> R.string.ui_audit_2edbc1394794
+    "来源：NLmusic官网" -> R.string.ui_audit_227d36d47780
+    "正在获取开源协议…" -> R.string.ui_audit_4e89a30225c3
+    "测试会消耗网络流量，每档最多读取 128 KiB 音频样本，另有搜索和解析请求；建议连接 Wi-Fi。测速包含连接时间，档位以实际音频头核验为准。" -> R.string.ui_audit_4a7178911618
+    "已下载歌曲" -> R.string.ui_audit_03a898f30b19
+    "智能离线" -> R.string.ui_audit_2543b3c2d29c
+    "当前无可用网络，显示本地下载、边听边存和完整缓存。网络恢复后自动返回首页。" -> R.string.ui_audit_2c98badf6b75
+    "没有可用离线音频，请联网后下载或导入本地歌曲。" -> R.string.ui_audit_81b828970e0d
+    "活动和资格由汽水平台决定。接口拒绝时请在官方客户端完成，NLmusic 不模拟听歌任务。" -> R.string.ui_audit_9d717eb726fd
+    "设备不满足 ARM64 / 4KiB 内存页条件；为防止原版厂商库崩溃，保留原始音频。" -> R.string.ui_audit_5f1cf229ef1d
+    "会员音效先核验对应账号权益，再按需获取官方 DTS、Plus 模型及 Livehouse 配置并校验缓存；网易云智能音效按当前歌曲匹配。下载失败不会绕过权益或伪造音效。" -> R.string.ui_audit_2687a509ff9f
+    "导入原版授权资源 ZIP" -> R.string.ui_audit_550b46acf9f2
+    "自动延长到整首歌播完" -> R.string.ui_audit_2c05fd6aeef0
+    "安装包所在目录：手机内部存储 / Download" -> R.string.ui_audit_02a781633066
+    "提交系统安装" -> R.string.ui_audit_38d9881602cb
+    "继续确认安装" -> R.string.ui_audit_8e6bfe413387
+    "采用其他方式打开" -> R.string.ui_audit_697fbbb91c4f
     else -> null
 }
 internal fun localizeLabel(context: Context, label: String): String =

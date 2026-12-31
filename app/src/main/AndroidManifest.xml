@@ -36,6 +36,12 @@
         <meta-data android:name="lyricon_module_author" android:value="NLmusic" />
         <meta-data android:name="lyricon_module_description" android:value="NLmusic Lyricon Provider" />
         <meta-data android:name="lyricon_module_tags" android:resource="@array/nlmusic_lyricon_tags" />
+        <provider android:name=".PlaybackRecoveryProvider"
+            android:authorities="${applicationId}.playback-recovery"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/playback_recovery_paths" />
+        </provider>
         <service android:name=".RecognitionCaptureService" android:exported="false"
             android:foregroundServiceType="mediaProjection|microphone"/>
         <receiver android:name=".UpdateInstallStatusReceiver" android:exported="false"/>

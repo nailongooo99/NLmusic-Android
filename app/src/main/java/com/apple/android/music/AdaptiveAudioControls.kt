@@ -36,7 +36,7 @@ internal fun AdaptiveAudioControls() {
     }
     AppButton(modifier=Modifier.fillMaxWidth(),onClick={update { it.copy(gains=List(10){0f}) }}) { Text(androidx.compose.ui.res.stringResource(R.string.localized_4fb51ebaf71e)) }
     AppSwitchPreference(title={Text(androidx.compose.ui.res.stringResource(R.string.localized_76a5ee79d922))},checked=s.dynamicEq,onCheckedChange={v->update { it.copy(dynamicEq=v) }},isEnabled=s.enabled)
-    AppListRow("音色方向",detail=s.curve.label)
+    AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_9e96fa20c813),detail=s.curve.label)
     AdaptiveChoiceRows(DynamicEqCurve.entries.toList(),2,108) { curve,modifier->
         AppButton(modifier=modifier,enabled=s.enabled&&s.dynamicEq,onClick={update { it.copy(curve=curve) }}) {
             Text(curve.label+if(s.curve==curve)" ✓" else "")
@@ -55,7 +55,7 @@ internal fun AdaptiveAudioControls() {
         enabled=s.enabled&&s.virtualBass,onValueChangeFinished=::commit,onValueChangeCancelled=::commit)
     AppSwitchPreference(title={Text(androidx.compose.ui.res.stringResource(R.string.localized_e86a30d64303))},description=if(motor)"根据实际播放 PCM 分析节拍与瞬态" else "当前设备不支持振动",
         checked=s.haptics&&motor,onCheckedChange={v->update { it.copy(haptics=v) }},isEnabled=s.enabled&&motor)
-    AppListRow("马达驱动模式",detail=s.hapticMode.label)
+    AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_0d6a46829042),detail=s.hapticMode.label)
     AdaptiveChoiceRows(MusicHapticMode.entries.toList(),2,108) { mode,modifier->
         AppButton(modifier=modifier,enabled=s.enabled&&s.haptics&&motor,onClick={update { it.copy(hapticMode=mode) }}) {
             Text(mode.label+if(s.hapticMode==mode)" ✓" else "")
@@ -64,5 +64,5 @@ internal fun AdaptiveAudioControls() {
     AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_3fcf683ba9ee),detail="${s.hapticStrength}%")
     AppSlider(s.hapticStrength.toFloat(),{v->preview { it.copy(hapticStrength=v.roundToInt()) }},Modifier.fillMaxWidth(),0f..100f,
         enabled=s.enabled&&s.haptics&&motor,onValueChangeFinished=::commit,onValueChangeCancelled=::commit)
-    InfoNote("自适应音效由 PCM 软件处理，厂商授权音效仍独立校验。暂停、静音、停止及不支持振动的设备不会持续驱动马达。")
+    InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_8a025e2077db))
 }

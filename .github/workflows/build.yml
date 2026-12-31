@@ -23,6 +23,7 @@ jobs:
       - name: Build77 playback and overlay regression checks
         run: |
           python3 -S tests/check_build77_targeted.py
+          python3 -S tests/check_build77_hotfix2.py
           out="$(mktemp -d)"
           javac -d "$out" app/src/main/java/com/apple/android/music/{BilibiliAudioPolicy,SourceHealth}.java tests/Build77PoliciesSelfTest.java
           java -cp "$out" com.apple.android.music.Build77PoliciesSelfTest

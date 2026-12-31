@@ -229,7 +229,7 @@ internal fun RefreshRatePreferenceRow(selected: Int, onSelected: (Int) -> Unit) 
         if (status.supported.isNotEmpty())
             Text("屏幕支持 ${status.supported.joinToString(" / ")} Hz", style = AppTypography.caption2,
                 color = LocalGlassColors.current.secondaryContent)
-        Text("屏幕刷新率与应用渲染帧率分别测量。实际表现受系统、省电和温控策略限制。", style = AppTypography.caption2,
+        Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_e175ca803825), style = AppTypography.caption2,
             color = LocalGlassColors.current.secondaryContent)
     }
 }

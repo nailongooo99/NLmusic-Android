@@ -145,14 +145,14 @@ internal fun NetworkUsageScreen(state: LazyListState, padding: PaddingValues, co
         }
         if (mode == "custom") item {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("开始日期（年-月-日）")
+                Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_372898adc113))
                 AppTextField(start, { start = it.take(10) }, Modifier.fillMaxWidth(), placeholder = "YYYY-MM-DD")
-                Text("结束日期（含当天）")
+                Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_e102f6ddfbb2))
                 AppTextField(end, { end = it.take(10) }, Modifier.fillMaxWidth(), placeholder = "YYYY-MM-DD")
-                AppButton(onClick = { apply() }, modifier = Modifier.fillMaxWidth()) { Text("查询指定区间") }
+                AppButton(onClick = { apply() }, modifier = Modifier.fillMaxWidth()) { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_05f55e754750)) }
             }
         }
-        if (loading) item { LoadingNote("正在读取系统流量统计…") }
+        if (loading) item { LoadingNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_957c1aa3312c)) }
         else if (applied != null) {
             item(key = "traffic-all") {
                 TrafficGroup("本机实时累计（全部网络）", "应用 UID · 本地增量",
@@ -164,9 +164,9 @@ internal fun NetworkUsageScreen(state: LazyListState, padding: PaddingValues, co
             item(key = "traffic-mobile") {
                 TrafficGroup("移动数据", "系统历史统计", mobile, "不可读取")
             }
-        } else item { InfoNote("请选择有效日期区间后查询") }
+        } else item { InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_8b1cccfa6928)) }
         item(key = "traffic-daily") { DailyTrafficChart(Release33Policy.trendStart(today), today, daily) }
-        item { InfoNote("仅统计本应用 UID 的系统网络用量（包含前后台发送与接收）。系统保留周期、统计分桶、VPN 和厂商限制会影响历史完整性；不可读取不会显示为 0。实时累计从本版本首次有效采样起记录全部网络的 UID 增量，跨日间隔归入后一日；不与系统历史重复相加，不能追溯旧版本数据。") }
+        item { InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_8bd229b080a8)) }
     }
 }
 

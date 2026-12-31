@@ -19,6 +19,13 @@ internal class PlaybackRecoverySession(
         private set
     private var indexRefreshed = false
     private var crossPlatformFallbackTried = false
+    private var downloadFallbackTried = false
+
+    fun beginDownloadFallback(): Boolean {
+        if (downloadFallbackTried) return false
+        downloadFallbackTried = true
+        return true
+    }
 
     fun beginCrossPlatformFallback(): Boolean {
         if (crossPlatformFallbackTried) return false

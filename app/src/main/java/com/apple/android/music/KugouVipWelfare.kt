@@ -191,7 +191,7 @@ internal fun KugouVipWelfareDialog(controller: KugouVipController, owner: String
                 if (data.refreshed > 0) AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_0da94a2d1ce4), subtitle =
                     DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault())
                         .format(Instant.ofEpochMilli(data.refreshed)), showDisclosure = false)
-                AppSwitchPreference(title = { Text("自动签到领取概念版 VIP") }, checked = controller.autoEnabled,
+                AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_1dbf4b02a467)) }, checked = controller.autoEnabled,
                     description = "开启后，在应用运行且账号启用时每天检查；平台要求验证时不会绕过",
                     onCheckedChange = { controller.setAuto(it); if (it) request(true) })
                 AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_daily_vip), subtitle = data.status.ifBlank { "向酷狗查询本日签到状态" },
@@ -199,7 +199,7 @@ internal fun KugouVipWelfareDialog(controller: KugouVipController, owner: String
                 AppListRow(androidx.compose.ui.res.stringResource(R.string.localized_61374f47621c), enabled = !data.busy, onClick = { request(false) })
             }
             if (data.lines.isNotEmpty()) {
-                AppPreferenceGroupTitle("业务线 VIP")
+                AppPreferenceGroupTitle(androidx.compose.ui.res.stringResource(R.string.ui_audit_a4de88c484b4))
                 AppGroupedList { data.lines.forEachIndexed { i, line ->
                     AppListRow(line.name, subtitle = "到期：${line.expires}", detail = if (line.active) "有效" else "未开通",
                         showTopSeparator = i != 0, showDisclosure = false)
@@ -213,7 +213,7 @@ internal fun KugouVipWelfareDialog(controller: KugouVipController, owner: String
                     data.history.forEach { AppListRow(it.day, detail = it.label, showDisclosure = false) }
                 }
             }
-            InfoNote("签到由酷狗服务端核验。概念版会员资格、有效期及领取结果以官方记录为准。")
+            InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_af9545e9e592))
         }
     }
 }

@@ -289,9 +289,9 @@ internal fun LyricPushSettingsDialog(user: UserData, onClose: () -> Unit) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             AppWrappingChoices(items = LyricPushProtocol.entries.map { it.name to it.label },
                 selected = p.protocol.name, onSelected = { update(p.copy(protocol = LyricPushProtocol.fromStored(it))) })
-            InfoNote("请选择设备已支持的歌词协议。Lyricon / SuperLyric 需要对应接收端；LyricInfo 通过系统媒体会话提供歌词。")
+            InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_d980eab47f9f))
             AppGroupedList {
-                AppSwitchPreference(title = { Text("ColorOSBridge 兼容字段") }, checked = p.colorOs,
+                AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_e5c7e28beaaf)) }, checked = p.colorOs,
                     isEnabled = p.protocol == LyricPushProtocol.LYRIC_INFO, showTopSeparator = false,
                     description = "适配支持 Bridge 协议的设备；其他设备仍可读取标准 LyricInfo",
                     onCheckedChange = { update(p.copy(colorOs = it)) })

@@ -9,6 +9,8 @@ import android.widget.Toast
 import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import org.jaudiotagger.audio.AudioFileIO
 import org.jaudiotagger.tag.FieldKey
@@ -53,6 +55,7 @@ internal data class SongDownloadTask(
 internal object SongDownloads {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val slots = Semaphore(2)
+    private val recoveryMutex = Mutex()
     private val jobs = mutableMapOf<String, Job>()
     private val states = mutableStateMapOf<String, SongDownloadTask>()
     private data class Request(val track: MusicTrack, val settings: DownloadPreferences)
@@ -211,7 +214,7 @@ internal object SongDownloads {
     private data class Selection(val url: String, val size: Long?, val ext: String, val actualQuality: String)
 
     private suspend fun resolve(context: Context, song: MusicTrack, quality: DownloadQuality,
-                                source: String?, listenSave: Boolean = false, rejected: Set<String> = emptySet()): Selection {
+                                source: String?, listenSave: Boolean = false, rejected: Set<String> = emptySet(), playbackRecovery: Boolean = false): Selection {
         val resolved = try {
             withTimeoutOrNull(SourceResolutionPolicy.LOOKUP_MS) {
                 if (song.platform == Platform.BILIBILI) runInterruptible(Dispatchers.IO) {
@@ -224,6 +227,7 @@ internal object SongDownloads {
             throw DownloadQualityUnavailable("音源未返回${quality.label}下载地址", error)
         } ?: throw DownloadQualityUnavailable("音源未返回${quality.label}下载地址；请检查音源与网络")
         check(resolved.sameSong(song)) { "下载音源返回了不同歌曲" }
+        if (playbackRecovery && PlaybackSources.isPreview(resolved)) throw DownloadQualityUnavailable("Preview is not a full recovery track")
         val url = resolved.playableUri
         require(SafeNet.validAudio(url)) { "无效的音频地址" }
         // As in Pride-lee, HEAD is optional. Never download an audio body just to measure size.
@@ -274,6 +278,55 @@ internal object SongDownloads {
         }
     }
 
+    /** A last-resort same-song download. No public file, task, tags or playlist entry is created. */
+    internal suspend fun recoverPlayback(context: Context, song: MusicTrack, qualities: List<String>): MusicTrack? {
+        val app = context.applicationContext
+        if (!canDownload(song)) return null
+        val candidates = (qualities.map { DownloadQuality.fromId(it) } + DownloadQuality.STANDARD).distinct()
+        return recoveryMutex.withLock {
+            val activeUri = withContext(Dispatchers.Main.immediate) { MusicRuntime.player(app).track?.playableUri }
+            withContext(Dispatchers.IO) { PlaybackRecoveryFiles.clear(app, activeUri) }
+            val user = MusicRuntime.user(app)
+            val remote = MusicRuntime.remote(app)
+            if (song.platform != Platform.BILIBILI && user.customScriptUrls.isEmpty() && remote.sourceUrls.isEmpty() &&
+                user.allowsCloudAudioSources) {
+                withTimeoutOrNull(20_000L) { remote.refresh() }
+            }
+            slots.withPermit {
+            for (quality in candidates) {
+                currentCoroutineContext().ensureActive()
+                try {
+                    val settings = DownloadPreferences(quality = quality, writeTags = false,
+                        embedPicture = false, embedLyrics = false, allowLowerQuality = false)
+                    val selection = resolve(app, song, quality, null, playbackRecovery = true)
+                    val saved = transferQuality(app, song, settings, quality, "recovery:${key(song)}",
+                        AtomicReference<Pair<String, List<String>>?>(null), false, selection, playbackRecovery = true)
+                    val extra = runCatching { JSONObject(song.extra) }.getOrDefault(JSONObject())
+                    extra.remove("nlmusicCachedOnly")
+                    extra.remove("nlmusicPreview")
+                    extra.put("nlmusicActualQuality", selection.actualQuality)
+                    extra.put("nlmusicPlaybackRecovery", true)
+                    val candidate = song.copy(playableUri = saved.first, extra = extra.toString())
+                    var usable = false
+                    try {
+                        usable = SourceMediaCheck.ready(app, candidate)
+                        currentCoroutineContext().ensureActive()
+                        if (usable) return@withPermit candidate
+                    } finally {
+                        if (!usable || !currentCoroutineContext().isActive) {
+                            withContext(NonCancellable + Dispatchers.IO) { PlaybackRecoveryFiles.delete(app, saved.first) }
+                        }
+                    }
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (error: Exception) {
+                    RuntimeLog.error("playback.downloadFallback", "platform=${song.platform.key} quality=${quality.id}", error)
+                }
+            }
+            null
+            }
+        }
+    }
+
     private suspend fun runTask(context: Context, song: MusicTrack, settings: DownloadPreferences,
                                 id: String, published: AtomicReference<Pair<String, List<String>>?>,
                                 listenSave: Boolean = false): Pair<String, List<String>> {
@@ -314,7 +367,7 @@ internal object SongDownloads {
     private suspend fun transferQuality(context: Context, song: MusicTrack, settings: DownloadPreferences,
                                     requestedQuality: DownloadQuality, id: String,
                                     published: AtomicReference<Pair<String, List<String>>?>, listenSave: Boolean,
-                                    selected: Selection): Pair<String, List<String>> {
+                                    selected: Selection, playbackRecovery: Boolean = false): Pair<String, List<String>> {
         return withContext(Dispatchers.IO) {
             val cacheDir = File(context.noBackupFilesDir, "song-download-staging")
             check(cacheDir.isDirectory || cacheDir.mkdirs()) { "无法创建下载临时目录" }
@@ -348,6 +401,8 @@ internal object SongDownloads {
                     if (DownloadRules.badType(type)) throw DownloadQualityUnavailable("音源返回了非音频文件")
                     val length = DownloadRules.contentLength(connection.header("Content-Range"), connection.header("Content-Length"))
                         ?: selected.size
+                    if (playbackRecovery && length != null && length > 256L * 1024 * 1024)
+                        throw DownloadQualityUnavailable("Recovery audio exceeds 256 MiB")
                     if (length != null && length > cacheDir.usableSpace) throw IOException("本机存储空间不足")
                     if (listenSave) ListenSave.reserve(context, length ?: 64L * 1024 * 1024)
                     (connection.body?.byteStream() ?: throw DownloadQualityUnavailable("音频响应为空")).buffered().use { input ->
@@ -384,6 +439,8 @@ internal object SongDownloads {
                                 if (n < 0) break
                                 if (n == 0) continue
                                 val nextBytes = downloaded + n
+                                if (playbackRecovery && nextBytes > 256L * 1024 * 1024)
+                                    throw DownloadQualityUnavailable("Recovery audio exceeds 256 MiB")
                                 if (listenSave && (nextBytes - checkedBytes >= 1024 * 1024 || nextBytes > (length ?: 64L * 1024 * 1024))) {
                                     ListenSave.reserve(context, maxOf(length ?: 64L * 1024 * 1024, nextBytes),
                                         (length ?: nextBytes).minus(downloaded).coerceAtLeast(n.toLong()))
@@ -408,6 +465,17 @@ internal object SongDownloads {
                 val original = requireNotNull(raw)
                 verifyAudio(original, song, settings.quality)
                 if(song.platform == Platform.BILIBILI || ext == "m4a") verifyBilibiliAudio(original, if (song.platform == Platform.BILIBILI) selected.actualQuality else "")
+                if (playbackRecovery) {
+                    val directory = File(context.cacheDir, "playback-recovery")
+                    check(directory.isDirectory || directory.mkdirs())
+                    val file = File.createTempFile("recovery-", ".$ext", directory)
+                    try {
+                        original.copyTo(file, overwrite = true)
+                        currentCoroutineContext().ensureActive()
+                        val uri = PlaybackRecoveryFiles.uri(context, file)
+                        return@withContext uri to emptyList<String>()
+                    } catch (error: Throwable) { file.delete(); throw error }
+                }
                 update(id) { it.copy(status = DownloadStatus.WRITING, written = downloaded,
                     total = downloaded, speed = 0, message = "写入歌曲信息") }
                 val warnings = mutableListOf<String>()

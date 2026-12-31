@@ -941,14 +941,14 @@ internal fun AccountSettingsScreen(
                         onClick = { kugouVipOwner = profile.id })
                 }
                 if (account.provider == MusicAccountProvider.NETEASE) {
-                    AppListRow("网易云任务", subtitle = "日常、云贝、会员、音乐人签到及任务进度",
+                    AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_81a7c7739157), subtitle = "日常、云贝、会员、音乐人签到及任务进度",
                         enabled = account.hasSession && account.enabled && profile != null,
                         onClick = onNeteaseTasks)
                 }
                 if (account.provider == MusicAccountProvider.QISHUI) {
-                    AppListRow("汽水天天送会员", subtitle = "查看平台活动状态及领取资格",
+                    AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_9edb58a7ff3d), subtitle = "查看平台活动状态及领取资格",
                         onClick = { showWelfare = true })
-                    AppListRow("汽水播放签名器", subtitle = if (vault.signerEnabled() && account.enabled)
+                    AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_29673febfa8f), subtitle = if (vault.signerEnabled() && account.enabled)
                         "已启用 · " + (if (vault.signerEndpoint() == QishuiSignerConfig.PUBLIC_ENDPOINT)
                             "SodaM 公共签名服务" else "自定义签名服务")
                         else "默认 SodaM 公共签名服务 · 点击启用",
@@ -1062,7 +1062,7 @@ internal fun AccountSettingsScreen(
                         showSignerInfo = false
                         notice = "已关闭汽水播放签名器"
                     } catch (_: Exception) { signerError = "无法保存关闭状态，请重试" }
-                }) { Text("关闭签名器") }
+                }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_71c2417cd089)) }
                 AppButton(modifier = Modifier.fillMaxWidth(), onClick = {
                     signerToken = ""; showSignerInfo = false
                 }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }
@@ -1141,10 +1141,10 @@ internal fun AccountSettingsScreen(
                     title = "汽水音乐 · 扫码登录",
                     message = "默认使用已内置的 SodaM 公共签名服务，无需填写 Token。启用后会向签名服务传输本次业务请求及汽水 Cookie；该公共服务为明文 HTTP。可随时在账号设置关闭。") {
                     AppButton(modifier = Modifier.fillMaxWidth(), onClick = { qishuiSignerChoice = true }) {
-                        Text("同意并扫码")
+                        Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_6d1c093ca6d1))
                     }
                     AppButton(modifier = Modifier.fillMaxWidth(), onClick = { qishuiSignerChoice = false }) {
-                        Text("仅扫码，不启用签名器")
+                        Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_e801aba7e15f))
                     }
                     AppButton(modifier = Modifier.fillMaxWidth(), onClick = { loginProvider = null }) {
                         Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel))
@@ -1464,7 +1464,7 @@ private fun QishuiQRLoginDialog(vault: MusicAccountVault, enableDefaultSigner: B
                         clipboard.setPrimaryClip(android.content.ClipData.newPlainText("汽水登录诊断", diagnostic))
                         android.widget.Toast.makeText(context, "已复制脱敏诊断", android.widget.Toast.LENGTH_SHORT).show()
                     }
-                }) { Text("复制本次登录诊断", softWrap = true) }
+                }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_8d9293d78b74), softWrap = true) }
             }
             AppButton(modifier = Modifier.fillMaxWidth(), enabled = requestedId == null,
                 onClick = { generation++ }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_refresh_qr)) }
@@ -1568,8 +1568,8 @@ private fun AdditionalNativeQRDialog(provider: MusicAccountProvider, vault: Musi
             image?.let { Image(it.asImageBitmap(), "${provider.title}官方登录二维码", Modifier.size(210.dp)) }
             Text(status, style = AppTypography.subheadline)
             if (consentNeeded) {
-                InfoNote("继续授权将使用本次扫码确认的 QQ 音乐账号，读取你的账号资料、歌单及听歌排行；凭证仅保存在本机。")
-                AppButton(modifier = Modifier.fillMaxWidth(), enabled = !approved, onClick = { approved = true }) { Text("确认继续授权") }
+                InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_cef48c129a8f))
+                AppButton(modifier = Modifier.fillMaxWidth(), enabled = !approved, onClick = { approved = true }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_052af12a2e97)) }
             }
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = { generation++ }) { Text(androidx.compose.ui.res.stringResource(R.string.ui_refresh_qr)) }
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text(androidx.compose.ui.res.stringResource(R.string.ui_cancel)) }

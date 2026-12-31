@@ -70,8 +70,8 @@ fun DesktopLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
                 AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_8838f6b476db)) },
                     description = "锁定后可穿透点击，不影响其他应用",
                     checked = s.locked, onCheckedChange = { checked -> update { it.copy(locked = checked) } })
-                AppSwitchPreference(title = { Text("截图/录屏时隐藏桌面歌词") },
-                    description = "仅保护桌面歌词悬浮窗，不限制应用界面截图",
+                AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.desktop_capture_hide)) },
+                    description = androidx.compose.ui.res.stringResource(R.string.desktop_capture_description),
                     checked = s.hideOnCapture, onCheckedChange = { checked -> update { it.copy(hideOnCapture = checked) } })
                 AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_b02c4e2c13f4)) }, checked = s.animate,
                     onCheckedChange = { checked -> update { it.copy(animate = checked) } })
@@ -106,9 +106,9 @@ fun DesktopLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
             Text("当前颜色：${s.color}", style = AppTypography.caption2,
                 color = LocalGlassColors.current.secondaryContent)
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = { customColorTarget = "played" }) {
-                Text("自定义已播放歌词颜色")
+                Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_994c58a6073c))
             }
-            Text("未播放的歌词的颜色", style = AppTypography.subheadline)
+            Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_0fd86cf84658), style = AppTypography.subheadline)
             AppSegmentedControl(
                 items = listOf("auto" to "自动反色", "#000000" to "黑色", "#FFFFFF" to "白色") +
                     if (s.unplayedColor !in setOf("auto", "#000000", "#FFFFFF"))
@@ -116,18 +116,18 @@ fun DesktopLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
                 selected = s.unplayedColor, onSelected = { value -> update { it.copy(unplayedColor = value) } },
                 modifier = Modifier.fillMaxWidth())
             AppButton(modifier = Modifier.fillMaxWidth(), onClick = { customColorTarget = "unplayed" }) {
-                Text("自定义未播放歌词颜色" + if (s.unplayedColor.startsWith("#")) " · ${s.unplayedColor}" else "")
+                Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_4bc1d54f42bc) + if (s.unplayedColor.startsWith("#")) " · ${s.unplayedColor}" else "")
             }
-            DesktopSlider("歌词字体大小", "${s.fontSize}", s.fontSize, 70, 240) {
+            DesktopSlider(androidx.compose.ui.res.stringResource(R.string.ui_audit_438d48d41b25), "${s.fontSize}", s.fontSize, 70, 240) {
                 update { d -> d.copy(fontSize = it) }
             }
-            DesktopSlider("窗口百分比宽度", "${s.widthPercent}%", s.widthPercent, 30, 100) {
+            DesktopSlider(androidx.compose.ui.res.stringResource(R.string.ui_audit_78fd51da72c6), "${s.widthPercent}%", s.widthPercent, 30, 100) {
                 update { d -> d.copy(widthPercent = it) }
             }
-            DesktopSlider("最大行数", "${s.maxLines} 行", s.maxLines, 1, 5) {
+            DesktopSlider(androidx.compose.ui.res.stringResource(R.string.ui_audit_eda53a9cf5c1), "${s.maxLines} 行", s.maxLines, 1, 5) {
                 update { d -> d.copy(maxLines = it) }
             }
-            DesktopSlider("歌词字体透明度", "${s.opacityPercent}%", s.opacityPercent, 10, 100) {
+            DesktopSlider(androidx.compose.ui.res.stringResource(R.string.ui_audit_2143cfc46233), "${s.opacityPercent}%", s.opacityPercent, 10, 100) {
                 update { d -> d.copy(opacityPercent = it) }
             }
             AppButton(
@@ -152,7 +152,7 @@ fun DesktopLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
                 selected = s.vertical, onSelected = { value -> update { it.copy(vertical = value) } },
                 modifier = Modifier.fillMaxWidth())
             if (!Settings.canDrawOverlays(context)) {
-                Text("尚未授予悬浮窗权限。点击“显示桌面歌词”后，将前往系统设置完成授权。部分品牌还需要开启“显示在其他应用上层”。",
+                Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_846719d043a7),
                     style = AppTypography.footnote, color = LocalGlassColors.current.secondaryContent)
             }
         }
@@ -263,9 +263,9 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
         Column(Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (saveError.isNotBlank()) InfoNote(saveError)
-            if (target == null && expandOffsetInitially) InfoNote("请先播放一首歌曲，再设置该录音版本的时间偏移。")
+            if (target == null && expandOffsetInitially) InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_57e6901eea2a))
             if (target != null) {
-                AppListRow("时间偏移（仅此歌曲）", detail = if (offsetExpanded) "收起" else "展开",
+                AppListRow(androidx.compose.ui.res.stringResource(R.string.ui_audit_cb20c6f0848b), detail = if (offsetExpanded) "收起" else "展开",
                     showTopSeparator = false, onClick = { offsetExpanded = !offsetExpanded },
                     trailing = { AppIcon(if (offsetExpanded) "chevron.up" else "chevron.down", null, size = 14.dp) })
                 if (offsetExpanded) {
@@ -275,10 +275,10 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
                     placeholder = "精确调整（毫秒，-60000 至 60000）")
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AppButton(onClick = { offsetTouched = true; offsetText = ((offsetValue ?: 0) - 100).coerceAtLeast(-60000).toString() },
-                        modifier = Modifier.weight(1f)) { Text("提前0.1秒") }
+                        modifier = Modifier.weight(1f)) { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_897921afc4ca)) }
                     AppButton(onClick = { offsetTouched = true; offsetText = "0" }, modifier = Modifier.weight(1f)) { Text(androidx.compose.ui.res.stringResource(R.string.localized_ba2e93e73037)) }
                     AppButton(onClick = { offsetTouched = true; offsetText = ((offsetValue ?: 0) + 100).coerceAtMost(60000).toString() },
-                        modifier = Modifier.weight(1f)) { Text("延后0.1秒") }
+                        modifier = Modifier.weight(1f)) { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_7dfd2e715a41)) }
                 }
                 AppSlider(value = ((offsetValue ?: savedOffset) + 60000) / 120000f,
                     onValueChange = { ratio ->
@@ -287,7 +287,7 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
                             .coerceIn(-60000, 60000).toString()
                     }, modifier = Modifier.fillMaxWidth())
                 OffsetListeningPreview(target, offsetValue ?: savedOffset)
-                if (offsetValue == null) InfoNote("请输入 -60000 至 60000 的整数")
+                if (offsetValue == null) InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_6aa2dfc5f2a2))
                 }
             }
             Text(androidx.compose.ui.res.stringResource(R.string.localized_cf89c68b5f69), style = AppTypography.title2)
@@ -296,24 +296,28 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
                 onSelected = { draft = draft.selectAnimation(LyricAnimation.fromStored(it)) })
             LyricAnimationPreview(draft)
             if (draft.animation == LyricAnimation.CLASSIC) {
-                DesktopSlider("动画速度", "${draft.animationSpeed}%", draft.animationSpeed, 25, 200) {
+                DesktopSlider(androidx.compose.ui.res.stringResource(R.string.ui_audit_27f40db6d3e4), "${draft.animationSpeed}%", draft.animationSpeed, 25, 200) {
                     draft = draft.copy(animationSpeed = it)
                 }
-                DesktopSlider("动画强度", "${draft.animationIntensity}%", draft.animationIntensity, 0, 100) {
+                DesktopSlider(androidx.compose.ui.res.stringResource(R.string.ui_audit_90e5c5a4a6a4), "${draft.animationIntensity}%", draft.animationIntensity, 0, 100) {
                     draft = draft.copy(animationIntensity = it)
                 }
             } else UpstreamLyricSettings(draft) { draft = it }
             AppGroupedList {
                 AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_876f9197d585)) }, checked = draft.coverBackground,
                     showTopSeparator = false, onCheckedChange = { draft = draft.copy(coverBackground = it) })
+                AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.lyric_idle_metadata)) },
+                    description = androidx.compose.ui.res.stringResource(R.string.lyric_idle_metadata_description),
+                    checked = draft.retainMetadataWhenIdle,
+                    onCheckedChange = { draft = draft.copy(retainMetadataWhenIdle = it) })
                 if (draft.animation == LyricAnimation.CLASSIC)
                     AppSwitchPreference(title = { Text(draft.animation.decorationLabel) }, checked = draft.stageDecoration,
                         onCheckedChange = { draft = draft.copy(stageDecoration = it) })
-                AppSwitchPreference(title = { Text("公共歌词与封面补全") }, checked = draft.publicMetadata,
+                AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_2f02e33e3f76)) }, checked = draft.publicMetadata,
                     description = "缺失时查询 AMLL / LRCLIB / iTunes，仅发送歌曲编号、歌名、歌手、专辑等歌曲信息",
                     onCheckedChange = { draft = draft.copy(publicMetadata = it) })
             }
-            DesktopSlider("歌词字体大小", "${size ?: draft.fontSize} sp", size ?: draft.fontSize, 1, 200) {
+            DesktopSlider(androidx.compose.ui.res.stringResource(R.string.ui_audit_438d48d41b25), "${size ?: draft.fontSize} sp", size ?: draft.fontSize, 1, 200) {
                 draft = draft.copy(fontSize = it)
                 fontText = it.toString()
             }
@@ -323,10 +327,10 @@ internal fun PlayerLyricsSettingsDialog(user: UserData, song: MusicTrack? = null
             }, Modifier.fillMaxWidth(), placeholder = "输入 1–200",
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
-            if (size == null) Text("请输入 1–200 之间的整数", color = LocalGlassColors.current.destructive,
+            if (size == null) Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_0e22d79f6286), color = LocalGlassColors.current.destructive,
                 style = AppTypography.caption1)
-            Text("歌词模糊虚化设置", style = AppTypography.title2)
-            Text("未播放歌词虚化", style = AppTypography.subheadline)
+            Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_e8944761da5a), style = AppTypography.title2)
+            Text(androidx.compose.ui.res.stringResource(R.string.ui_audit_9e6c240670b9), style = AppTypography.subheadline)
             AppWrappingChoices(items = listOf("always" to "持续虚化", "scroll" to "滑动时不虚化", "never" to "永不虚化"),
                 selected = if (draft.neverBlur) "never" else if (draft.clearBlurWhileBrowsing) "scroll" else "always",
                 onSelected = { draft = draft.copy(neverBlur = it == "never", clearBlurWhileBrowsing = it == "scroll") })

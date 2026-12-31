@@ -116,8 +116,8 @@ internal fun PlaylistReorderDialog(collection: MusicCollection, user: UserData,
     }
     AppAlertDialog(onDismissRequest = { if (!saving) onDismiss() }, title = androidx.compose.ui.res.stringResource(R.string.localized_66a27f71556c)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            InfoNote("长按右侧拖动柄，上下移动歌曲。保存后使用默认排序播放。")
-            if (loading) LoadingNote("正在读取完整本地歌单…")
+            InfoNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_f10d88414c34))
+            if (loading) LoadingNote(androidx.compose.ui.res.stringResource(R.string.ui_audit_46b815463a3a))
             else LazyColumn(state = state, modifier = Modifier.fillMaxWidth().heightIn(max = 350.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp), flingBehavior = appScrollFlingBehavior()) {
                 items(draft, key = { it.libraryKey }) { song ->

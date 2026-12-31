@@ -587,9 +587,12 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         cancelSpeculativeSourceLookup()
         // A media engine can retain the previous user's URL/headers. Never resume it
         // under the newly selected user, even if the track IDs happen to match.
-        if ((track?.platform == platform && track?.playableUri?.startsWith("content://") != true) ||
-            (queueIdentity?.platform == platform && track?.playableUri?.startsWith("content://") != true)) {
+        val activeUri = track?.playableUri.orEmpty()
+        val temporary = PlaybackRecoveryFiles.isUri(activeUri)
+        if ((track?.platform == platform || queueIdentity?.platform == platform) &&
+            (!activeUri.startsWith("content://") || temporary)) {
             releaseEngine()
+            if (temporary) nextScope.launch(Dispatchers.IO) { PlaybackRecoveryFiles.delete(context, activeUri) }
             track = null
             queueIdentity = null
             VendorAudioEffects.onTrackChanged(context, null)
@@ -1280,7 +1283,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             check(MediaPlaybackService.start(context)) { "系统限制后台媒体服务，请返回应用后重试" }
             player.prepare()
             player.playWhenReady = true
-            library.addRecent(song)
+            library.addRecent(PlaybackRecoveryFiles.stable(song))
             persistQueueIfChanged()
             MediaPlaybackService.notifyPlayerChanged()
             true
