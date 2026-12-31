@@ -16,6 +16,8 @@ internal object PlaybackSources {
         val extra = runCatching { JSONObject(track.extra) }.getOrDefault(JSONObject())
         extra.remove("nlmusicCachedOnly")
         extra.put("nlmusicRequestedQuality", quality).put("nlmusicSource", source)
+        if (source == "official" || (track.platform == Platform.NETEASE && MusicAccountVault.verifiedSession(MusicAccountProvider.NETEASE) != null))
+            extra.put("nlmusicAccountBound", true)
         return track.copy(extra = extra.toString())
     }
     fun isPreview(track: MusicTrack): Boolean = runCatching {
@@ -45,7 +47,8 @@ internal object PlaybackSources {
                 if (track.platform == Platform.BILIBILI) return@withTimeoutOrNull kotlinx.coroutines.runInterruptible(Dispatchers.IO) { BilibiliProvider.resolve(track, quality = quality) }
                 if (track.platform == Platform.QQ) return@withTimeoutOrNull null
                 when (NativeProviderAdapter.primaryRoute(track.platform)) {
-                    NativePlaybackRoute.CURRENT -> CurrentMusicServices.resolveNetEase(track, quality)
+                    NativePlaybackRoute.CURRENT -> CurrentMusicServices.resolveNetEase(track, quality,
+                        MusicAccountVault.verifiedSession(MusicAccountProvider.NETEASE))
                         .let { marked(it, quality, "Current") }
                     NativePlaybackRoute.ACCOUNT -> {
                         val cookie = MusicAccountVault.qishuiSession() ?: return@withTimeoutOrNull null
@@ -82,7 +85,11 @@ internal object PlaybackSources {
         val clean = track.copy(playableUri = "", extra = extra.toString())
         // Current is the default NetEase route. Qishui only uses authorized official audio.
         if (clean.platform == Platform.BILIBILI) return try {
-            withTimeoutOrNull(15_000L) { kotlinx.coroutines.runInterruptible(Dispatchers.IO) { BilibiliProvider.resolve(clean, rejected, qualities.firstOrNull() ?: "highest") } }
+            withTimeoutOrNull(15_000L) { kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                val quality = qualities.firstOrNull() ?: "highest"
+                try { BilibiliProvider.resolve(clean, rejected, quality, audioOnly = true) }
+                catch (_: java.io.IOException) { BilibiliProvider.resolve(clean, rejected, quality) }
+            } }
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { null }
         if (clean.platform == Platform.NETEASE || clean.platform == Platform.QISHUI) {

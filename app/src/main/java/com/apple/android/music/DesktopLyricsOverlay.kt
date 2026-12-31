@@ -185,7 +185,8 @@ class DesktopLyricsOverlay(private val context: Context) {
             .coerceAtMost(maxHeight)
         params.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            (if (next.locked) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0)
+            (if (next.locked) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0) or
+            (if (next.hideOnCapture) WindowManager.LayoutParams.FLAG_SECURE else 0)
         // Android 12+ rejects touches passing through an opaque untrusted overlay.
         // An alpha below the system's 0.8 obscuring threshold preserves click-through.
         params.alpha = if (next.locked) .79f else 1f
@@ -231,7 +232,8 @@ class DesktopLyricsOverlay(private val context: Context) {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                (if (prefs.hideOnCapture) WindowManager.LayoutParams.FLAG_SECURE else 0),
             PixelFormat.TRANSLUCENT,
         )
         var downX = 0f

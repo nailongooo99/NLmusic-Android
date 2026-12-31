@@ -46,8 +46,10 @@ internal object NativeProviderAdapter {
             metadata.put("nlmusicSource", "NativeProvider").put("nlmusicRequestedQuality", quality)
                 .put("nlmusicActualQuality", stream.actualQuality)
                 .put("nlmusicPreview", stream.preview)
+                .put("nlmusicAccountBound", track.platform in setOf(Platform.NETEASE, Platform.QQ, Platform.KUGOU, Platform.QISHUI))
             val result = track.copy(playableUri = stream.uri, extra = metadata.toString())
-            if (stream.preview) onPreview(result) else if (AudioQualityPolicy.normalize(stream.actualQuality) == AudioQualityPolicy.normalize(quality)) return result
+            if (stream.preview) onPreview(result) else if (AudioQualityPolicy.attempts(quality).contains(AudioQualityPolicy.normalize(stream.actualQuality)) ||
+                AudioQualityPolicy.normalize(stream.actualQuality) == AudioQualityPolicy.normalize(quality)) return result
         }
         return null
     }

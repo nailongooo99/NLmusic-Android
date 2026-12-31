@@ -23,9 +23,9 @@ internal object QishuiDirectQuality {
     private val levels = listOf("128k", "320k", "exhigh", "flac", "atmos", "flac24bit")
     fun select(candidates: List<Candidate>, quality: String): Candidate? {
         val target = levels.indexOf(requested(quality))
-        return candidates.maxWithOrNull(compareBy<Candidate> {
+        return candidates.filter {
             val rank = levels.indexOf(it.tier)
-            if (rank <= target) rank else -rank
-        }.thenBy { it.bitrate })
+            rank in 0..target && (it.tier != "atmos" || requested(quality) == "atmos")
+        }.maxWithOrNull(compareBy<Candidate> { levels.indexOf(it.tier) }.thenBy { it.bitrate })
     }
 }

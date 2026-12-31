@@ -295,8 +295,11 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                     else ordered
                 }.filterNot { it in attempted }.let { ordered ->
                     val now = android.os.SystemClock.elapsedRealtime()
-                    val available = ordered.filterNot { SourceHealth.cooling(track.platform.key + ":" + it, now) }
-                    available.sortedByDescending { SourceHealth.score(track.platform.key + ":" + it) }
+                    val available = ordered.filterNot { SourceHealth.cooling(track.platform.key + ":" + RuntimeLog.sourceId(it), now) }
+                    val ranked = { values: List<String> -> values.sortedByDescending {
+                        SourceHealth.score(track.platform.key + ":" + RuntimeLog.sourceId(it))
+                    } }
+                    if (available.isEmpty()) ranked(ordered).take(1) else ranked(available)
                 }
                 // Continuously fill a free worker; a slow script must not block the next
                 // candidate behind a completed failed sibling. Limit downloads and slots.
@@ -310,7 +313,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                         attempted.add(link)
                         val sourceId = RuntimeLog.sourceId(link)
                         val started = android.os.SystemClock.elapsedRealtime()
-                        val healthKey = track.platform.key + ":" + link
+                        val healthKey = track.platform.key + ":" + sourceId
                         var phase = "脚本下载"
                         RuntimeLog.event("source.attempt", "id=$sourceId cloud=$isCloud number=${ordinal[link]} platform=${track.platform.key} start")
                         try {

@@ -385,6 +385,30 @@ internal object ListenSave {
         val failures = selected.count { !removeEntry(context, it, allowProtected) }
         if (failures > 0) error("$failures 项未完全删除，索引已保留")
     }
+    data class CleanupResult(val removed: Int, val skipped: Int, val failed: Int, val bytes: Long)
+
+    /** Calendar months, archive creation time; never touch manual downloads or active audio. */
+    suspend fun clearOlderThan(context: Context, months: Int): CleanupResult {
+        require(months in setOf(1, 3, 6, 12))
+        val cutoff = java.time.ZonedDateTime.now().minusMonths(months.toLong()).toInstant().toEpochMilli()
+        val result = withContext(Dispatchers.IO) { synchronized(indexLock) {
+            var removed = 0
+            var skipped = 0
+            var failed = 0
+            var bytes = 0L
+            for (entry in records(context).filter { it.created > 0L && it.created < cutoff }) {
+                if (entry.key == activeKey || entry.uri.toString() == protectedUri) { skipped++; continue }
+                if (runCatching { removeEntry(context, entry) }.getOrDefault(false)) {
+                    removed++
+                    bytes += entry.size
+                } else failed++
+            }
+            CleanupResult(removed, skipped, failed, bytes)
+        } }
+        withContext(Dispatchers.Main.immediate) { revision.intValue++ }
+        return result
+    }
+
     fun archiveBytes(context: Context): Long = synchronized(indexLock) { records(context).sumOf { it.size } }
     fun assetUri(context: Context, song: MusicTrack, type: String): Uri? = synchronized(indexLock) {
         records(context).firstOrNull { it.key == song.libraryKey && it.uri.toString() == song.playableUri }

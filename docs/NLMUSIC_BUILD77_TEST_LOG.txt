@@ -1,0 +1,980 @@
+Build77 offline checks; no Android SDK/Kotlin compiler, APK/R8/device tests not run.
+
+check_2026_11_19_repair.py: exit 1
+FAIL 1 lyric JSON is rejected and genuine word/line timing rendered
+PASS 2 no sample component or demo packaging
+PASS 3 per-screen foreground loading, only visible home feature
+FAIL 3.1 cached precalculated blur, not real-time 60dp blur
+PASS 4 20 GiB combined disk cache
+PASS 5 Bluetooth consent controls real setting
+FAIL 6 listening statistics inherits parent glass without nested sampling
+PASS 7 desktop text-only overlay and provider word highlighting
+FAIL 8 consistent red solid and outline favorites
+PASS 9 final package and network permission
+FAIL 10 SHA-based Markdown announcement, manual entry and read confirmation
+FAIL 11 last quit progress is single-use, new song starts at zero
+FAIL 12 remove queued item instead of reorder
+FAIL 13 NetEase is the first default source
+FAIL 14 confirmed source preference is backed-up user data
+PASS 15 played and bounded background prefetch use same Media3 cache
+PASS 16 five categories with individually selectable resources; no preferences deletion
+PASS 17 landscape native Glasmio surface and optical material
+PASS prompt, README, licences, original reference remain
+
+Traceback (most recent call last):
+  File [35m"/mnt/data/nl_work/tests/check_2026_11_19_repair.py"[0m, line [35m89[0m, in [35m<module>[0m
+    assert [31mall[0m[1;31m(checks.values())[0m
+           [31m~~~[0m[1;31m^^^^^^^^^^^^^^^^^[0m
+[1;35mAssertionError[0m
+
+check_2026_11_19_twelve_fixes.py: exit 1
+Traceback (most recent call last):
+  File [35m"/mnt/data/nl_work/tests/check_2026_11_19_twelve_fixes.py"[0m, line [35m42[0m, in [35m<module>[0m
+    D.index('AppButton(onClick = onClose') < [31mD.index[0m[1;31m('verticalScroll(rememberScrollState())')[0m,
+                                             [31m~~~~~~~[0m[1;31m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+[1;35mValueError[0m: [35msubstring not found[0m
+
+check_2026_11_23_requests.py: exit 1
+PASS package and Android 13 minimum preserved
+FAIL v3.1 version configured
+PASS manual update row removed
+FAIL announcement title short
+PASS mandatory on-start version gate kept
+PASS Bluetooth default enabled
+PASS Bluetooth corrected title
+FAIL source/network title short
+FAIL CurrentMusic automatic default
+FAIL long URL wraps without mutating network endpoint
+PASS user transition choices present
+FAIL transition default NONE persisted
+PASS Glasmio native cascade choice
+PASS preload default enabled
+PASS metered preload defaults disabled
+FAIL metered switch conditional
+PASS preload uses same Media3 cache
+PASS background resolver does not replace business session
+PASS preload cancels on queue/settings change
+PASS smart and fade use bounded equal-power mixing
+PASS incoming player audio-focus controlled
+PASS gesture observer never consumes pointer
+FAIL suspend discretionary network metadata during touch
+FAIL suspend uploads while touching
+PASS suspend APK bytes while touching
+PASS suspend media cache prefetch while touching
+FAIL preserve uninterrupted primary streaming
+PASS vsync karaoke timeline
+FAIL cached karaoke glyph layout and continuous sweep
+PASS word layout geometry cached in draw phase
+PASS five liquid clarity levels persisted
+FAIL liquid clarity conditionally visible
+PASS Glasmio shader uses original blur at default
+PASS fixed user prompt retained
+
+Traceback (most recent call last):
+  File [35m"/mnt/data/nl_work/tests/check_2026_11_23_requests.py"[0m, line [35m64[0m, in [35m<module>[0m
+    assert [31mall[0m[1;31m(checks.values())[0m, 'New requested feature source integration failed'
+           [31m~~~[0m[1;31m^^^^^^^^^^^^^^^^^[0m
+[1;35mAssertionError[0m: [35mNew requested feature source integration failed[0m
+
+check_2026_features.py: exit 1
+PASS 1 JSON and LRC filters with word/line animation
+PASS 1 cross-source multi-format lyric parsing
+FAIL 2 four action buttons with lyric settings
+FAIL 2 overlay settings defaults persisted
+PASS 2 Android overlay permission and drag/lock
+FAIL 3 romanization defaults ON and controls lyrics
+PASS 4 Bluetooth lyrics default OFF and re-enable warning
+PASS 5 simultaneous play default ON and audio focus toggled
+PASS 6 20GiB bounded multiresource disk caching
+FAIL 7 storage chart and cache cleanup warning
+PASS 8 close affordance on status popup
+PASS 9 new vector dragon icon and proper package
+FAIL 10 comment glyph
+PASS 11 distinct queue playback icons + labels
+FAIL 12 stats route on My left of playlist-import
+FAIL 12 stats history, streak, calendar/trends/ranks/dayparts
+FAIL 12 versioned stats backup, old v1 supported
+PASS glasmio libraries still present and reference LX retained
+
+Traceback (most recent call last):
+  File [35m"/mnt/data/nl_work/tests/check_2026_features.py"[0m, line [35m88[0m, in [35m<module>[0m
+    assert [31mall[0m[1;31m(checks.values())[0m, 'An app feature is not wired into its app usage'
+           [31m~~~[0m[1;31m^^^^^^^^^^^^^^^^^[0m
+[1;35mAssertionError[0m: [35mAn app feature is not wired into its app usage[0m
+
+check_32_library_high_refresh.py: exit 1
+FAIL SAF folder picker, persisted read permission and IO-only traversal
+PASS local playlist uses valid storage identifier, keeps existing entries, and avoids silent cap
+PASS no extra broad storage permission
+FAIL refresh requires explicit confirmation
+FAIL four bounded checks share in-flight audio results and preserve original source
+PASS online playlists are refreshed without stale cache and duplicates need confirmation
+PASS local LX files are size limited, hashed and private, using existing restricted bridge
+PASS persistent custom source identifier and metadata
+PASS QQ legacy truncation falls back and NetEase snapshot requires enough IDs
+PASS playlist display requests next page on scroll and detects repeated incomplete page
+PASS both lyric colors use theme-native color pickers and explicit RGB is rendered
+PASS window policy includes both themes, popups, separate dialogs and desktop overlay
+PASS blur captures share page body without nested full-page COUI recording
+PASS public and local caches publish before network requests, and import seeds validated metadata
+FAIL COUI holds one reusable screen capture and defers glow alpha to its drawing layer
+FAIL required copy, package and minSdk unchanged
+
+Traceback (most recent call last):
+  File [35m"/mnt/data/nl_work/tests/check_32_library_high_refresh.py"[0m, line [35m79[0m, in [35m<module>[0m
+    assert [31mall[0m[1;31m(checks.values())[0m
+           [31m~~~[0m[1;31m^^^^^^^^^^^^^^^^^[0m
+[1;35mAssertionError[0m
+
+check_33_lyrics_download_fallback.py: exit 1
+Traceback (most recent call last):
+  File [35m"/mnt/data/nl_work/tests/check_33_lyrics_download_fallback.py"[0m, line [35m16[0m, in [35m<module>[0m
+    "gear follows favorite in the same header and both layouts": [31mplayer.index[0m[1;31m('AppIcon("gearshape", "歌词设置"') > p[0mlayer.index('user.addFavorite(song)')
+                                                                 [31m~~~~~~~~~~~~[0m[1;31m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+[1;35mValueError[0m: [35msubstring not found[0m
+
+check_34_requested_changes.py: exit 1
+FAIL update URL and release version
+PASS package, Android 13 and R8 signed release preserved
+PASS removed standalone playlist route but retained collection and search
+FAIL both horizontal rails reserve space for search
+PASS lyrics option persisted with manual browse default
+FAIL three source modes persist, priority is scoped and cloud-only mode never required
+FAIL hot search defaults off and default range is persistent
+FAIL FIFO notification and independent duration
+FAIL all Mine sections independently collapsed initially
+FAIL local selected songs added atomically without exceeding recent list cap
+
+Traceback (most recent call last):
+  File [35m"/mnt/data/nl_work/tests/check_34_requested_changes.py"[0m, line [35m58[0m, in [35m<module>[0m
+    assert [31mall[0m[1;31m(checks.values())[0m, "3.4 regression wiring check failed"
+           [31m~~~[0m[1;31m^^^^^^^^^^^^^^^^^[0m
+[1;35mAssertionError[0m: [35m3.4 regression wiring check failed[0m
+
+check_35_requested_changes.py: exit 1
+FAIL release identity, Android 13, and R8 remain configured
+FAIL Nailong host bypasses system proxy in shared transport
+PASS short audio checks 29-30 and 43-46 seconds with bounded fallback
+FAIL ColorOS dialog uses COUI custom header slot and balanced body spacing
+FAIL Brush page is in portrait/landscape navigation and reads supported feeds
+FAIL account page has encrypted local storage and explicit Qishui signature boundary
+FAIL player artist label opens an internal artist page
+FAIL new screens import the declared Glasmio APIs and URL type
+PASS fixed README implementation prompt retained
+
+Traceback (most recent call last):
+  File [35m"/mnt/data/nl_work/tests/check_35_requested_changes.py"[0m, line [35m55[0m, in [35m<module>[0m
+    assert [31mall[0m[1;31m(checks.values())[0m, "3.5 source wiring assertion failed"
+           [31m~~~[0m[1;31m^^^^^^^^^^^^^^^^^[0m
+[1;35mAssertionError[0m: [35m3.5 source wiring assertion failed[0m
+
+check_actions14_candidate.py: exit 0
+PASS: Actions14 candidate source wiring checks (not Android compilation)
+
+check_actions15_candidate.py: exit 0
+PASS mic permission and UI
+PASS both recognition routes
+PASS local audio bounded decode
+PASS Kugou QR and encrypted account storage
+PASS four postures and hardware source
+PASS fold player components
+PASS runtime-only debugging and measured frames
+PASS render gates
+PASS real PCM bridge
+PASS account-scoped prediction
+PASS authorized VIP route and ten minute cooldown
+PASS route telemetry
+PASS pinned asset 3d_output2.vpf
+PASS pinned asset 3d_spatial_lower.vpf
+PASS pinned asset libCore_MNN_JNI.so
+PASS pinned asset libMNN.so
+PASS pinned asset libMNN_Express.so
+PASS pinned asset libSAudio.so
+PASS pinned asset libc++_shared.so
+PASS pinned asset libeffect0.so
+PASS pinned asset libneaudioeffects.so
+PASS pinned asset libviper4android.so
+PASS pinned asset libvipercreativecore.so
+PASS pinned asset smartae.ncae
+PASS pinned asset viper_blackdiamond.irs
+PASS pinned asset viper_blackdiamond_headset.irs
+PASS source wiring + 14 pinned assets; not an Android compile or device run
+
+check_actions17_candidate.py: exit 0
+PASS actual bundled smart resource contains 18 song-category objects and default 0
+PASS smart preset selects a single verified resource category
+PASS song/account/generation binding and periodic verification wired
+PASS actual playback and preloaded PCM use track-bound smart presets
+PASS official entitlement/catalog/component-resolution routes wired
+PASS bounded resource cache, digest validation, cookie isolation and redirect checks
+PASS existing DTS/Plus/CreativeCore choices use on-demand official assets
+PASS all 40 literal AppIcon names mapped in ColorOS
+PASS all 12 app-used SF enum symbols mapped in ColorOS
+PASS Glasmio exact fallback for distinct new roles
+PASS no generic Info substitution for unknown roles and queue is distinct
+PASS indexed collection membership, bounded row-cover lookup and nonrecursive list buttons
+PASS primary glass visibility and independent COUI blur gate retained
+PASS actual deadline and phase instrumentation wired
+PASS no stale app-volume references: 
+PASS internal playback and crossfade gain retained
+PASS Actions17 source/data checks (not Android compilation or real-device measurements)
+
+check_actions20_backup_source.py: exit 0
+PASS explicit backup intent, scoped MediaStore or granted custom directory
+PASS backup switch JVM setter does not clash with explicit API
+PASS no all-files access permission
+PASS library prefs and both databases tracked
+PASS new file verified before pruning
+PASS reinstall gate and pending journal protect previous versions
+PASS private checkpoint and explicit rollback
+PASS main snapshots, IO serialization, full statistics
+PASS UI native components and lifecycle
+PASS brush seek and navigation retained
+PASS R8 full release
+
+check_actions22_targeted.py: exit 0
+PASS per-record search deletion
+PASS mode-specific lyric settings persistence
+PASS contrast roles and pink favorite
+PASS glass dispersion preference
+PASS player comments UI removed
+PASS landscape mode and restore
+PASS downloaded library and index
+PASS real UID sampling
+PASS early preload
+PASS linear queue extension and exit reports
+PASS startup cloud refresh and timestamp
+PASS search pending play
+PASS matching corners
+PASS IME material guard
+PASS backup grant
+PASS login modes
+PASS full R8
+17 targeted wiring assertions (not Android runtime tests)
+
+check_actions24_targeted.py: exit 0
+PASS desktop lock default
+PASS single migration marker
+PASS shared daily platform
+PASS same actual card shape
+PASS independent account slots
+PASS encrypted rollback and persistence
+PASS account switch invalidation
+PASS login methods inside dialog
+PASS brush second candidate
+PASS brush original labels removed
+PASS direct speed download and favorite
+PASS landscape restore and sleep
+PASS queue contrast palette
+PASS scroll material deferral
+PASS optics switch controls effective enablement
+PASS search promotion handoff
+PASS R8 Full retained
+PASS 17 integration wiring checks (not Android runtime tests)
+
+check_actions25_targeted.py: exit 0
+PASS remember progress default off (constructor and saved-preference default)
+PASS explicit setting honored at first play
+PASS QR text updated
+PASS warning red in both themes
+PASS landscape shares artwork layout and one favorite per pane
+PASS direct speed/download and retained source/sleep/desktop
+PASS landscape transport and return retained
+PASS single download confirmation host
+PASS confirmation consumes request before enqueue
+PASS single batch and retry confirmation
+PASS durable COUI guard before enabling
+PASS five-second foreground retry / circuit breaker
+PASS preference not overridden in compatibility mode
+PASS same immutable recent/favorite snapshots for keys and rows
+PASS atomic recent publication
+PASS coverflow stale index guarded
+PASS lyrics active index guarded
+PASS R8 Full kept
+PASS 18 Actions25 integration checks (source assertions, not Android runtime tests)
+
+check_android_icu_download_startup.py: exit 1
+Traceback (most recent call last):
+  File [35m"/mnt/data/nl_work/tests/check_android_icu_download_startup.py"[0m, line [35m28[0m, in [35m<module>[0m
+    assert [1;31m'delay(5_000L)' in main and 'InteractionNetworkGate.awaitIdle()' in main[0m
+           [1;31m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+[1;35mAssertionError[0m
+
+check_bili_adaptive_integration.py: exit 0
+PASS: Bilibili/adaptive-audio source wiring, provider isolation and R8 release invariants
+
+check_build59_targeted.py: exit 0
+PASS batch action only for downloads, not ListenSave
+PASS selection retained by exact committed copy
+PASS batch confirmation uses only selected visible snapshot
+PASS exact URI and identity guard
+PASS single invalidation per batch + concurrent replacement preserved
+PASS skip active file on main looper, continue after failure
+PASS batch selection exits before navigating
+PASS no Current account, authenticated connector or reporting in runtime
+PASS public Current services and LX fallback remain
+PASS retired private vault only
+PASS ColorOS direct motion ignores echoes while pressed, snaps to finger
+PASS ColorOS releases without fling, has compatibility path
+PASS COUI stationary coordinates, cancellation and throttled haptics
+PASS Glasmio single recognizer, vertical scroll and 48dp touch target
+PASS background blur preview debounces; persistence on release
+PASS platform API34 progress with Android13 completion fallback
+PASS predictive completion guarded and cancel restores
+PASS page preview seeks actual parent; cancel rewinds
+PASS search uses actual morph and IME gate
+PASS player and dialogs retain back precedence
+PASS Android manifest opt-in present
+PASS package/API33 & R8 Full preserved
+PASS 22 Build59 source integration checks (not Android execution)
+
+check_build60_targeted.py: exit 0
+PASS offset writes are atomic and awaited
+PASS offset write uses verified recording identity and rejects restore race
+PASS dialog freezes target and prevents false success
+PASS offset invalidates rendering and active media session
+PASS QR app-private atomic cache and bounded response
+PASS QR only replaces decoded success and uses no redirect
+PASS QR reconnect, validated-route wake, nonvalidated regional fallback
+PASS VIP uses first-party authenticated endpoint
+PASS VIP histories before claim and after upgrade
+PASS VIP session ownership checks and per-account completion
+PASS VIP opt-in auto foreground and periodically recheck
+PASS VIP does not assert a concept entitlement without live detail
+PASS preview transition retains target through settle
+PASS back disabled/changed owners do not commit stale gestures
+PASS overlay priority and search retained until collapse
+PASS push defaults exact and persisted
+PASS push three reference SDK protocols and disabled state
+PASS LyricInfo standard and ColorOS payloads
+PASS document job generation guards and empty clears
+PASS timestamped framework state actual speed
+PASS UI settings placed in playback lyrics section and uses wrappers
+PASS R8 Full mode and existing app identity remain
+PASS SuperLyric runtime-only ServiceManager warning is scoped to one class
+PASS SuperLyric SDK kept and synchronous hidden API failures contained
+PASS release still minified and resource-shrunk with app rules
+PASS predictive opt-in retained
+PASS 26 Build60 source integration checks (not Android execution)
+
+check_build63_candidate.py: exit 0
+PASS Build63 source contracts (not Android compilation or runtime)
+
+check_build65_targeted.py: exit 0
+PASS Build65 source wiring / manifest / R8 invariants (not compilation)
+
+check_build66_targeted.py: exit 0
+PASS Build66 source wiring, provider contracts, navigation, R8 identity (not Android execution)
+
+check_build67_targeted.py: exit 0
+PASS Build67 source wiring and R8 invariants (not Android compilation)
+
+check_build68_targeted.py: exit 0
+PASS Build68 source contracts, six locale resource sets, Android 13 identity and R8 settings
+NOTE: source-contract checks are not Android compilation or device tests
+
+check_build69_targeted.py: exit 0
+PASS Build69 source contracts and 6 locale key sets (not a compilation/device test)
+
+check_build75_targeted.py: exit 0
+PASS: 546 interface keys × 6 locales; indexed placeholders agree
+PASS: Current QQ removed, Qishui retention, bounded deferral and COUI source contracts
+PASS: both mini player drag callbacks have explicit, unambiguous control-flow blocks
+
+check_build76_targeted.py: exit 0
+PASS: favorites is a local mixed-platform feed
+PASS: source selection loads, saves and renders the same choices
+PASS: QQ/NetEase/AMLL/Kugou/Qishui priority and verified identity
+PASS: CurrentMusic/LRCLIB explicit source and real words
+PASS: public metadata multi-query retains recording verification
+PASS: six-second sample measured from actual duration with maximum three attempts
+PASS: scene metadata uses real platform identity and nested song envelope
+PASS: scene requests and list correspond to selected ID
+PASS: previous release identity and signing settings preserved
+PASS Build76 source integration checks: 9
+
+check_coloros_chrome_geometry.py: exit 1
+Traceback (most recent call last):
+  File [35m"/mnt/data/nl_work/tests/check_coloros_chrome_geometry.py"[0m, line [35m8[0m, in [35m<module>[0m
+    assert [1;31m"val reserved = (slot + gap) * shrink" in ui[0m
+           [1;31m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+[1;35mAssertionError[0m
+
+check_coloros_style.py: exit 1
+Traceback (most recent call last):
+  File [35m"/mnt/data/nl_work/tests/check_coloros_style.py"[0m, line [35m16[0m, in [35m<module>[0m
+    theme_group = settings[[31msettings.index[0m[1;31m('AppPreferenceGroupTitle("主题设置")'):]
+    [0m                       [31m~~~~~~~~~~~~~~[0m[1;31m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+[1;35mValueError[0m: [35msubstring not found[0m
+
+check_comprehensive_upgrade.py: exit 1
+Traceback (most recent call last):
+  File [35m"/mnt/data/nl_work/tests/check_comprehensive_upgrade.py"[0m, line [35m15[0m, in [35m<module>[0m
+    [31mrequire[0m[1;31m("UserApiEngine.kt", "ScriptRequestControl", "failureCooldown", "disconnect", "ensureActive")[0m
+    [31m~~~~~~~[0m[1;31m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  File [35m"/mnt/data/nl_work/tests/check_comprehensive_upgrade.py"[0m, line [35m9[0m, in [35mrequire[0m
+    assert [1;31mmarker in text[0m, f"{name}: missing {marker}"
+           [1;31m^^^^^^^^^^^^^^[0m
+[1;35mAssertionError[0m: [35mUserApiEngine.kt: missing disconnect[0m
+
+check_coui_kit_migration.py: exit 0
+PASS 181 source/resource hashes (4 archived Nav3, 2 pinned NLmusic slider fixes)
+PASS Navigation3 isolation, original Glasmio provider and direct Activity dependency
+PASS core module pinned locally
+PASS independent Glasmio publication
+PASS native theme uses existing app scheme
+PASS native button with existing fallback
+PASS switch retains app haptic setting
+PASS slider uses fixed direct Canvas path, including safe compatibility mode
+PASS segment guards specialized cases
+PASS mini-player new progress is read-only, no conic shader
+PASS icon keeps Glasmio fallback
+PASS legacy navigation and search preserved
+PASS MPL notices retained
+PASS Android 13 and signing/R8 preserved
+PASS both SDK minors are installed in CI
+PASS required README prompt
+14 integration source checks passed; Android compilation and device rendering not tested.
+
+check_desktop_lyric_wrap.py: exit 0
+PASS: preferences, backup, settings UI, glyph range, animation, locale and Current QQ removal wiring
+
+check_download_ui_31.py: exit 1
+FAIL import icon is no longer a list
+FAIL stats refresh is on actual toolbar and controls query
+FAIL both preview and export use verified covers
+PASS compact player centered in both routes
+PASS detached search material is theme aware
+PASS text corrections only
+FAIL download settings route and every ordinary song row
+PASS seven exact tiers and default configuration
+PASS settings persist independently
+FAIL single source with optional descending quality attempts
+PASS HEAD size optional and GET validated
+PASS media store pending, no overwrite, cleanup
+PASS metadata and selected lyric variants
+PASS analytics endpoint fixed and Android identity preserved
+
+Traceback (most recent call last):
+  File [35m"/mnt/data/nl_work/tests/check_download_ui_31.py"[0m, line [35m56[0m, in [35m<module>[0m
+    assert [31mall[0m[1;31m(checks.values())[0m
+           [31m~~~[0m[1;31m^^^^^^^^^^^^^^^^^[0m
+[1;35mAssertionError[0m
+
+check_dual_ui_search_and_service.py: exit 1
+PASS COUI card border drawn after native motion and uses COUI shape
+PASS outer button and segment borders removed
+PASS COUI compatibility fallback disables squircle shaders
+PASS captured page and search results cannot sample their own layer
+PASS segment controls use safe indices, stable option sets and native nonshader springs
+PASS mini player samples the navigation source with the same blur and 28dp radius
+PASS COUI playback glyphs do not use message forward or back
+PASS iOS empty search is rendered and nav hit target stays above mini player
+FAIL lyrics reset changes exactly the requested four settings
+PASS song artwork resolves for visible rows and supports Migu resource fallback
+FAIL service measurement returns real elapsed ms, not a placeholder
+FAIL manual refresh and settings change are scoped to current measurement
+
+Traceback (most recent call last):
+  File [35m"/mnt/data/nl_work/tests/check_dual_ui_search_and_service.py"[0m, line [35m30[0m, in [35m<module>[0m
+    assert [31mall[0m[1;31m(checks.values())[0m, "Dual UI/search/service source checks failed"
+           [31m~~~[0m[1;31m^^^^^^^^^^^^^^^^^[0m
+[1;35mAssertionError[0m: [35mDual UI/search/service source checks failed[0m
+
+check_github_release.py: exit 124
+Timeout
+
+check_gradle_plugin_resolution.py: exit 0
+PASS retained compiler version, scoped official resolution, preflight hooks, previous R8 fix
+PASS success attempts= 1 exit= 0
+PASS marker attempts= 2 exit= 0
+PASS module attempts= 3 exit= 0
+PASS persistent attempts= 3 exit= 27
+PASS unrelated attempts= 1 exit= 19
+PASS deterministic attempts= 1 exit= 21
+6 simulated preflight cases passed; actual Gradle resolution requires CI.
+
+check_immersive_player_integration.py: exit 0
+PASS all adjustable immersive settings have defaults, read/write, and UI
+PASS cover always enabled, old stored preference ignored
+PASS no obsolete cover / seek / comment UI path
+PASS all windows use same cover
+PASS brush cover and full lyrics use same renderer and real track
+PASS return to cover, pure lyrics, and back navigation
+PASS full window stage and tabletop clock preserved
+PASS artwork mask isolated, no stretch, bounded cache
+PASS real direct speed and download, no duplicate more entries
+PASS removed player share and comments
+PASS transparent accessible controls and both icon languages
+PASS lyric chrome and seek adapt to background
+PASS real lyric clock and safe current lines
+PASS guarded source-bound seek and vertical gesture handoff
+PASS one import entry and native SAF choices
+PASS list browsing and explicit vertical brush / feed / navigation
+PASS no new player or clock
+PASS package/min SDK/R8 retained
+PASS 18 source integration checks (not Android compilation)
+
+check_lx_playback_pipeline.py: exit 0
+PASS AndroidManifest.xml parses and permits LX HTTP media
+PASS LX standard inited event accepted without status field
+PASS LX sources validated by advertised action and quality
+PASS actual HTTP(S) music URL is not rewritten
+PASS private/local music hosts rejected
+PASS configured user/cloud group order
+PASS cloud Markdown links and cached plain JS URLs both parsed
+PASS HTTPS-only source JS downloads
+PASS HTTP source API GET/POST form and multipart supported
+PASS binary source HTTP response round-trips as bytes
+PASS source callback response includes url, source, and type
+PASS failed expired URL is not reused
+PASS cloud refresh bounded to one retry
+PASS same-URL cloud update invalidates script cache and WebView
+PASS foreground playback does not wait for the interaction gate
+PASS source failures are surfaced after initialization
+PASS outer budget uses shared resolution policy
+PASS cross-platform alternatives require song/artist/duration match
+PASS NetEase 128/320/FLAC quality maps to actual request levels
+PASS Media3 accepts HTTP(S) and evicts invalid cache
+PASS Kotlin error diagnostics support HTTP status
+PASS original readme prompt untouched
+PASS 22 offline LX playback pipeline checks; live licensed source still required.
+
+
+check_lyric_display_integration.py: exit 1
+Traceback (most recent call last):
+  File [35m"/mnt/data/nl_work/tests/check_lyric_display_integration.py"[0m, line [35m28[0m, in [35m<module>[0m
+    [31mscreen.index[0m[1;31m('AppPreferenceGroupTitle("显示与兼容性")') < scr[0meen.index("RefreshRatePreferenceRow(s.refreshRateHz)") <
+    [31m~~~~~~~~~~~~[0m[1;31m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+[1;35mValueError[0m: [35msubstring not found[0m
+
+check_nlmusic_735_17.py: exit 0
+PASS normalized background slider
+PASS shared row playback/download state
+PASS natural lyric offset
+PASS favorite preserves recent
+PASS search playlist append
+PASS removed account-bound Kugou resolver; public Current remains
+PASS removed Current login and listening report service
+PASS download deletion exact uri
+PASS selectable concept player
+PASS compact settings
+PASS favorite sorting
+PASS sort details and unknown handling
+PASS transparent list surfaces
+PASS top account notice
+PASS predictive back cancel/commit
+PASS smart transition defaults
+PASS voluntary support and requested URL
+PASS 17 source integration checks (not Android runtime tests)
+
+check_nlmusic_735_targeted.py: exit 0
+PASS source wiring: deferral persistence
+PASS source wiring: lyric offset main
+PASS source wiring: lyric offset brush
+PASS source wiring: lyric offset desktop
+PASS source wiring: lyric offset shared clock
+PASS source wiring: predictive cancel
+PASS source wiring: recognition modes
+PASS source wiring: capture cleanup
+PASS source wiring: membership details
+PASS source wiring: sleep boundary
+PASS source wiring: artist split
+PASS source wiring: archive extension
+PASS source wiring: download verification
+PASS source wiring: timestamps
+PASS source wiring: avatar picker
+PASS source wiring: transparent controls
+PASS source wiring: scale reset
+PASS MV removal, list-mode passive / explicit vertical brush, manifest XML, R8 and minSdk
+
+check_nlmusic_dex_markers.py: exit 2
+Usage: check_nlmusic_dex_markers.py <compiled Kotlin classes directory>
+
+check_optimizations.py: exit 1
+PASS catalog module remains separate from Compose UI
+PASS Screens module remains valid Compose UI
+PASS chart/playlist detail virtualizes songs
+PASS song search virtualized
+FAIL image requests bounded and cached
+PASS missing song covers resolved lazily by provider
+PASS NetEase recommendation filter hidden
+PASS Kugou malformed hostname not actively requested
+PASS Kugou nested API metadata normalized
+PASS mini player uses real Glasmio glass capsule
+PASS swipe next and previous in mini player
+PASS search video type removed
+PASS both searches are pageable
+FAIL hotword adapters for all five sources
+PASS global density scaling and 60-120 preference
+FAIL consistent red-filled and outline hearts
+PASS playlist links recognize official provider hosts
+PASS imported playlists persisted
+PASS imported playlist Glasmio dialog present
+PASS local import uses understandable Glasmio symbol
+FAIL application-scope media resolver available when Activity closes
+PASS media foreground service exposes platform media session
+PASS manifest declares Android media playback foreground type
+PASS hidden always-on server source index retained
+PASS required prompt intact in README
+FAIL saved playlist details and chart songs are pageable
+FAIL comment emoji codes and photo URLs are rendered
+FAIL active lyric and word progress use animation
+FAIL player closes on downward gesture and blocks page underneath
+FAIL favorite and recent entries can be removed
+PASS saved collections can be renamed and refreshed
+PASS package id and download folder use requested values
+PASS about documents use requested URLs without package field
+PASS glass interruption persists compatibility lock until explicit manual retry
+
+check_page_loading.py: exit 1
+PASS Glasmio components are retained for placeholders
+PASS no animating shimmer or network calls in skeleton
+PASS page skeleton is composed before actual content
+FAIL data begins after page transition and at least two frames
+PASS network first-page requests still wait for settled motion
+FAIL cached content can show during transitions and cold pages still use a skeleton
+FAIL search network waits for Glasmio morph and data readiness
+PASS full page iOS ordered transition within fixed backdrop
+FAIL route covers Glasmio tabs and both drill-down depths
+PASS QQ modern + CgiGetDiss + LX legacy fallback with status checks
+PASS QQ playlist route and safe numeric IDs
+FAIL requested build metadata remains
+FAIL visible material does not depend on list scroll or optional-motion throttling
+PASS scroll motion throttle and shader compatibility gates remain
+FAIL 3.4 runtime metadata follows BuildConfig and requested update endpoint
+PASS release optimization remains active
+PASS fixed README prompt remains unchanged
+
+Traceback (most recent call last):
+  File [35m"/mnt/data/nl_work/tests/check_page_loading.py"[0m, line [35m89[0m, in [35m<module>[0m
+    assert [31mall[0m[1;31m(checks.values())[0m, "Page/skeleton/QQ wiring check failed"
+           [31m~~~[0m[1;31m^^^^^^^^^^^^^^^^^[0m
+[1;35mAssertionError[0m: [35mPage/skeleton/QQ wiring check failed[0m
+
+check_performance_refactor.py: exit 1
+FAIL only the service owns periodic global progress sampling
+PASS media service and existing transport controls remain
+PASS removed app volume feature is not coupled to progress/lyrics
+PASS statistics use a serialized IO writer and retain failed rows
+PASS statistics observation does not synchronously touch SQLite
+PASS statistics backup and restore keep atomic semantics
+PASS stats count no longer queries SQLite on main Compose
+PASS new installs render lightweight material first, existing toggle survives
+FAIL titles avoid GPU blur on compatibility material
+FAIL full-screen lyrics read the local engine clock only while visible and playing
+FAIL only active lyric rows read local clock and cache exact word timings
+PASS desktop overlay reads clock without mutating player state
+PASS metadata and notification updates coalesce without removing Bluetooth
+PASS playlist, favorites, playback and settings remain in source
+PASS large user JSON loads on IO before publishing a single ready state
+PASS daily feed follows public NetEase fallback with bounded cache and single flight
+PASS home recommendation uses the swipeable vinyl cover carousel
+FAIL full player artwork shares one measured moving cover with the mini player
+PASS fixed brand launch keeps measured flight and the startup fallback
+FAIL settings choice rows use Glasmio cascading menus
+FAIL drag seeks only on commit, with cancellation clearing preview
+PASS artwork single-flight and budget tracking keep cache work off the UI lock
+PASS navigation animation does not read fractional progress in root composition
+
+Traceback (most recent call last):
+  File [35m"/mnt/data/nl_work/tests/check_performance_refactor.py"[0m, line [35m123[0m, in [35m<module>[0m
+    assert [31mall[0m[1;31m(checks.values())[0m, 'Performance source invariant failed'
+           [31m~~~[0m[1;31m^^^^^^^^^^^^^^^^^[0m
+[1;35mAssertionError[0m: [35mPerformance source invariant failed[0m
+
+check_playback_regressions.py: exit 1
+PASS media3 player replaces legacy MediaPlayer
+PASS local SAF content URI routed via data source
+PASS HLS and decoder fallback supported
+PASS audio focus and noisy earphone logic
+PASS specific playback errors logged
+PASS failed remote streams retry only on IO, parse and decode errors
+FAIL song quality fallback and broken URI rejected
+PASS cancelled old request does not erase new state
+PASS JS engine serializes WebView lifecycle and merges in-flight resolutions
+FAIL JS network/payload operations are bounded
+PASS per-source timeout continues to next source
+PASS broken HTTPS Kugou host never used
+PASS Kugou rank and songs use alternate HTTPS host
+FAIL five source badges bold before singer
+PASS local embedded artwork present in list and notification
+PASS welcome and playing states show appropriate mini player content
+PASS native Glasmio GlassSurface used for capsule
+FAIL search landing page has hot search history and delete
+FAIL landscape right rail and orientation transitions
+FAIL cloud index preserved and source policy applied
+PASS media3 dependencies declared
+FAIL cloud index failure diagnosed without hiding HTTP 404
+PASS HTTP media response code surfaced
+PASS LX loading timeout triggers URL refresh once
+PASS loading watchdog cancelled on pause and release
+PASS LX recovery limits and preserves position
+FAIL compact media bar matches Glasmio 48dp endpoint
+PASS compact player fits between edge controls
+PASS landscape rail samples native Glasmio material
+PASS glass preference cannot auto-reactivate after a failed glass session
+
+check_player_settings_regressions.py: exit 1
+PASS upward swipe and horizontal skip
+FAIL cover palette and blur
+FAIL same cover/title elements animate
+FAIL mini bar and full player share a measured cover flight
+FAIL immersive cover artwork uses album palette and full-screen blur
+PASS actual lyric timing
+PASS five provider cases
+FAIL comment sort and pagination
+PASS four playback modes
+PASS end-of-track applies mode
+PASS app volume slider remains removed
+PASS native backup picker and confirmation
+PASS bounded and versioned backup
+PASS no temporary remote URI in backup
+PASS all settings subroutes
+PASS detail and search share scroll state
+PASS upstream side glass and reflected backdrop
+PASS live original declaration
+PASS markdown parser plugins
+
+Traceback (most recent call last):
+  File [35m"/mnt/data/nl_work/tests/check_player_settings_regressions.py"[0m, line [35m35[0m, in [35m<module>[0m
+    assert [31mall[0m[1;31m(checks.values())[0m
+           [31m~~~[0m[1;31m^^^^^^^^^^^^^^^^^[0m
+[1;35mAssertionError[0m
+
+check_qq_android_share_links.py: exit 1
+/mnt/data/nl_work/tests/check_playlist_links.sh: 94: kotlinc: Permission denied
+Traceback (most recent call last):
+  File [35m"/mnt/data/nl_work/tests/check_qq_android_share_links.py"[0m, line [35m12[0m, in [35m<module>[0m
+    [31msubprocess.run[0m[1;31m(["sh", str(root / "tests/check_playlist_links.sh")], check=True)[0m
+    [31m~~~~~~~~~~~~~~[0m[1;31m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  File [35m"/usr/lib/python3.13/subprocess.py"[0m, line [35m577[0m, in [35mrun[0m
+    raise CalledProcessError(retcode, process.args,
+                             output=stdout, stderr=stderr)
+[1;35msubprocess.CalledProcessError[0m: [35mCommand '['sh', '/mnt/data/nl_work/tests/check_playlist_links.sh']' returned non-zero exit status 127.[0m
+
+check_release31_requested.py: exit 0
+PASS landscape controls initially visible and wakeable
+PASS source preload and reusable completed result
+PASS display settings under theme
+PASS always-on cover without redundant toggle
+PASS watermark attach and remove
+PASS real debug network metrics and optical parameters
+PASS hidden version entry no disclosure
+PASS separate traffic groups and proportional bars
+PASS local background and default 30 percent
+PASS palette swatches
+PASS AMLL renderer
+PASS typed search and directory navigation
+PASS recent search removal and landing recommendations
+PASS quality test bounded reads and backoff
+PASS alphabet index only in sorted mode
+PASS persist reorder only on save
+PASS independent CD shelf preview lifecycle
+PASS startup autoplay opt-in
+PASS release config retained
+PASS 19 Release31 source wiring checks; Android compile and device tests still required.
+
+check_release32_targeted.py: exit 0
+Release32 source integration checks passed (not Android runtime tests).
+
+check_release33_targeted.py: exit 0
+PASS weekly range and fixed independent trend
+PASS bar default and no paging
+PASS four real sign paths
+PASS real task progress endpoints
+PASS account-scoped opt-in and foreground retry backoff
+PASS authenticated transport and account recheck
+PASS cloud private paging and count
+PASS task and cloud navigation with back route
+PASS new pages use existing Glasmio COUI wrapper components
+PASS landscape edge bands before half-screen fallback
+PASS build configuration retained
+
+check_release37_requested_changes.py: exit 0
+PASS Bilibili account entry and verified local storage
+PASS Qishui authorized grant tier selection
+PASS Search lyric neighbors
+PASS MV feature removed; audio paths retained
+PASS Toolbar refresh and channel-separated seven-day chart
+PASS Long press quick actions
+PASS Account avatar preference
+PASS Draggable alphabet index
+PASS Audio effects shortcut in both players
+PASS Five minute foreground policy visibility
+PASS Audition section after favorites
+PASS Seven-platform coverage remains explicit
+PASS Release37 requested source wiring.
+
+check_release39_wiring.py: exit 0
+PASS Bilibili extended DASH
+PASS Bilibili archive dedicated audio
+PASS Bilibili actual chart images
+PASS Encrypted multi-account
+PASS Official hosted password authorization
+PASS Unified account refresh and playlist search
+PASS Account recheck and retry
+PASS Health routing
+PASS Secondary playlist sorting
+PASS Offline complete cache only
+PASS Existing liquid navigation morph
+PASS MV removal
+
+check_runtime_diagnostics.py: exit 0
+PASS exact nested R8 bridge
+PASS bounded continuous worker dispatch
+PASS per-quality timeout not outer cancellation
+PASS cold script download cancellable
+PASS foreground cancels speculative lookup
+PASS bounded optional log
+PASS snapshot and disk write outside Compose
+PASS independent process log files
+PASS privacy rules present
+PASS TXT export with SAF
+PASS lazy log display
+PASS large scrollable banners for both UI styles
+PASS existing release guarantees
+PASS 13 source-level runtime diagnostics assertions (not an Android compile).
+
+check_source_refactor.py: exit 0
+PASS safe COUI default matches model, persistence and JVM test
+PASS per-source budget covers initialization and URL
+PASS cold group budget includes actual 1s script preparation grace
+PASS outer budgets allow both groups
+PASS downloaded before complete cache
+PASS cache marked offline-only
+PASS shared source resolution
+PASS network policy uses current capabilities
+PASS independent desired quality fields
+PASS bounded inspection
+PASS unknown actual quality remains possible
+PASS provider authorization retained
+PASS startup renderer repair marker
+PASS source enable state retained
+PASS source inspector present
+PASS 15 source-level refactor assertions; Android compilation and live playback are still required.
+
+check_startup_safety_source.py: exit 1
+PASS intro never creates a radial shader until both dimensions are valid
+PASS intro can be skipped and completion does not get trapped by ordinary exceptions
+PASS correctly maps window bounds to overlay local coordinates
+PASS glass is opt-in on both new installs and the first upgraded launch
+PASS legacy installs use the fixed brand animation with the safety guard
+PASS first frame renders before Player and Glasmio initialization
+PASS the independent guard arms before Compose, then finishes after the first screen
+FAIL startup fallback disables the custom animation and glass
+PASS repeated safe-mode failures show a separate emergency screen
+FAIL startup helpers tolerate malformed update/announcement preferences
+FAIL previous player state is restored only after asynchronous data load
+PASS no zero-radius record-artwork shader
+
+Traceback (most recent call last):
+  File [35m"/mnt/data/nl_work/tests/check_startup_safety_source.py"[0m, line [35m64[0m, in [35m<module>[0m
+    assert [31mall[0m[1;31m(checks.values())[0m, "One or more crash regression guards were removed"
+           [31m~~~[0m[1;31m^^^^^^^^^^^^^^^^^[0m
+[1;35mAssertionError[0m: [35mOne or more crash regression guards were removed[0m
+
+check_targeted_update.py: exit 0
+PASS mine platform persisted
+PASS brush source/platform persisted; one artwork style
+PASS brush active-track identity and bounded feed memory
+PASS brush lyric stage reused
+PASS full-window stage and measured rail
+PASS stage honors explicit text palette
+PASS fixed save header
+PASS bounded feed pagination
+PASS no public substitution for authenticated recommendation
+PASS home preference mode routed
+PASS welfare current session and explicit eligibility
+PASS cache URL bytes isolated
+PASS private media and playlists not cached
+PASS merge history without double-counting ranks
+PASS wall preview/export share tile generator
+PASS multiple qualities use one source traversal
+PASS new COUI glyphs are not generic info
+PASS minimum SDK/R8 preserved
+18 targeted source-level assertions passed.
+
+check_v3_coloros_search_back.py: exit 1
+Traceback (most recent call last):
+  File [35m"/mnt/data/nl_work/tests/check_v3_coloros_search_back.py"[0m, line [35m15[0m, in [35m<module>[0m
+    retry = [31mmain.split("// COUI's sample gates", 1)[0m[1;31m[1][0m.split("val systemDark", 1)[0]
+            [31m~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~[0m[1;31m^^^[0m
+[1;35mIndexError[0m: [35mlist index out of range[0m
+
+check_release39_policies.sh: exit 0
+PASS AAC high is not mislabeled 320k
+PASS FLAC representation
+PASS Dolby representation
+PASS no unrequested Dolby
+PASS strict requested quality
+PASS supported fallback
+PASS FLAC quality order
+PASS three failures trigger cooldown
+PASS cooldown expires
+PASS health declines after failures
+PASS success clears cooldown
+PASS success restores positive score
+PASS Bilibili extended DASH
+PASS Bilibili archive dedicated audio
+PASS Bilibili actual chart images
+PASS Encrypted multi-account
+PASS Official hosted password authorization
+PASS Unified account refresh and playlist search
+PASS Account recheck and retry
+PASS Health routing
+PASS Secondary playlist sorting
+PASS Offline complete cache only
+PASS Existing liquid navigation morph
+PASS MV removal
+
+
+check_build77_targeted.py: exit 0
+PASS secure overlay only
+PASS calendar cleanup and protected files
+PASS quality ceiling
+PASS actual playback feedback
+PASS finite fallback
+PASS bounded source policy
+PASS cache boundary
+PASS preload freshness
+PASS scene contrast
+
+
+Build77PoliciesSelfTest.java: exit 0
+PASS standard never promotes to FLAC
+PASS standard never promotes to higher AAC
+PASS standard may fall back to 64k
+PASS lossless may fall back to standard
+PASS actual playback failure lowers health
+PASS playback failure cooldown
+PASS platform isolation
+PASS cooldown expires
+PASS actual playback recovery
+
+
+Baseline comparison for failed Python checks:
+check_2026_11_19_repair.py: original exit 1
+check_2026_11_19_twelve_fixes.py: original exit 1
+check_2026_11_23_requests.py: original exit 1
+check_2026_features.py: original exit 1
+check_32_library_high_refresh.py: original exit 1
+check_33_lyrics_download_fallback.py: original exit 1
+check_34_requested_changes.py: original exit 1
+check_35_requested_changes.py: original exit 1
+check_android_icu_download_startup.py: original exit 1
+check_coloros_chrome_geometry.py: original exit 1
+check_coloros_style.py: original exit 1
+check_comprehensive_upgrade.py: original exit 1
+check_download_ui_31.py: original exit 1
+check_dual_ui_search_and_service.py: original exit 1
+check_lx_playback_pipeline.py: original exit 0
+check_lyric_display_integration.py: original exit 1
+check_optimizations.py: original exit 1
+check_page_loading.py: original exit 1
+check_performance_refactor.py: original exit 1
+check_playback_regressions.py: original exit 1
+check_player_settings_regressions.py: original exit 1
+check_startup_safety_source.py: original exit 1
+check_v3_coloros_search_back.py: original exit 1
+Original baseline failures unrelated to this edit were not modified. check_github_release.py timed out; check_nlmusic_dex_markers.py requires compiled classes; check_qq_android_share_links.py requires kotlinc.

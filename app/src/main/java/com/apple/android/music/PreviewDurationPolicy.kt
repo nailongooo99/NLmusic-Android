@@ -5,7 +5,7 @@ package com.apple.android.music
 internal object PreviewDurationPolicy {
     const val MAX_OTHER_PLATFORMS = 3
     fun shouldBlock(allow: Boolean, explicit: Boolean, actualMs: Long, catalogMs: Long): Boolean =
-        !allow && (explicit || (isPreview(actualMs, catalogMs) && !isSixSecond(actualMs, catalogMs)))
+        !allow && (explicit || isPreview(actualMs, catalogMs))
 
     // Actual media duration, never the CDN byte count or the advertised catalogue duration.
     // A genuine six-second recording is not an incorrectly truncated long song.

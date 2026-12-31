@@ -122,11 +122,14 @@ internal object CurrentMusicServices {
         val metadata = runCatching { JSONObject(song.extra) }.getOrDefault(JSONObject())
         metadata.put("nlmusicPreview", entry.optJSONObject("freeTrialInfo") != null)
         val actualQuality = when (entry.optString("level")) {
-            "standard" -> "128k"; "higher", "exhigh" -> "320k"; "lossless" -> "flac"
+            "standard" -> "128k"; "higher" -> "192k"; "exhigh" -> "320k"; "lossless" -> "flac"
             "hires" -> "flac24bit"; "jymaster" -> "master"; "sky" -> "atmos"
             else -> ""
         }
-        metadata.put("nlmusicActualQuality", actualQuality)
+        val format = entry.optString("type").lowercase(java.util.Locale.ROOT)
+        val verifiedQuality = if (actualQuality in setOf("flac", "flac24bit", "master") &&
+            format.isNotBlank() && format !in setOf("flac", "wav", "alac", "ape")) "" else actualQuality
+        metadata.put("nlmusicActualQuality", verifiedQuality)
         if (accountCookie != null) check(MusicAccountVault.verifiedSession(MusicAccountProvider.NETEASE) == accountCookie) { "网易云账号已变化" }
         song.copy(playableUri = url, extra = metadata.toString())
     }

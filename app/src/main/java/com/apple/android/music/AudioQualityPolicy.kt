@@ -24,7 +24,7 @@ internal object AudioQualityPolicy {
     fun attempts(value: String, spatial: Boolean = false): List<String> {
         val exact = expectedId(value)
         val ordered = listOf("master", "flac24bit", "flac", "exhigh", "320k", "128k")
-        val normal = (listOf(exact).filterNot { it == "highest" } + ordered).distinct()
-        return if (spatial) listOf("atmos_plus", "atmos") + normal else normal
+        val normal = if (exact == "highest") ordered else ordered.drop(ordered.indexOf(exact).coerceAtLeast(0))
+        return if (spatial && exact == "highest") listOf("atmos_plus", "atmos") + normal else normal
     }
 }

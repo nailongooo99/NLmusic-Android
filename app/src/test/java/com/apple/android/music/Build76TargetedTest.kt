@@ -13,7 +13,7 @@ class Build76TargetedTest {
         assertFalse(PreviewDurationPolicy.isPreview(6_000, 6_000))
         assertFalse(PreviewDurationPolicy.isPreview(6_000, 0))
         assertEquals(3, PreviewDurationPolicy.MAX_OTHER_PLATFORMS)
-        assertFalse(PreviewDurationPolicy.shouldBlock(false, false, 6_000, 180_000))
+        assertTrue(PreviewDurationPolicy.shouldBlock(false, false, 6_000, 180_000))
         assertTrue(PreviewDurationPolicy.shouldBlock(false, true, 6_000, 180_000))
         assertTrue(PreviewDurationPolicy.shouldBlock(false, false, 30_000, 180_000))
     }

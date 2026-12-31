@@ -220,12 +220,24 @@ internal object MusicResourceCache {
         }
     }
 
+    private fun accountScope(track: MusicTrack): String {
+        val provider = when (track.platform) {
+            Platform.NETEASE -> MusicAccountProvider.NETEASE
+            Platform.QQ -> MusicAccountProvider.QQ
+            Platform.KUGOU -> MusicAccountProvider.KUGOU
+            Platform.QISHUI -> MusicAccountProvider.QISHUI
+            else -> null
+        }
+        return provider?.let { MusicAccountVault.verifiedSession(it) }?.let { digest(it) } ?: "public"
+    }
+
     private fun lookupKey(track: MusicTrack, quality: String, source: String) =
-        "${track.platform.key}:${track.id}:$quality:$source"
+        "v2:${track.platform.key}:${track.id}:$quality:$source:${accountScope(track)}"
 
     fun canCacheAudio(track: MusicTrack): Boolean = SafeNet.validAudio(track.playableUri) &&
         !track.playableUri.substringBefore('?').endsWith(".m3u8", true) &&
-        track.platform != Platform.BILIBILI && !(track.platform == Platform.QISHUI && MusicAccountVault.qishuiSession() != null)
+        track.platform != Platform.BILIBILI && accountScope(track) == "public" && !PlaybackSources.isPreview(track) &&
+        !runCatching { JSONObject(track.extra).optBoolean("nlmusicAccountBound") }.getOrDefault(false)
 
     fun registerAudio(context: Context, track: MusicTrack, quality: String, source: String,
                       reusable: Boolean = true) {
@@ -238,7 +250,8 @@ internal object MusicResourceCache {
             saveIndex(context, "audio", url, descriptor)
             if (reusable && track.platform != Platform.QISHUI)
                 saveIndex(context, "lookup", lookupKey(track, quality, source),
-                    JSONObject().put("track", track.toJson()).put("url", url).put("quality", quality))
+                    JSONObject().put("track", track.toJson()).put("url", url).put("quality", quality)
+                        .put("scope", accountScope(track)).put("source", source))
         }
     }
 
@@ -251,11 +264,15 @@ internal object MusicResourceCache {
         return runCatching {
             val cached = MusicTrack.fromJson(stored.getJSONObject("track"))
             val url = cached.playableUri
-            if (cached.platform != track.platform || cached.id != track.id ||
+            if (stored.optString("scope") != accountScope(track) || !canCacheAudio(cached) ||
+                cached.platform != track.platform || cached.id != track.id ||
                 !SafeNet.validAudio(url) || url.substringBefore('?').endsWith(".m3u8", true)) return@runCatching null
             val cache = audioCache(context)
             val length = ContentMetadata.getContentLength(cache.getContentMetadata(url))
-            if (length > 0 && cache.isCached(url, 0, length)) cached else null
+            if (length > 0 && cache.isCached(url, 0, length)) {
+                val meta = JSONObject(cached.extra).put("nlmusicCachedOnly", true)
+                cached.copy(extra = meta.toString())
+            } else null
         }.getOrNull()
     }
 
@@ -272,7 +289,9 @@ internal object MusicResourceCache {
             runCatching {
                 val candidate = MusicTrack.fromJson(stored.getJSONObject("track"))
                 val url = candidate.playableUri
-                if (!candidate.sameSong(track) || !SafeNet.validAudio(url) ||
+                if (stored.optString("scope") != accountScope(track) || !canCacheAudio(candidate) ||
+                    stored.optString("source") != MusicRuntime.user(context).settings.musicSource ||
+                    !candidate.sameSong(track) || !SafeNet.validAudio(url) ||
                     url.substringBefore('?').endsWith(".m3u8", true)) return@runCatching null
                 val length = ContentMetadata.getContentLength(cache.getContentMetadata(url))
                 if (length <= 0 || !cache.isCached(url, 0, length)) return@runCatching null
@@ -292,7 +311,9 @@ internal object MusicResourceCache {
         return index.mapNotNull { stored -> runCatching {
             val track = MusicTrack.fromJson(stored.getJSONObject("track"))
             val url = track.playableUri
-            if (track.platform == Platform.QISHUI || !SafeNet.validAudio(url) || url.substringBefore('?').endsWith(".m3u8", true)) return@runCatching null
+            if (stored.optString("scope") != accountScope(track) || !canCacheAudio(track) ||
+                stored.optString("source") != MusicRuntime.user(context).settings.musicSource ||
+                track.platform == Platform.QISHUI || !SafeNet.validAudio(url) || url.substringBefore('?').endsWith(".m3u8", true)) return@runCatching null
             val length = ContentMetadata.getContentLength(cache.getContentMetadata(url))
             if (length <= 0 || !cache.isCached(url, 0, length)) return@runCatching null
             val meta = runCatching { JSONObject(track.extra) }.getOrDefault(JSONObject()).put("nlmusicCachedOnly", true)

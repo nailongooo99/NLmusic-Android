@@ -21,7 +21,7 @@ class Release37RequestedFeaturesTest {
         assertEquals(lossless, QishuiDirectQuality.select(candidates, "flac"))
         assertEquals(standard, QishuiDirectQuality.select(candidates, "320k"))
         assertEquals(highRes, QishuiDirectQuality.select(candidates, "flac24bit"))
-        assertEquals(lossless, QishuiDirectQuality.select(listOf(lossless, highRes), "128k"))
+        assertNull(QishuiDirectQuality.select(listOf(lossless, highRes), "128k"))
         assertNull(QishuiDirectQuality.select(emptyList(), "flac"))
         assertEquals("flac", QishuiDirectQuality.tier("lossless", "flac", 900000))
         assertEquals("flac24bit", QishuiDirectQuality.tier("hires", "flac", 1800000))

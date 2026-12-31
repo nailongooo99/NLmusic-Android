@@ -20,6 +20,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Build77 playback and overlay regression checks
+        run: |
+          python3 -S tests/check_build77_targeted.py
+          out="$(mktemp -d)"
+          javac -d "$out" app/src/main/java/com/apple/android/music/{BilibiliAudioPolicy,SourceHealth}.java tests/Build77PoliciesSelfTest.java
+          java -cp "$out" com.apple.android.music.Build77PoliciesSelfTest
+          rm -rf "$out"
       - name: Build76 lyrics, favorites, six-second recovery and Qishui scenes
         run: python3 -S tests/check_build76_targeted.py
       - name: Build75 source and localization contracts (Current QQ removal)

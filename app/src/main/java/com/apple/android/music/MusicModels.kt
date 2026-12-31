@@ -166,6 +166,7 @@ data class DesktopLyricPreferences(
     val offsetY: Int = 90,
     val unplayedColor: String = "auto",
     val wrapMode: String = DesktopLyricWrapPolicy.JUMP,
+    val hideOnCapture: Boolean = true,
 )
 
 /** Full-screen lyric appearance; "auto" retains the existing theme-native ink. */
@@ -546,6 +547,7 @@ class UserData(context: Context) {
             desktop = DesktopLyricPreferences(
                 enabled = boolPreference("desktopLyric.enabled", false),
                 locked = boolPreference("desktopLyric.locked", true),
+                hideOnCapture = boolPreference("desktopLyric.hideOnCapture", true),
                 animate = boolPreference("desktopLyric.animate", true),
                 singleLine = boolPreference("desktopLyric.singleLine", false),
                 wrapMode = DesktopLyricWrapPolicy.normalize(stringPreference("desktopLyric.wrapMode", DesktopLyricWrapPolicy.JUMP)),
@@ -718,6 +720,7 @@ class UserData(context: Context) {
             .putString("lyricPush.islandSettings", next.lyricPush.islandSettings.encode())
             .putBoolean("desktopLyric.enabled", next.desktop.enabled)
             .putBoolean("desktopLyric.locked", next.desktop.locked)
+            .putBoolean("desktopLyric.hideOnCapture", next.desktop.hideOnCapture)
             .putBoolean("desktopLyric.animate", next.desktop.animate)
             .putBoolean("desktopLyric.singleLine", next.desktop.singleLine)
             .putString("desktopLyric.wrapMode", DesktopLyricWrapPolicy.normalize(next.desktop.wrapMode))

@@ -2,14 +2,14 @@ package com.apple.android.music
 
 /** Bounded source resolution budgets; these are wall-clock limits, not UI refresh rates. */
 internal object SourceResolutionPolicy {
-    const val INDEX_MS = 16_000L
-    const val SCRIPT_MS = 18_000L
-    const val INIT_MS = 15_000L
-    const val URL_MS = 25_000L
-    const val SOURCE_MS = 55_000L
-    const val GROUP_MS = 80_000L // index + script (+1s grace) + init + URL + 5s headroom
-    const val LOOKUP_MS = 170_000L // two 80s source groups + 10s scheduling headroom
-    const val PLAYBACK_MS = 210_000L
+    const val INDEX_MS = 10_000L
+    const val SCRIPT_MS = 12_000L
+    const val INIT_MS = 10_000L
+    const val URL_MS = 12_000L
+    const val SOURCE_MS = 30_000L
+    const val GROUP_MS = 45_000L // bounded group including queue time
+    const val LOOKUP_MS = 90_000L // at most two bounded source groups
+    const val PLAYBACK_MS = 110_000L
     const val SCRIPT_TTL_MS = 60_000L
     const val MAX_SCRIPT_BYTES = 1024 * 1024
 

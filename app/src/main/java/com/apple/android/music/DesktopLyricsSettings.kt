@@ -70,6 +70,9 @@ fun DesktopLyricsSettingsDialog(user: UserData, onClose: () -> Unit) {
                 AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_8838f6b476db)) },
                     description = "锁定后可穿透点击，不影响其他应用",
                     checked = s.locked, onCheckedChange = { checked -> update { it.copy(locked = checked) } })
+                AppSwitchPreference(title = { Text("截图/录屏时隐藏桌面歌词") },
+                    description = "仅保护桌面歌词悬浮窗，不限制应用界面截图",
+                    checked = s.hideOnCapture, onCheckedChange = { checked -> update { it.copy(hideOnCapture = checked) } })
                 AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_b02c4e2c13f4)) }, checked = s.animate,
                     onCheckedChange = { checked -> update { it.copy(animate = checked) } })
                 AppSwitchPreference(title = { Text(androidx.compose.ui.res.stringResource(R.string.localized_6e6e4295c028)) }, checked = s.singleLine,

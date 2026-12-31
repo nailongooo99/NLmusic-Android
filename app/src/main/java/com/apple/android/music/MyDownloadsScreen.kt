@@ -29,6 +29,8 @@ internal fun MyDownloadsScreen(user: UserData, player: AudioPlayer, state: LazyL
     var selected by remember { mutableStateOf<Set<DownloadBatchPolicy.CopyKey>>(emptySet()) }
     var deleting by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
+    var cleanupOpen by remember { mutableStateOf(false) }
+    var cleanupMonths by remember { mutableIntStateOf(3) }
     var message by remember { mutableStateOf("") }
     val playCounts by produceState<Map<String, Int>>(emptyMap(), sort, revision, user.statistics.playCountRevision) {
         value = if (sort == PlaylistSort.PLAYS) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -59,6 +61,8 @@ internal fun MyDownloadsScreen(user: UserData, player: AudioPlayer, state: LazyL
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AppButton(onClick = { refresh++ }, modifier = Modifier.weight(1f), enabled = !busy) { Text(androidx.compose.ui.res.stringResource(R.string.localized_27f3be58e9ff)) }
+                if (listenSave) AppButton(modifier = Modifier.weight(1f), enabled = !busy,
+                    onClick = { cleanupOpen = true }) { Text("清理") }
                 if (!listenSave) AppButton(modifier = Modifier.weight(1f), enabled = !busy && (batchMode || available.isNotEmpty()),
                     onClick = { batchMode = !batchMode; selected = emptySet(); message = "" }) {
                     Text(if (batchMode) "退出批量操作" else "批量操作")
@@ -122,6 +126,25 @@ internal fun MyDownloadsScreen(user: UserData, player: AudioPlayer, state: LazyL
                     onRemove = if (listenSave) null else ({ deleting = listOf(song) }),
                     sortDetail = playlistSortDetail(song, sort, PlaylistSort.DEFAULT, playCounts, addedTimes))
             }
+        }
+    }
+    if (cleanupOpen && listenSave) {
+        AppAlertDialog(onDismissRequest = { if (!busy) cleanupOpen = false }, title = "清理边听边存",
+            message = "按自动保存日期清理音频及其附属文件，不影响收藏、歌单和手动下载。下次播放时可能增加解析耗时。正在使用或保存的文件将跳过。") {
+            AppWrappingChoices(listOf(1, 3, 6, 12).map { it.toString() to "${it}个月前" },
+                cleanupMonths.toString(), onSelected = { cleanupMonths = it.toInt() }, enabled = !busy)
+            AppButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, destructive = true, onClick = {
+                busy = true
+                scope.launch {
+                    try {
+                        val result = ListenSave.clearOlderThan(context, cleanupMonths)
+                        message = "清理 ${result.removed} 首 · 跳过 ${result.skipped} 首 · 失败 ${result.failed} 首 · 释放 ${result.bytes / 1024 / 1024} MB"
+                    } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                    catch (_: Exception) { message = "清理未完成，请刷新后重试。" }
+                    finally { refresh++; busy = false; cleanupOpen = false }
+                }
+            }) { Text(if (busy) "正在清理…" else "确认清理") }
+            AppButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { cleanupOpen = false }) { Text("取消") }
         }
     }
     if (deleting.isNotEmpty()) {

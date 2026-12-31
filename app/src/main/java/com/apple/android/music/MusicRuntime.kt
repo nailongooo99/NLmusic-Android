@@ -240,8 +240,12 @@ object MusicRuntime {
                     // available sample to play. Explicit provider previews still obey settings.
                     if (preview?.complete == true && preview.firstSampleSixSeconds && sixSeconds &&
                         preview.firstSample?.playableUri == ready.playableUri &&
-                        (allow || !PlaybackSources.isPreview(ready))) return@onPreviewReady false
-                    if (knownPreview && allow && !sixSeconds) {
+                        allow) return@onPreviewReady false
+                    if (PlaybackSources.isPreview(ready) && !allow) {
+                        showMessage("平台仅提供试听，当前设置不允许试听")
+                        return@onPreviewReady true
+                    }
+                    if (knownPreview && allow && (!sixSeconds || PlaybackSources.isPreview(ready))) {
                         showMessage("${ready.platform.title} · 平台试听")
                         return@onPreviewReady false
                     }
@@ -331,7 +335,7 @@ object MusicRuntime {
         val settings = user(context).settings
         val quality = PlaybackNetwork.expected(context, settings)
         val order = AudioQualityPolicy.attempts(quality, settings.preferAtmos)
-        val copies = PlaybackSources.local(context, song)
+        val copies = PlaybackSources.local(context, song).filter { it.downloaded || it.quality in order }
         copies.sortedWith(compareBy<PlaybackSources.LocalCopy> { !it.downloaded }
             .thenBy { order.indexOf(it.quality).let { n -> if (n < 0) Int.MAX_VALUE else n } })
             .forEach { copy ->
@@ -413,7 +417,7 @@ object MusicRuntime {
         resetPreview(origin)
         preferredOrigin = origin
         pendingPreferred = null
-        val session = PlaybackRecoverySession(candidate.libraryKey, maxStreamFailures = 24)
+        val session = PlaybackRecoverySession(candidate.libraryKey, maxStreamFailures = 5)
         activeSession = session
         failedQueueKeys.clear()
         val music = player(context)
@@ -437,7 +441,7 @@ object MusicRuntime {
         preferredOrigin = original
         pendingPreferred = null
         resetPreview(original)
-        val session = PlaybackRecoverySession(original.libraryKey, maxStreamFailures = 24)
+        val session = PlaybackRecoverySession(original.libraryKey, maxStreamFailures = 5)
         activeSession = session
         resolveInternal(context.applicationContext, original, session, validatedNext)
     }
@@ -480,7 +484,7 @@ object MusicRuntime {
                     val quality = PlaybackNetwork.expected(app, settings)
                     val order = AudioQualityPolicy.attempts(quality, settings.preferAtmos)
                     resolutionPhase = "正在检查本地与缓存音质"
-                    val local = PlaybackSources.local(app, origin).sortedWith(
+                    val local = PlaybackSources.local(app, origin).filter { it.downloaded || it.quality in order }.sortedWith(
                         compareBy<PlaybackSources.LocalCopy> { !it.downloaded }
                             .thenBy { order.indexOf(it.quality).let { n -> if (n < 0) Int.MAX_VALUE else n } })
                     for (copy in local) {
@@ -513,7 +517,7 @@ object MusicRuntime {
                         resolutionPhase = "正在尝试备用线路"
                         val remembered = user(app).preferredFor(origin)?.takeIf { verifiedVersionMatch(origin, it) }
                         val alternatives = (listOfNotNull(remembered) + findVerifiedAlternatives(origin, song))
-                            .distinctBy { it.libraryKey }
+                            .distinctBy { it.platform }.take(PreviewDurationPolicy.MAX_OTHER_PLATFORMS)
                         for (alternative in alternatives) {
                             if (!current()) return@withTimeoutOrNull false
                             val candidate = PlaybackSources.online(app, alternative, order, session.rejectedUrls) {
@@ -556,6 +560,10 @@ object MusicRuntime {
         failedQueueKeys.add(origin.libraryKey)
         val music = player(context)
         music.showMessage("没有符合当前播放设置的可用音源：${origin.title}")
+        if (failedQueueKeys.size >= 3) {
+            music.showMessage("连续三首歌曲无法播放，已停止自动跳歌，请检查音源或网络")
+            return
+        }
         val next = music.nextAfterFailure(origin, failedQueueKeys)
         if (next != null) scope.launch {
             kotlinx.coroutines.yield()
@@ -590,8 +598,7 @@ object MusicRuntime {
                     val resolved = try {
                         withTimeoutOrNull(SourceResolutionPolicy.LOOKUP_MS) {
                             val alternative = MusicApi.search(platform, "${preview.origin.title} ${preview.origin.artist}", 1)
-                                .items.firstOrNull { verifiedVersionMatch(preview.origin, it) ||
-                                    it.sameSong(preview.origin) && it.duration > 31_000L } ?: return@withTimeoutOrNull null
+                                .items.firstOrNull { verifiedVersionMatch(preview.origin, it) } ?: return@withTimeoutOrNull null
                             val settings = user(context).settings
                             val result = PlaybackSources.online(context, alternative,
                                 AudioQualityPolicy.attempts(PlaybackNetwork.expected(context, settings), settings.preferAtmos),
@@ -613,8 +620,7 @@ object MusicRuntime {
                     pendingPreferred = null
                     val exhausted = PlaybackRecoverySession(first.libraryKey)
                     activeSession = exhausted
-                    if (!user(context).settings.allowPreviewPlayback &&
-                        (!preview.firstSampleSixSeconds || PlaybackSources.isPreview(first))) {
+                    if (!user(context).settings.allowPreviewPlayback) {
                         skipUnavailable(context, preview.origin, exhausted)
                         return@launch
                     }
@@ -651,13 +657,20 @@ object MusicRuntime {
         if (original.duration <= 0 || candidate.duration <= 0) return false
         val tolerance = maxOf(2500L, (original.duration * 0.03).toLong())
         if (kotlin.math.abs(original.duration - candidate.duration) > tolerance) return false
-        val versionWords = listOf("live", "现场", "伴奏", "instrumental", "karaoke", "remix", "重制", "remaster", "acoustic", "纯音乐")
+        val versionWords = listOf("live", "现场", "演唱会", "翻唱", "cover", "伴奏", "instrumental", "karaoke", "remix", "混音", "重制", "remaster", "acoustic", "纯音乐", "demo")
         fun versionTags(track: MusicTrack): Set<String> {
             val album = runCatching { org.json.JSONObject(track.extra).optString("albumName") }.getOrDefault("")
             val text = (track.title + " " + album).lowercase(Locale.ROOT)
             return versionWords.filter { it in text }.toSet()
         }
-        return versionTags(original) == versionTags(candidate)
+        if (versionTags(original) != versionTags(candidate)) return false
+        fun metadata(track: MusicTrack) = runCatching { org.json.JSONObject(track.extra) }.getOrDefault(org.json.JSONObject())
+        val a = metadata(original)
+        val b = metadata(candidate)
+        val isrcA = a.optString("isrc").trim()
+        val isrcB = b.optString("isrc").trim()
+        if (isrcA.isNotBlank() && isrcB.isNotBlank() && !isrcA.equals(isrcB, true)) return false
+        return true
     }
 
     internal suspend fun findVerifiedAlternatives(original: MusicTrack, attempted: MusicTrack = original): List<MusicTrack> {

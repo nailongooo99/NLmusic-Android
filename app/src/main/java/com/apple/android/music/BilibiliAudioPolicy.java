@@ -23,6 +23,7 @@ final class BilibiliAudioPolicy {
     static boolean eligible(String actual, String requested, boolean exact) {
         if (actual.equals("atmos")) return requested.equals("atmos") || requested.equals("atmos_plus");
         if (exact) return actual.equals(requested);
-        return true;
+        if (requested.equals("highest") || requested.equals("atmos") || requested.equals("atmos_plus")) return true;
+        return rank(actual) > 0 && rank(actual) <= rank(requested);
     }
 }
