@@ -18,7 +18,7 @@ must(read("BilibiliProvider.kt"), '/x/web-interface/wbi/search/type', '/x/player
     'checked=rejected.toMutableSet()', 'optJSONObject("data")?.optJSONObject("wbi_img")')
 must(read("BilibiliDialogs.kt"), "暂无字幕", 'AppAlertDialog', 'AppButton', 'BilibiliProvider.chooseSubtitle')
 must(read("LyricRepository.kt"), 'if (song.platform == Platform.BILIBILI) return Match')
-must(read("MusicRuntime.kt"), 'origin.platform != Platform.BILIBILI && session.beginCrossPlatformFallback()')
+must(read("MusicRuntime.kt"), 'if (origin.platform != Platform.BILIBILI) {', 'if (session.beginCrossPlatformFallback())', 'session.nextAlternative()')
 must(read("MediaResponsePolicy.kt"), 'domain.endsWith(".bilivideo.com")')
 must(read("MusicResourceCache.kt"), 'track.platform != Platform.BILIBILI')
 must(read("VendorAudioEffects.kt"), '音频音效系统', 'AdaptiveAudioControls()')

@@ -62,6 +62,7 @@ object MusicRuntime {
             previewJob?.cancel(); previewJob = null
             previewRecovery?.complete = true
             resolving = false
+            ListenSave.resumeAfterPlayback()
             audio?.showMessage("音源运行逻辑已更新，请重新选择歌曲")
         }
         audio?.updateNextTrackSettings()
@@ -87,6 +88,8 @@ object MusicRuntime {
     }
     private var pendingRequestKey by mutableStateOf<String?>(null)
     internal fun isResolvingTrack(song: MusicTrack): Boolean = resolving && pendingRequestKey == song.libraryKey
+    internal fun correlationFor(song: MusicTrack): String? =
+        requestGeneration.toString().takeIf { isResolvingTrack(song) }
     private var lastDuplicateNoticeAt = 0L
     private var backgroundWarmup: Job? = null
     private var startupCloudRefresh: Job? = null
@@ -152,6 +155,7 @@ object MusicRuntime {
         activeSession = null
         pendingPreferred = null
         resolving = false
+        ListenSave.resumeAfterPlayback()
     }
     private var requestGeneration = 0L
     private var activeSession: PlaybackRecoverySession? = null
@@ -227,6 +231,7 @@ object MusicRuntime {
                     preferredOrigin = null; pendingPreferred = null
                     resetPreview(song)
                     resolving = false
+                    ListenSave.resumeAfterPlayback()
                 }
                 onPreviewReady = onPreviewReady@{ ready, actual ->
                     if (request?.isActive == true && pendingRequestKey != ready.libraryKey &&
@@ -277,6 +282,7 @@ object MusicRuntime {
                         activeSession = null
                         pendingPreferred = null
                         resolving = false
+                        ListenSave.resumeAfterPlayback()
                     }
                     previewRecovery?.let { if (it.firstSample != null && !it.complete) it.complete = true }
                     if (previewJob != null) { previewJob?.cancel(); previewJob = null; resolving = false }
@@ -315,6 +321,8 @@ object MusicRuntime {
                     } else {
                     val session = activeSession
                     if (session != null && session.trackKey == "${failed.platform.key}:${failed.id}") {
+                        FailedAudioAddresses.mark(failed)
+                        RuntimeLog.event("playback.recovery", "request=$requestGeneration task=recovery rejected=" + RuntimeLog.sourceId(failed.playableUri) + " failures=" + session.failures)
                         val mayRetry = session.rejectFailedStream(failed.playableUri, position)
                         if (PlaybackRecoveryFiles.isUri(failed.playableUri)) {
                             resolveInternal(context.applicationContext, failed.copy(playableUri = ""), session, downloadOnlyRecovery = true)
@@ -338,11 +346,11 @@ object MusicRuntime {
         val settings = user(context).settings
         val quality = PlaybackNetwork.expected(context, settings)
         val order = AudioQualityPolicy.attempts(quality, settings.preferAtmos)
-        val copies = PlaybackSources.local(context, song).filter { it.downloaded || it.quality in order }
-        copies.sortedWith(compareBy<PlaybackSources.LocalCopy> { !it.downloaded }
-            .thenBy { order.indexOf(it.quality).let { n -> if (n < 0) Int.MAX_VALUE else n } })
+        val copies = PlaybackSources.ordered(PlaybackSources.local(context, song), order)
+        copies
             .forEach { copy ->
-                if (AudioProbe.inspect(context, copy.track)?.format?.let { it != "未知" } == true) {
+                if (copy.kind == PlaybackSources.LocalKind.ARCHIVE ||
+                    AudioProbe.inspect(context, copy.track)?.format?.let { it != "未知" } == true) {
                     NextAddressDiagnostics.record("本地文件/完整缓存已验证")
                     return copy.track
                 }
@@ -353,13 +361,10 @@ object MusicRuntime {
         fun stillAuthorized() = MusicAccountVault.sessionRevision == revision &&
             (song.platform != Platform.QISHUI || MusicAccountVault.qishuiSession() == account)
         InteractionNetworkGate.awaitIdle()
-        val first = PlaybackSources.online(context, song, order, emptySet()) ?: return null
-        if (AudioProbe.inspect(context, first)?.format?.let { it != "未知" } == true && stillAuthorized()) return first
-        if (!stillAuthorized()) return null
-        RuntimeLog.event("playback.preload", "first address validation failed; retrying")
-        NextAddressDiagnostics.record("首次地址失效，排除旧地址重试")
-        val retry = PlaybackSources.online(context, song, order, setOf(first.playableUri)) ?: return null
-        return if (AudioProbe.inspect(context, retry)?.format?.let { it != "未知" } == true && stillAuthorized()) retry else null
+        return PlaybackTaskPriority.background {
+            val candidate = PlaybackSources.online(context, song, order, emptySet())
+            candidate?.takeIf { stillAuthorized() }
+        }
     }
 
     private var queueFill: Job? = null
@@ -417,6 +422,9 @@ object MusicRuntime {
         requestGeneration++
         request?.cancel(); request = null
         resolving = false
+        PlaybackTaskPriority.preempt()
+        cancelSourceInspection()
+        ListenSave.resumeAfterPlayback()
         resetPreview(origin)
         preferredOrigin = origin
         pendingPreferred = null
@@ -462,53 +470,73 @@ object MusicRuntime {
         previous?.cancel()
         music.cancelSpeculativeSourceLookup()
         pendingRequestKey = origin.libraryKey
-        resolutionPhase = "正在获取音源"
+        resolutionPhase = "正在读取本地音频"
         resolving = true
-        music.showMessage("正在解析音乐音源，请勿重复点击…")
+        PlaybackTaskPriority.preempt()
+        cancelSourceInspection()
+        ListenSave.pauseForPlayback()
+        music.showMessage(resolutionPhase)
+        RuntimeLog.event("playback.resolve", "request=$generation task=foreground phase=local track=" + origin.libraryKey)
         request = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             var sample: MusicTrack? = null
             fun current() = requestGeneration == generation && activeSession === session
             fun tryPlay(candidate: MusicTrack): Boolean {
                 if (!current() || candidate.playableUri in session.rejectedUrls ||
                     (!user(app).settings.allowPreviewPlayback && PlaybackSources.isPreview(candidate))) return false
+                if (FailedAudioAddresses.contains(candidate.libraryKey, candidate.playableUri) &&
+                    !runCatching { org.json.JSONObject(candidate.extra).optBoolean("nlmusicCachedOnly") }.getOrDefault(false)) return false
                 session.adoptAlternative(candidate)
-                val ok = music.play(candidate, session.resumePositionMs.takeIf { it > 0 }, queueOrigin = origin)
-                if (!ok) session.rejectFailedStream(candidate.playableUri, 0)
+                val metadata = runCatching { org.json.JSONObject(candidate.extra) }.getOrDefault(org.json.JSONObject())
+                metadata.put("nlmusicPlaybackRequestId", generation.toString())
+                val ok = music.play(candidate.copy(extra = metadata.toString()), session.resumePositionMs.takeIf { it > 0 }, queueOrigin = origin)
+                if (!ok) {
+                    session.rejectFailedStream(candidate.playableUri, 0)
+                    FailedAudioAddresses.mark(candidate)
+                }
                 return ok
             }
             suspend fun tryDownloadFallback(): Boolean {
                 if (!current() || !OfflineMode.online(app) ||
-                    origin.playableUri.startsWith("content://") && !PlaybackRecoveryFiles.isUri(origin.playableUri) ||
+                    origin.playableUri.startsWith("content://") && !PlaybackRecoveryFiles.isUri(origin.playableUri) &&
+                        !withContext(Dispatchers.IO) { ListenSave.isIndexedUri(app, origin) } ||
                     !session.beginDownloadFallback()) return false
                 resolutionPhase = app.getString(R.string.playback_recovery_download)
                 music.showMessage(resolutionPhase)
                 val settings = user(app).settings
                 val order = AudioQualityPolicy.attempts(PlaybackNetwork.expected(app, settings), settings.preferAtmos)
-                val candidate = withTimeoutOrNull(150_000L) {
-                    SongDownloads.recoverPlayback(app, origin.copy(playableUri = ""), order)
-                }
-                return candidate != null && tryPlay(candidate)
+                val candidates = (listOf(origin, song) + listOfNotNull(user(app).preferredFor(origin)))
+                    .distinctBy { it.libraryKey }.filter { it.sameSong(origin) || verifiedVersionMatch(origin, it) }
+                return withTimeoutOrNull(150_000L) {
+                    for (target in candidates) {
+                        if (!current()) return@withTimeoutOrNull false
+                        val candidate = SongDownloads.recoverPlayback(app, target.copy(playableUri = ""), order, session.rejectedUrls)
+                        if (candidate != null && tryPlay(candidate)) return@withTimeoutOrNull true
+                    }
+                    false
+                } == true
             }
             try {
                 // LX-style latest selection wins. Allow the cancelled predecessor to clean
                 // up its request; rapid taps within this short window never start network work.
-                delay(120)
-                withTimeoutOrNull(1_500L) { previous?.join() }
+                // Local lookup does not wait for a cancelled online parser.
                 if (!current()) return@launch
                 val played = !downloadOnlyRecovery && withTimeoutOrNull(SourceResolutionPolicy.PLAYBACK_MS) {
                     val settings = user(app).settings
                     val quality = PlaybackNetwork.expected(app, settings)
                     val order = AudioQualityPolicy.attempts(quality, settings.preferAtmos)
                     resolutionPhase = "正在检查本地与缓存音质"
-                    val local = PlaybackSources.local(app, origin).filter { it.downloaded || it.quality in order }.sortedWith(
-                        compareBy<PlaybackSources.LocalCopy> { !it.downloaded }
-                            .thenBy { order.indexOf(it.quality).let { n -> if (n < 0) Int.MAX_VALUE else n } })
+                    val local = PlaybackSources.ordered(PlaybackSources.local(app, origin), order)
                     for (copy in local) {
                         if (!current()) return@withTimeoutOrNull false
+                        resolutionPhase = if (copy.kind == PlaybackSources.LocalKind.CACHE) "正在读取完整播放缓存" else "正在读取本地音频"
+                        RuntimeLog.event("playback.resolve", "request=$generation task=foreground cache=" + copy.kind + " hit=true")
                         if (tryPlay(copy.track)) return@withTimeoutOrNull true
                     }
                     if (!current()) return@withTimeoutOrNull false
                     if (!OfflineMode.online(app)) return@withTimeoutOrNull false
+                    delay(120)
+                    withTimeoutOrNull(1_500L) { previous?.join() }
+                    if (!current()) return@withTimeoutOrNull false
                     // Only the player-owned speculative result is eligible; ordinary catalog URLs are never trusted.
                     val prepared = validatedNext?.takeIf {
                         it.sameSong(origin) && SafeNet.validAudio(it.playableUri) &&
@@ -517,6 +545,10 @@ object MusicRuntime {
                     if (prepared != null && tryPlay(prepared)) return@withTimeoutOrNull true
                     // Only the known authorized platform route can supply private streams.
                     resolutionPhase = "正在获取音源并检测音质"
+                    if (!song.sameSong(origin) && verifiedVersionMatch(origin, song)) {
+                        val sameCandidate = PlaybackSources.online(app, song, order, session.rejectedUrls)
+                        if (sameCandidate != null && tryPlay(sameCandidate)) return@withTimeoutOrNull true
+                    }
                     val full = PlaybackSources.online(app, origin, order, session.rejectedUrls) {
                         if (sample == null) sample = it
                     }
@@ -529,12 +561,16 @@ object MusicRuntime {
                         val refreshed = PlaybackSources.online(app, origin, order, session.rejectedUrls)
                         if (refreshed != null && tryPlay(refreshed)) return@withTimeoutOrNull true
                     }
-                    if (origin.platform != Platform.BILIBILI && session.beginCrossPlatformFallback()) {
+                    if (origin.platform != Platform.BILIBILI) {
                         resolutionPhase = "正在尝试备用线路"
-                        val remembered = user(app).preferredFor(origin)?.takeIf { verifiedVersionMatch(origin, it) }
-                        val alternatives = (listOfNotNull(remembered) + findVerifiedAlternatives(origin, song))
-                            .distinctBy { it.platform }.take(PreviewDurationPolicy.MAX_OTHER_PLATFORMS)
-                        for (alternative in alternatives) {
+                        if (session.beginCrossPlatformFallback()) {
+                            val remembered = user(app).preferredFor(origin)?.takeIf { verifiedVersionMatch(origin, it) }
+                            val alternatives = (listOfNotNull(remembered) + findVerifiedAlternatives(origin, song))
+                                .distinctBy { it.platform }.take(PreviewDurationPolicy.MAX_OTHER_PLATFORMS)
+                            session.rememberAlternatives(alternatives)
+                        }
+                        while (true) {
+                            val alternative = session.nextAlternative() ?: break
                             if (!current()) return@withTimeoutOrNull false
                             val candidate = PlaybackSources.online(app, alternative, order, session.rejectedUrls) {
                                 if (sample == null) sample = it
@@ -574,6 +610,8 @@ object MusicRuntime {
                     resolving = false
                     pendingRequestKey = null
                     request = null
+                    ListenSave.resumeAfterPlayback()
+                    RuntimeLog.event("playback.resolve", "request=$generation task=foreground phase=finished failures=" + session.failures)
                 }
             }
         }
@@ -584,6 +622,7 @@ object MusicRuntime {
         if (activeSession !== session) return
         failedQueueKeys.add(origin.libraryKey)
         val music = player(context)
+        RuntimeLog.event("playback.failed", "request=$requestGeneration stage=$resolutionPhase attempts=" + session.failures + " track=" + origin.libraryKey)
         music.showMessage("没有符合当前播放设置的可用音源：${origin.title}")
         if (failedQueueKeys.size >= 3) {
             music.showMessage("连续三首歌曲无法播放，已停止自动跳歌，请检查音源或网络")

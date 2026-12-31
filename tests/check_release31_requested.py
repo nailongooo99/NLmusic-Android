@@ -12,7 +12,7 @@ catalog, search, sections = map(text, ["MusicCatalogAdapters.kt", "SettingsSearc
 amll = (root/"app/src/main/java/com/github/mytv/music/ui/player/stage/modes/AmllLine.kt").read_text()
 checks = {
     "landscape controls initially visible and wakeable": "val pureLyrics = !landscapePlayer && portraitPure" in full and "landscapeAutoHide" in full and "显示播放器控制" in full and "ImmersiveTransport(" in full and "song.albumName" in full,
-    "source preload and reusable completed result": "preloadSourceInspection(" in text("AudioPlayer.kt") and "job?.isActive == true" in source and "30 * 60_000L" in source,
+    "on-demand source inspection and reusable completed result": "preloadSourceInspection(" not in text("AudioPlayer.kt") and "job?.isActive == true" in source and "30 * 60_000L" in source,
     "display settings under theme": 'section == "theme" || section == "display"' in screens and 'SettingSearchEntry("刷新率", "settings:theme")' in search,
     "always-on cover without redundant toggle": 'searchTitle = "沉浸式封面播放器"' not in screens and 'val immersivePlayer:' not in models,
     "watermark attach and remove": "NLmusic测试版·不代表最终品质" in debug and "host.overlay.add(mark)" in debug and "detachWatermark()" in debug,

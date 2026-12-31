@@ -46,9 +46,9 @@ script=html.split('<script>',1)[1].split('</script>',1)[0]
 Path(sys.argv[1],'room.js').write_text(script)
 assert 'AudioContext' in script and 'createBufferSource' in script and 'WebSocket' in script and 'fetch(' not in script
 b=Path('app/build.gradle.kts').read_text()
-assert 'versionName = "7.3.6"' in b and 'versionCode = 9' in b and 'minSdk = 33' in b and 'isMinifyEnabled = true' in b
+assert 'versionName = "7.3.6-1"' in b and 'versionCode = 7360' in b and 'minSdk = 33' in b and 'isMinifyEnabled = true' in b
 assert 'android.enableR8.fullMode=true' in Path('gradle.properties').read_text()
-assert '7.3.6banbenhao.md' in (app/'java/com/apple/android/music/UpdateManager.kt').read_text()
+assert '7.3.6-1banbenhao.md' in (app/'java/com/apple/android/music/UpdateManager.kt').read_text()
 print(f'PASS six aligned locale resource sets, {len(base)} keys; WebSocket and release source contracts')
 PY
 node --check "$out/room.js"

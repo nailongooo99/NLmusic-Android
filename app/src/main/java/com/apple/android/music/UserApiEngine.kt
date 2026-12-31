@@ -101,7 +101,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
     private data class ResolutionKey(
         val track: MusicTrack, val qualities: List<String>, val rejected: Set<String>,
         val download: Boolean, val downloadSource: String?, val mode: SourceRunMode,
-        val custom: List<String>, val cloudRevision: Long,
+        val custom: List<String>, val cloudRevision: Long, val accountRevision: Long,
     )
     private data class InFlight(val deferred: Deferred<MusicTrack?>, var waiters: Int = 0)
     private val inFlight = mutableMapOf<ResolutionKey, InFlight>()
@@ -112,12 +112,17 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
         val track: MusicTrack?, val error: String, val elapsedMs: Long, val at: Long
     )
     private data class QueryKey(val link: String, val digest: String, val revision: Long,
-                                val trackKey: String, val quality: String)
+                                val trackKey: String, val quality: String, val accountRevision: Long)
     private val queryResults = LinkedHashMap<QueryKey, QueryResult>(32, .75f, true)
     private val queryLocks = Array(32) { Mutex() }
     private val declaredQualities = mutableMapOf<String, Pair<Long, Map<String, Set<String>>>>()
     private fun recent(key: QueryKey): QueryResult? {
         val value = queryResults[key] ?: return null
+        if (key.accountRevision != MusicAccountVault.sessionRevision ||
+            value.track?.let { FailedAudioAddresses.contains(key.trackKey, it.playableUri) } == true) {
+            queryResults.remove(key)
+            return null
+        }
         val age = android.os.SystemClock.elapsedRealtime() - value.at
         if (age !in 0..(if (value.track != null) 90_000L else 15_000L)) {
             queryResults.remove(key)
@@ -144,7 +149,8 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
             entry.second[track.platform.key].orEmpty() else emptySet()
     }
     internal suspend fun exact(track: MusicTrack, quality: String, link: String): MusicTrack? =
-        resolve(track.copy(playableUri = ""), quality, downloadOnly = true, downloadSource = link)
+        if (PlaybackSources.allowsScriptPlayback(track.platform))
+            resolve(track.copy(playableUri = ""), quality, downloadSource = link) else null
 
     // WebViews must remain on the main looper; isolated slots allow network requests to
     // overlap without one script destroying another's callbacks. Low-RAM devices stay serial.
@@ -167,50 +173,33 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
         links.firstOrNull()
     }
 
-    /** Fresh script resolver latency, excluding script download, catalog lookup and slot wait.
-     * No player start, no download, no preference or playback URL cache update. */
+    /** On-demand timing through the same media-ready exact-source route as playback.
+     * Never starts the audible player or downloads an archive. */
     internal suspend fun measurePlatforms(link: String, onResult: (Platform, String) -> Unit) {
-        val revision = onMain {
+        onMain {
             check(!closed && user.sourceEnabled(link)) { "请先启用音源" }
             check(link in cloud.sourceUrls || link in user.customScriptUrls) { "音源已移除" }
-            if (link in cloud.sourceUrls) cloud.revision else -1L
         }
-        val bundle = withTimeoutOrNull(SourceResolutionPolicy.SCRIPT_MS + 1_000L) { prepareScript(link, revision) }
-            ?: throw IOException("音源脚本加载超时")
         for (platform in Platform.entries) {
             currentCoroutineContext().ensureActive()
+            while (MusicRuntime.resolving) kotlinx.coroutines.delay(100)
             if (!onMain { user.sourceEnabled(link) }) break
+            if (!PlaybackSources.allowsScriptPlayback(platform)) {
+                onResult(platform, "该平台使用账号授权线路")
+                continue
+            }
+            val started = android.os.SystemClock.elapsedRealtime()
             val result = try {
                 val sample = withTimeoutOrNull(8_000L) {
                     MusicCatalogAdapters.search(platform, "晴天", 1).items.firstOrNull()
                 }
                 if (sample == null) "无测试歌曲"
-                else {
-                    val probeTrack = if (platform == Platform.QQ) {
-                        withTimeoutOrNull(7_000L) {
-                            runInterruptible(Dispatchers.IO) { MusicCatalogAdapters.completeQqMetadata(sample) }
-                        } ?: sample
-                    } else sample
-                    var elapsed: Long? = null
-                    val found = withTimeoutOrNull(30_000L) {
-                        slotPool.borrow({ it.matches(link) }) { slot ->
-                            slot.resolveOne(link, bundle, revision, probeTrack, listOf("128k"), emptySet(),
-                                false, freshProbe = true, probeElapsed = { elapsed = it }) { }
-                        }
-                    }
-                    if (found != null && elapsed != null) "${elapsed} ms" else "解析超时"
-                }
-            } catch (timeout: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                "解析超时"
+                else if (PlaybackTaskPriority.background { exact(sample, "128k", link) } != null)
+                    (android.os.SystemClock.elapsedRealtime() - started).toString() + " ms"
+                else "未找到可播放音源"
             } catch (cancel: CancellationException) { throw cancel }
             catch (error: Exception) {
-                val message = error.message.orEmpty()
-                when {
-                    message.contains("不支持") -> "不支持"
-                    message.contains("安全策略") || message.contains("公网") -> "地址校验失败"
-                    else -> "解析失败"
-                }
+                SourceResolutionPolicy.safeDiagnostic(error.message).take(100)
             }
             onResult(platform, result)
         }
@@ -226,7 +215,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
             .map(SourceResolutionPolicy::normalizedQuality).distinct()
         val rejected = rejectedUrls.toSet()
         val key = ResolutionKey(track.copy(playableUri = ""), normalized, rejected, downloadOnly,
-            downloadSource, mode, custom, cloud.revision)
+            downloadSource, mode, custom, cloud.revision, MusicAccountVault.sessionRevision)
         // Retain the existing bounded concurrency and per-request merge.
         val flight = registryMutex.withLock {
             val existing = inFlight[key]
@@ -263,7 +252,27 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
         if (closed) return@withContext null
         val failures = mutableListOf<String>()
         CrashReportStore.phase("lx.resolve.${track.platform.key}")
-        RuntimeLog.event("source.resolve", "platform=${track.platform.key} qualities=${qualities.joinToString()} mode=${mode.name} slots=$slotCount download=$downloadOnly")
+        val correlation = onMain { MusicRuntime.correlationFor(track) }
+            ?: java.util.UUID.randomUUID().toString().take(12)
+        RuntimeLog.event("source.resolve", "request=$correlation platform=${track.platform.key} qualities=${qualities.joinToString()} mode=${mode.name} slots=$slotCount download=$downloadOnly")
+        val accountRevision = MusicAccountVault.sessionRevision
+        // A bounded ledger of already resolved alternatives avoids another full
+        // race on media failure. Revalidate the address and current source policy.
+        if (!downloadOnly && rejectedUrls.isNotEmpty() && !closed) {
+            val backups = knownQueries(track).filter {
+                it.track != null && it.quality in qualities &&
+                    (downloadSource == null || it.link == downloadSource) &&
+                    it.track.playableUri !in rejectedUrls
+            }.distinctBy { it.track?.playableUri }.take(2)
+            for (backup in backups) {
+                val candidate = backup.track ?: continue
+                if (accountRevision != MusicAccountVault.sessionRevision || !onMain { user.sourceEnabled(backup.link) }) break
+                RuntimeLog.event("source.backup", "id=" + RuntimeLog.sourceId(backup.link) + " task=recovery validating")
+                if (SourceMediaCheck.ready(context, candidate) && accountRevision == MusicAccountVault.sessionRevision &&
+                    onMain { user.sourceEnabled(backup.link) }) return@withContext candidate
+                FailedAudioAddresses.mark(candidate)
+            }
+        }
         val lxTrack = if (track.platform == Platform.QQ) {
             try { withTimeoutOrNull(7_000L) { runInterruptible { MusicCatalogAdapters.completeQqMetadata(track) } } ?: track }
             catch (cancel: CancellationException) { throw cancel }
@@ -275,11 +284,12 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
         RuntimeLog.event("source.metadata", "platform=${track.platform.key} enriched=${lxTrack.extra != track.extra}")
         val attempted = ConcurrentHashMap.newKeySet<String>()
         suspend fun policyCurrent(): Boolean = onMain {
-            !closed && user.customScriptUrls.filter(user::sourceEnabled) == custom
+            !closed && accountRevision == MusicAccountVault.sessionRevision && user.customScriptUrls.filter(user::sourceEnabled) == custom
         }
         for (isCloud in mode.groups(custom.isNotEmpty())) {
             currentCoroutineContext().ensureActive()
             var groupFinished = false
+            var scheduledLinks = emptyList<String>()
             val groupResult = withTimeoutOrNull(SourceResolutionPolicy.GROUP_MS) group@{
                 if (isCloud && cloud.sourceUrls.isEmpty()) cloud.refresh(interactive = true)
                 val revision = if (isCloud) cloud.revision else -1L
@@ -291,7 +301,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                     cooling.entries.removeAll { it.value <= now }
                     val ordered = SourceRunMode.CLOUD_FIRST.ordered(emptyList(), links,
                         preferred[track.platform], cooling.keys)
-                    if (downloadOnly && downloadSource != null) ordered.filter { it == downloadSource }
+                    if (downloadSource != null) ordered.filter { it == downloadSource }
                     else ordered
                 }.filterNot { it in attempted }.let { ordered ->
                     val now = android.os.SystemClock.elapsedRealtime()
@@ -299,12 +309,20 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                     val ranked = { values: List<String> -> values.sortedByDescending {
                         SourceHealth.score(track.platform.key + ":" + RuntimeLog.sourceId(it))
                     } }
-                    if (available.isEmpty()) ranked(ordered).take(1) else ranked(available)
+                    // Cooling is a scheduling hint only. Never exclude a legal candidate
+                    // just because a different recording or quality failed.
+                    ranked(available) + ranked(ordered.filterNot { it in available })
                 }
                 // Continuously fill a free worker; a slow script must not block the next
                 // candidate behind a completed failed sibling. Limit downloads and slots.
+                scheduledLinks = candidates
                 val ordinal = candidates.withIndex().associate { it.value to it.index + 1 }
                 val workers = Semaphore(slotCount)
+                // Allocate the group's existing budget across worker waves. A
+                // slow first wave may not monopolize the entire group deadline.
+                val waves = ((candidates.size + slotCount - 1) / slotCount).coerceAtLeast(1)
+                val attemptBudget = ((SourceResolutionPolicy.GROUP_MS - 3_000L) / waves)
+                    .coerceIn(7_000L, SourceResolutionPolicy.SOURCE_MS)
                 RuntimeLog.event("source.group", "cloud=$isCloud candidates=${candidates.size} revision=$revision")
                 val result = firstSourceResult(candidates, attempt = { link ->
                     workers.withPermit {
@@ -315,14 +333,15 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                         val started = android.os.SystemClock.elapsedRealtime()
                         val healthKey = track.platform.key + ":" + sourceId
                         var phase = "脚本下载"
-                        RuntimeLog.event("source.attempt", "id=$sourceId cloud=$isCloud number=${ordinal[link]} platform=${track.platform.key} start")
+                        RuntimeLog.event("source.attempt", "request=$correlation id=$sourceId cloud=$isCloud number=${ordinal[link]} platform=${track.platform.key} start")
                         try {
+                            val resolved = withTimeout(attemptBudget) {
                             val bundle = withTimeout(SourceResolutionPolicy.SCRIPT_MS + 1_000L) {
                                 prepareScript(link, revision)
                             }
                             phase = "等待独立音源引擎"
                             RuntimeLog.event("source.script", "id=$sourceId prepared digest=${bundle.digest.take(12)}")
-                            val resolved = slotPool.borrow({ it.matches(link) }) { slot ->
+                            val address = slotPool.borrow({ it.matches(link) }) { slot ->
                                 slot.resolveOne(link, bundle, revision, lxTrack,
                                     qualities, rejectedUrls, downloadOnly) {
                                     phase = it
@@ -330,36 +349,53 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                                     RuntimeLog.event("source.phase", "id=$sourceId platform=${track.platform.key} phase=$phase")
                                 }
                             }
-                            RuntimeLog.event("source.attempt", "id=$sourceId resolved elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
+                            // A URL is only a candidate. Playback races are won by a
+                            // media-ready, non-preview full stream, not a callback.
+                            if (!downloadOnly) {
+                                phase = "媒体准备验证"
+                                if (!SourceMediaCheck.ready(context, address)) {
+                                    FailedAudioAddresses.mark(address)
+                                    throw IOException("媒体准备验证失败")
+                                }
+                            }
+                            address
+                            }
+                            RuntimeLog.event("source.attempt", "request=$correlation id=$sourceId resolved elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
                             val actual = resolved?.let { runCatching { JSONObject(it.extra).optString("nlmusicActualQuality") }.getOrDefault("") }.orEmpty()
-                            SourceHealth.record(healthKey, resolved != null, android.os.SystemClock.elapsedRealtime()-started,
+                            if (!downloadOnly) SourceHealth.record(healthKey, true, android.os.SystemClock.elapsedRealtime()-started,
                                 BilibiliAudioPolicy.rank(actual), android.os.SystemClock.elapsedRealtime())
                             SourceAttempt(link, resolved, "")
                         } catch (timeout: TimeoutCancellationException) {
                             currentCoroutineContext().ensureActive()
-                            RuntimeLog.event("source.attempt", "id=$sourceId timeout phase=$phase elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
-                            SourceHealth.record(healthKey, false, android.os.SystemClock.elapsedRealtime()-started, 0, android.os.SystemClock.elapsedRealtime())
+                            RuntimeLog.event("source.attempt", "request=$correlation id=$sourceId timeout phase=$phase elapsedMs=${android.os.SystemClock.elapsedRealtime() - started}")
+                            if (phase == "脚本下载" || phase == "脚本初始化") SourceHealth.record(healthKey, false,
+                                android.os.SystemClock.elapsedRealtime()-started, 0, android.os.SystemClock.elapsedRealtime())
                             SourceAttempt(link, null, "$phase 超时")
                         } catch (cancel: CancellationException) {
-                            RuntimeLog.event("source.attempt", "id=$sourceId cancelled phase=$phase")
+                            RuntimeLog.event("source.attempt", "request=$correlation id=$sourceId cancelled phase=$phase")
                             throw cancel
                         } catch (e: Exception) {
                             val diagnostic = SourceResolutionPolicy.safeDiagnostic(e.message)
-                            RuntimeLog.error("source.attempt", "id=$sourceId phase=$phase detail=$diagnostic", e)
-                            SourceHealth.record(healthKey, false, android.os.SystemClock.elapsedRealtime()-started, 0, android.os.SystemClock.elapsedRealtime())
+                            RuntimeLog.error("source.attempt", "request=$correlation id=$sourceId phase=$phase detail=$diagnostic", e)
+                            if ((phase == "脚本下载" || phase == "脚本初始化") &&
+                                e is IOException && !diagnostic.contains("不支持") && !diagnostic.contains("授权"))
+                                SourceHealth.record(healthKey, false, android.os.SystemClock.elapsedRealtime()-started, 0, android.os.SystemClock.elapsedRealtime())
                             SourceAttempt(link, null, "$phase：$diagnostic")
                         }
                     }
                 }, succeeds = { it.track != null }, onFailure = { attempt ->
                     MusicRuntime.reportResolutionPhase(track, "正在尝试备用线路")
                     failures.add("${if (isCloud) "云端" else "自定义"}音源 #${ordinal[attempt.link]}：${attempt.failure}")
-                    onMain {
-                        cooldown(track.platform)[attempt.link] = android.os.SystemClock.elapsedRealtime() + 60_000L
-                        if (preferred[track.platform] == attempt.link) preferred.remove(track.platform)
-                    }
+                    // A single song/quality failure is not a source-wide fault.
+                }, backupGraceMs = if (downloadOnly) 0L else 350L, onBackup = { backup ->
+                    RuntimeLog.event("source.backup", "id=" + RuntimeLog.sourceId(backup.link) + " retained=true")
                 })
                 if (result?.track != null) {
-                    if (!policyCurrent()) throw CancellationException("音源运行逻辑已更改")
+                    candidates.filterNot { it in attempted }.forEach { link ->
+                        RuntimeLog.event("source.skipped", "id=" + RuntimeLog.sourceId(link) + " reason=validated_candidate")
+                    }
+                    if (!policyCurrent() || !onMain { user.sourceEnabled(result.link) })
+                        throw CancellationException("音源运行逻辑已更改")
                     onMain {
                         preferred[track.platform] = result.link
                         cooldown(track.platform).remove(result.link)
@@ -372,12 +408,15 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
             }
             if (groupResult != null) return@withContext groupResult
             if (!groupFinished) {
+                scheduledLinks.filterNot { it in attempted }.forEach { link ->
+                    RuntimeLog.event("source.skipped", "request=$correlation id=" + RuntimeLog.sourceId(link) + " reason=group_deadline")
+                }
                 RuntimeLog.event("source.group", "cloud=$isCloud deadline reached; queued/running attempts cancelled")
                 failures.add(if (isCloud) "云端音源解析总时限已到" else "自定义音源解析总时限已到")
             }
         }
         if (attempted.isEmpty()) throw IOException("暂无符合音源运行逻辑的可用音源：${cloud.lastRefreshIssue}")
-        RuntimeLog.event("source.resolve", "platform=${track.platform.key} completed without URL failures=${failures.size}")
+        RuntimeLog.event("source.resolve", "request=$correlation platform=${track.platform.key} completed without URL failures=${failures.size}")
         throw IOException("本轮已尝试音源未返回可播放链接：${failures.takeLast(3).joinToString("；").ifBlank { "未返回地址" }}")
     }
 
@@ -472,7 +511,7 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                             throw IOException("音源不支持${track.platform.title}请求的音质")
                         var failure = "未返回播放地址"
                         for (requested in requests) {
-                            val key = QueryKey(link, bundle.digest, revision, track.libraryKey, requested)
+                            val key = QueryKey(link, bundle.digest, revision, track.libraryKey, requested, MusicAccountVault.sessionRevision)
                             val gate = queryLocks[(key.hashCode() and Int.MAX_VALUE) % queryLocks.size]
                             val result = gate.withLock query@{
                                 if (!user.sourceEnabled(link)) return@query null
@@ -499,7 +538,8 @@ class UserApiEngine(private val context: Context, private val cloud: RemoteSourc
                                     val rawUri = withTimeoutOrNull(SourceResolutionPolicy.URL_MS) { deferredUrl.await() }
                                         ?: throw IOException("当前音质播放地址解析超时")
                                     val uri = SafeNet.normalizeAudio(rawUri) ?: throw IOException("音源返回了无效或非公网 HTTP/HTTPS 播放地址")
-                                    if (uri in rejectedUrls) throw IOException("音源返回了刚刚播放失败的旧链接")
+                                    if (uri in rejectedUrls || FailedAudioAddresses.contains(track.libraryKey, uri))
+                                        throw IOException("音源返回了刚刚播放失败的旧链接")
                                     if (httpTasks.isNotEmpty()) disposeWebView()
                                     val metadata = runCatching { JSONObject(track.extra) }.getOrDefault(JSONObject())
                                     metadata.remove("nlmusicCachedOnly")

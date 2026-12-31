@@ -20,6 +20,14 @@ internal class PlaybackRecoverySession(
     private var indexRefreshed = false
     private var crossPlatformFallbackTried = false
     private var downloadFallbackTried = false
+    private val remainingAlternatives = ArrayDeque<MusicTrack>()
+
+    fun rememberAlternatives(tracks: List<MusicTrack>) {
+        remainingAlternatives.clear()
+        remainingAlternatives.addAll(tracks)
+    }
+    fun nextAlternative(): MusicTrack? = remainingAlternatives.removeFirstOrNull()
+
 
     fun beginDownloadFallback(): Boolean {
         if (downloadFallbackTried) return false

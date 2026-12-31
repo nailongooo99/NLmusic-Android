@@ -452,7 +452,7 @@ internal class MusicAccountVault(private val context: Context) {
             catch (error: Exception) {
                 RuntimeLog.error("account.sync", "platform=qs validation failed", error)
                 if (records[provider] === previous) qishuiLibrary = qishuiLibrary.copy(
-                    status = "账号验证暂不可用，请检查网络或重新登录")
+                    status = "账号验证暂不可用，保留已验证会话，请检查网络后重试")
                 return
             }
         val lists = try { withContext(Dispatchers.IO) { QishuiProvider.userPlaylists(previous.cookie) } }

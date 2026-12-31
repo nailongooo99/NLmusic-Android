@@ -41,7 +41,7 @@ internal object NativeProviderAdapter {
             val stream = try { withTimeoutOrNull(15_000L) { provider.resolve(track, ids(track), quality) } }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { null } ?: continue
-            if (!SafeNet.validAudio(stream.uri) || !SafeNet.validHttps(stream.uri) || stream.uri in rejected) continue
+            if (!SafeNet.validAudio(stream.uri) || !SafeNet.validHttps(stream.uri) || stream.uri in rejected || FailedAudioAddresses.contains(track.libraryKey, stream.uri)) continue
             val metadata = runCatching { JSONObject(track.extra) }.getOrDefault(JSONObject())
             metadata.put("nlmusicSource", "NativeProvider").put("nlmusicRequestedQuality", quality)
                 .put("nlmusicActualQuality", stream.actualQuality)

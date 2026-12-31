@@ -34,12 +34,12 @@ private suspend fun scanSources(context: android.content.Context, user: UserData
     suspend fun query(row: InspectRow): InspectRow? {
         return try {
             val candidate = if (row.local) row.candidate
-                else if (row.official) PlaybackSources.official(row.track, row.quality)
+                else if (row.official) PlaybackSources.authorizedNative(row.track, row.quality)
                 else row.link?.takeIf(user::sourceEnabled)?.let { engine.exact(row.track, row.quality, it) }
             if (candidate == null || PlaybackSources.isPreview(candidate)) return null
             // A valid URL/header alone is not sufficient. Prepare with Media3,
             // ensure an audio track is selected and reject known truncated previews.
-            if (!SourceMediaCheck.ready(context, candidate)) return null
+            if ((row.local || row.official) && !SourceMediaCheck.ready(context, candidate)) return null
             val evidence = AudioProbe.inspect(context, candidate)
             row.copy(candidate = candidate, evidence = evidence)
         } catch (cancel: CancellationException) { throw cancel }
@@ -58,11 +58,11 @@ private suspend fun scanSources(context: android.content.Context, user: UserData
                 pending.add(InspectRow("local:${copy.track.playableUri}", track, copy.quality,
                     local = true, candidate = copy.track))
             }
-            if (track.platform in setOf(Platform.NETEASE, Platform.QISHUI)) {
+            run {
                 for (quality in AudioQualityPolicy.expected.filterNot { it == "highest" })
                     pending.add(InspectRow("official:${track.libraryKey}:$quality", track, quality, official = true))
             }
-            if (track.platform !in setOf(Platform.NETEASE, Platform.QISHUI)) {
+            if (PlaybackSources.allowsScriptPlayback(track.platform)) {
                 // Preserve the existing platform authorization boundary.
                 for (link in (cloudLinks + customLinks).distinct().filter(user::sourceEnabled)) {
                     val declared = engine.declaredFor(track, link)
@@ -76,11 +76,11 @@ private suspend fun scanSources(context: android.content.Context, user: UserData
         update(ScanSnapshot(emptyList(), 0, total, false))
         // The resolver owns a bounded WebView pool; keep this dialog's network
         // probes bounded too. Results appear progressively without blocking UI.
-        val permits = Semaphore(2)
+        val permits = Semaphore(1)
         coroutineScope {
             candidates.map { row -> async {
                 permits.withPermit {
-                    val result = query(row)
+                    val result = if (row.local) query(row) else PlaybackTaskPriority.background { query(row) }
                     if (result != null && (result.link == null || user.sourceEnabled(result.link))) rows.add(result)
                     progress++
                     update(ScanSnapshot(rows.toList(), progress, total, false))
@@ -102,11 +102,15 @@ private object SourceInspection {
     private var snapshot = kotlinx.coroutines.flow.MutableStateFlow(ScanSnapshot())
 
     private fun fingerprint(context: android.content.Context, song: MusicTrack, user: UserData): String =
-        song.libraryKey + "|" + (MusicRuntime.remote(context).sourceUrls.toList() + user.customScriptUrls.toList())
+        song.libraryKey + "|" + MusicAccountVault.sessionRevision + "|" + MusicRuntime.remote(context).revision + "|" +
+            ListenSave.revisionFor(song.libraryKey) + "|" + DownloadedAudioIndex.revisionFor(song.libraryKey) + "|" +
+            (MusicRuntime.remote(context).sourceUrls.toList() + user.customScriptUrls.toList())
             .distinct().filter(user::sourceEnabled).joinToString("|")
 
-    fun preload(context: android.content.Context, song: MusicTrack, user: UserData) {
-        acquire(context, song, user)
+    fun cancelForPlayback() {
+        job?.cancel()
+        job = null
+        if (!snapshot.value.complete) key = null
     }
 
     private fun acquire(context: android.content.Context, song: MusicTrack, user: UserData, force: Boolean = false):
@@ -139,8 +143,7 @@ private object SourceInspection {
     }
 
 }
-internal fun preloadSourceInspection(context: android.content.Context, song: MusicTrack, user: UserData) =
-    SourceInspection.preload(context, song, user)
+internal fun cancelSourceInspection() = SourceInspection.cancelForPlayback()
 
 @Composable
 internal fun SourceInspectorDialog(song: MusicTrack, user: UserData, onDismiss: () -> Unit) {

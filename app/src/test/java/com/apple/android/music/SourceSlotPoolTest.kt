@@ -69,6 +69,47 @@ class SourceSlotPoolTest {
         }
     }
 
+    @Test fun dancinReturnedUrlIsNotPlaybackSuccessAndBackupSurvives() = runBlocking {
+        withTimeout(5000L) {
+            data class Candidate(val id: String, val resolved: Boolean, val mediaReady: Boolean)
+            val rejected = mutableListOf<String>()
+            val backups = mutableListOf<String>()
+            val failed = CompletableDeferred<Unit>()
+            val winner = firstSourceResult(listOf("bad-cdn", "valid", "backup", "slow"), attempt = { id ->
+                when (id) {
+                    "bad-cdn" -> Candidate(id, true, false)
+                    "valid" -> { failed.await(); Candidate(id, true, true) }
+                    "backup" -> { failed.await(); kotlinx.coroutines.delay(30); Candidate(id, true, true) }
+                    else -> awaitCancellation()
+                }
+            }, succeeds = { it.resolved && it.mediaReady }, onFailure = {
+                rejected.add(it.id); failed.complete(Unit)
+            }, backupGraceMs = 750L, onBackup = { backups.add(it.id) })
+            assertEquals("valid", winner?.id)
+            assertEquals(listOf("bad-cdn"), rejected)
+            assertEquals(listOf("backup"), backups)
+        }
+    }
+
+    @Test fun successiveSelectionsDoNotRetainRejectedUrls() {
+        val old = PlaybackRecoverySession("tx:1")
+        assertTrue(old.rejectFailedStream("https://test.invalid/old", 1200))
+        assertFalse(old.rejectFailedStream("https://test.invalid/old", 1200))
+        assertTrue("https://test.invalid/old" in old.rejectedUrls)
+        val next = PlaybackRecoverySession("tx:2")
+        assertTrue(next.rejectedUrls.isEmpty())
+        assertEquals(0, next.resumePositionMs)
+    }
+
+    @Test fun lossyArchiveIsNeverPromotedToLossless() {
+        val mp3 = byteArrayOf(0xff.toByte(), 0xfb.toByte(), 0x90.toByte(), 0)
+        val evidence = AudioHeader.inspect(mp3, 3_200_000L, 200_000L)
+        assertEquals("MP3", evidence.format)
+        assertEquals("128k", evidence.actual)
+        assertFalse(evidence.actual == "flac" || evidence.actual == "flac24bit")
+        assertNull(AudioHeader.inspect(byteArrayOf(1, 2, 3, 4), 20L, 200_000L).actual)
+    }
+
     @Test fun metadataSearchFallbackUsesEmptyAndErrorBranches() {
         val calls = mutableListOf<String>()
         assertEquals(listOf(1), searchFallback("empty" to { calls.add("empty"); emptyList<Int>() },

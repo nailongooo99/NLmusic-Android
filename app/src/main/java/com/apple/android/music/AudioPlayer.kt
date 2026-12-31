@@ -506,7 +506,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
     private fun freshPreloaded(song: MusicTrack): MusicTrack? = preloadedTrack?.takeIf {
         primaryAccountRevision == MusicAccountVault.sessionRevision &&
         it.sameSong(song) && (it.playableUri.startsWith("content://") ||
-            android.os.SystemClock.elapsedRealtime() - preloadedAt < 45_000L) && (it.platform != Platform.QISHUI ||
+            android.os.SystemClock.elapsedRealtime() - preloadedAt < 45_000L) && (it.platform != Platform.QISHUI || it.playableUri.startsWith("content://") ||
             (preloadedAccount != null && preloadedAccount == MusicAccountVault.qishuiSession() &&
                 android.os.SystemClock.elapsedRealtime() - preloadedAt < 45_000L))
     } ?: freshSecond(song)?.track
@@ -645,7 +645,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         if (!local && library.libraryAudioSource(candidate)?.let {
                 MusicRuntime.verifiedVersionMatch(candidate, it)
             } == true) return
-        if (!local && !NextTrackPolicy.canPreload(context, settings.preloadOnMetered)) return
+        // Resolver checks local archives first, even when network preloading is disallowed.
         val identity = "${current.platform.key}:${current.id}/${candidate.platform.key}:${candidate.id}/${PlaybackNetwork.kind(context)}/${PlaybackNetwork.expected(context, settings)}/${settings.preferAtmos}/${settings.musicSource}/${settings.sourceRunMode.name}/${library.customScriptUrls.toList().hashCode()}"
         if (preloadKey == identity && (preloadJob?.isActive == true || preloadedTrack == null || freshPreloaded(candidate) != null)) return
         clearPreload()
@@ -672,13 +672,16 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                     accountRevision != MusicAccountVault.sessionRevision ||
                     nextCandidate()?.sameSong(candidate) != true) return@launch
                 if (resolved.platform == Platform.QISHUI &&
+                    !resolved.playableUri.startsWith("content://") &&
                     (account == null || MusicAccountVault.qishuiSession() != account)) return@launch
                 preloadedTrack = resolved
                 preloadedAt = android.os.SystemClock.elapsedRealtime()
                 preloadedAccount = account
                 primaryAccountRevision = accountRevision
                 NextAddressDiagnostics.record("下一首地址已验证")
-                if (resolved.platform != Platform.QISHUI && settings.preloadNext && MusicResourceCache.canCacheAudio(resolved) && SafeNet.validHttps(resolved.playableUri)) {
+                if (resolved.platform != Platform.QISHUI && settings.preloadNext &&
+                    !runCatching { org.json.JSONObject(resolved.extra).optBoolean("nlmusicCachedOnly") }.getOrDefault(false) &&
+                    MusicResourceCache.canCacheAudio(resolved) && SafeNet.validHttps(resolved.playableUri)) {
                     withContext(Dispatchers.IO) {
                         MusicResourceCache.registerAudio(context, resolved,
                             runCatching { org.json.JSONObject(resolved.extra).optString("nlmusicRequestedQuality") }.getOrDefault("")
@@ -834,7 +837,6 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         playing = next.player.isPlaying
         if (playing) {
             ListenSave.onPlaying(context, next.song, library)
-            preloadSourceInspection(context, next.song, library)
         }
         platformReporter.observe(next.song, playing, duration.toLong())
         qishuiReporter.observe(next.song, playing, position.toLong(), duration.toLong())
@@ -1065,20 +1067,21 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
         var resumePending = savedPosition > 0
         var audibleReported = false
         val sourceId = runCatching { org.json.JSONObject(song.extra).optString("nlmusicSource") }.getOrDefault("")
+        val requestId = runCatching { org.json.JSONObject(song.extra).optString("nlmusicPlaybackRequestId") }.getOrDefault("")
         val healthKey = sourceId.takeIf { it.matches(Regex("[0-9a-f]{12}")) }?.let { "${song.platform.key}:$it" }
         fun reportHealth(success: Boolean) {
-            healthKey?.let { SourceHealth.recordPlayback(it, success, SystemClock.elapsedRealtime()) }
+            if (!local && success) healthKey?.let { SourceHealth.recordPlayback(it, true, SystemClock.elapsedRealtime()) }
         }
             var recoveryNotified = false
             fun armBufferingTimeout() {
-                if (local || !player.playWhenReady || bufferingTimeout != null || recoveryNotified) return
+                if (!player.playWhenReady || bufferingTimeout != null || recoveryNotified) return
                 val watchdog = Runnable {
                     bufferingTimeout = null
                     if (engine === player && player.playWhenReady &&
                         player.playbackState == Player.STATE_BUFFERING && !recoveryNotified) {
                         recoveryNotified = true
                         refreshProgress()
-                        message = "在线音源：缓冲超过 25 秒，请求新的可用播放链接"
+                        message = if (local) "本地音频读取超时，正在尝试其他副本" else "在线音源：缓冲超过 25 秒，请求新的可用播放链接"
                         Log.w("NailongPlayback", "Buffering timed out for current track")
                         MediaPlaybackService.notifyPlayerChanged()
                         reportHealth(false)
@@ -1091,7 +1094,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             player.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
                     if (engine !== player) return
-                    RuntimeLog.event("playback.media3", "platform=${song.platform.key} state=$state")
+                    RuntimeLog.event("playback.media3", "request=$requestId platform=${song.platform.key} state=$state")
                     buffering = state == Player.STATE_BUFFERING
                     if (state == Player.STATE_BUFFERING) armBufferingTimeout()
                     else clearBufferingTimeout()
@@ -1156,7 +1159,7 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                         library.statistics.observe(track, isPlaying, duration.toLong())
                     }
                     playing = isPlaying
-                    RuntimeLog.event("playback.media3", "platform=${song.platform.key} isPlaying=$isPlaying")
+                    RuntimeLog.event("playback.media3", "request=$requestId platform=${song.platform.key} isPlaying=$isPlaying")
                     platformReporter.observe(song, isPlaying, player.duration.takeIf { it > 0 } ?: duration.toLong())
                     qishuiReporter.observe(song, isPlaying, player.currentPosition.coerceAtLeast(0L),
                         player.duration.takeIf { it > 0L } ?: duration.toLong())
@@ -1184,7 +1187,6 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                         schedulePreload()
                         buffering = false
                         ListenSave.onPlaying(context, song, library)
-                        preloadSourceInspection(context, song, library)
                     }
                     MediaPlaybackService.notifyPlayerChanged()
                 }
@@ -1199,9 +1201,9 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
                     refreshProgress() // LX retries URLs from the current playback position.
                     message = describeFailure(error, local)
                     // Keep the diagnostic in logcat rather than erasing the underlying error.
-                    RuntimeLog.error("playback.media3", "platform=${song.platform.key} error=${error.errorCodeName} HTTP=${httpStatus(error)} local=$local", error)
+                    RuntimeLog.error("playback.media3", "request=$requestId source=$sourceId platform=${song.platform.key} error=${error.errorCodeName} HTTP=${httpStatus(error)} local=$local", error)
                     Log.e("NailongPlayback", "${error.errorCodeName} status=${httpStatus(error)} local=$local")
-                    if (!local && error.errorCode in 2000..4999) reportHealth(false)
+                    if (!local && error.errorCode in 2000..4999) FailedAudioAddresses.mark(song)
                     if (!local) nextScope.launch(Dispatchers.IO) {
                         MusicResourceCache.invalidateAudioUrl(context, song.playableUri)
                     }
@@ -1258,7 +1260,8 @@ class AudioPlayer(private val context: Context, private val library: UserData) {
             lyricRhythmAnalyzer.onNewSong()
             track = song
             VendorAudioEffects.onTrackChanged(context,song)
-            RuntimeLog.track("playback.selected", song, "local=$local")
+            val cacheOnly = runCatching { org.json.JSONObject(song.extra).optBoolean("nlmusicCachedOnly") }.getOrDefault(false)
+            RuntimeLog.track("playback.selected", song, "local=$local cacheOnly=$cacheOnly")
             if (queueIdentity?.sameSong(queueOrigin) != true) pendingSearchTrack = null
             queueIdentity = queueOrigin
             markQueueChanged()

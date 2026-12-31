@@ -127,7 +127,9 @@ internal fun QualityTestDialog(onDismiss: () -> Unit) {
                                 summary = "检测 ${done + 1} / $total" + (song?.let { " · ${it.title} / ${it.artist}" } ?: "")
                                 val result = if (song == null) QualitySample("未找到测试歌曲") else try {
                                     val candidate = withTimeoutOrNull(QualityDiagnosticPolicy.REQUEST_TIMEOUT) {
-                                        PlaybackSources.online(context, song, listOf(tier), emptySet())
+                                        PlaybackTaskPriority.background {
+                                            PlaybackSources.online(context, song, listOf(tier), emptySet())
+                                        }
                                     }
                                     if (candidate == null) QualitySample("未返回音源或解析超时")
                                     else qualitySample(candidate)

@@ -17,7 +17,7 @@ internal data class SongRowState(val current: Boolean, val playing: Boolean, val
 @Composable
 internal fun rememberSongRowState(song: MusicTrack, player: AudioPlayer): SongRowState {
     val context = LocalContext.current.applicationContext
-    val revision by remember(song.libraryKey) { derivedStateOf { DownloadedAudioIndex.revisionFor(song.libraryKey) } }
+    val revision by remember(song.libraryKey) { derivedStateOf { Triple(DownloadedAudioIndex.revisionFor(song.libraryKey), ListenSave.revisionFor(song.libraryKey), ListenSave.externalRevision()) } }
     val downloaded by produceState(false, song.libraryKey, song.playableUri, revision) {
         value = withContext(Dispatchers.IO) {
             val readable = if (song.playableUri.startsWith("content://")) runCatching {
@@ -25,7 +25,7 @@ internal fun rememberSongRowState(song: MusicTrack, player: AudioPlayer): SongRo
             }.getOrDefault(false) else if (song.playableUri.startsWith("file://")) runCatching {
                 java.io.File(android.net.Uri.parse(song.playableUri).path.orEmpty()).canRead()
             }.getOrDefault(false) else false
-            readable || DownloadedAudioIndex.copies(context, song).isNotEmpty()
+            readable || DownloadedAudioIndex.copies(context, song).isNotEmpty() || ListenSave.hasAudio(context, song)
         }
     }
     val playback by remember(player, song.libraryKey) { derivedStateOf {

@@ -137,12 +137,16 @@ internal object DownloadedAudioIndex {
     }
 
     fun copies(context: Context, track: MusicTrack): List<Copy> {
-        return prefs(context).all.asSequence().filter { it.key.substringBeforeLast(':') == track.libraryKey }.mapNotNull { (key, value) ->
-            val json = runCatching { JSONObject(value as String) }.getOrNull() ?: return@mapNotNull null
+        val store = prefs(context)
+        val qualities = (DownloadQuality.entries.map { it.id } + AudioQualityPolicy.labels.keys + "unknown")
+            .map(AudioQualityPolicy::normalize).distinct()
+        return qualities.mapNotNull { quality ->
+            val json = runCatching { JSONObject(store.getString(key(track, quality), null) ?: return@mapNotNull null) }
+                .getOrNull() ?: return@mapNotNull null
             val uri = Uri.parse(json.optString("uri"))
             if (!valid(context, uri)) return@mapNotNull null
             Copy(track.copy(playableUri = uri.toString()), json.optString("quality"),
                 json.optLong("bytes"))
-        }.toList()
+        }
     }
 }

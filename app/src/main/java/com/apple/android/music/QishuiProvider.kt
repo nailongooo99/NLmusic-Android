@@ -160,7 +160,7 @@ internal object QishuiProvider {
                     unsignedTrackCooldown.set(android.os.SystemClock.elapsedRealtime() + TRACK_COOLDOWN_MS)
                     RuntimeLog.event("qishui.play", "unsigned track_v2 empty response; cooldown=${TRACK_COOLDOWN_MS}ms")
                 }
-                fail("汽水接口 HTTP ${response.code} 返回空响应；请检查账号及接口授权")
+                fail("汽水接口 HTTP ${response.code} 暂时返回空响应（未确认账号失效）；请稍后重试")
             }
             if (!raw.startsWith("{")) fail("汽水接口 HTTP ${response.code} 未返回 JSON；请检查接口授权")
             val data = try { JSONObject(raw) } catch (_: org.json.JSONException) {

@@ -1,0 +1,36 @@
+[Modified original files]
+.github/workflows/build.yml
+README.md
+app/build.gradle.kts
+app/src/main/java/com/apple/android/music/AudioPlayer.kt
+app/src/main/java/com/apple/android/music/AudioProbe.kt
+app/src/main/java/com/apple/android/music/DownloadedAudioIndex.kt
+app/src/main/java/com/apple/android/music/ListenSave.kt
+app/src/main/java/com/apple/android/music/MusicAccounts.kt
+app/src/main/java/com/apple/android/music/MusicResourceCache.kt
+app/src/main/java/com/apple/android/music/MusicRuntime.kt
+app/src/main/java/com/apple/android/music/NativeProviderAdapter.kt
+app/src/main/java/com/apple/android/music/PlaybackRecoverySession.kt
+app/src/main/java/com/apple/android/music/PlaybackSources.kt
+app/src/main/java/com/apple/android/music/QishuiProvider.kt
+app/src/main/java/com/apple/android/music/QualityTestDialog.kt
+app/src/main/java/com/apple/android/music/SongDownloads.kt
+app/src/main/java/com/apple/android/music/SongRowState.kt
+app/src/main/java/com/apple/android/music/SourceInspector.kt
+app/src/main/java/com/apple/android/music/SourceMediaCheck.kt
+app/src/main/java/com/apple/android/music/SourceSlotPool.kt
+app/src/main/java/com/apple/android/music/UpdateManager.kt
+app/src/main/java/com/apple/android/music/UserApiEngine.kt
+app/src/test/java/com/apple/android/music/SourceSlotPoolTest.kt
+tests/check_bili_adaptive_integration.py
+tests/check_nlmusic_736.sh
+tests/check_release31_requested.py
+tests/check_source_refactor.py
+
+[New files]
+app/src/main/java/com/apple/android/music/FailedAudioAddresses.kt
+app/src/main/java/com/apple/android/music/PlaybackTaskPriority.kt
+tests/check_7361_playback.py
+docs/NLMUSIC_7361_PLAYBACK.zh-CN.md
+docs/NLMUSIC_7361_TEST_LOG.txt
+docs/NLMUSIC_7361_CHANGED_FILES.txt

@@ -19,7 +19,8 @@ import java.util.Locale
  */
 internal data class AudioEvidence(
     val format: String, val bytes: Long?, val bitrate: Long?, val bitDepth: Int?,
-    val sampleRate: Int?, val actual: String?, val estimated: Boolean
+    val sampleRate: Int?, val actual: String?, val estimated: Boolean,
+    val codec: String? = null
 ) {
     val rank: Int get() = when (actual) {
         "flac24bit" -> 5
@@ -118,7 +119,39 @@ internal object AudioProbe {
                 val size = context.contentResolver.openFileDescriptor(parsed, "r")?.use { it.statSize.takeIf { n -> n > 0 } }
                 val header = context.contentResolver.openInputStream(parsed)?.use { readHeader(it) }
                     ?: return@withContext null
-                return@withContext AudioHeader.inspect(header, size, track.duration)
+                // Local quality is based on the file, not a possibly stale catalog duration.
+                val metadata = android.media.MediaMetadataRetriever()
+                val duration = try {
+                    context.contentResolver.openFileDescriptor(parsed, "r")?.use { fd ->
+                        metadata.setDataSource(fd.fileDescriptor)
+                        metadata.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                    }
+                } catch (_: Exception) { null } finally { runCatching { metadata.release() } }
+                val evidence = AudioHeader.inspect(header, size, duration ?: 0L)
+                val extractor = android.media.MediaExtractor()
+                val codec = try {
+                    context.contentResolver.openFileDescriptor(parsed, "r")?.use { fd ->
+                        extractor.setDataSource(fd.fileDescriptor)
+                        (0 until extractor.trackCount).asSequence()
+                            .map { extractor.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME) }
+                            .firstOrNull { it?.startsWith("audio/") == true }
+                    }
+                } catch (_: Exception) { null } finally { runCatching { extractor.release() } }
+                val inferred = when (codec) {
+                    "audio/mpeg" -> "MP3"
+                    "audio/mp4a-latm" -> if (evidence.format == "未知") "MP4/M4A" else evidence.format
+                    "audio/flac" -> "FLAC"
+                    "audio/vorbis", "audio/opus" -> "Ogg"
+                    else -> evidence.format
+                }
+                val actual = evidence.actual ?: when {
+                    codec == "audio/flac" -> "flac"
+                    codec in setOf("audio/mpeg", "audio/mp4a-latm") && evidence.bitrate != null ->
+                        when { evidence.bitrate >= 300 -> "320k"; evidence.bitrate >= 80 -> "128k"; else -> null }
+                    else -> null
+                }
+                return@withContext evidence.copy(format = inferred, actual = actual,
+                    estimated = duration == null && evidence.estimated, codec = codec)
             }
             val cached = runCatching { org.json.JSONObject(track.extra).optBoolean("nlmusicCachedOnly") }.getOrDefault(false)
             if (cached) {

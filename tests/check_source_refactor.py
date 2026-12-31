@@ -30,7 +30,7 @@ checks = {
         budgets["LOOKUP_MS"] >= 2 * budgets["GROUP_MS"]
         and budgets["PLAYBACK_MS"] >= budgets["LOOKUP_MS"]
     ),
-    "downloaded before complete cache": "(direct + downloads + cached)" in source,
+    "downloaded before complete cache": "(downloads + direct + archive + cached)" in source and "ListenSave.playbackCopy" in source,
     "cache marked offline-only": "nlmusicCachedOnly" in read("MusicResourceCache.kt") and "nlmusicCachedOnly" in read("AudioPlayer.kt"),
     "shared source resolution": "fallbackQualities = qualities.drop(1)" in source and "PlaybackSources.online" in runtime,
     "network policy uses current capabilities": "getNetworkCapabilities" in network and "registerDefaultNetworkCallback" in network,

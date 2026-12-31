@@ -276,32 +276,45 @@ internal object MusicResourceCache {
         }.getOrNull()
     }
 
+    /** Exact, account-scoped lookup; old v2 records already use these hashed keys. */
     internal fun completeCopies(context: Context, track: MusicTrack): List<Pair<String, MusicTrack>> {
         if (track.platform == Platform.QISHUI) return emptyList()
-        val index = synchronized(metadataLock) {
-            indexDirectory(context, "lookup").listFiles().orEmpty().mapNotNull { entry ->
-                readIndex(context, "lookup", entry.name)
-            }
-        }
-        if (index.isEmpty()) return emptyList()
-        val cache = audioCache(context)
-        return index.mapNotNull { stored ->
-            runCatching {
-                val candidate = MusicTrack.fromJson(stored.getJSONObject("track"))
-                val url = candidate.playableUri
-                if (stored.optString("scope") != accountScope(track) || !canCacheAudio(candidate) ||
-                    stored.optString("source") != MusicRuntime.user(context).settings.musicSource ||
-                    !candidate.sameSong(track) || !SafeNet.validAudio(url) ||
-                    url.substringBefore('?').endsWith(".m3u8", true)) return@runCatching null
-                val length = ContentMetadata.getContentLength(cache.getContentMetadata(url))
-                if (length <= 0 || !cache.isCached(url, 0, length)) return@runCatching null
-                val quality = stored.optString("quality").ifBlank { "unknown" }
-                val meta = runCatching { JSONObject(candidate.extra) }.getOrDefault(JSONObject())
-                meta.put("nlmusicCachedOnly", true).put("nlmusicRequestedQuality", quality)
-                quality to candidate.copy(extra = meta.toString())
-            }.getOrNull()
+        val source = MusicRuntime.user(context).settings.musicSource
+        return (AudioQualityPolicy.labels.keys + listOf("hires", "unknown")).mapNotNull { quality ->
+            cachedTrack(context, track, quality, source)?.let { quality to it }
         }.distinctBy { it.second.playableUri }
     }
+
+    // Never open upstream when copying a complete, legally downloadable cache resource.
+    internal fun completeLength(context: Context, url: String): Long? {
+        if (!SafeNet.validAudio(url) || url.substringBefore('?').endsWith(".m3u8", true)) return null
+        val cache = audioCache(context)
+        val length = ContentMetadata.getContentLength(cache.getContentMetadata(url))
+        return length.takeIf { it > 0 && cache.isCached(url, 0, it) }
+    }
+
+    internal suspend fun copyCompleteAudio(context: Context, url: String, destination: File): Boolean =
+        withContext(Dispatchers.IO) {
+            val length = completeLength(context, url) ?: return@withContext false
+            val data = CacheDataSource.Factory().setCache(audioCache(context)).createDataSource()
+            try {
+                data.open(DataSpec.Builder().setUri(android.net.Uri.parse(url)).setLength(length).build())
+                destination.outputStream().buffered().use { out ->
+                    val buffer = ByteArray(64 * 1024)
+                    var written = 0L
+                    while (written < length) {
+                        currentCoroutineContext().ensureActive()
+                        val count = data.read(buffer, 0, minOf(buffer.size.toLong(), length - written).toInt())
+                        if (count <= 0) return@withContext false
+                        out.write(buffer, 0, count)
+                        written += count
+                    }
+                }
+                destination.length() == length
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { false }
+            finally { runCatching { data.close() } }
+        }
 
     internal fun allCompleteTracks(context: Context): List<MusicTrack> {
         val index = synchronized(metadataLock) {

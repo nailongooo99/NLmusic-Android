@@ -51,8 +51,8 @@ android {
         applicationId = "com.apple.android.music"
         minSdk = 33
         targetSdk = 37
-        versionCode = 9
-        versionName = "7.3.6"
+        versionCode = 7360
+        versionName = "7.3.6-1"
         buildConfigField("String", "ANALYTICS_ENDPOINT", analyticsEndpointLiteral)
         buildConfigField("String", "SODAM_PUBLIC_CLIENT_TOKEN", "\"\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

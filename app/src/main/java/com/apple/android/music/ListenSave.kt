@@ -59,6 +59,18 @@ internal object ListenSave {
     private var owner: UserData? = null
     private var app: Context? = null
     private var worker: Job? = null
+    private var foregroundPaused = false
+    private var requeueOnCancel = false
+    fun pauseForPlayback() {
+        foregroundPaused = true
+        if (worker?.isActive == true) requeueOnCancel = true
+        activeCall.getAndSet(null)?.cancel()
+        worker?.cancel()
+    }
+    fun resumeAfterPlayback() {
+        foregroundPaused = false
+        drain()
+    }
     @Volatile private var enabled = false
     @Volatile private var limitGb = 20
     @Volatile private var protectedUri = ""
@@ -66,6 +78,20 @@ internal object ListenSave {
     private var reservation = 0L
     private val attempted = mutableMapOf<String, Long>()
     val revision = mutableIntStateOf(0)
+    private val indexedRevisions = mutableStateMapOf<String, Int>()
+    fun revisionFor(key: String): Int = indexedRevisions[key] ?: 0
+    private val externalRevision = mutableIntStateOf(0)
+    fun externalRevision(): Int = externalRevision.intValue
+    private fun changed(key: String) {
+        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+            revision.intValue++
+            indexedRevisions[key] = revision.intValue
+            if (indexedRevisions.size > 4096) {
+                indexedRevisions.entries.sortedBy { it.value }.take(1024).map { it.key }
+                    .forEach { indexedRevisions.remove(it) }
+            }
+        }
+    }
     enum class State { WAITING, RUNNING, COMPLETED, ERROR, CANCELLED }
     data class Task(val track: MusicTrack, val state: State, val queuedAt: Long, val note: String = "")
     private val tasks = mutableStateMapOf<String, Task>()
@@ -77,12 +103,11 @@ internal object ListenSave {
                              val created: Long, val cover: Asset?, val lyric: Asset?) {
         val size: Long get() = bytes + (cover?.bytes ?: 0L) + (lyric?.bytes ?: 0L)
     }
-    private fun records(context: Context): List<Entry> = prefs(context).all.mapNotNull { (key, raw) ->
-        runCatching {
-            val obj = JSONObject(raw as String)
+    private fun parseEntry(key: String, raw: String?): Entry? = runCatching {
+            val obj = JSONObject(requireNotNull(raw))
             val uri = Uri.parse(obj.getString("uri"))
             val track = MusicTrack.fromJson(obj.getJSONObject("track"))
-            require(uri.scheme == "content" && key == track.libraryKey)
+            require(uri.scheme == "content" && track.id.isNotBlank() && key == track.libraryKey)
             fun asset(name: String): Asset? = obj.optJSONObject(name)?.let {
                 val u = Uri.parse(it.getString("uri"))
                 require(u.scheme == "content")
@@ -90,7 +115,52 @@ internal object ListenSave {
             }
             Entry(key, uri, track, obj.getLong("bytes").coerceAtLeast(0L),
                 obj.getLong("created"), asset("cover"), asset("lyric"))
-        }.getOrNull()
+    }.getOrNull()
+
+    private fun record(context: Context, key: String): Entry? =
+        runCatching { parseEntry(key, prefs(context).getString(key, null)) }.getOrNull()
+
+    private fun records(context: Context): List<Entry> = prefs(context).all.mapNotNull { (key, raw) ->
+        parseEntry(key, raw as? String)
+    }
+
+    // Historical archives have the same key and JSON shape. Do not migrate or
+    // infer a match from the title, filename, artist or another platform.
+    fun hasAudio(context: Context, song: MusicTrack): Boolean {
+        val entry = record(context, song.libraryKey) ?: return false
+        return entry.bytes > 0 && runCatching {
+            context.contentResolver.openFileDescriptor(entry.uri, "r")?.use { fd ->
+                fd.statSize < 0 || fd.statSize == entry.bytes
+            } == true
+        }.getOrDefault(false)
+    }
+
+    fun isIndexedUri(context: Context, song: MusicTrack): Boolean =
+        record(context, song.libraryKey)?.uri?.toString() == song.playableUri
+
+    suspend fun playbackCopy(context: Context, song: MusicTrack): PlaybackSources.LocalCopy? =
+        withContext(Dispatchers.IO) {
+            val entry = record(context, song.libraryKey) ?: return@withContext null
+            if (entry.bytes <= 0 || !readable(context, entry.uri)) return@withContext null
+            val archived = entry.track.copy(playableUri = entry.uri.toString())
+            val evidence = AudioProbe.inspect(context, archived) ?: return@withContext null
+            val meta = runCatching { JSONObject(archived.extra) }.getOrDefault(JSONObject())
+                .removeArchiveClaims()
+            meta.put("nlmusicActualQuality", evidence.actual ?: "unknown")
+                .put("nlmusicArchiveFormat", when (evidence.format) {
+                    "FLAC" -> "flac"; "MP3" -> "mp3"; "AAC/ADTS" -> "aac"
+                    "MP4/M4A" -> "m4a"; "WAV" -> "wav"; "APE" -> "ape"; "Ogg" -> "ogg"
+                    else -> ""
+                }).put("nlmusicSource", "listenSave")
+            evidence.codec?.let { meta.put("nlmusicArchiveCodec", it) }
+            if (evidence.format == "未知" || evidence.bytes?.let { it != entry.bytes } == true)
+                return@withContext null
+            PlaybackSources.LocalCopy(archived.copy(extra = meta.toString()),
+                evidence.actual ?: "unknown", false, evidence.bytes, PlaybackSources.LocalKind.ARCHIVE)
+        }
+
+    private fun JSONObject.removeArchiveClaims(): JSONObject = apply {
+        remove("nlmusicCachedOnly"); remove("nlmusicRequestedQuality"); remove("nlmusicActualQuality")
     }
     private fun store(context: Context, entry: Entry) {
         fun asset(a: Asset?) = a?.let { JSONObject().put("uri", it.uri.toString()).put("bytes", it.bytes) }
@@ -98,6 +168,7 @@ internal object ListenSave {
             .put("created", entry.created).put("track", entry.track.copy(playableUri = "").toJson())
             .put("cover", asset(entry.cover)).put("lyric", asset(entry.lyric))
         check(prefs(context).edit().putString(entry.key, json.toString()).commit()) { "保存边听边存索引失败" }
+        changed(entry.key)
     }
     private fun readable(context: Context, uri: Uri): Boolean = runCatching {
         context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize != 0L } == true
@@ -117,6 +188,7 @@ internal object ListenSave {
         val audioRemoved = removeAsset(context, entry.uri)
         if (audioRemoved && cover == null && lyric == null) {
             check(prefs(context).edit().remove(entry.key).commit())
+            changed(entry.key)
             return true
         }
         // Keep failed sidecar deletions indexed for the next cleanup.
@@ -162,13 +234,26 @@ internal object ListenSave {
         val saved = task.track.copy(playableUri = "")
         val json = JSONObject().put("track", saved.toJson()).put("state", task.state.name)
             .put("queuedAt", task.queuedAt).put("note", task.note)
-        check(taskPrefs(context).edit().putString(saved.libraryKey, json.toString()).commit()) { "保存自动下载任务失败" }
+        // Task UI state is asynchronous; the published audio index still commits
+        // synchronously on IO before the public file is exposed.
+        taskPrefs(context).edit().putString(saved.libraryKey, json.toString()).apply()
         tasks[saved.libraryKey] = task.copy(track = saved)
         revision.intValue++
     }
     fun start(context: Context, user: UserData) {
         if (owner != null) return
         app = context.applicationContext
+        // Provider deletions outside this app invalidate visible row badges too.
+        runCatching {
+            context.applicationContext.contentResolver.registerContentObserver(
+                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), true,
+                object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+                    override fun onChange(selfChange: Boolean) {
+                        externalRevision.intValue++
+                        revision.intValue++
+                    }
+                })
+        }
         owner = user
         enabled = user.settings.listenSaveEnabled
         limitGb = user.settings.listenSaveLimitGb
@@ -222,12 +307,12 @@ internal object ListenSave {
         // Committed tracks with complete assets need not be queued. Check on IO.
         scope.launch {
             val record = withContext(Dispatchers.IO) { synchronized(indexLock) {
-                records(c).firstOrNull { it.key == key }
+                record(c, key)
             } }
             if (!enabled || tasks[key]?.state in setOf(State.WAITING, State.RUNNING)) return@launch
             if (local && record?.uri?.toString() != song.playableUri) return@launch
             val complete = withContext(Dispatchers.IO) {
-                record != null && readable(c, record.uri) &&
+                record != null && playbackCopy(c, song) != null &&
                     record.cover?.let { readable(c, it.uri) && privateCover(c, it.uri) } == true &&
                     record.lyric?.let { readable(c, it.uri) } == true
             }
@@ -243,20 +328,33 @@ internal object ListenSave {
     private fun drain() {
         val c = app ?: return
         val user = owner ?: return
-        if (!enabled || worker?.isActive == true || worker?.isCompleted == false || tasks.values.none { it.state == State.WAITING }) return
+        if (!enabled || foregroundPaused || worker?.isActive == true || worker?.isCompleted == false || tasks.values.none { it.state == State.WAITING }) return
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                while (enabled) {
+                while (enabled && !foregroundPaused) {
                     val task = tasks.values.filter { it.state == State.WAITING }.minByOrNull { it.queuedAt } ?: break
                     val key = task.track.libraryKey
                     activeKey = key
                     try {
                         persistTask(c, task.copy(state = State.RUNNING))
-                        val hasAudio = withContext(Dispatchers.IO) { synchronized(indexLock) {
-                            val existing = records(c).firstOrNull { it.key == key }
-                            existing != null && readable(c, existing.uri)
-                        } }
+                        val hasAudio = playbackCopy(c, task.track) != null
                         if (!hasAudio) {
+                            // Avoid racing the player for the same bytes. Wait while the
+                            // current song is buffering/playing; the complete-cache check
+                            // below still requires an explicitly downloadable URL.
+                            val deadline = android.os.SystemClock.elapsedRealtime() + 600_000L
+                            while (!foregroundPaused && android.os.SystemClock.elapsedRealtime() < deadline) {
+                                val player = MusicRuntime.player(c)
+                                val active = player.track?.takeIf { it.libraryKey == key }
+                                if (active == null || (!player.playing && !player.buffering) ||
+                                    !MusicResourceCache.canCacheAudio(active)) break
+                                val complete = withContext(Dispatchers.IO) {
+                                    MusicResourceCache.completeLength(c, active.playableUri) != null
+                                }
+                                if (complete) break
+                                delay(750L)
+                            }
+                            currentCoroutineContext().ensureActive()
                             val config = user.downloadSettings.copy(path = PATH, writeTags = false,
                                 embedPicture = false, embedLyrics = false, embedTranslation = false,
                                 embedRomanization = false, embedEnhanced = false)
@@ -269,7 +367,7 @@ internal object ListenSave {
                             note = if (complete) "音频、封面和歌词已保存" else "音频已保存，缺失附属资源将在下次播放时补全"))
                     } catch (cancel: CancellationException) {
                         if (tasks[key]?.state == State.RUNNING) runCatching {
-                            persistTask(c, task.copy(state = State.CANCELLED, note = "任务已取消"))
+                            persistTask(c, task.copy(state = if (enabled && requeueOnCancel) State.WAITING else State.CANCELLED, note = if (enabled && requeueOnCancel) "等待前台播放完成" else "任务已取消"))
                         }
                         throw cancel
                     } catch (error: Exception) {
@@ -286,6 +384,7 @@ internal object ListenSave {
                 }
             } finally {
                 worker = null
+                requeueOnCancel = false
                 if (enabled) drain()
             }
         }
@@ -297,14 +396,14 @@ internal object ListenSave {
         if (!enabled) throw CancellationException("边听边存已关闭")
         require(uri.scheme == "content" && bytes > 0)
         pruneTo(context, bytes)
-        val old = records(context).firstOrNull { it.key == track.libraryKey }
+        val old = record(context, track.libraryKey)
         store(context, Entry(track.libraryKey, uri, track.copy(playableUri = ""), bytes,
-            System.currentTimeMillis(), old?.cover, old?.lyric))
+            old?.created ?: System.currentTimeMillis(), old?.cover, old?.lyric))
         reservation = 0L
     }
     private suspend fun enrich(context: Context, song: MusicTrack, user: UserData): Boolean {
         val entry = withContext(Dispatchers.IO) { synchronized(indexLock) {
-            records(context).firstOrNull { it.key == song.libraryKey }
+            record(context, song.libraryKey)
         } } ?: return false
         val stem = withContext(Dispatchers.IO) {
             context.contentResolver.query(entry.uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
@@ -321,7 +420,7 @@ internal object ListenSave {
                 SongDownloads.publishArchiveAsset(context, tmp, stem, ext) { uri ->
                     synchronized(indexLock) {
                         if (!enabled) throw CancellationException("边听边存已关闭")
-                        val current = records(context).first { it.key == song.libraryKey && it.uri == entry.uri }
+                        val current = requireNotNull(record(context, song.libraryKey)?.takeIf { it.uri == entry.uri })
                         val asset = Asset(uri, bytes.size.toLong())
                         val old = if (type == "cover") current.cover else current.lyric
                         store(context, if (type == "cover") current.copy(cover = asset) else current.copy(lyric = asset))
@@ -363,7 +462,7 @@ internal object ListenSave {
             if (text.isNotBlank()) saveAsset("lyric", "lrc", text.toByteArray(Charsets.UTF_8))
         }
         return withContext(Dispatchers.IO) { synchronized(indexLock) {
-            records(context).firstOrNull { it.key == song.libraryKey }?.let {
+            record(context, song.libraryKey)?.let {
                 it.cover?.let { a -> readable(context, a.uri) && privateCover(context, a.uri) } == true &&
                     it.lyric?.let { a -> readable(context, a.uri) } == true
             } == true
@@ -411,7 +510,7 @@ internal object ListenSave {
 
     fun archiveBytes(context: Context): Long = synchronized(indexLock) { records(context).sumOf { it.size } }
     fun assetUri(context: Context, song: MusicTrack, type: String): Uri? = synchronized(indexLock) {
-        records(context).firstOrNull { it.key == song.libraryKey && it.uri.toString() == song.playableUri }
+        record(context, song.libraryKey)?.takeIf { it.uri.toString() == song.playableUri }
             ?.let { if (type == "cover") it.cover?.uri else it.lyric?.uri }
     }
 }

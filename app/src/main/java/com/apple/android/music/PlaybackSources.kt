@@ -11,7 +11,13 @@ import org.json.JSONObject
  * No preview is advertised as a full track, and no protected stream is unlocked.
  */
 internal object PlaybackSources {
-    data class LocalCopy(val track: MusicTrack, val quality: String, val downloaded: Boolean, val bytes: Long? = null)
+    enum class LocalKind { DOWNLOAD, ARCHIVE, CACHE }
+    data class LocalCopy(val track: MusicTrack, val quality: String, val downloaded: Boolean,
+                         val bytes: Long? = null, val kind: LocalKind = if (downloaded) LocalKind.DOWNLOAD else LocalKind.CACHE)
+    fun ordered(copies: List<LocalCopy>, qualities: List<String>): List<LocalCopy> =
+        copies.filter { it.kind != LocalKind.CACHE || it.quality in qualities }
+            .sortedWith(compareBy<LocalCopy> { it.kind.ordinal }
+                .thenBy { qualities.indexOf(it.quality).let { n -> if (n < 0) Int.MAX_VALUE else n } })
     private fun marked(track: MusicTrack, quality: String, source: String): MusicTrack {
         val extra = runCatching { JSONObject(track.extra) }.getOrDefault(JSONObject())
         extra.remove("nlmusicCachedOnly")
@@ -27,7 +33,8 @@ internal object PlaybackSources {
 
     suspend fun local(context: Context, track: MusicTrack): List<LocalCopy> = withContext(Dispatchers.IO) {
         val clean = track.copy(playableUri = "")
-        val direct = if (track.playableUri.startsWith("content://") && !PlaybackRecoveryFiles.isUri(track.playableUri) && runCatching {
+        val direct = if (track.playableUri.startsWith("content://") && !PlaybackRecoveryFiles.isUri(track.playableUri) &&
+            !ListenSave.isIndexedUri(context, track) && runCatching {
             context.contentResolver.openFileDescriptor(android.net.Uri.parse(track.playableUri), "r")?.use {
                 it.statSize != 0L
             } == true
@@ -35,11 +42,19 @@ internal object PlaybackSources {
         val downloads = DownloadedAudioIndex.copies(context, clean).map {
             LocalCopy(it.track, it.quality, true, it.bytes)
         }
+        val archive = listOfNotNull(ListenSave.playbackCopy(context, clean))
         val cached = runCatching { MusicResourceCache.completeCopies(context, clean) }.getOrDefault(emptyList()).map {
             LocalCopy(it.second, it.first, false)
         }
-        (direct + downloads + cached).distinctBy { it.track.playableUri }
+        (downloads + direct + archive + cached).distinctBy { it.track.playableUri }
     }
+
+    // Preserve the existing authorization boundary for private account streams.
+    fun allowsScriptPlayback(platform: Platform): Boolean =
+        platform !in setOf(Platform.NETEASE, Platform.QISHUI, Platform.BILIBILI)
+
+    suspend fun authorizedNative(track: MusicTrack, quality: String): MusicTrack? =
+        official(track, quality) ?: NativeProviderAdapter.fallback(track, listOf(quality), emptySet()) { }
 
     suspend fun official(track: MusicTrack, quality: String): MusicTrack? {
         return try {
@@ -83,23 +98,39 @@ internal object PlaybackSources {
         extra.remove("nlmusicCachedOnly")
         extra.remove("nlmusicPreview")
         val clean = track.copy(playableUri = "", extra = extra.toString())
+        suspend fun vetted(candidate: MusicTrack?): MusicTrack? {
+            if (candidate == null || candidate.playableUri in rejected ||
+                FailedAudioAddresses.contains(candidate.libraryKey, candidate.playableUri)) return null
+            if (isPreview(candidate)) { onPreview(candidate); return null }
+            if (SourceMediaCheck.ready(context, candidate)) return candidate
+            FailedAudioAddresses.mark(candidate)
+            return null
+        }
+        suspend fun nativeFallback(): MusicTrack? {
+            for (quality in if (clean.platform == Platform.QISHUI) qualities.take(1) else qualities) {
+                val candidate = NativeProviderAdapter.fallback(clean, listOf(quality), rejected, onPreview)
+                val ready = vetted(candidate)
+                if (ready != null) return ready
+            }
+            return null
+        }
         // Current is the default NetEase route. Qishui only uses authorized official audio.
         if (clean.platform == Platform.BILIBILI) return try {
-            withTimeoutOrNull(15_000L) { kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+            vetted(withTimeoutOrNull(15_000L) { kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
                 val quality = qualities.firstOrNull() ?: "highest"
                 try { BilibiliProvider.resolve(clean, rejected, quality, audioOnly = true) }
                 catch (_: java.io.IOException) { BilibiliProvider.resolve(clean, rejected, quality) }
-            } }
+            } })
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { null }
         if (clean.platform == Platform.NETEASE || clean.platform == Platform.QISHUI) {
             for (quality in if (clean.platform == Platform.QISHUI) qualities.take(1) else qualities) {
                 val found = official(clean, quality) ?: continue
-                if (found.playableUri in rejected) continue
+                if (found.playableUri in rejected || FailedAudioAddresses.contains(found.libraryKey, found.playableUri)) continue
                 if (isPreview(found)) { onPreview(found); continue }
-                return found
+                vetted(found)?.let { return it }
             }
-            return NativeProviderAdapter.fallback(clean, qualities, rejected, onPreview)
+            return nativeFallback()
         }
         if (qualities.isEmpty()) return null
         return try {
@@ -108,11 +139,11 @@ internal object PlaybackSources {
                     fallbackQualities = qualities.drop(1))?.let { found ->
                     if (isPreview(found)) { onPreview(found); null } else found
                 }
-            } ?: NativeProviderAdapter.fallback(clean, qualities, rejected, onPreview)
+            } ?: nativeFallback()
         } catch (cancel: CancellationException) { throw cancel }
         catch (error: Exception) {
             RuntimeLog.error("source.resolve", "platform=${track.platform.key}", error)
-            NativeProviderAdapter.fallback(clean, qualities, rejected, onPreview)
+            nativeFallback()
         }
     }
 }
