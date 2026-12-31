@@ -30,7 +30,15 @@ checks = {
     "sleep boundary": ("AudioPlayer.kt", ["sleepWaitingForEnd", "finishSleepTimer()", "sleepExtendToEnd"]),
     "artist split": ("ArtistBrushScreens.kt", ["艺人百科", 'artistTab == "albums"', 'artistTab == "songs"']),
     "archive extension": ("ListenSave.kt", ['AUDIO_EXTENSION = "NLmusicYinyue"']),
-    "download verification": ("SongDownloads.kt", ["fullRange", "verifyBilibiliAudio", "rejected += selected.url", "nlmusicArchiveFormat"]),
+    # 7.3.7 extracted complete-response framing into the real JVM-tested
+    # MediaTransferPolicy. Verify the call sites and both integrity gates, not
+    # the old local variable name ("fullRange").
+    "download verification": ("SongDownloads.kt", [
+        'MediaTransferPolicy.completeResponse(connection.code, connection.header("Content-Range"), connection.header("Content-Length"))',
+        'MediaTransferPolicy.completeBytes(downloaded, expected)',
+        "verifyAudio(original, song, settings.quality)",
+        "verifyBilibiliAudio", "rejected += selected.url", "nlmusicArchiveFormat",
+    ]),
     "timestamps": ("MusicApi.kt", ["updatedAt", "stampFetched()", "savedAt"]),
     "avatar picker": ("MusicAccounts.kt", ["avatarPicker", "membershipDisplay"]),
     "transparent controls": ("ColorOsWidgets.kt", ["LocalTransparentBackgroundControls", "Color.Transparent"]),
@@ -39,6 +47,17 @@ checks = {
 for label, (name, tokens) in checks.items():
     assert all(t in read(name) for t in tokens), label
     print("PASS source wiring:", label)
+# Ensure the policy is enforced before consuming/publishing the response; a
+# decorative helper declaration or a disconnected call cannot pass this check.
+download = read("SongDownloads.kt")
+framing = download.index("if (!MediaTransferPolicy.completeResponse(")
+body = download.index("connection.body?.byteStream()", framing)
+length = download.index("if (!MediaTransferPolicy.completeBytes(downloaded, expected))", body)
+media = download.index("verifyAudio(original, song, settings.quality)", length)
+assert framing < body < length < media
+assert 'throw DownloadQualityUnavailable("DOWNLOAD_HTTP_' in download[framing:body]
+assert "throw DownloadQualityUnavailable" in download[length:media]
+print("PASS download verification: response framing -> read -> byte count -> media verification")
 assert not (app / "PlayerMvBackdrop.kt").exists()
 brush = read("ArtistBrushScreens.kt")
 assert "if (verticalMode && pageActive && foreground) player.enterBrushOrder" in brush
